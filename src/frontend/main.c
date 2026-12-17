@@ -886,7 +886,7 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp;
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp, from_name;
     u8 token[NG_ECP_TOKEN];
     NgCard card;
     u64 trace_from = 0;
@@ -971,8 +971,16 @@ static int cmd_run(int argc, char **argv)
             ng_card_free(&card);
             return 1;
         }
-    } else if (ng_cid_from_name(app_dir, cid)) {
-        ng_log(NG_LOG_INFO, "memory card CID from the card's name");
+    } else if ((from_name = ng_cid_from_name(app_dir, cid)) > 0) {
+        ng_log(from_name == 1 ? NG_LOG_INFO : NG_LOG_WARN,
+               from_name == 1 ? "memory card CID from the card's name"
+                              : "memory card CID from the card's name, whose last byte (the CRC) is wrong: corrected");
+    } else if (from_name < 0) {
+        ng_log(NG_LOG_WARN, "the card's name has an MMC-ID that cannot be read, so it is not used");
+        if (!load_cid(cid)) {
+            ng_card_free(&card);
+            return 1;
+        }
     } else if (!load_cid(cid)) {
         ng_card_free(&card);
         return 1;

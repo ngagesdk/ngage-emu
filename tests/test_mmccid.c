@@ -23,7 +23,14 @@ void test_mmccid(void)
     CHECK_EQ("name id", ng_cid_from_name("Game (v1.0) (MMC-ID 4a60966f-d80118a9-b37d817-6000400).zip", cid), 1);
     CHECK_EQ("name id bytes", memcmp(cid, game_id, NG_CID_BYTES), 0);
     CHECK_EQ("name without id", ng_cid_from_name("Game (v1.0).zip", cid), 0);
-    CHECK_EQ("name id bad crc", ng_cid_from_name("x (MMC-ID 4a60966e-d80118a9-b37d817-6000400)", cid), 0);
-    CHECK_EQ("name id too long", ng_cid_from_name("x (MMC-ID 14a60966f-d80118a9-b37d817-6000400)", cid), 0);
+    /* A hand-edited ID with a wrong CRC byte: used, the CRC corrected. */
+    CHECK_EQ("name id bad crc", ng_cid_from_name("x (MMC-ID 4a60966e-d80118a9-b37d817-6000400)", cid), 2);
+    CHECK_EQ("name id crc corrected", memcmp(cid, game_id, NG_CID_BYTES), 0);
+    CHECK_EQ("name id serial kept",
+             ng_cid_from_name("x (MMC-ID 5678573b-86011234-b7dd975-6000400)", cid) == 2 && cid[10] == 0x12 &&
+                 cid[13] == 0x78 && cid[14] == 0x57 && cid[15] == 0xA3,
+             1);
+    CHECK_EQ("name id too long", ng_cid_from_name("x (MMC-ID 14a60966f-d80118a9-b37d817-6000400)", cid), -1);
+    CHECK_EQ("name id not an id", ng_cid_from_name("x (MMC-ID unknown)", cid), -1);
     CHECK_EQ("not hex", ng_cid_parse("004E474E47454D55201000000001164Z", cid, err, sizeof err), 0);
 }

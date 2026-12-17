@@ -82,8 +82,8 @@ int ng_cid_parse(const char *text, u8 out[NG_CID_BYTES], char *err, int errlen)
 int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES])
 {
     const char *p = strstr(name, "MMC-ID");
-    u8 cid[NG_CID_BYTES];
-    int w;
+    u8 cid[NG_CID_BYTES], crc;
+    int w, ok;
     if (!p) {
         return 0;
     }
@@ -96,22 +96,22 @@ int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES])
         int digits = 0, i;
         while (hexval(*p) >= 0) {
             if (++digits > 8) {
-                return 0;
+                return -1;
             }
             v = v << 4 | (u32)hexval(*p++);
         }
         if (!digits || (w && *p++ != '-') || (!w && hexval(*p) >= 0)) {
-            return 0;
+            return -1;
         }
         for (i = 0; i < 4; i++) {
             cid[4 * w + i] = (u8)(v >> (24 - 8 * i));
         }
     }
-    if (cid[15] != (u8)((ng_crc7(cid, 15) << 1) | 1)) {
-        return 0;
-    }
+    crc = (u8)((ng_crc7(cid, 15) << 1) | 1);
+    ok = cid[15] == crc;
+    cid[15] = crc;
     memcpy(out, cid, sizeof cid);
-    return 1;
+    return ok ? 1 : 2;
 }
 
 void ng_cid_format(const u8 cid[NG_CID_BYTES], char hex[2 * NG_CID_BYTES + 1], char *desc, int desclen)

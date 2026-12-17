@@ -32,8 +32,10 @@ int ng_cid_parse(const char *text, u8 out[NG_CID_BYTES], char *err, int errlen);
 
 /* Finds a card ID written into a file or folder name the way N-Gage game
  * archives carry it, "(MMC-ID w3-w2-w1-w0)": the CID's four 32-bit words
- * in hex without leading zeros, last word first. Returns 1 if the name
- * has one with a correct CRC. */
+ * in hex without leading zeros, last word first. Returns 1 for one with
+ * a correct CRC; 2 for one whose CRC byte is wrong (some archives carry
+ * hand-edited IDs), out then holds it with the CRC corrected; 0 if the
+ * name has no "MMC-ID"; -1 if what follows it is not an ID. */
 int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES]);
 
 /* 32 hex digits and a decoded summary, for display. */
