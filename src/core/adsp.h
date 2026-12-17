@@ -29,6 +29,7 @@
 #include "c5509.h"
 #include "c55x.h"
 #include "ng_types.h"
+#include "tone.h"
 
 #include <stddef.h>
 
@@ -65,6 +66,12 @@ typedef struct NgAdsp
     /* The audio codec on the DSP's I2C bus, see adsp.c. */
     u16 codec[16];
     u8 codec_n, codec_b0;
+    u32 codec_bclk_hz, codec_bclks; /* the clock and frame syncs it drives; 0: none */
+    s16 dac_left;                   /* the left word of the frame being sent */
+    NgPcm dac;                      /* what its DAC plays, at NG_AUDIO_HZ */
+    /* Bytes McBSP1 has sent to the main processor, for ng_adsp_link_take. */
+    u8 link_out[256];
+    u16 link_out_head, link_out_n;
 } NgAdsp;
 
 /* Checks that a file is an ADSP flash image. Returns 1, or 0 with a
@@ -95,6 +102,9 @@ void ng_adsp_link_clock(NgAdsp *d, u32 hz);
 void ng_adsp_link_send(NgAdsp *d, u8 byte, u64 at);
 /* The next byte the DSP has sent; 0 for none. */
 int ng_adsp_link_take(NgAdsp *d, u8 *byte);
+/* Takes up to max samples of what the codec's DAC has played (16-bit mono
+ * at NG_AUDIO_HZ); returns how many. */
+int ng_adsp_audio(NgAdsp *d, s16 *out, int max);
 /* Whether the DSP drives GPIO pin n high. */
 int ng_adsp_gpio(const NgAdsp *d, int n);
 

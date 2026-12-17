@@ -32,13 +32,42 @@ static void sine_init(void)
     sine_ready = 1;
 }
 
-static void put(NgTone *t, s16 v)
+void ng_pcm_push(NgPcm *p, s16 v)
 {
-    if (t->n == NG_TONE_QUEUE) {
-        t->dropped++;
+    if (p->n == NG_TONE_QUEUE) {
+        p->dropped++;
         return;
     }
-    t->out[(t->head + t->n++) % NG_TONE_QUEUE] = v;
+    p->out[(p->head + p->n++) % NG_TONE_QUEUE] = v;
+}
+
+void ng_pcm_put(NgPcm *p, s16 v, u32 hz)
+{
+    const u64 one = (u64)1 << 32;
+    u64 step = hz ? ((u64)hz << 32) / NG_AUDIO_HZ : one;
+    while (p->phase < one) {
+        s32 d = (s32)v - p->last;
+        ng_pcm_push(p, (s16)(p->last + (s32)(((s64)d * (s64)p->phase) >> 32)));
+        p->phase += step;
+    }
+    p->phase -= one;
+    p->last = v;
+}
+
+int ng_pcm_take(NgPcm *p, s16 *out, int max)
+{
+    int k = 0;
+    while (k < max && p->n) {
+        out[k++] = p->out[p->head];
+        p->head = (p->head + 1u) % NG_TONE_QUEUE;
+        p->n--;
+    }
+    return k;
+}
+
+static void put(NgTone *t, s16 v)
+{
+    ng_pcm_push(&t->q, v);
 }
 
 void ng_tone_run(NgTone *t, u64 now, u32 cpu_hz)
@@ -98,11 +127,5 @@ void ng_tone_set(NgTone *t, u64 now, u32 cpu_hz, int on, u16 amp, u32 f1_q2, u32
 
 int ng_tone_take(NgTone *t, s16 *out, int max)
 {
-    int k = 0;
-    while (k < max && t->n) {
-        out[k++] = t->out[t->head];
-        t->head = (t->head + 1u) % NG_TONE_QUEUE;
-        t->n--;
-    }
-    return k;
+    return ng_pcm_take(&t->q, out, max);
 }

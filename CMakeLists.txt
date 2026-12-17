@@ -39,6 +39,13 @@ check_ipo_supported(RESULT NGEMU_IPO OUTPUT NGEMU_IPO_MSG LANGUAGES C)
 if(NGEMU_IPO)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+  # GCC splits a large program into partitions and places the code of each
+  # on its own: past a certain size the ARM interpreter's hot code lands
+  # differently and runs some 20% slower with the same instructions. One
+  # partition keeps its layout.
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    add_link_options($<$<CONFIG:Release,RelWithDebInfo>:-flto-partition=one>)
+  endif()
 endif()
 
 # Emulation core: plain C99, no SDL, no platform headers.

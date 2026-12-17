@@ -58,6 +58,9 @@
  *   from the CLKX pin (clkx_hz, set by the device on the other end).
  *   Each time XRDY is set the McBSP sends XEVT to the DMA and, with
  *   XINTM = 0, XINT; the words sent wait for c5509_mcbsp_take;
+ * - a McBSP on frame syncs from the device on the other end
+ *   (c5509_mcbsp_frames; FSXM/FSRM = 0): its words go out in the frames'
+ *   slots and the receiver takes one at the end of each slot;
  * - a McBSP receiver: words the device on the other end delivers
  *   (c5509_mcbsp_receive) land in DRR at their time, raising REVT and,
  *   with RINTM = 0, RINT; its clock can come from the sample rate
@@ -857,6 +860,105 @@ static u32 mcbsp_xbits(const NgC5509 *p, int n)
     return bits + (((xcr1 >> 8) & 0x7F) ? 0u : (u32)(xcr2 & 3));
 }
 
+/* ---- frame syncs from the device on the other end ----
+ *
+ * The device drives the bit clock and a frame sync every fs_bclks bit
+ * clocks. A frame of a single phase holds FRLEN1 + 1 words of WDLEN1
+ * bits, the first DATDLY bit clocks after the frame sync [SPRU592E 3.4];
+ * slot s is word s % words of frame s / words, counted from fs_at. */
+
+static int fs_drives(const NgC5509 *p, int n, int rx)
+{
+    u16 pcr = p->reg[mcbsp_base(n) + 0x12];
+    return p->fs_bclks[n] && !(pcr & (rx ? 0x400u : 0x800u)); /* FSRM, FSXM */
+}
+
+/* Words a frame holds, the bits of each and the data delay: from
+ * RCR1/RCR2 (rx) or XCR1/XCR2. */
+static void fs_format(const NgC5509 *p, int n, int rx, u32 *words, u32 *bits, u32 *delay)
+{
+    u16 b = mcbsp_base(n), cr1 = p->reg[b + (rx ? 7 : 9)], cr2 = p->reg[b + (rx ? 6 : 8)];
+    *words = ((cr1 >> 8) & 0x7Fu) + 1u;
+    *bits = wdlen_bits[(cr1 >> 5) & 7];
+    *delay = cr2 & 3u;
+}
+
+/* The cycle of bit clock k after fs_at. */
+static u64 fs_time(const NgC5509 *p, int n, u64 k)
+{
+    u64 hz = c5509_cpu_hz(p), bclk = p->fs_bclk_hz[n];
+    return p->fs_at[n] + k / bclk * hz + (k % bclk) * hz / bclk;
+}
+
+/* The first bit clock at or after cycle at. */
+static u64 fs_bclk_at(const NgC5509 *p, int n, u64 at)
+{
+    u64 hz = c5509_cpu_hz(p), bclk = p->fs_bclk_hz[n], d;
+    if (at <= p->fs_at[n]) {
+        return 0;
+    }
+    d = at - p->fs_at[n];
+    return d / hz * bclk + ((d % hz) * bclk + hz - 1u) / hz;
+}
+
+/* The bit clock slot s starts at. */
+static u64 fs_slot_start(const NgC5509 *p, int n, int rx, u64 s)
+{
+    u32 words, bits, delay;
+    fs_format(p, n, rx, &words, &bits, &delay);
+    return s / words * p->fs_bclks[n] + delay + s % words * bits;
+}
+
+/* The first slot starting at or after cycle at. */
+static u64 fs_slot_after(const NgC5509 *p, int n, int rx, u64 at)
+{
+    u32 words, bits, delay;
+    u64 k = fs_bclk_at(p, n, at), s;
+    fs_format(p, n, rx, &words, &bits, &delay);
+    s = k / p->fs_bclks[n] * words;
+    while (fs_slot_start(p, n, rx, s) < k) {
+        s++;
+    }
+    return s;
+}
+
+/* The cycle slot s's last bit is in. */
+static u64 fs_slot_end(const NgC5509 *p, int n, int rx, u64 s)
+{
+    u32 words, bits, delay;
+    fs_format(p, n, rx, &words, &bits, &delay);
+    return fs_time(p, n, fs_slot_start(p, n, rx, s) + bits);
+}
+
+/* The shift register's word goes out in the next slot that starts after
+ * cycle at and after the slots already used [HYP: a slot with no word
+ * ready is skipped; the chip would send the last word again]. */
+static void fs_tx_slot(NgC5509 *p, int n, u64 at)
+{
+    u32 words, bits, delay;
+    u64 s = fs_slot_after(p, n, 0, at);
+    if (s < p->xslot[n]) {
+        s = p->xslot[n];
+    }
+    fs_format(p, n, 0, &words, &bits, &delay);
+    p->xslot[n] = s + 1u;
+    p->xsr_slot[n] = (u8)(s % words);
+    p->xsr_done[n] = fs_slot_end(p, n, 0, s);
+}
+
+void c5509_mcbsp_frames(NgC5509 *p, int n, u32 bclk_hz, u32 bclks, u64 at)
+{
+    p->fs_bclk_hz[n] = bclks ? bclk_hz : 0;
+    p->fs_bclks[n] = bclk_hz ? bclks : 0;
+    p->fs_at[n] = at;
+    p->xslot[n] = 0;
+    p->rx_fs_on[n] = 0;
+    p->clkx_hz[n] = p->fs_bclks[n] ? bclk_hz : 0;
+    if (p->xsr_full[n] && fs_drives(p, n, 0)) {
+        fs_tx_slot(p, n, at);
+    }
+}
+
 /* DXR to XSR [SPRU592E 4.5]: the shift register takes DXR2:DXR1 (more
  * than 16 bits) or DXR1, and DXR is free again. */
 static void mcbsp_load(NgC5509 *p, int n, u64 at)
@@ -868,7 +970,11 @@ static void mcbsp_load(NgC5509 *p, int n, u64 at)
         p->xsr[n] &= (1u << bits) - 1u;
     }
     p->xsr_full[n] = 1;
+    p->xsr_slot[n] = 0;
     p->xsr_done[n] = clk ? at + (u64)clk * mcbsp_xbits(p, n) : 0;
+    if (fs_drives(p, n, 0)) {
+        fs_tx_slot(p, n, at);
+    }
     p->reg[b + 4] |= SPCR2_XEMPTY;
     mcbsp_xrdy(p, n, at);
 }
@@ -893,7 +999,9 @@ static void mcbsp_tx_clock(NgC5509 *p, u64 now)
 {
     int n;
     for (n = 0; n < 3; n++) {
-        if (p->xsr_full[n] && !p->xsr_done[n] && mcbsp_xclk(p, n)) {
+        if (p->xsr_full[n] && !p->xsr_done[n] && fs_drives(p, n, 0)) {
+            fs_tx_slot(p, n, now);
+        } else if (p->xsr_full[n] && !p->xsr_done[n] && mcbsp_xclk(p, n)) {
             p->xsr_done[n] = now + (u64)mcbsp_xclk(p, n) * mcbsp_xbits(p, n);
         }
     }
@@ -912,6 +1020,7 @@ static void mcbsp_tx_run(NgC5509 *p, u64 now)
                 int i = (p->tx_head + p->tx_n++) & 63;
                 p->tx_word[i] = p->xsr[n];
                 p->tx_port[i] = (u8)n;
+                p->tx_slot[i] = p->xsr_slot[n];
             }
             p->xsr_full[n] = 0;
             p->xsr_done[n] = 0;
@@ -924,13 +1033,16 @@ static void mcbsp_tx_run(NgC5509 *p, u64 now)
     }
 }
 
-int c5509_mcbsp_take(NgC5509 *p, int *port, u32 *word)
+int c5509_mcbsp_take(NgC5509 *p, int *port, u32 *word, int *slot)
 {
     if (!p->tx_n) {
         return 0;
     }
     *port = p->tx_port[p->tx_head];
     *word = p->tx_word[p->tx_head];
+    if (slot) {
+        *slot = p->tx_slot[p->tx_head];
+    }
     p->tx_head = (u8)((p->tx_head + 1) & 63);
     p->tx_n--;
     return 1;
@@ -953,28 +1065,55 @@ int c5509_mcbsp_receive(NgC5509 *p, int n, u64 at, u16 word)
  * 0, RINT [SPRU592E 4.3]. A word that finds RRDY still set overwrites
  * DRR1 and sets RFULL [HYP: the chip keeps it in RBR]; a receiver in
  * reset drops it. */
+static void mcbsp_rx_word(NgC5509 *p, int n, u16 w, u64 at)
+{
+    u16 b = mcbsp_base(n), spcr1 = p->reg[b + 5];
+    if (!(spcr1 & 1)) {
+        return;
+    }
+    if (spcr1 & 2) {
+        p->reg[b + 5] |= 4;
+    }
+    p->reg[b + 1] = w;
+    p->reg[b + 5] |= 2;
+    if (!((p->reg[b + 5] >> 4) & 3)) {
+        p->irq |= 1u << rint_vec[n];
+    }
+    dma_event(p, revt_sync[n], at);
+}
+
 static void mcbsp_rx_run(NgC5509 *p, u64 now)
 {
     while (p->rx_n && p->rx_at[p->rx_head] <= now) {
         int n = p->rx_port[p->rx_head];
-        u16 b = mcbsp_base(n), spcr1 = p->reg[b + 5];
         u64 at = p->rx_at[p->rx_head];
         u16 w = p->rx_word[p->rx_head];
         p->rx_head = (u16)((p->rx_head + 1) % C5509_RXQ);
         p->rx_n--;
-        if (!(spcr1 & 1)) {
-            continue;
-        }
-        if (spcr1 & 2) {
-            p->reg[b + 5] |= 4;
-        }
-        p->reg[b + 1] = w;
-        p->reg[b + 5] |= 2;
-        if (!((p->reg[b + 5] >> 4) & 3)) {
-            p->irq |= 1u << rint_vec[n];
-        }
-        dma_event(p, revt_sync[n], at);
+        mcbsp_rx_word(p, n, w, at);
     }
+}
+
+/* A receiver out of reset on the device's frame syncs takes a word at the
+ * end of each of its slots: 0 [HYP: the device's data is not modelled;
+ * the codec's ADC output]. It starts with the first slot after it is
+ * seen out of reset. */
+static void fs_rx_check(NgC5509 *p, u64 now)
+{
+    int n;
+    for (n = 0; n < 3; n++) {
+        int on = fs_drives(p, n, 1) && (p->reg[mcbsp_base(n) + 5] & 1);
+        if (on && !p->rx_fs_on[n]) {
+            p->rslot[n] = fs_slot_after(p, n, 1, now);
+        }
+        p->rx_fs_on[n] = (u8)on;
+    }
+}
+
+static void fs_rx_run(NgC5509 *p, int n)
+{
+    mcbsp_rx_word(p, n, 0, fs_slot_end(p, n, 1, p->rslot[n]));
+    p->rslot[n]++;
 }
 
 /* What McBSP n would do that is not modelled: a receiver on its own
@@ -1031,7 +1170,7 @@ static void dma_write(NgC5509 *p, u16 port, u16 old, u64 now)
 
 /* The next McBSP, I2C or DMA event: its cycle (U64 max for none) and
  * *what: 0 a word received, 1 a word shifted out, 2 a DMA element, 3 an
- * I2C step. */
+ * I2C step, 4-6 a word McBSP 0-2 receives in a frame slot. */
 static u64 event_at(const NgC5509 *p, int *what)
 {
     u64 at = ~(u64)0;
@@ -1054,6 +1193,12 @@ static u64 event_at(const NgC5509 *p, int *what)
         at = p->i2c_done;
         *what = 3;
     }
+    for (n = 0; n < 3; n++) {
+        if (p->rx_fs_on[n] && fs_slot_end(p, n, 1, p->rslot[n]) < at) {
+            at = fs_slot_end(p, n, 1, p->rslot[n]);
+            *what = 4 + n;
+        }
+    }
     return at;
 }
 
@@ -1069,6 +1214,7 @@ u64 c5509_sync(NgC5509 *p, u64 now)
         }
     }
     mcbsp_tx_clock(p, now);
+    fs_rx_check(p, now);
     /* the McBSPs' words and the DMA's elements, in time order */
     while (!p->failed) {
         u64 at = event_at(p, &t);
@@ -1084,6 +1230,8 @@ u64 c5509_sync(NgC5509 *p, u64 now)
             mcbsp_tx_run(p, at);
         } else if (t == 3) {
             i2c_step(p, at);
+        } else if (t >= 4) {
+            fs_rx_run(p, t - 4);
         } else {
             dma_element(p, dma_next_channel(p));
         }

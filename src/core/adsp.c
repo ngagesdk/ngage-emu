@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define LINK_PORT 1 /* McBSP1: the link to the main processor */
+
 /* The version string, UTF-16 big-endian: "ENOS<x>-ADSP<y>-HH<z>" [IMG]. */
 static int find_version(const u8 *file, size_t size, char *out, size_t cap)
 {
@@ -194,9 +196,118 @@ static int dma_mem_read(void *ctx, u32 w, u16 *v)
 
 /* The audio codec on the DSP's I2C bus, address 1Ah: [HYP] a TI
  * TLV320AIC23 (its address with CS low; the firmware writes it two bytes
- * at a time, the AIC23's 7-bit register and 9-bit value). It takes every
- * write; its audio is not modelled. */
-#define CODEC_ADDR 0x1Au
+ * at a time, the AIC23's 7-bit register and 9-bit value) [SPEC: TI
+ * SLWS106]. Writing 0 to register 15 resets it to its defaults (Table
+ * 3-1).
+ *
+ * As master (register 7 MS) with its interface active (register 9 ACT)
+ * and its clock running (register 6 OFF and CLK clear) it drives McBSP0's
+ * bit clock and frame syncs: in USB mode (register 8 bit 0) the bit clock
+ * is MCLK, 12 MHz [HYP: the board's clock, as USB mode needs it] (halved
+ * with CLKIN), and the DAC's frame sync comes every MCLK / fs bit clocks,
+ * from SR and BOSR (section 3.3.2.1; the firmware sets 44.117 kHz:
+ * 272 bit clocks). The ADC's frame sync is taken to be the same [HYP];
+ * normal mode is not modelled. In DSP format (register 7 FOR = 11) a
+ * frame sync is followed by the left and then the right word: McBSP0's
+ * frames of two 16-bit words, as the firmware sets them up.
+ *
+ * The DAC plays each frame's two words, mixed to one channel, when it is
+ * selected (register 4 DAC), powered (register 6 DAC and OUT clear) and
+ * not muted (register 5 DACM); otherwise silence [HYP: the level before
+ * the headphone volume, registers 2-3, which the phone leaves muted; the
+ * loudspeaker's path is not known]. */
+#define CODEC_ADDR    0x1Au
+#define CODEC_MCLK_HZ 12000000u
+
+static const u16 codec_defaults[10] = { 0x097, 0x097, 0x0F9, 0x0F9, 0x01A,
+                                        0x008, 0x007, 0x001, 0x020, 0x000 };
+
+/* MCLK / fs of the DAC in USB mode, by SR (bits 5-2) and BOSR (bit 1)
+ * of register 8; 0 for none in the table. */
+static u32 codec_usb_divisor(u16 r8)
+{
+    switch ((r8 >> 1) & 0x1F) {
+    case 0x00: /* SR 0000, BOSR 0: 48 kHz */
+    case 0x04: /* SR 0010: ADC 8, DAC 48 kHz */
+        return 250;
+    case 0x11: /* SR 1000, BOSR 1: 44.1 kHz */
+    case 0x15: /* SR 1010: ADC 8.021, DAC 44.1 kHz */
+        return 272;
+    case 0x0C: /* SR 0110: 32 kHz */
+        return 375;
+    case 0x06: /* SR 0011: 8 kHz */
+    case 0x02: /* SR 0001: ADC 48, DAC 8 kHz */
+        return 1500;
+    case 0x17: /* SR 1011: 8.021 kHz */
+    case 0x13: /* SR 1001: ADC 44.1, DAC 8.021 kHz */
+        return 1496;
+    case 0x0E: /* SR 0111: 96 kHz */
+        return 125;
+    case 0x1F: /* SR 1111: 88.2 kHz */
+        return 136;
+    default:
+        return 0;
+    }
+}
+
+/* After a register write: start, change or stop the clock and frame
+ * syncs it drives. */
+static void codec_clocks(NgAdsp *d)
+{
+    const u16 *r = d->codec;
+    u32 bclk = 0, bclks = 0;
+    if ((r[9] & 1) && (r[7] & 0x40) && !(r[6] & 0xC0)) {
+        if (!(r[8] & 1)) {
+            ng_log(NG_LOG_WARN, "adsp: the codec in normal clock mode is not modelled");
+        } else if (!codec_usb_divisor(r[8])) {
+            ng_log(NG_LOG_WARN, "adsp: codec sample rate setting %03X not modelled", (unsigned)r[8]);
+        } else {
+            bclk = (r[8] & 0x40) ? CODEC_MCLK_HZ / 2u : CODEC_MCLK_HZ;
+            bclks = codec_usb_divisor(r[8]);
+        }
+        if (bclk && (r[7] & 0x0F) != 0x03) {
+            ng_log(NG_LOG_WARN, "adsp: codec interface format %03X not modelled", (unsigned)r[7]);
+        }
+    }
+    if (bclk == d->codec_bclk_hz && bclks == d->codec_bclks) {
+        return;
+    }
+    d->codec_bclk_hz = bclk;
+    d->codec_bclks = bclks;
+    c5509_mcbsp_frames(d->io, 0, bclk, bclks, d->cpu.cycles);
+    if (bclks) {
+        ng_log(NG_LOG_DEBUG, "adsp: the codec clocks McBSP0, frames at %u Hz",
+               (unsigned)(bclk / bclks));
+    }
+}
+
+static void codec_reset(NgAdsp *d)
+{
+    memset(d->codec, 0, sizeof d->codec);
+    memcpy(d->codec, codec_defaults, sizeof codec_defaults);
+}
+
+/* A word McBSP0 has sent: slot 0 the left one, 1 the right one. */
+static void codec_dac(NgAdsp *d, int slot, u32 w)
+{
+    const u16 *r = d->codec;
+    s32 v;
+    if (!d->codec_bclks) {
+        return;
+    }
+    if (slot == 0) {
+        d->dac_left = (s16)(u16)w;
+        return;
+    }
+    if (slot != 1) {
+        return;
+    }
+    v = ((s32)d->dac_left + (s32)(s16)(u16)w) / 2;
+    if (!(r[4] & 0x10) || (r[6] & 0x18) || (r[5] & 0x08)) {
+        v = 0;
+    }
+    ng_pcm_put(&d->dac, (s16)v, (d->codec_bclk_hz + d->codec_bclks / 2u) / d->codec_bclks);
+}
 
 static int codec_byte(void *ctx, u16 sar, int byte)
 {
@@ -213,8 +324,13 @@ static int codec_byte(void *ctx, u16 sar, int byte)
     } else if (d->codec_n == 2) {
         u32 reg = d->codec_b0 >> 1;
         u16 v = (u16)(((d->codec_b0 & 1u) << 8) | (u8)byte);
-        d->codec[reg & 15] = v;
+        if ((reg & 15) == 15 && v == 0) {
+            codec_reset(d);
+        } else {
+            d->codec[reg & 15] = v;
+        }
         ng_log(NG_LOG_DEBUG, "adsp: codec register %u = %03X", (unsigned)reg, (unsigned)v);
+        codec_clocks(d);
     }
     return 1;
 }
@@ -250,8 +366,11 @@ int ng_adsp_boot(NgAdsp *d, char *err, int errlen)
     d->io->mem_write = dma_mem_write;
     d->io->mem_ctx = d;
     d->io->i2c_byte = codec_byte;
-    memset(d->codec, 0, sizeof d->codec);
+    codec_reset(d);
     d->codec_n = 0;
+    d->codec_bclk_hz = d->codec_bclks = 0;
+    memset(&d->dac, 0, sizeof d->dac);
+    d->link_out_head = d->link_out_n = 0;
     memset(d->ram, 0, C55X_RAM_WORDS * sizeof *d->ram); /* [HYP] RAM reads 0 */
     c55x_init(&d->cpu, d->ram, d->flash, NG_ADSP_FLASH_SIZE);
     d->cpu.io_read = io_read;
@@ -299,6 +418,23 @@ int ng_adsp_boot(NgAdsp *d, char *err, int errlen)
     return 1;
 }
 
+static void link_word(NgAdsp *d, u32 w);
+
+/* The words the McBSPs have sent: McBSP0's to the codec, McBSP1's to the
+ * main processor. */
+static void drain_mcbsp(NgAdsp *d)
+{
+    int port, slot;
+    u32 w;
+    while (c5509_mcbsp_take(d->io, &port, &w, &slot)) {
+        if (port == 0) {
+            codec_dac(d, slot, w);
+        } else if (port == LINK_PORT) {
+            link_word(d, w);
+        }
+    }
+}
+
 C55xStop ng_adsp_run(NgAdsp *d, u64 budget)
 {
     C55x *c = &d->cpu;
@@ -324,13 +460,13 @@ C55xStop ng_adsp_run(NgAdsp *d, u64 budget)
         if (c55x_run(c, next ? next : 1) != C55X_STOP_BUDGET) {
             break;
         }
+        drain_mcbsp(d);
     }
+    drain_mcbsp(d);
     return c->stopped ? (C55xStop)c->stopped : C55X_STOP_BUDGET;
 }
 
 /* ---- the link to the main processor (McBSP1) ---- */
-
-#define LINK_PORT 1
 
 void ng_adsp_link_clock(NgAdsp *d, u32 hz)
 {
@@ -383,31 +519,44 @@ void ng_adsp_link_send(NgAdsp *d, u8 byte, u64 at)
  * MSB first: 14 idle bits, a start pulse (bits 17-16: 10), then per data
  * bit (LSB first) two bits: 10 (a pulse) for 0, 00 for 1. A word with no
  * start pulse (the DMA's last element, 0) leaves the line idle. */
+static void link_word(NgAdsp *d, u32 w)
+{
+    u8 v = 0;
+    int i;
+    if (!(w & 0xFFFF0000u)) {
+        return;
+    }
+    if ((w >> 16) != 2u || (w & 0x5555u)) {
+        if (!d->link_warned) {
+            ng_log(NG_LOG_WARN, "adsp: McBSP1 sent %08X, not a byte as the encoder makes them",
+                   (unsigned)w);
+            d->link_warned = 1;
+        }
+    }
+    for (i = 0; i < 8; i++) {
+        if (!((w >> (15 - 2 * i)) & 1u)) {
+            v |= (u8)(1u << i);
+        }
+    }
+    if (d->link_out_n < sizeof d->link_out) {
+        d->link_out[(d->link_out_head + d->link_out_n++) % sizeof d->link_out] = v;
+    }
+}
+
 int ng_adsp_link_take(NgAdsp *d, u8 *byte)
 {
-    int port, i;
-    u32 w;
-    while (d->io && c5509_mcbsp_take(d->io, &port, &w)) {
-        u8 v = 0;
-        if (port != LINK_PORT || !(w & 0xFFFF0000u)) {
-            continue;
-        }
-        if ((w >> 16) != 2u || (w & 0x5555u)) {
-            if (!d->link_warned) {
-                ng_log(NG_LOG_WARN, "adsp: McBSP1 sent %08X, not a byte as the encoder makes them",
-                       (unsigned)w);
-                d->link_warned = 1;
-            }
-        }
-        for (i = 0; i < 8; i++) {
-            if (!((w >> (15 - 2 * i)) & 1u)) {
-                v |= (u8)(1u << i);
-            }
-        }
-        *byte = v;
-        return 1;
+    if (!d->link_out_n) {
+        return 0;
     }
-    return 0;
+    *byte = d->link_out[d->link_out_head];
+    d->link_out_head = (u16)((d->link_out_head + 1u) % sizeof d->link_out);
+    d->link_out_n--;
+    return 1;
+}
+
+int ng_adsp_audio(NgAdsp *d, s16 *out, int max)
+{
+    return ng_pcm_take(&d->dac, out, max);
 }
 
 int ng_adsp_gpio(const NgAdsp *d, int n)

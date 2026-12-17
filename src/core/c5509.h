@@ -82,7 +82,16 @@ typedef struct NgC5509
     u32 clkx_hz[3];  /* the clock on each CLKX pin; 0: none (set by the owner) */
     u32 tx_word[64]; /* words sent, for c5509_mcbsp_take */
     u8 tx_port[64];
+    u8 tx_slot[64]; /* each one's place in its frame */
     u8 tx_head, tx_n;
+    /* Frame syncs the device on the other end drives (c5509_mcbsp_frames) */
+    u32 fs_bclk_hz[3]; /* its bit clock, on CLKX and CLKR */
+    u32 fs_bclks[3];   /* bit clocks from one frame sync to the next; 0: none */
+    u64 fs_at[3];      /* the cycle of a frame sync */
+    u64 xslot[3];      /* the next transmit slot not yet used: frame * words + word */
+    u8 xsr_slot[3];    /* the shift register's word: its place in the frame */
+    u8 rx_fs_on[3];    /* the receiver takes words at the frame syncs */
+    u64 rslot[3];      /* the next receive slot */
     /* McBSP receive: words arriving on DR, in time order */
     u64 rx_at[C5509_RXQ];
     u16 rx_word[C5509_RXQ];
@@ -121,8 +130,15 @@ u32 c5509_take_irqs(NgC5509 *p);
 u32 c5509_cpu_hz(const NgC5509 *p);
 
 /* The McBSPs' pins, for the device on the other end. */
-/* Takes the next word McBSP *port has shifted out; 0 for none. */
-int c5509_mcbsp_take(NgC5509 *p, int *port, u32 *word);
+/* Takes the next word McBSP *port has shifted out, and its place in its
+ * frame (0 without frame syncs; slot may be NULL); 0 for none. */
+int c5509_mcbsp_take(NgC5509 *p, int *port, u32 *word, int *slot);
+/* The device on McBSP port's other end drives its bit clock (bclk_hz, on
+ * CLKX and CLKR) and a frame sync every bclks bit clocks (on FSX and FSR)
+ * from cycle at on; bclks 0 stops them. With FSXM = 0 the transmitter
+ * sends its words in the frames' slots, and a receiver out of reset with
+ * FSRM = 0 takes a word at the end of each of its slots. */
+void c5509_mcbsp_frames(NgC5509 *p, int port, u32 bclk_hz, u32 bclks, u64 at);
 /* A word McBSP port receives, complete at cycle at (in time order; at
  * most C5509_RXQ waiting). Returns 0 when the queue is full. */
 int c5509_mcbsp_receive(NgC5509 *p, int port, u64 at, u16 word);

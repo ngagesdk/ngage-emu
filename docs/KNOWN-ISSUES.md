@@ -35,6 +35,13 @@ network registration.
   operator and signal level. Calls, SMS and data would still not work. The
   messages and where they travel (PhoNet resource and the port) still have
   to be found in the ROM.
+- Planned, to be implemented later: a real GSM network through a SIMCom
+  SIM800C USB GSM module (a CH340 USB-serial chip with the SIM800C behind it,
+  driven with AT commands; https://www.simcom.com/product/SIM800C.html).
+  When such a modem is attached, the cellular stand-in passes registration,
+  network status, calls and SMS through to it, using its SIM and its network.
+  When none is attached, the stand-in simulates the GSM network as described
+  above ("registered, home network", a fixed operator and signal level).
 
 ## The USB-connected icon is always on the home screen
 

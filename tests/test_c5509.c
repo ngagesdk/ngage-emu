@@ -125,11 +125,11 @@ static void test_dma(NgC5509 *p, char *why)
         c5509_sync(p, 2001);
         CHECK_EQ("the first word goes out after 32 clocks", c5509_sync(p, 2001), 32 * 34 - 1);
         c5509_sync(p, 2001 + 32 * 34);
-        CHECK_EQ("shifted out", c5509_mcbsp_take(p, &port, &w), 1);
+        CHECK_EQ("shifted out", c5509_mcbsp_take(p, &port, &w, NULL), 1);
         CHECK_EQ("from McBSP1", port, 1);
         CHECK_EQ("the first word", w, 0x00022222u);
         c5509_sync(p, 2100 + 32 * 34 * 3);
-        c5509_mcbsp_take(p, &port, &w);
+        c5509_mcbsp_take(p, &port, &w, NULL);
         CHECK_EQ("the second, by DMA", w, 0x00033333u);
     }
 
@@ -286,6 +286,57 @@ static void test_i2c(NgC5509 *p, char *why)
     p->i2c_byte = 0;
 }
 
+/* McBSP0 on frame syncs from the codec, as the audio DSP's firmware
+ * sets it up: CLKX/FSX from outside (PCR 0003h), frames of two 16-bit
+ * words (XCR1/RCR1 0140h), no data delay; a 12 MHz bit clock (5 cycles
+ * at 60 MHz) and 272 bit clocks a frame, from cycle 3000. */
+static void test_frames(NgC5509 *p, char *why)
+{
+    u16 v = 0;
+    int port = -1, slot = -1;
+    u32 w = 0;
+    c5509_reset(p);
+    c5509_write(p, 0x1C00, 0x0290, 0, why, 160);
+    c5509_sync(p, 2000); /* the PLL locks: 60 MHz */
+    c5509_write(p, 0x2812, 0x0003, 2000, why, 160);
+    c5509_write(p, 0x2809, 0x0140, 2000, why, 160);
+    c5509_write(p, 0x2808, 0x0040, 2000, why, 160);
+    c5509_write(p, 0x2807, 0x0140, 2000, why, 160);
+    c5509_write(p, 0x2806, 0x0040, 2000, why, 160);
+    c5509_mcbsp_frames(p, 0, 12000000u, 272, 3000);
+    c5509_write(p, 0x2804, 0x0001, 3000, why, 160);
+    c5509_write(p, 0x2803, 0x1111, 3000, why, 160);
+    c5509_write(p, 0x2803, 0x2222, 3001, why, 160);
+    CHECK_EQ("the first word: slot 0, 16 bit clocks", c5509_sync(p, 3001), 79);
+    c5509_sync(p, 3080);
+    CHECK_EQ("sent", c5509_mcbsp_take(p, &port, &w, &slot), 1);
+    CHECK_EQ("McBSP0", port, 0);
+    CHECK_EQ("the first word", w, 0x1111);
+    CHECK_EQ("the left slot", slot, 0);
+    CHECK_EQ("the second follows in slot 1", c5509_sync(p, 3080), 80);
+    c5509_write(p, 0x2803, 0x3333, 3100, why, 160);
+    c5509_sync(p, 3160);
+    c5509_mcbsp_take(p, &port, &w, &slot);
+    CHECK_EQ("the second word", w, 0x2222);
+    CHECK_EQ("the right slot", slot, 1);
+    CHECK_EQ("the third waits for the next frame", c5509_sync(p, 3160), 4440 - 3160);
+    c5509_sync(p, 4440);
+    c5509_mcbsp_take(p, &port, &w, &slot);
+    CHECK_EQ("the third word", w, 0x3333);
+    CHECK_EQ("the next frame's left slot", slot, 0);
+    c5509_take_irqs(p);
+
+    /* the receiver: a word at the end of each slot, from the first slot
+     * after it is out of reset (frame 2 starts at bit clock 544) */
+    c5509_write(p, 0x2805, 0x0001, 5000, why, 160);
+    CHECK_EQ("the first word received", c5509_sync(p, 5000), 800);
+    c5509_sync(p, 5800);
+    c5509_read(p, 0x2805, 5800, &v, why, 160);
+    CHECK_EQ("RRDY", v & 2, 2);
+    CHECK_EQ("RINT0 is vector 5", c5509_take_irqs(p) & (1u << 5), 1u << 5);
+    CHECK_EQ("the next one 16 bit clocks on", c5509_sync(p, 5800), 80);
+}
+
 void test_c5509(void)
 {
     NgC5509 *p = (NgC5509 *)malloc(sizeof *p);
@@ -352,6 +403,7 @@ void test_c5509(void)
 
     test_watchdog(p, why);
     test_i2c(p, why);
+    test_frames(p, why);
     test_dma(p, why);
     free(p);
 }

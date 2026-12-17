@@ -67,5 +67,29 @@ void test_tone(void)
     ng_tone_run(t, 1000 + hz / 100u + hz / 10u + hz / 20u + hz / 200u + hz / 2u, hz / 2u);
     n = drain(t, &rises, &peak);
     CHECK_EQ("queue limit", n, NG_TONE_QUEUE);
-    CHECK_EQ("dropped", t->dropped, 48000u - NG_TONE_QUEUE);
+    CHECK_EQ("dropped", t->q.dropped, 48000u - NG_TONE_QUEUE);
+
+    /* another rate to 48 kHz: the codec's 44.117 kHz, 0.1 s of a ramp */
+    {
+        static NgPcm q;
+        s16 out[8];
+        u32 k, got = 0;
+        int ok = 1;
+        s16 prev = -1;
+        memset(&q, 0, sizeof q);
+        for (k = 0; k < 4412; k++) {
+            ng_pcm_put(&q, (s16)k, 44117);
+        }
+        while ((k = (u32)ng_pcm_take(&q, out, 8)) > 0) {
+            u32 i;
+            for (i = 0; i < k; i++) {
+                ok &= out[i] >= prev; /* rising, as the input */
+                prev = out[i];
+            }
+            got += k;
+        }
+        CHECK_EQ("44.117 kHz to 48 kHz: 0.1 s", got >= 4799 && got <= 4802, 1);
+        CHECK_EQ("interpolated in order", ok, 1);
+        CHECK_EQ("ends at the input's end", prev >= 4409 && prev <= 4411, 1);
+    }
 }

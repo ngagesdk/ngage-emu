@@ -274,8 +274,28 @@ const char *ng_key_name(NgKey k)
     return (unsigned)k < NG_KEY_COUNT ? names[k] : "?";
 }
 
+/* The key tones (asic.c) and, with the audio DSP's firmware running, its
+ * codec's DAC (adsp.c), mixed. Both run in step with the CPU's cycles
+ * (the DSP within a slice of them); the DAC's samples are added to the
+ * tones' in the order they come. */
 int ng_machine_audio(NgMachine *m, s16 *out, int max)
 {
+    s16 dac[1024];
+    int n, done = 0;
     ng_tone_run(&m->asic.tone, m->cpu.cycles, m->asic.cpu_hz);
-    return ng_tone_take(&m->asic.tone, out, max);
+    n = ng_tone_take(&m->asic.tone, out, max);
+    while (m->adsp_running && done < n) {
+        int want = n - done < 1024 ? n - done : 1024, k, i;
+        k = ng_adsp_audio(&m->adsp, dac, want);
+        for (i = 0; i < k; i++) {
+            s32 v = (s32)out[done + i] + dac[i];
+            out[done + i] = (s16)(v > 32767 ? 32767 : v < -32768 ? -32768
+                                                                 : v);
+        }
+        done += k;
+        if (k < want) {
+            break;
+        }
+    }
+    return n;
 }

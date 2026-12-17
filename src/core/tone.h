@@ -13,6 +13,22 @@
 #define NG_AUDIO_HZ   48000u
 #define NG_TONE_QUEUE 16384u /* samples kept for the frontend; more are dropped */
 
+/* Samples on their way to the host at NG_AUDIO_HZ: a queue of
+ * NG_TONE_QUEUE (more are dropped), filled at NG_AUDIO_HZ or, through
+ * ng_pcm_put, from another rate by linear interpolation. */
+typedef struct NgPcm
+{
+    s16 out[NG_TONE_QUEUE];
+    u32 head, n;
+    u32 dropped;
+    u64 phase; /* ng_pcm_put: where the next output sample falls, 2^32 an input sample */
+    s16 last;  /* the input sample before */
+} NgPcm;
+
+void ng_pcm_push(NgPcm *p, s16 v);        /* one sample at NG_AUDIO_HZ */
+void ng_pcm_put(NgPcm *p, s16 v, u32 hz); /* one sample at hz */
+int ng_pcm_take(NgPcm *p, s16 *out, int max);
+
 typedef struct NgTone
 {
     u8 on;
@@ -22,9 +38,7 @@ typedef struct NgTone
     u64 at;     /* CPU cycle the samples have reached */
     u64 frac;   /* the part of a sample past it, in cycles * NG_AUDIO_HZ */
     u8 started; /* at is set */
-    s16 out[NG_TONE_QUEUE];
-    u32 head, n;
-    u32 dropped;
+    NgPcm q;
 } NgTone;
 
 /* Samples up to CPU cycle now, at a CPU clock of cpu_hz since the last
