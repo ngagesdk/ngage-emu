@@ -50,6 +50,23 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   to scan, so what it waits for is the next thing to find.
 - Answering F1/0xA0 with id + 1 and a zero payload stops layer 1 before
   F0/0x56: a wrong answer stalls it, so answers must be decoded, not guessed.
+- ENOS has about 24 layer-1 commands for the DSP, F0 ids 0x03-0x5A, all
+  built in `Ph_m2d.c` (0x515D1E18-0x515D3A00) and sent mostly from
+  `Ph_ctrl.c`'s state machine; F0/0x56 is the only one sent at start-up.
+- F0/0x86 from the DSP with payload byte 0 = 0x80 (handler 0x515DD544,
+  internal event 0x14) is taken as the DSP's start-up acknowledgement:
+  sent after F0/0x56, ENOS answers with F0/0x1B carrying a 23-byte LAPDm
+  frame (`01 03 01` then 0x2B fill), priming the uplink.
+- ENOS's trace points (0x51529098, r0 = module << 16 | event) show the
+  sequence. At ~915M cycles RM decides, RR asks layer 1 for a cell search
+  (internal message 0x3EC), and `Ph_cssh.c`'s handler (0x515DA79C)
+  receives it with argument 3: "find the last serving cell again". That
+  path (0x515DAC04) needs the last cell's record at `*0x800CD884`, kept by
+  `Ph_cpdh.c` from data in flash, to match the stored frequency list at
+  `*0x800CD8D0` (0x80060AF8). On this flash there is no last cell, so it
+  returns 4 without a command to the DSP. Argument 2 would start a search
+  at once (0x515DB0FC). What should follow the return of 4 (a full search
+  over the band) is the next thing to find.
 
 (The "SIM card registration failed" note and the menu that stayed white were
 both the SIM interface's receive count: it re-armed too early, so ENOS's SIM
