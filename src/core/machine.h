@@ -56,5 +56,8 @@ void ng_machine_reset(NgMachine *m);
 ArmStop ng_machine_run(NgMachine *m, u64 cycles);
 /* The host reports the held keys whenever they change. */
 void ng_machine_set_keys(NgMachine *m, u32 keys);
+/* Takes up to max samples of the phone's sound made so far (16-bit mono
+ * at NG_AUDIO_HZ, see tone.h); returns how many. */
+int ng_machine_audio(NgMachine *m, s16 *out, int max);
 
 #endif

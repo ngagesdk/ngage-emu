@@ -72,6 +72,106 @@ static SDL_Texture *load_frame(SDL_Renderer *ren, SDL_FRect *screen)
     return tex;
 }
 
+/* ---- sound: played in the window, and kept in a WAV file on request ---- */
+
+typedef struct Sound
+{
+    SDL_AudioStream *play;
+    SDL_IOStream *wav;
+    Uint32 wav_bytes;
+} Sound;
+
+/* Most sound queued for the device before it is dropped, in bytes. */
+#define SOUND_MAX_QUEUED ((int)(NG_AUDIO_HZ / 4u) * 2)
+
+static void put_le(Uint8 *p, Uint32 v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        p[i] = (Uint8)(v >> (8 * i));
+    }
+}
+
+/* The 44-byte header of a 16-bit mono PCM WAV file of data bytes. */
+static void wav_header(Uint8 *h, Uint32 data)
+{
+    SDL_memcpy(h, "RIFF\0\0\0\0WAVEfmt ", 16);
+    put_le(h + 4, 36u + data, 4);
+    put_le(h + 16, 16, 4);
+    put_le(h + 20, 1, 2); /* PCM */
+    put_le(h + 22, 1, 2); /* mono */
+    put_le(h + 24, NG_AUDIO_HZ, 4);
+    put_le(h + 28, NG_AUDIO_HZ * 2u, 4);
+    put_le(h + 32, 2, 2);
+    put_le(h + 34, 16, 2);
+    SDL_memcpy(h + 36, "data", 4);
+    put_le(h + 40, data, 4);
+}
+
+static void sound_open(Sound *snd, const NgHostOptions *opt, int play)
+{
+    SDL_zerop(snd);
+    if (opt->wav) {
+        Uint8 h[44];
+        snd->wav = SDL_IOFromFile(opt->wav, "wb");
+        wav_header(h, 0);
+        if (!snd->wav || SDL_WriteIO(snd->wav, h, sizeof h) != sizeof h) {
+            ng_log(NG_LOG_WARN, "%s: %s", opt->wav, SDL_GetError());
+        }
+    }
+    if (play) {
+        SDL_AudioSpec spec;
+        spec.format = SDL_AUDIO_S16;
+        spec.channels = 1;
+        spec.freq = (int)NG_AUDIO_HZ;
+        if (!SDL_InitSubSystem(SDL_INIT_AUDIO) ||
+            !(snd->play = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL))) {
+            ng_log(NG_LOG_WARN, "no sound: %s", SDL_GetError());
+        } else {
+            SDL_ResumeAudioStreamDevice(snd->play);
+        }
+    }
+}
+
+/* Moves the sound made so far to the device and the file. */
+static void sound_pump(Sound *snd, NgMachine *m)
+{
+    s16 buf[1024];
+    int n;
+    while ((n = ng_machine_audio(m, buf, (int)SDL_arraysize(buf))) > 0) {
+        if (snd->play) {
+            if (SDL_GetAudioStreamQueued(snd->play) > SOUND_MAX_QUEUED) {
+                SDL_ClearAudioStream(snd->play); /* the device fell behind */
+            }
+            SDL_PutAudioStreamData(snd->play, buf, n * (int)sizeof buf[0]);
+        }
+        if (snd->wav) {
+            Uint8 le[2 * SDL_arraysize(buf)];
+            int i;
+            for (i = 0; i < n; i++) {
+                put_le(le + 2 * i, (Uint16)buf[i], 2);
+            }
+            snd->wav_bytes += (Uint32)SDL_WriteIO(snd->wav, le, (size_t)n * 2u);
+        }
+    }
+}
+
+static void sound_close(Sound *snd, NgMachine *m)
+{
+    sound_pump(snd, m);
+    if (snd->play) {
+        SDL_DestroyAudioStream(snd->play);
+    }
+    if (snd->wav) {
+        Uint8 h[44];
+        wav_header(h, snd->wav_bytes);
+        if (SDL_SeekIO(snd->wav, 0, SDL_IO_SEEK_SET) != 0 || SDL_WriteIO(snd->wav, h, sizeof h) != sizeof h) {
+            ng_log(NG_LOG_WARN, "WAV file: %s", SDL_GetError());
+        }
+        SDL_CloseIO(snd->wav);
+    }
+}
+
 static const char *stop_name(ArmStop s)
 {
     switch (s) {
@@ -121,6 +221,8 @@ static u32 pressed_keys(const NgHostOptions *opt, u64 now, u64 *next)
 static int run_headless(NgMachine *m, const NgHostOptions *opt)
 {
     u64 left = opt->max_cycles ? opt->max_cycles : (u64)NG_CPU_MAX_HZ * 10u;
+    Sound snd;
+    sound_open(&snd, opt, 0);
     while (left) {
         u64 slice = left < 1000000u ? left : 1000000u;
         u64 before = m->cpu.cycles, next;
@@ -135,11 +237,14 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         }
         ArmStop s = ng_machine_run(m, slice);
         u64 done = m->cpu.cycles - before;
+        sound_pump(&snd, m);
         if (s != ARM_STOP_BUDGET) {
+            sound_close(&snd, m);
             return report_stop(m, s);
         }
         left = done >= left ? 0 : left - done;
     }
+    sound_close(&snd, m);
     ng_log(NG_LOG_INFO, "ran %llu cycles", (unsigned long long)m->cpu.cycles);
     arm_dump(&m->cpu);
     return 0;
@@ -157,6 +262,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     int scale = opt->scale > 0 ? opt->scale : 1;
     int code = 0, running = 1, halted = 0;
     NgInput input;
+    Sound snd;
 
     if (opt->headless) {
         return run_headless(m, opt);
@@ -185,6 +291,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     /* Gamepads already plugged in arrive as GAMEPAD_ADDED events too. */
     ng_input_init(&input);
     ng_log(NG_LOG_INFO, "controls: run \"ngage-emu keys\" for the layout");
+    sound_open(&snd, opt, 1);
 
     start_ns = SDL_GetTicksNS();
     next_frame_ns = start_ns;
@@ -238,6 +345,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         if (opt->max_cycles && m->cpu.cycles >= opt->max_cycles) {
             halted = 1;
         }
+        sound_pump(&snd, m);
         now = SDL_GetTicksNS();
         if (halted) {
             emu_ns = (double)(now - start_ns);
@@ -270,6 +378,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             next_frame_ns = now;
         }
     }
+    sound_close(&snd, m);
     ng_input_quit(&input);
     SDL_DestroyTexture(tex);
     if (frame) {

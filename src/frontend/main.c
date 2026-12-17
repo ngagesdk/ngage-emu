@@ -65,7 +65,8 @@ static void usage(void)
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
             "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
-            "                   for 100 ms from CPU cycle C\n",
+            "                   for 100 ms from CPU cycle C\n"
+            "  --wav F          also write the phone's sound to the WAV file F\n",
             "0.1.0");
 }
 
@@ -918,6 +919,8 @@ static int cmd_run(int argc, char **argv)
             imei_arg = argv[++i];
         } else if (!strcmp(argv[i], "--cid") && i + 1 < argc) {
             cid_arg = argv[++i];
+        } else if (!strcmp(argv[i], "--wav") && i + 1 < argc) {
+            opt.wav = argv[++i];
         } else if (!strcmp(argv[i], "--screenshot") && i + 1 < argc) {
             shot = argv[++i];
         } else if (argv[i][0] == '-' && argv[i][1] == '-') {

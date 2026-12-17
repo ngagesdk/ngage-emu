@@ -870,6 +870,7 @@ static void dpll_write(NgAsic *a, int n, u32 v)
         a->dpll[n] = v & ~1u; /* bypass */
     }
     if (n == DPLL_CPU) {
+        ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
         a->cpu_hz = hz;
     }
 }
@@ -1039,6 +1040,22 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * the DSP is still quiet at the next look it resets the phone with
  * reason 9 (0x514C4C9A). [HYP] The DSP answers with the same frame
  * turned around, message id + 1.
+ *
+ * Tones: for a key tone ENOS sends resource 0xF3, message 0x29, two
+ * sub-blocks (frame bytes 8-9, 0 and 1) in two frames, once when the key
+ * goes down and once when it goes up [IMG, run with the phone]. In
+ * sub-block 0, bytes 10-11 are flags, 00E1h on the press and 00E0h on
+ * the release, and bytes 14-17 are the two frequencies of the key's
+ * DTMF pair in quarter hertz: key 5 sends 14E0h and 0C08h, 4 x 1336 and
+ * 4 x 770 Hz, the pair ENOS's table at flash 0x2DF3DC gives key 5 in
+ * hertz (keys 0-9, *, #, A-D); key 1 sends 4 x 1209 and 4 x 697, key #
+ * 4 x 1477 and 4 x 941. Other beeps are one tone, the second frequency
+ * 0 (1B80h, 1760 Hz, during start-up). [HYP] Flag bit 0 starts the tone and its
+ * clearing stops it; bytes 12-13 (5FFFh) are its amplitude, Q15; the
+ * rest of sub-block 0, and sub-block 1, are not understood (sub-block 1
+ * bytes 12-15 are 0507 0022h on the press and 0504 0020h on the
+ * release, perhaps the audio path). The stand-in plays the pair itself
+ * (tone.h).
  */
 #define DSP_RELEASE        0x14B004u
 #define DSP_RELEASE_RUN    0x0500u
@@ -1056,6 +1073,8 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
 #define PN_RES_ROUTER      0xD0u
 #define PN_REGISTER_REQ    0x04u
 #define PN_RES_LINK_CHECK  0xDAu
+#define PN_RES_TONE        0xF3u
+#define DSP_MSG_TONE       0x29u
 
 static u16 mdi_get(const NgAsic *a, u32 off)
 {
@@ -1125,6 +1144,14 @@ static void dsp_take(NgAsic *a)
         }
         a->dsp_m2d_msgs++;
         r = (r + words) % MDI_RING_WORDS;
+        if (n >= 18 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 0) {
+            u32 f1 = (u32)(b[14] << 8 | b[15]), f2 = (u32)(b[16] << 8 | b[17]);
+            int on = b[11] & 1;
+            ng_tone_set(&a->tone, a->cpu->cycles, a->cpu_hz, on, (u16)(b[12] << 8 | b[13]), f1, f2);
+            ng_log(NG_LOG_TRACE, "dsp: tone %s, %u.%02u Hz + %u.%02u Hz", on ? "on" : "off",
+                   (unsigned)(f1 / 4), (unsigned)(f1 % 4 * 25), (unsigned)(f2 / 4),
+                   (unsigned)(f2 % 4 * 25));
+        }
         if (n >= 10 && b[3] == PN_RES_LINK_CHECK && len == 4) {
             u8 reply[10];
             memcpy(reply, b, sizeof reply);

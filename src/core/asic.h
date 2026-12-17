@@ -15,6 +15,7 @@
 #include "bus.h"
 #include "mmc.h"
 #include "simcard.h"
+#include "tone.h"
 
 /* [ROM] Physical windows, from the bootstrap's memory-map table. The
  * kernel maps the peripheral window at virtual 0x58000000 (its register
@@ -164,6 +165,7 @@ typedef struct NgAsic
     /* Stand-in for the DSP's side of the MDI mailboxes, see asic.c. */
     u64 dsp_hello_at; /* cycle of the DSP's first message; 0: none due */
     u32 dsp_m2d_msgs; /* MCU-to-DSP messages taken */
+    NgTone tone;      /* the tones it is asked to play */
     NgMmc mmc;        /* MMC host controller 0x120600, see mmc.h */
     /* SIM interface and card, see asic.c */
     NgSimCard sim;

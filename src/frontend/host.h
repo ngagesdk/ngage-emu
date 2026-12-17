@@ -18,6 +18,7 @@ typedef struct NgHostOptions
     int presses;
     unsigned long long press_at[NG_HOST_PRESSES];
     int press_key[NG_HOST_PRESSES];
+    const char *wav; /* also write the sound to this WAV file; NULL: none */
 } NgHostOptions;
 
 /* Returns the process exit code. */

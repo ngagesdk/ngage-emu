@@ -33,5 +33,6 @@ void test_flash(void);
 void test_simcard(void);
 void test_c55x(void);
 void test_c5509(void);
+void test_tone(void);
 
 #endif

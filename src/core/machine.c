@@ -271,3 +271,9 @@ const char *ng_key_name(NgKey k)
     };
     return (unsigned)k < NG_KEY_COUNT ? names[k] : "?";
 }
+
+int ng_machine_audio(NgMachine *m, s16 *out, int max)
+{
+    ng_tone_run(&m->asic.tone, m->cpu.cycles, m->asic.cpu_hz);
+    return ng_tone_take(&m->asic.tone, out, max);
+}

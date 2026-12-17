@@ -53,6 +53,7 @@ add_library(ngcore STATIC
   src/core/thumb_exec.c
   src/core/romimage.c
   src/core/asic.c
+  src/core/tone.c
   src/core/flash.c
   src/core/simcard.c
   src/core/imei.c
@@ -71,7 +72,7 @@ target_compile_options(ngage-emu PRIVATE ${NGEMU_WARN})
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_c55x.c tests/test_c5509.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
 add_test(NAME ngcore-tests COMMAND ngcore-tests)

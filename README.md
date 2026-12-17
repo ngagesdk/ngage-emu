@@ -37,7 +37,11 @@ Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IM
 `--adsp-firmware` (runs the audio DSP's own firmware next to the phone's
 instead of its stand-in; slower).
 With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as
-`ngage-emu keys` lists it, for 100 ms from CPU cycle C.
+`ngage-emu keys` lists it, for 100 ms from CPU cycle C. `--wav FILE.wav`
+also writes the phone's sound (16-bit mono, 48 kHz) to a file.
+
+Sound: the window plays the phone's key tones. They are the only sound so
+far; the DSP that makes the rest is not emulated yet.
 
 The IMEI is 15 digits; given 14, the check digit is added. Without one the
 phone has 000000000000000. `ngage-emu imei` shows the current one, and
