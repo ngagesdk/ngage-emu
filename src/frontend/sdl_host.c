@@ -83,6 +83,12 @@ typedef struct Sound
 
 /* Most sound queued for the device before it is dropped, in bytes. */
 #define SOUND_MAX_QUEUED ((int)(NG_AUDIO_HZ / 4u) * 2)
+/* Sound arrives once per host frame (~16 ms). Below SOUND_LOW the device
+ * would run dry before the next frame, a crackle: the queue is padded
+ * with silence up to SOUND_LEAD, which then absorbs late frames. In
+ * bytes: 20 ms and 50 ms. */
+#define SOUND_LOW  ((int)(NG_AUDIO_HZ / 50u) * 2)
+#define SOUND_LEAD ((int)(NG_AUDIO_HZ / 20u) * 2)
 
 static void put_le(Uint8 *p, Uint32 v, int n)
 {
@@ -140,8 +146,12 @@ static void sound_pump(Sound *snd, NgMachine *m)
     int n;
     while ((n = ng_machine_audio(m, buf, (int)SDL_arraysize(buf))) > 0) {
         if (snd->play) {
-            if (SDL_GetAudioStreamQueued(snd->play) > SOUND_MAX_QUEUED) {
+            int queued = SDL_GetAudioStreamQueued(snd->play);
+            if (queued > SOUND_MAX_QUEUED) {
                 SDL_ClearAudioStream(snd->play); /* the device fell behind */
+            } else if (queued >= 0 && queued < SOUND_LOW) {
+                static const s16 silence[SOUND_LEAD / 2] = { 0 };
+                SDL_PutAudioStreamData(snd->play, silence, (SOUND_LEAD - queued) & ~1);
             }
             SDL_PutAudioStreamData(snd->play, buf, n * (int)sizeof buf[0]);
         }
