@@ -23,9 +23,13 @@
  * request's mode and direction): 5 and 8 start a transfer with a command
  * (answered with an R1), 6 and 9 move the next block of a multiple-block
  * transfer (no command), 7 and 10 stop it with the command in +1C (CMD12);
- * 5-7 towards the card, 8-10 from it. */
+ * 5-7 towards the card, 8-10 from it. 7 and 10 move one more block before
+ * the command goes out: the driver sets the block's length in +08 for them
+ * as for 6 and 9 (0x503F4C74). */
 #define FMT_NEXT_WRITE 6u /* the next block, no command */
+#define FMT_STOP_WRITE 7u /* the last block, then the command (CMD12) */
 #define FMT_NEXT_READ  9u
+#define FMT_STOP_READ  10u
 
 #define ST_DATA_BUSY 0x004u
 #define ST_CMD_BUSY  0x008u
@@ -135,6 +139,7 @@ static void data_end(NgMmc *m)
     m->data_dir = 0;
     m->data_left = 0;
     m->multi = 0;
+    m->stop = m->stop_due = 0;
     m->status &= ~ST_DATA_BUSY;
     if (m->state == ST_DATA || m->state == ST_RCV || m->state == ST_PRG) {
         m->state = ST_TRAN;
@@ -157,8 +162,11 @@ static u32 data_read(NgMmc *m)
     if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
         data_end(m); /* the end of the card */
     } else if (!m->data_left) {
-        /* A multiple-block read stays open for the next block. */
-        if (m->multi) {
+        /* A multiple-block read stays open for the next block; after its
+           last one the stop command goes out (ng_mmc_advance). */
+        if (m->multi && m->stop) {
+            m->stop_due = 1;
+        } else if (m->multi) {
             m->status &= ~ST_DATA_BUSY;
         } else {
             data_end(m);
@@ -189,6 +197,9 @@ static void data_write(NgMmc *m, u32 v, u64 now)
             m->state = ST_PRG;
         }
         m->prog_at = now + PROG_CYCLES;
+        if (m->multi && m->stop) {
+            m->stop_due = 1;
+        }
     }
 }
 
@@ -244,6 +255,17 @@ void ng_mmc_write(NgMmc *m, u32 off, u32 v, u64 now)
             m->status |= ST_DATA_BUSY;
         }
         return;
+    }
+    if (((v >> 2) & 15u) == FMT_STOP_WRITE || ((v >> 2) & 15u) == FMT_STOP_READ) {
+        /* The last block of an open multiple-block transfer, then the
+           command (CMD12). Without one open, only the command. */
+        int dir = ((v >> 2) & 15u) == FMT_STOP_READ ? NG_MMC_READ : NG_MMC_WRITE;
+        if (m->multi && m->data_dir == dir && !m->data_left && m->reg[R_DCTRL]) {
+            m->data_left = m->reg[R_DCTRL];
+            m->status |= ST_DATA_BUSY;
+            m->stop = 1;
+            return;
+        }
     }
     m->status |= ST_CMD_BUSY;
     m->done_at = now + CMD_CYCLES;
@@ -388,6 +410,11 @@ void ng_mmc_advance(NgMmc *m, u64 now)
 {
     u32 ctrl = m->reg[R_CTRL];
     unsigned fmt = (ctrl >> 2) & 15u;
+    if (m->stop_due) { /* the last block has moved: the stop command */
+        m->stop = m->stop_due = 0;
+        m->status |= ST_CMD_BUSY;
+        m->done_at = now + CMD_CYCLES;
+    }
     if (m->idle_at && now >= m->idle_at) {
         m->idle_at = 0;
         m->status &= ~ST_CMD_BUSY;
@@ -478,6 +505,9 @@ int ng_mmc_card_read(NgMmc *m, u8 *out, int n)
 u64 ng_mmc_next_event(const NgMmc *m)
 {
     u64 t = ~(u64)0;
+    if (m->stop_due) {
+        return 0; /* now */
+    }
     if (m->done_at) {
         t = m->done_at;
     }

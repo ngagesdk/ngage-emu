@@ -10,8 +10,10 @@
  *        (R2), 4 48-bit with busy (R1b); data, with an R1: 5 / 8 a transfer
  *        to / from the card with the command in +1C, 6 / 9 the next block
  *        of a multiple-block transfer (no command goes out), 7 / 10 its
- *        stop command. A write with bit 0 clear (0, 2, 0x40) resets the
- *        command state.
+ *        last block, after which the command in +1C (CMD12) goes out
+ *        [ROM: epbus.dll sets +1C to 12, +20 to 0 and +08 to the block's
+ *        length before it starts these, 0x503F4B88-0x503F4C74]. A write
+ *        with bit 0 clear (0, 2, 0x40) resets the command state.
  *   +08  data length in bytes for the transfer (512 a block), 0 for none
  *   +0C, +10  written 0x1DC130 together, +14 written 0x280: [HYP] clock
  *        and timeout set-up, stored only
@@ -64,6 +66,8 @@ typedef struct NgMmc
     u32 data_addr, data_left;
     int data_dir; /* 0 none, NG_MMC_READ (card to host), NG_MMC_WRITE */
     int multi;    /* a multiple-block transfer, open until CMD12 */
+    int stop;     /* its last block: CMD12 goes out once it has moved */
+    int stop_due; /* that block has moved: the command starts next */
     u64 prog_at;  /* when the card has finished programming, 0 if not */
     /* a read the audio DSP's controller started: the next byte's address */
     u32 ext_addr;

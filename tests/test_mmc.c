@@ -106,8 +106,9 @@ static void test_mmc_data(void)
     command(&m, 13, 0x00010000u, 0x04, t += 50000);
     CHECK_EQ("mmc status back", ng_mmc_read(&m, 0x20), 0x00000900u);
 
-    /* CMD18 from block 2, then the next block (control 0x25, no
-       command), then CMD12. */
+    /* CMD18 from block 2, the next block (control 0x25, no command),
+       and the last block with the stop (control 0x29: +1C 12, +20 0,
+       +08 512, as epbus.dll sets them): block 4 moves, then CMD12. */
     data_command(&m, 18, 2 * 512, 512, 0x20, t += 5000);
     (void)ng_mmc_read(&m, 0x20);
     for (i = 0; i < 128; i++) {
@@ -122,13 +123,36 @@ static void test_mmc_data(void)
     for (i = 1; i < 128; i++) {
         (void)ng_mmc_read(&m, 0x24);
     }
-    st = data_command(&m, 12, 0, 0, 0x28, t += 5000);
-    CHECK_EQ("mmc stop response", st & 0x14Cu, 0x100);
+    st = data_command(&m, 12, 0, 512, 0x28, t += 5000);
+    CHECK_EQ("mmc stop block first", st & 0x10Cu, 0x004);
+    CHECK_EQ("mmc stop block ready", ng_mmc_data_ready(&m, NG_MMC_READ), 1);
+    w = ng_mmc_read(&m, 0x24);
+    CHECK_EQ("mmc stop block 4", w & 0xFFu, card[4 * 512]);
+    for (i = 1; i < 128; i++) {
+        w = ng_mmc_read(&m, 0x24);
+    }
+    CHECK_EQ("mmc stop block 4 end", w >> 24, card[5 * 512 - 1]);
+    CHECK_EQ("mmc stop not before the block", ng_mmc_read(&m, 0x18) & 0x108u, 0);
+    CHECK_EQ("mmc stop due", ng_mmc_next_event(&m), 0);
+    t += 5000;
+    ng_mmc_advance(&m, t);
+    CHECK_EQ("mmc stop command", ng_mmc_line(&m, NG_MMC_SRC_CMD_IDLE), 0);
+    ng_mmc_advance(&m, ng_mmc_next_event(&m));
+    CHECK_EQ("mmc stop response", ng_mmc_read(&m, 0x18) & 0x14Cu, 0x100);
     CHECK_EQ("mmc stop r1", ng_mmc_read(&m, 0x20), 0x00000B00u); /* was data */
     command(&m, 13, 0x00010000u, 0x04, t += 5000);
     CHECK_EQ("mmc stopped", ng_mmc_read(&m, 0x20), 0x00000900u);
 
-    /* CMD25 to blocks 8 and 9, then CMD12. */
+    /* A CMD12 with no block to move (control 0x29, +08 0): at once. */
+    data_command(&m, 18, 2 * 512, 512, 0x20, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    st = data_command(&m, 12, 0, 0, 0x28, t += 5000);
+    CHECK_EQ("mmc stop alone", st & 0x14Cu, 0x100);
+
+    /* CMD25 to blocks 8, 9 (control 0x19) and 10 (with the stop, control
+       0x1D), then CMD12. */
+    command(&m, 13, 0x00010000u, 0x04, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
     data_command(&m, 25, 8 * 512, 512, 0x14, t += 5000);
     (void)ng_mmc_read(&m, 0x20);
     for (i = 0; i < 128; i++) {
@@ -141,13 +165,20 @@ static void test_mmc_data(void)
     for (i = 0; i < 128; i++) {
         ng_mmc_write(&m, 0x24, 0x22222222u, t += 10);
     }
+    ng_mmc_advance(&m, ng_mmc_next_event(&m));
+    data_command(&m, 12, 0, 512, 0x1C, t += 5000);
+    CHECK_EQ("mmc stop write block", ng_mmc_data_ready(&m, NG_MMC_WRITE), 1);
+    for (i = 0; i < 128; i++) {
+        ng_mmc_write(&m, 0x24, 0x33333333u, t += 10);
+    }
     CHECK_EQ("mmc multi wrote 8", card[8 * 512 + 511], 0x11);
     CHECK_EQ("mmc multi wrote 9", card[9 * 512], 0x22);
-    data_command(&m, 12, 0, 0, 0x1C, t += 5000);
-    (void)ng_mmc_read(&m, 0x20);
+    CHECK_EQ("mmc multi wrote 10", card[10 * 512 + 511], 0x33);
     while (ng_mmc_next_event(&m) != ~(u64)0) {
-        ng_mmc_advance(&m, ng_mmc_next_event(&m));
+        ng_mmc_advance(&m, ng_mmc_next_event(&m) ? ng_mmc_next_event(&m) : t);
     }
+    CHECK_EQ("mmc stop write r1", ng_mmc_read(&m, 0x20), 0x00000D00u); /* was receiving */
+    CHECK_EQ("mmc stop write idle", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
     command(&m, 13, 0x00010000u, 0x04, t += 50000);
     CHECK_EQ("mmc multi write done", ng_mmc_read(&m, 0x20), 0x00000900u);
 
