@@ -178,11 +178,44 @@ Fixed as well.)
   When none is attached, the stand-in simulates the GSM network as described
   above.
 
-## The USB-connected icon is always on the home screen
+## The USB-connected icon is on and the memory card is not available
 
-The status area always shows the USB-connected icon.
+The status area always shows the USB-connected icon, and with a card
+inserted Tools > Memory says "(no memory card inserted)". A phone keeps
+its card unmounted while a USB cable is attached, so both are likely the
+same fault: the phone believes a cable is attached.
 
-- [HYP] An input that reports a USB cable reads as "connected". This is
-  likely a UEM register or GPIO level that reads 0 or 1 by default and should
-  read "no cable" (see the UEM and GPIO sections of `docs/HARDWARE.md`).
-  Find which bit `euart`/the USB driver checks and make it read "no cable".
+What is known:
+
+- The card itself works: the phone initialises it twice during start-up
+  (the second time right after adspserver.exe's 0x4B request is answered)
+  and reads the partition, the boot sector, the root directory and the FAT
+  both times. Opening Tools > Memory sends no command to the card at all,
+  and a blank card gives the same message, so the drive is reported absent
+  before the card is asked.
+- [SCH: NEM-4 schematics, Card and USB Interface] VBUS of the mini-B
+  connector drives two transistor stages: "WD2 USB detect" to GPIO 20 of
+  the main chip (pulled down, high with a cable) and "Amadeus USB detect"
+  to the audio DSP. The card's lines also reach the audio DSP through a
+  level shifter, which is how it serves the card over USB.
+- GPIO 20 already reads low (no cable), and no code reads it: the only
+  pin level reads are adspctrl.ldd's (pin 9). Pulling any group of other
+  inputs high, or any unmodelled UEM ADC channel to full scale, changes
+  nothing.
+- SysAp opens its own session to adspserver.exe
+  (RAdspServerSession::Construct), which routes PhoNet resource 0x82
+  messages between its clients and the audio DSP. So the cable state most
+  likely comes from the audio DSP's firmware, which reads the
+  "Amadeus USB detect" line.
+- The stand-in's answers are not the cause: withholding the 0x17, 0x4B,
+  0x4D, 0x1F or 0x1C answer, zeroing their data, or adding the real
+  firmware's start-up indications (0xE8 to object FF with 00 05 00 00 and
+  00 05 00 0F) or a type 00 04 one leaves both the icon and the message.
+- With `--adsp-firmware` the real firmware answers 0x17, 0x4B and 0x4D,
+  then writes 0003h to its own MMC controller (port 4C01h, MMCCTL), which
+  the C5509 model does not have yet, and the emulation stops before the
+  home screen. So it cannot yet show the genuine exchange.
+
+Next: model the C5509's MMC controller (TI SPRU) far enough for the real
+firmware to answer 0x1F and run on, see what it reports about the cable and
+the card, then give the stand-in the same answer.
