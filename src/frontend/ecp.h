@@ -34,7 +34,13 @@ int ng_ecp_decrypt(const u8 *nc, size_t nc_n, const u8 *wb, size_t wb_n, u8 plai
 /* Finds the token in decrypted bytes. Returns 1, or 0 with a reason. */
 int ng_ecp_affine(const u8 plain[16], u8 token[NG_ECP_TOKEN], char *err, int errlen);
 
-/* Puts the token into CID bytes 1-8 of cid and sets its CRC. */
+/* The product revision of the ECP cards whose CID is known (Glimmerati,
+ * FIFA 2004): 0.1. */
+#define NG_ECP_PRV 0x01
+
+/* Puts the token into CID bytes 1-8 of cid, the revision NG_ECP_PRV into
+ * byte 9, and sets its CRC. The game's files hold only the token: the
+ * manufacturer, serial and date are the card's own. */
 void ng_ecp_apply(u8 cid[16], const u8 token[NG_ECP_TOKEN]);
 
 /* Whether cid already carries the token. */

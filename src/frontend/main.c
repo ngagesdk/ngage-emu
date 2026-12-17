@@ -988,7 +988,7 @@ static int cmd_run(int argc, char **argv)
                token[0], token[1], token[2], token[3], token[4], token[5], token[6], token[7]);
     } else if (ecp) {
         ng_ecp_apply(cid, token);
-        ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8");
+        ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8, revision 0.1");
     }
     flash = load_installed_flash(&from_rom);
     if (!flash) {

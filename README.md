@@ -74,7 +74,8 @@ if the card holds an ECP-protected game (a folder with `nc.dat`,
 `cwivenc.dat`, `cis.dat`, `cwp.dat` and one `.app`), the game's own card
 token is decrypted from its files and put into CID bytes 1-8, the part the
 game checks (method from RazvanG's FeatureLab research note on ECP MMC ID
-token recovery); with `--cid` a CID without the token is only reported.
+token recovery), with revision 0.1 as on the real ECP cards known; with
+`--cid` a CID without the token is only reported.
 
 F11 toggles fullscreen. The window can be resized; the picture always uses
 the largest whole-number scale that fits, centred, with sharp pixels.

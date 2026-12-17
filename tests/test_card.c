@@ -1181,6 +1181,8 @@ static void test_ecp(void)
     CHECK("ecp applied", ng_ecp_matches(cid, t_one), 1);
     CHECK("ecp crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
     CHECK("ecp mid kept", cid[0], ng_cid_default[0]);
+    CHECK("ecp revision", cid[9], 0x01);
+    CHECK("ecp serial kept", memcmp(cid + 10, ng_cid_default + 10, 4), 0);
 
     /* The white-box walk, with tables that only move bytes: each round
        puts byte S[P[p]] at p, and so does the final table. */

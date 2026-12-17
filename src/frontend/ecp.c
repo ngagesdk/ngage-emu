@@ -132,6 +132,7 @@ int ng_ecp_affine(const u8 plain[16], u8 token[NG_ECP_TOKEN], char *err, int err
 void ng_ecp_apply(u8 cid[16], const u8 token[NG_ECP_TOKEN])
 {
     memcpy(cid + 1, token, NG_ECP_TOKEN);
+    cid[9] = NG_ECP_PRV;
     cid[15] = (u8)((ng_crc7(cid, 15) << 1) | 1u);
 }
 

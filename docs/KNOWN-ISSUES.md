@@ -200,14 +200,23 @@ does not; what it does exactly is not known.
 ## An ECP game's card gets an invented CID around its token
 
 For an ECP-protected game without an MMC-ID in its name, the card's CID
-is built around the game's token: the token goes into bytes 1-8 and the
-rest is invented (manufacturer 00, revision 1.0, serial 00000001, made
-01/2003). A real card of Glimmerati has the MMC-ID
+is built around the game's token: the token goes into bytes 1-8, the
+revision is 0.1, and the rest is made up (manufacturer 00, serial
+00000001, made 01/2003). A real card of Glimmerati has the MMC-ID
 `5075817-6c0100c6-b24184a-7000400`, that is CID
-`07 00 04 00 0B 24 18 4A 6C 01 00 C6 05 07 58 17`. Bytes 1-8 match ours,
-but the manufacturer (07), the revision (01), the serial (00C60507), the
-date (58h) and the CRC differ.
+`07 00 04 00 0B 24 18 4A 6C 01 00 C6 05 07 58 17`. Bytes 1-8 (the
+token) and the revision match ours; the manufacturer (07), the serial
+(00C60507), the date (58h) and the CRC differ.
 
-To check: whether a game's protection looks at bytes outside the token
-(the manufacturer or the serial); if so, such a game needs the full
-MMC-ID in its file or folder name.
+These cannot be computed. The game's nc.dat is one 16-byte block that,
+once decrypted, holds only the 8 token bytes (two halves, each the token
+through a byte-wise affine map, the second the first plus a constant).
+The manufacturer, serial and date are the physical card's own, and one
+game image ships on many cards. The two real ECP CIDs known (Glimmerati,
+and FIFA 2004 `4a60966f-d80118a9-b37d817-6000400`) both have revision
+01, which is why the emulator uses it, but different manufacturers (07,
+06), so there is no one right value for that.
+
+To check: whether a game's protection looks at bytes outside the token.
+If one refuses to run from a folder without an MMC-ID in its name, put
+the card's full MMC-ID in the name to compare.
