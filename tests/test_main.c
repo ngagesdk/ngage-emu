@@ -55,6 +55,7 @@ int main(void)
     test_nokiafw();
     test_flash();
     test_simcard();
+    test_asic();
     test_c55x();
     test_c5509();
     test_tone();

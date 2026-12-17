@@ -254,8 +254,15 @@
  *              077472F4) [HYP] pin function or pull set-up; stored
  *              An output pin reads back its own level [HYP]; inputs read
  *              gpio_in, 0 until the chip on the other end is modelled,
- *              except pin 0, the audio DSP's answer (see gpio_levels),
- *              and pin 9, high while the audio DSP runs (adsp_power).
+ *              except pin 0, the audio DSP's answer (see gpio_levels).
+ *              Pin 9 is the USB cable [ROM: adspctrl.ldd samples it every
+ *              millisecond (0x510E9DFC, "IrqGPIO9High"/"Low"), takes 50
+ *              equal samples as its level and answers control 7 with 0
+ *              while it is high (0x510E99E8); adspserver.exe then sets
+ *              the System Agent state 0x101F5CE1 to 1 (0x510EAFC8), which
+ *              shows the USB icon and leaves the memory card to the USB
+ *              side, unmounted] [SCH: VBUS drives "WD2 USB detect" high,
+ *              pulled down without a cable]. No cable is modelled: low.
  *     +14B000 (16 bit)       read: 0082 on a phone [DEV]; the kernel
  *                            (flash 0xBF3E4) compares it with 107F to
  *                            pick a hardware variant: [HYP] a chip
@@ -751,9 +758,8 @@ static void sbus_command(NgAsic *a, u16 cmd)
 
 static void sim_uem(NgAsic *a, u32 v);
 static void adsp_power(NgAsic *a);
-#define UEM_ADSP          0x10u /* UEM register of the audio DSP, see adsp_power */
-#define UEM_ADSP_RUN      0x0020u
-#define GPIO_ADSP_RUNNING 0x00000200u /* pin 9: the audio DSP runs, see adsp_power */
+#define UEM_ADSP     0x10u /* UEM register of the audio DSP, see adsp_power */
+#define UEM_ADSP_RUN 0x0020u
 
 static void sbus_write_data(NgAsic *a, u16 lo)
 {
@@ -1419,9 +1425,8 @@ static void dsp_advance(NgAsic *a, u64 now)
  * 0x0F bits 4-7 clear (0x510ED370, through adspctrl.ldd controls 4 and
  * 5), and then waits for resource 0xD0 message 4 from it, which it
  * answers with message 5 (0x510ECBB0).
- * adspctrl.ldd watches GPIO pin 9 (0x510E9DFC, "IrqGPIO9High"/"Low") and
- * the server waits for it before it talks to the DSP. [HYP] The audio DSP
- * drives pin 9 high once it has started and low while it is held.
+ * (GPIO pin 9, which adspctrl.ldd watches, is the USB cable, not the
+ * audio DSP: see the general-purpose pins.)
  * Requests to the DSP's program (resource 0x82) carry the receiving and
  * the sending object in bytes 6 and 7 of the payload, a transaction id
  * and the message id; ENOS's start-up self-test sends ST_ADSP_RUN_REQ
@@ -1658,15 +1663,6 @@ void ng_asic_link_put(NgAsic *a, u8 byte)
     }
 }
 
-void ng_asic_adsp_running(NgAsic *a, int on)
-{
-    if (on) {
-        a->gpio_in |= GPIO_ADSP_RUNNING;
-    } else {
-        a->gpio_in &= ~GPIO_ADSP_RUNNING;
-    }
-}
-
 /* The UEM register that runs the audio DSP was written. */
 static void adsp_power(NgAsic *a)
 {
@@ -1684,7 +1680,6 @@ static void adsp_power(NgAsic *a)
         a->adsp_byte_at = 0;
         a->adsp_out_len = a->adsp_out_pos = 0;
         ng_log(NG_LOG_INFO, "adsp: stopped");
-        a->gpio_in &= ~GPIO_ADSP_RUNNING;
     }
 }
 
@@ -1703,7 +1698,6 @@ static void adsp_advance(NgAsic *a, u64 now)
         ready[7] = 1;                                  /* one fragment */
         ready[8] = (u8)(0x40u | (a->adsp_seq++ & 7u)); /* first fragment, acknowledgement wanted */
         ng_log(NG_LOG_INFO, "adsp: started (stand-in)");
-        a->gpio_in |= GPIO_ADSP_RUNNING;
         adsp_send(a, ready, sizeof ready);
     }
     if (a->uart_tx_done_at && now >= a->uart_tx_done_at) {

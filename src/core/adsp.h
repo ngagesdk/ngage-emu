@@ -110,7 +110,5 @@ int ng_adsp_link_take(NgAdsp *d, u8 *byte);
 /* Takes up to max samples of what the codec's DAC has played (16-bit mono
  * at NG_AUDIO_HZ); returns how many. */
 int ng_adsp_audio(NgAdsp *d, s16 *out, int max);
-/* Whether the DSP drives GPIO pin n high. */
-int ng_adsp_gpio(const NgAdsp *d, int n);
 
 #endif

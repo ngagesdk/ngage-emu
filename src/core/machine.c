@@ -163,9 +163,7 @@ void ng_machine_reset(NgMachine *m)
  * the DSP's McBSP1 at the cycle their start bit begins; bytes the DSP
  * sends reach the port at the end of the slice, so slices are kept short
  * while it runs [HYP: 50 us of lag at most]. The UEM lets it run (asic.c,
- * adsp_power); it boots from its flash each time. GPIO pin 9 follows its
- * GPIO2 [HYP: it drives it high early in its start-up, and adspctrl.ldd
- * waits for pin 9 before the server talks to it]. */
+ * adsp_power); it boots from its flash each time. */
 #define ADSP_SLICE_US 50u
 
 static ArmStop adsp_follow(NgMachine *m)
@@ -191,7 +189,6 @@ static ArmStop adsp_follow(NgMachine *m)
     }
     if (!a->adsp_on && m->adsp_running) {
         m->adsp_running = 0;
-        ng_asic_adsp_running(a, 0);
         ng_log(NG_LOG_INFO, "adsp: held");
     }
     if (!m->adsp_running || now <= m->adsp_mcu_at) {
@@ -212,7 +209,6 @@ static ArmStop adsp_follow(NgMachine *m)
     while (ng_adsp_link_take(d, &b)) {
         ng_asic_link_put(a, b);
     }
-    ng_asic_adsp_running(a, ng_adsp_gpio(d, 2));
     if (s != C55X_STOP_BUDGET) {
         ng_log(NG_LOG_ERROR, "the audio DSP stopped after %llu cycles: %s",
                (unsigned long long)d->cpu.cycles, d->cpu.why);

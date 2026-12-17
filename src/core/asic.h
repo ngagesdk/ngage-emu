@@ -210,11 +210,9 @@ u64 ng_asic_next_event(const NgAsic *a);
 
 /* The real audio DSP's side of the serial port at 0x150500 (see asic.c):
  * the next byte the phone sent it whose start bit begins by CPU cycle
- * now, with that cycle, 0 for none; a byte from it; its running pin (GPIO
- * pin 9). */
+ * now, with that cycle, 0 for none; a byte from it. */
 int ng_asic_link_take(NgAsic *a, u64 now, u8 *byte, u64 *at);
 void ng_asic_link_put(NgAsic *a, u8 byte);
-void ng_asic_adsp_running(NgAsic *a, int on);
 
 /* [HYP] What the UEM's ADC result register reads (see asic.c). */
 #define NG_UEM_ADC_RESULT  0x3A

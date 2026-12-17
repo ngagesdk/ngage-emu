@@ -31,6 +31,7 @@ void test_mmc(void);
 void test_nokiafw(void);
 void test_flash(void);
 void test_simcard(void);
+void test_asic(void);
 void test_c55x(void);
 void test_c5509(void);
 void test_tone(void);

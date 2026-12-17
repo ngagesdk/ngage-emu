@@ -590,11 +590,3 @@ int ng_adsp_audio(NgAdsp *d, s16 *out, int max)
 {
     return ng_pcm_take(&d->dac, out, max);
 }
-
-int ng_adsp_gpio(const NgAdsp *d, int n)
-{
-    if (!d->io) {
-        return 0;
-    }
-    return (d->io->reg[0x3400] & d->io->reg[0x3401] & (1u << n)) != 0;
-}

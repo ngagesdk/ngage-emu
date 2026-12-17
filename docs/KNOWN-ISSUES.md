@@ -178,64 +178,24 @@ Fixed as well.)
   When none is attached, the stand-in simulates the GSM network as described
   above.
 
-## The USB-connected icon is on and the memory card is not available
+## With `--adsp-firmware` the emulation stops after the home screen
 
-The status area always shows the USB-connected icon, and with a card
-inserted Tools > Memory says "(no memory card inserted)". A phone keeps
-its card unmounted while a USB cable is attached, so both are likely the
-same fault: the phone believes a cable is attached.
+With the audio DSP's real firmware, the phone mounts the memory card and
+reaches the home screen. Then it sends a 0x4B request to the firmware's
+test object (3Ch), and the firmware clears the flash's status (command
+50h). The flash's program, erase and status commands are not modelled
+yet, so the emulation stops there. The stand-in (the default) is not
+affected.
 
-What is known:
-
-- The card itself works: the phone initialises it twice during start-up
-  (the second time right after adspserver.exe's 0x4B request is answered)
-  and reads the partition, the boot sector, the root directory and the FAT
-  both times. Opening Tools > Memory sends no command to the card at all,
-  and a blank card gives the same message, so the drive is reported absent
-  before the card is asked.
-- [SCH: NEM-4 schematics, Card and USB Interface] VBUS of the mini-B
-  connector drives two transistor stages: "WD2 USB detect" to GPIO 20 of
-  the main chip (pulled down, high with a cable) and "Amadeus USB detect"
-  to the audio DSP. The card's lines also reach the audio DSP through a
-  level shifter, which is how it serves the card over USB.
-- GPIO 20 already reads low (no cable), and no code reads it: the only
-  pin level reads are adspctrl.ldd's (pin 9). Pulling any group of other
-  inputs high, or any unmodelled UEM ADC channel to full scale, changes
-  nothing.
-- SysAp opens its own session to adspserver.exe
-  (RAdspServerSession::Construct), which routes PhoNet resource 0x82
-  messages between its clients and the audio DSP. So the cable state most
-  likely comes from the audio DSP's firmware, which reads the
-  "Amadeus USB detect" line.
-- The stand-in's answers are not the cause: withholding the 0x17, 0x4B,
-  0x4D, 0x1F or 0x1C answer, zeroing their data, or adding the real
-  firmware's start-up indications (0xE8 to object FF with 00 05 00 00 and
-  00 05 00 0F) or a type 00 04 one leaves both the icon and the message.
-- With `--adsp-firmware` and the C5509's MMC controllers now modelled,
-  the real firmware gets further. Without a card answering on MMC/SD2 it
-  answers the phone's 0x1F requests with 7F `00 04 00 00 80 15 BE EF`
-  and `00 04 00 01 80 15`, sends indications E8 `00 05 00 2A`, EA
-  `00 09 01 18` and EB `00 09 01 19 80 15`, answers 0xE5 with the
-  indication E4 `00 04 00 00`, 0x1C with 7C `00 01 00 00` and 0x3E with
-  9E `00 04 00 00`, and runs to the home screen. The USB icon stays.
-- With the card connected to MMC/SD2 as on the board, the firmware
-  initialises it itself (CMD0, 1, 2, 3, 10, 9, 7, 16) and reads blocks
-  0, 20h and 0: the partition table and the boot sector. Then it stops at
-  DSP address 021C70h on the opcode 8Dh (bytes 8D 61 8F). TI's SPRU374G
-  has no opcodes 88h-8Fh, but the code is genuine. A loop called with a
-  constant flag (`MOV #1,T0` at 45326Fh) swaps the bytes of each word of
-  the sector in place, and 8D 61 8F, with *AR3 as its X and Y operands,
-  appears to load the word. The DA250's core may have this instruction
-  where the C5509's does not; what it does exactly is not known.
-- The Hotswap application (a native Symbian program that mounts and
-  dismounts drive E:) connects to the System Agent and imports three of
-  its functions, and Sysagx.exe uses state UIDs 101F5CE0h-101F5CE2h. One
-  of these states is likely the cable or card state that keeps E:
-  unmounted.
-
-Next: find what 8D 61 8F does, so that the real firmware runs on with the
-card, and see what it reports about the cable then; or read the System
-Agent state Sysagx.exe derives from the audio DSP's indications.
+Also open for the real firmware: when it reads the memory card itself
+(which it does to serve the card over USB, so only with a cable
+attached, which is not modelled yet), it stops at DSP address 021C70h on
+the opcode 8Dh (bytes 8D 61 8F). TI's SPRU374G has no opcodes 88h-8Fh,
+but the code is genuine. A loop called with a constant flag
+(`MOV #1,T0` at 45326Fh) swaps the bytes of each word of a sector in
+place, and 8D 61 8F, with *AR3 as its X and Y operands, appears to load
+the word. The DA250's core may have this instruction where the C5509's
+does not; what it does exactly is not known.
 
 ## An ECP game's card gets an invented CID around its token
 
