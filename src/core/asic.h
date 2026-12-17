@@ -191,8 +191,7 @@ typedef struct NgAsic
     int sim_tx_n;
     u8 sim_out[NG_SIM_MAX_OUT * 2]; /* the card's answer, not yet sent */
     int sim_out_pos, sim_out_n;
-    u64 sim_next_at;   /* end of the character on the line; 0: idle */
-    u64 sim_txdone_at; /* when the last sent byte has left */
+    u64 sim_next_at; /* end of the character on the line; 0: idle */
 } NgAsic;
 
 void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu);

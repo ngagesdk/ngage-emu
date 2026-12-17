@@ -1979,7 +1979,9 @@ static void lprf_advance(NgAsic *a, u64 now)
  * 0x40, 0x42, 0x43 as it starts the card (at 348M cycles), so [HYP] bit 6
  * is the card's supply, bit 1 its clock and bit 0 its reset line. With all
  * three set the card answers with its ATR.
- * [HYP] status bits are raised as above; +06 reads 0; +0E and +10 read 0
+ * [HYP] status bits are raised as above: 0x04 when the last byte written
+ * starts out on the line, 0x08 when it has gone out (with 0x04 again), a
+ * character before the card's answer can arrive; +06 reads 0; +0E and +10 read 0
  * (the driver compares them for equality); bytes written while the card
  * is off are dropped. Timing: a 3.25 MHz card clock (26 MHz / 8, the
  * divider the driver writes to +15002C) and 372 clocks per bit, 12 bits
@@ -2044,7 +2046,7 @@ static void sim_uem(NgAsic *a, u32 v)
     a->sim_on = on;
     a->sim_tx_n = a->sim_rx_n = a->sim_rx_pos = a->sim_rx_got = 0;
     a->sim_out_n = a->sim_out_pos = 0;
-    a->sim_next_at = a->sim_txdone_at = 0;
+    a->sim_next_at = 0;
     if (!on) {
         return;
     }
@@ -2067,9 +2069,20 @@ static void sim_advance(NgAsic *a, u64 now)
             }
             n = ng_simcard_byte(&a->sim, b, a->sim_out + a->sim_out_n);
             a->sim_out_n += n;
-            if (!a->sim_tx_n) {
+            if (a->sim_tx_n == 1) {
+                /* The last byte written starts out on the line: the FIFO
+                   wants more, with a character's time to refill it. */
                 a->sim_status |= SIM_ST_TX_MORE;
-                a->sim_txdone_at = at + sim_char_cycles(a);
+                sim_irq(a);
+            } else if (!a->sim_tx_n) {
+                /* The last character, guard time included, has gone out:
+                   the transmission is finished, a character before the
+                   card's answer can arrive. Reporting it later lets the
+                   answer's first byte reach a receive count of 1 (a
+                   one-byte UPDATE BINARY) before the driver has turned the
+                   line round, and the driver falls out of step with the
+                   card. */
+                a->sim_status |= SIM_ST_TX_MORE | SIM_ST_TX_DONE;
                 sim_irq(a);
             }
         } else if (a->sim_out_pos < a->sim_out_n) { /* a byte from the card */
@@ -2081,13 +2094,6 @@ static void sim_advance(NgAsic *a, u64 now)
             sim_rx_check(a);
         }
         sim_schedule(a, at);
-    }
-    if (a->sim_txdone_at && now >= a->sim_txdone_at) {
-        a->sim_txdone_at = 0;
-        if (!a->sim_tx_n) {
-            a->sim_status |= SIM_ST_TX_DONE;
-            sim_irq(a);
-        }
     }
 }
 
@@ -2142,7 +2148,6 @@ static int sim_write(NgAsic *a, u32 r, u16 v)
             break;
         }
         a->sim_tx[a->sim_tx_n++] = (u8)v;
-        a->sim_txdone_at = 0;
         sim_schedule(a, a->cpu->cycles);
         break;
     default:
@@ -2308,9 +2313,6 @@ u64 ng_asic_next_event(const NgAsic *a)
     }
     if (a->sim_next_at && a->sim_next_at < best) {
         best = a->sim_next_at;
-    }
-    if (a->sim_txdone_at && a->sim_txdone_at < best) {
-        best = a->sim_txdone_at;
     }
     if (ng_mmc_next_event(&a->mmc) < best) {
         best = ng_mmc_next_event(&a->mmc);

@@ -152,7 +152,11 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 both the SIM interface's receive count: it re-armed too early, so ENOS's SIM
 driver read past the received bytes in long responses, fell out of step with
 the card and gave up on it. Fixed; see the SIM interface in
-`docs/ACCURACY.md`.)
+`docs/ACCURACY.md`. Once ENOS registered, the menu stayed white again for a
+related reason: the interface reported a transmission finished a character
+too late, so after the one-byte UPDATE BINARY that ends ENOS's write of EF
+LOCI the card's answer reached the driver first and it fell out of step.
+Fixed as well.)
 
 - Can it be simulated? Yes. The cellular side could be a stand-in that
   answers ENOS's physical-layer messages as a GSM cell would, so that ENOS

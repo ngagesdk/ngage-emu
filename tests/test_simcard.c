@@ -1,5 +1,8 @@
 /* Tests for the SIM card model (simcard.c): the exchange ENOS performs at
  * start-up, byte for byte (T=0, ISO/IEC 7816-3; commands from GSM 11.11). */
+#include "arm920t.h"
+#include "asic.h"
+#include "bus.h"
 #include "simcard.h"
 #include "test.h"
 
@@ -30,6 +33,93 @@ static void apdu(const u8 *hdr, const u8 *data, int data_n)
 static void sw(const char *name, u8 sw1, u8 sw2)
 {
     CHECK_EQ(name, got_n >= 2 ? (got[got_n - 2] << 8) | got[got_n - 1] : 0, (sw1 << 8) | sw2);
+}
+
+/* The SIM interface (asic.c) with the card behind it, as ENOS's driver uses
+ * it: status +00 (write 1 to clear), receive count minus one +08, data +0C. */
+#define UART 0x0C150800u
+
+static NgBus u_bus;
+static ArmCpu u_cpu;
+static NgAsic u_asic;
+static u64 u_t;
+
+static void u_write(u32 reg, u32 v)
+{
+    u_cpu.cycles = u_t;
+    ng_bus_write(&u_bus, UART + reg, v, 2, NULL);
+}
+
+static u32 u_read(u32 reg)
+{
+    u_cpu.cycles = u_t;
+    return ng_bus_read(&u_bus, UART + reg, 2, NULL);
+}
+
+/* Lets time pass until a status bit in mask is up; 0 if it never comes. */
+static u32 u_wait(u32 mask)
+{
+    u64 end = u_t + 20000000u;
+    u32 st;
+    while ((st = u_read(0x00) & mask) == 0 && u_t < end) {
+        u_t += 1000u;
+        ng_asic_advance(&u_asic, u_t);
+    }
+    return st;
+}
+
+/* Sends bytes with the receive count set to want, then reads want bytes. */
+static void u_xfer(const u8 *b, int n, int want, u8 *in)
+{
+    int i;
+    u_write(0x08, (u32)want - 1u);
+    for (i = 0; i < n; i++) {
+        u_write(0x0C, b[i]);
+    }
+    u_wait(0x10);
+    u_write(0x00, 0xFFFFu);
+    for (i = 0; i < want; i++) {
+        in[i] = (u8)u_read(0x0C);
+    }
+}
+
+/* ENOS writes EF LOCI after a location update, the last part with a
+ * one-byte UPDATE BINARY. With the receive count at 1 for the data byte,
+ * the driver must see the transmission finish before the card's status
+ * word arrives, or it takes the status's first byte for its own and falls
+ * out of step with the card. */
+static void test_sim_uart(void)
+{
+    static const u8 select[5] = { 0xA0, 0xA4, 0x00, 0x00, 0x02 };
+    static const u8 loci[2] = { 0x6F, 0x7E };
+    static const u8 update[5] = { 0xA0, 0xD6, 0x00, 0x0A, 0x01 };
+    static const u8 status_byte = 0x00;
+    u8 in[4];
+    u32 st;
+
+    ng_bus_init(&u_bus);
+    ng_asic_init(&u_asic, &u_bus, &u_cpu);
+    ng_asic_reset(&u_asic);
+    u_asic.sim_on = 1; /* powered, its ATR already read */
+
+    u_xfer(select, 5, 1, in);
+    CHECK_EQ("uart: SELECT procedure byte", in[0], 0xA4);
+    u_xfer(loci, 2, 2, in);
+    CHECK_EQ("uart: SELECT EF LOCI", (in[0] << 8) | in[1], 0x9F0F);
+    u_xfer(update, 5, 1, in);
+    CHECK_EQ("uart: UPDATE BINARY procedure byte", in[0], 0xD6);
+
+    u_write(0x08, 0);
+    u_write(0x0C, status_byte);
+    st = u_wait(0x08 | 0x10);
+    CHECK_EQ("uart: sent before the answer arrives", st, 0x08u);
+    u_write(0x00, 0xFFFFu);
+    u_write(0x08, 1); /* line turned round: the status word */
+    u_wait(0x10);
+    u_write(0x00, 0xFFFFu);
+    in[0] = (u8)u_read(0x0C);
+    in[1] = (u8)u_read(0x0C);
+    CHECK_EQ("uart: UPDATE BINARY status", (in[0] << 8) | in[1], 0x9000);
 }
 
 void test_simcard(void)
@@ -82,4 +172,6 @@ void test_simcard(void)
     sw("SELECT missing file", 0x94, 0x04);
     apdu(badcla, NULL, 0);
     sw("wrong class", 0x6E, 0x00);
+
+    test_sim_uart();
 }
