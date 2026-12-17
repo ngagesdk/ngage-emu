@@ -222,9 +222,16 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
         if (fsr) {
             return fsr;
         }
+        /* An entry is replaced: the fast paths forget the pages that the
+         * old one or the new one covers (arm920t.c), and the idle skip
+         * sees that the TLB changed. */
         e = tlb_victim(tlb);
+        if (e->valid) {
+            arm_fast_drop(c, access == 2, e->mva, e->mask);
+        }
+        arm_fast_drop(c, access == 2, tmp.mva, tmp.mask);
+        c->bus->effects++;
         *e = tmp;
-        ng_bus_changed(c->bus); /* an entry was replaced */
         e->preserve = (u8)(tlb->lockdown & 1u);
     }
     section = (e->mask == 0xFFF00000u);
@@ -296,21 +303,32 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
     if (opc1 != 0) {
         return 0;
     }
-    /* Control, TTB, domains, TLB operations, lockdown, process ID: all
-     * may change a translation the fast paths remember. */
-    ng_bus_changed(c->bus);
+    /* Control, TTB, domains, TLB operations and the process ID may
+     * change a translation the fast paths remember: those move NgBus.gen
+     * when they change something. Fault status, cache and write-buffer
+     * maintenance, lockdown (which only picks the next TLB victim) and the
+     * test register do not. */
     switch (crn) {
     case 1:
         if ((v ^ p->control) & CR_B) {
             ng_log(NG_LOG_ERROR, "cp15: big-endian mode requested (pc %08X)", c->pc);
             c->stop = ARM_STOP_UNSUPPORTED;
         }
+        if (((v & 0xC0007387u) | CR_SBO) != p->control) {
+            ng_bus_changed(c->bus);
+        }
         p->control = (v & 0xC0007387u) | CR_SBO;
         return 1;
     case 2:
+        if ((v & 0xFFFFC000u) != p->ttb) {
+            ng_bus_changed(c->bus);
+        }
         p->ttb = v & 0xFFFFC000u;
         return 1;
     case 3:
+        if (v != p->dacr) {
+            ng_bus_changed(c->bus);
+        }
         p->dacr = v;
         return 1;
     case 5:
@@ -332,6 +350,7 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
          * until the cache model lands; see ACCURACY.md. */
         return 1;
     case 8:
+        ng_bus_changed(c->bus);
         switch ((crm << 4) | opc2) {
         case 0x70:
             tlb_invalidate_all(&p->itlb);
@@ -368,6 +387,9 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
         }
         return 1;
     case 13:
+        if ((v & 0xFE000000u) != p->fcse_pid) {
+            ng_bus_changed(c->bus);
+        }
         p->fcse_pid = v & 0xFE000000u;
         return 1;
     case 15:
@@ -376,6 +398,7 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
     default:
         break;
     }
+    ng_bus_changed(c->bus);
     ng_log(NG_LOG_WARN, "cp15: MCR c%d,c%d,%d = %08X unmodelled (pc %08X)", crn, crm, opc2, v, c->pc);
     return 1;
 }

@@ -206,6 +206,43 @@ static void fast_fill(ArmCpu *c, ArmFastPage *t, u32 va, int user, u32 pa, int w
     e->free_ = free_;
 }
 
+static void fast_forget(ArmFastPage *t, u32 va)
+{
+    ArmFastPage *e = fast_entry(t, va);
+    if ((e->key & ~1u) == (va & ~0x3FFu)) {
+        e->gen = 0;
+    }
+}
+
+void arm_fast_drop(ArmCpu *c, int fetch, u32 mva, u32 mask)
+{
+    u32 pages = (~mask >> 10) + 1u, n;
+    if (pages > 64u) {
+        ng_bus_changed(c->bus);
+        return;
+    }
+    for (n = 0; n < pages; n++) {
+        /* The virtual pages that reach this modified virtual page: itself,
+         * and its offset in the bottom 32 MB if the process ID moves that
+         * there (cp15_mva). */
+        u32 m = mva + (n << 10), va[2];
+        int k;
+        va[0] = m;
+        va[1] = m & 0x01FFFFFFu;
+        for (k = 0; k < 2; k++) {
+            if ((k == 1 && va[1] == m) || cp15_mva(c, va[k]) != m) {
+                continue;
+            }
+            if (fetch) {
+                fast_forget(c->fast_fetch, va[k]);
+            } else {
+                fast_forget(c->fast_read, va[k]);
+                fast_forget(c->fast_write, va[k]);
+            }
+        }
+    }
+}
+
 static inline u32 rd_host(const u8 *p, int size)
 {
     switch (size) {

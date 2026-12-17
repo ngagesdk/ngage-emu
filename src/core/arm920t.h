@@ -244,4 +244,9 @@ int cp15_mcr(ArmCpu *cpu, int opc1, int crn, int crm, int opc2, u32 value);
 u32 cp15_translate(ArmCpu *cpu, u32 va, int access, int user, u32 *pa, u8 *cb);
 u32 cp15_mva(const ArmCpu *cpu, u32 va);
 
+/* arm920t.c: the fast paths forget every page in the range a TLB entry
+ * (mva, mask) covers: fetches for the I-TLB (fetch != 0), loads and
+ * stores for the D-TLB. For a range wider than 64 KB, all of them. */
+void arm_fast_drop(ArmCpu *cpu, int fetch, u32 mva, u32 mask);
+
 #endif
