@@ -194,6 +194,11 @@ static void fast_fill(ArmCpu *c, ArmFastPage *t, u32 va, int user, u32 pa, int w
         host = NULL;
         /* Costs still come from the bus on every access. */
     }
+    if (t == c->fast_fetch && (va & ~0xFFFu) == 0x58000000u) {
+        /* The on-chip ROM's page: arm_run emulates its routines before
+         * a fetch, and only off the inline fetch path. */
+        host = NULL;
+    }
     e->gen = c->bus->gen;
     e->key = fast_key(va, user);
     e->pa = page;
@@ -487,62 +492,58 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
         u32 insn = 0;
         int f, thumb;
 
-        if (c->wfi) {
-            /* nIRQ/nFIQ wake the core regardless of the CPSR masks. */
-            if (c->irq_line || c->fiq_line) {
-                c->wfi = 0;
-            } else {
-                c->cycles = end;
-                break;
-            }
-        }
-
-        c->pc = c->next_pc;
-        c->insn_cycles = 0;
-        c->branched = 0;
-        c->abort = 0;
-
-        if (c->fiq_line && !(c->cpsr & PSR_F)) {
-            c->pc = c->next_pc;
-            enter_exception(c, 0x1C, ARM_MODE_FIQ, c->next_pc + 4u, 1);
-            c->cycles += (u64)c->insn_cycles;
-            continue;
-        }
-        if (c->irq_line && !(c->cpsr & PSR_I)) {
-            enter_exception(c, 0x18, ARM_MODE_IRQ, c->next_pc + 4u, 0);
-            c->cycles += (u64)c->insn_cycles;
-            continue;
-        }
-
-        if (c->pc == c->idle_pc && !c->trace) {
-            idle_check(c, end);
-        }
-
-        if (c->fw_hook && c->pc == c->fw_hook_pc) {
-            c->bus->effects++;
-            if (c->fw_hook(c, c->fw_hook_ctx)) {
-                c->cycles += 1u;
-                continue;
-            }
-        }
-
-        /* On-chip ROM: emulate the routine instead of fetching (asic.c). */
-        if (c->rom_hle && (c->pc & ~0xFFFu) == 0x58000000u) {
-            u32 off = c->pc & 0xFFFu;
-            c->bus->effects++;
-            if (off >= 0xCF4u && off <= 0xF38u &&
-                c->rom_hle(c, c->rom_hle_ctx, off)) {
-                c->cycles += (u64)(c->insn_cycles > 0 ? c->insn_cycles : 1);
-                if (c->stop) {
+        /* Interrupt lines and wait-for-interrupt, which are rarely set,
+         * share one test. */
+        if (c->wfi | c->irq_line | c->fiq_line) {
+            if (c->wfi) {
+                /* nIRQ/nFIQ wake the core regardless of the CPSR masks. */
+                if (c->irq_line || c->fiq_line) {
+                    c->wfi = 0;
+                } else {
+                    c->cycles = end;
                     break;
                 }
+            }
+            c->pc = c->next_pc;
+            c->insn_cycles = 0;
+            c->branched = 0;
+            c->abort = 0;
+            if (c->fiq_line && !(c->cpsr & PSR_F)) {
+                enter_exception(c, 0x1C, ARM_MODE_FIQ, c->next_pc + 4u, 1);
+                c->cycles += (u64)c->insn_cycles;
                 continue;
+            }
+            if (c->irq_line && !(c->cpsr & PSR_I)) {
+                enter_exception(c, 0x18, ARM_MODE_IRQ, c->next_pc + 4u, 0);
+                c->cycles += (u64)c->insn_cycles;
+                continue;
+            }
+        } else {
+            c->pc = c->next_pc;
+            c->insn_cycles = 0;
+            c->branched = 0;
+            c->abort = 0;
+        }
+
+        /* The two PCs with something to do before their instruction. */
+        if ((c->pc == c->idle_pc) | (c->pc == c->fw_hook_pc)) {
+            if (c->pc == c->idle_pc && c->idle_pc && !c->trace) {
+                idle_check(c, end);
+            }
+            if (c->fw_hook && c->pc == c->fw_hook_pc) {
+                c->bus->effects++;
+                if (c->fw_hook(c, c->fw_hook_ctx)) {
+                    c->cycles += 1u;
+                    continue;
+                }
             }
         }
 
         thumb = (c->cpsr & PSR_T) != 0;
         {
-            /* The fetch fast path's hit case, inline (see fetch). */
+            /* The fetch fast path's hit case, inline (see fetch). Never
+             * the on-chip ROM's page (fast_fill), so its routines are
+             * looked for only off this path. */
             u32 va = c->pc;
             ArmFastPage *e = fast_entry(c->fast_fetch, va);
             if (e->host && e->gen == c->bus->gen &&
@@ -552,6 +553,20 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 insn = rd_host(e->host + (pa & 0x3FFu), thumb ? 2 : 4);
                 f = 1;
             } else {
+                /* On-chip ROM: emulate the routine instead of fetching
+                 * (asic.c). */
+                if (c->rom_hle && (c->pc & ~0xFFFu) == 0x58000000u) {
+                    u32 off = c->pc & 0xFFFu;
+                    c->bus->effects++;
+                    if (off >= 0xCF4u && off <= 0xF38u &&
+                        c->rom_hle(c, c->rom_hle_ctx, off)) {
+                        c->cycles += (u64)(c->insn_cycles > 0 ? c->insn_cycles : 1);
+                        if (c->stop) {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 f = fetch(c, va, thumb ? 2 : 4, &insn);
             }
         }
