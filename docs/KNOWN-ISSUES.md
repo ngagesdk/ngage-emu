@@ -32,8 +32,8 @@ synchronises to it, camps, reads its system information and registers. The
 cell assigns an SDCCH, accepts the location update and releases the channel,
 and ENOS writes the new location area to the SIM. Once camped, the cell
 reports a received level of -60 dBm each multiframe, and the home screen
-shows full signal bars and the network as "001 01" (the test network has no
-name, so ENOS shows its MCC and MNC; the clock covers part of it). There is
+shows full signal bars and the SIM's service provider name, "EmuTel" (the
+test network itself has no name, so without it ENOS shows "001 01"). There is
 no SACCH, so nothing is measured in dedicated mode, and there are no calls
 or SMS. What follows is how this was found and what is still missing.
 

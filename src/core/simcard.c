@@ -53,7 +53,7 @@ static NgSimFile files[] = {
     { 0x6F20, DF_GSM, T_EF, S_TRANSPARENT, 0, 9, 0 },  /* Kc */
     { 0x6F30, DF_GSM, T_EF, S_TRANSPARENT, 0, 24, 0 }, /* PLMNsel */
     { 0x6F31, DF_GSM, T_EF, S_TRANSPARENT, 0, 1, 0 },  /* HPLMN search period */
-    { 0x6F38, DF_GSM, T_EF, S_TRANSPARENT, 0, 4, 0 },  /* SST */
+    { 0x6F38, DF_GSM, T_EF, S_TRANSPARENT, 0, 5, 0 },  /* SST: services 1-20 */
     { 0x6F46, DF_GSM, T_EF, S_TRANSPARENT, 0, 17, 0 }, /* SPN */
     { 0x6F74, DF_GSM, T_EF, S_TRANSPARENT, 0, 16, 0 }, /* BCCH */
     { 0x6F78, DF_GSM, T_EF, S_TRANSPARENT, 0, 2, 0 },  /* ACC */
@@ -155,9 +155,11 @@ void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid)
     p[1] = 0x00;
     p[2] = 0x03 | 0xC0;      /* MSISDN, SMSP */
     p[3] = 0x03;             /* LND */
-    p = contents(c, 0x6F46); /* SPN: "Test SIM" */
-    p[0] = 0x00;
-    memcpy(p + 1, "Test SIM", 8);
+    p[4] = 0x03;             /* SPN (service 17) */
+    p = contents(c, 0x6F46); /* SPN: "EmuTel", 11.11 10.3.11 */
+    p[0] = 0x00;             /* no need to show the network's name too */
+    memset(p + 1, 0xFF, 16);
+    memcpy(p + 1, "EmuTel", 6);
     p = contents(c, 0x6F74); /* BCCH: empty */
     memset(p, 0x00, 16);
     p = contents(c, 0x6F78); /* access class 0 */
