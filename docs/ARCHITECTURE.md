@@ -23,7 +23,8 @@ What has to be emulated is the hardware the ROM talks to:
 | I/D caches (16 KB, 64-way) and 16-entry write buffer | next |
 | Nokia ASIC: interrupt controller, timers, clock/DPLL, memory controller | discovered from the ROM, one register at a time |
 | LCD controller, 176x208, 12-bit | after the ASIC basics |
-| Keypad, MMC (E:), audio, battery/charger, DSP/modem side (PhoNet/ISI) | later |
+| MMC controller and card (E:): block reads and writes over DMA, a FAT16 card from a folder or zip | first pass, see ACCURACY.md |
+| Keypad, audio, battery/charger, DSP/modem side (PhoNet/ISI) | later |
 
 The ASIC is undocumented. Its map is found by running the ROM in *strict
 mode*: the first access to an unmapped physical address stops the machine
@@ -103,8 +104,8 @@ screen, flash) every 25M cycles, matches the plain path exactly.
    reaches the file server and the first user process.
 4. **Screen and keys**: LCD controller and keypad; the S60 UI boots in the
    bezel window.
-5. **Applications**: MMC controller serving the application directory as
-   drive E:, so `ngage-emu run <dir>` launches an app; audio.
+5. **Applications**: MMC controller serving a folder or zip file as
+   drive E:, so `ngage-emu run <card>` launches an app; audio.
 6. **Calibration**: a test-ROM/app suite run on a real N-Gage (built with
    your ngage-toolchain) that measures instruction, memory and timer timings,
    used to replace every [CAL] value with a measured one.

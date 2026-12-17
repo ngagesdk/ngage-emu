@@ -8,6 +8,7 @@
  *   ngage-emu imei [IMEI]           show or set the virtual phone's IMEI
  *   ngage-emu cid [CID]             show or set the memory card's CID
  */
+#include "card.h"
 #include "host.h"
 #include "input.h"
 #include "log.h"
@@ -46,7 +47,8 @@ static void usage(void)
             "  ngage-emu adsp [--cycles N] [--trace] [--io] [--discover] [--dump W N]\n"
             "                   [--disasm B N] [--send C HEX]...\n"
             "                                  boot the audio DSP on its own and show where it stops\n"
-            "  ngage-emu run [options] <dir>   boot and run the application in <dir>\n"
+            "  ngage-emu run [options] <card>  boot with a memory card made from <card>, a folder\n"
+            "                                  or a zip file (its root is the card's root, E:)\n"
             "  ngage-emu keys                  show the keyboard and gamepad layout\n"
             "  ngage-emu imei [IMEI]           show or set the virtual phone's IMEI (kept)\n"
             "  ngage-emu cid [CID]             show or set the memory card's CID, 32 hex digits (kept)\n\n"
@@ -56,7 +58,12 @@ static void usage(void)
             "  --scale N        window scale of the 640x480 frame (default 1)\n"
             "  --fullscreen     start fullscreen (F11 toggles while running)\n"
             "  --imei IMEI      use this IMEI for this run only\n"
-            "  --cid CID        use this memory card CID for this run only\n"
+            "  --cid CID        use this memory card CID for this run only (otherwise an\n"
+            "                   \"(MMC-ID ...)\" in the card's name, or the kept one; an\n"
+            "                   ECP-protected game's own card token goes into it)\n"
+            "  --mmc-writable   write the phone's changes to the card back to its folder\n"
+            "                   when the run ends (default: they are dropped; a zip file\n"
+            "                   is never written)\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -879,10 +886,11 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0;
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp;
+    u8 token[NG_ECP_TOKEN];
+    NgCard card;
     u64 trace_from = 0;
     u8 *flash, *image;
-    SDL_PathInfo pi;
     NgMachine *m;
 
     memset(&opt, 0, sizeof opt);
@@ -911,6 +919,8 @@ static int cmd_run(int argc, char **argv)
             }
             opt.press_key[opt.presses++] = k;
             i++;
+        } else if (!strcmp(argv[i], "--mmc-writable")) {
+            writable = 1;
         } else if (!strcmp(argv[i], "--fresh")) {
             fresh = 1;
         } else if (!strcmp(argv[i], "--fullscreen")) {
@@ -938,10 +948,6 @@ static int cmd_run(int argc, char **argv)
         usage();
         return 1;
     }
-    if (!SDL_GetPathInfo(app_dir, &pi) || pi.type != SDL_PATHTYPE_DIRECTORY) {
-        fprintf(stderr, "%s is not a directory\n", app_dir);
-        return 1;
-    }
     if (imei_arg) {
         if (!ng_imei_parse(imei_arg, imei, err, (int)sizeof err)) {
             fprintf(stderr, "%s is not an IMEI: %s\n", imei_arg, err);
@@ -950,13 +956,39 @@ static int cmd_run(int argc, char **argv)
     } else if (!load_imei(imei)) {
         return 1;
     }
+    if (!ng_card_load(&card, app_dir, err, (int)sizeof err) || !ng_card_build(&card, err, (int)sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        ng_card_free(&card);
+        return 1;
+    }
+    if (writable && card.is_zip) {
+        ng_log(NG_LOG_WARN, "--mmc-writable: %s is a zip file, which is never written", app_dir);
+        writable = 0;
+    }
     if (cid_arg) {
         if (!ng_cid_parse(cid_arg, cid, err, (int)sizeof err)) {
             fprintf(stderr, "%s is not a CID: %s\n", cid_arg, err);
+            ng_card_free(&card);
             return 1;
         }
+    } else if (ng_cid_from_name(app_dir, cid)) {
+        ng_log(NG_LOG_INFO, "memory card CID from the card's name");
     } else if (!load_cid(cid)) {
+        ng_card_free(&card);
         return 1;
+    }
+    ecp = ng_card_ecp(&card, token, err, (int)sizeof err);
+    if (ecp < 0) {
+        ng_log(NG_LOG_WARN, "ECP-protected game, but its card token cannot be found: %s", err);
+    } else if (ecp && ng_ecp_matches(cid, token)) {
+        ng_log(NG_LOG_INFO, "ECP-protected game: the CID carries its card token");
+    } else if (ecp && cid_arg) {
+        ng_log(NG_LOG_WARN, "ECP-protected game: --cid does not carry its card token "
+                            "(CID bytes 1-8 should be %02X%02X%02X%02X%02X%02X%02X%02X)",
+               token[0], token[1], token[2], token[3], token[4], token[5], token[6], token[7]);
+    } else if (ecp) {
+        ng_ecp_apply(cid, token);
+        ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8");
     }
     flash = load_installed_flash(&from_rom);
     if (!flash) {
@@ -975,6 +1007,7 @@ static int cmd_run(int argc, char **argv)
         SDL_free(flash);
         free(image);
         free(m);
+        ng_card_free(&card);
         return 1;
     }
     free(image);
@@ -990,6 +1023,9 @@ static int cmd_run(int argc, char **argv)
     }
     memcpy(m->imei, imei, sizeof m->imei);
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
+    m->card = card.image;
+    m->card_blocks = card.blocks;
+    ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, 0);
     m->asic.rtc_start = host_local_seconds();
     m->cpu.trace = trace;
     m->cpu.trace_from = trace_from;
@@ -999,7 +1035,6 @@ static int cmd_run(int argc, char **argv)
     } else if (verbose) {
         ng_log_set_level(NG_LOG_DEBUG);
     }
-    ng_log(NG_LOG_INFO, "application directory %s (MMC emulation not implemented yet)", app_dir);
     ng_log(NG_LOG_INFO, "IMEI %s", m->imei);
     ng_cid_format(m->mmc_cid, cid_hex, cid_desc, (int)sizeof cid_desc);
     ng_log(NG_LOG_INFO, "memory card CID %s (%s)", cid_hex, cid_desc);
@@ -1011,9 +1046,13 @@ static int cmd_run(int argc, char **argv)
     if (!fresh) {
         save_flash_changes(m, flash);
     }
+    if (writable && !ng_card_save(&card, err, (int)sizeof err)) {
+        ng_log(NG_LOG_WARN, "memory card not written back: %s", err);
+    }
     SDL_free(flash);
     ng_machine_free(m);
     free(m);
+    ng_card_free(&card);
     return code;
 }
 

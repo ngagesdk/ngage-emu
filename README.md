@@ -28,12 +28,12 @@ ngage-emu adsp [--io] [--discover] # boots the audio DSP alone, shows where it s
 ngage-emu adsp --dump W N          # ...and prints N data words from word W when it stops
 ngage-emu adsp --disasm B N        # ...and lists N instructions from program byte B first
 ngage-emu adsp --send C HEX        # ...and sends it the bytes HEX over its link at cycle C
-ngage-emu run <app-directory>      # boots and runs the application
+ngage-emu run <folder|file.zip>    # boots with a memory card (E:) made from a folder or zip
 ngage-emu imei 490154203237518     # sets the virtual phone's IMEI (kept)
 ngage-emu cid 02544D4E47414745311012345678378D  # sets the memory card's CID (kept)
 ```
 
-Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IMEI`, `--cid CID`, `--fresh`, `--screenshot FILE.bmp`, `--verbose` (also logs each message and setting
+Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IMEI`, `--cid CID`, `--mmc-writable`, `--fresh`, `--screenshot FILE.bmp`, `--verbose` (also logs each message and setting
 between the chips: the DSPs' mailbox and serial-line frames, the codec's
 registers, Bluetooth commands, keys), `--trace`, `--lenient`,
 `--adsp-firmware` (runs the audio DSP's own firmware next to the phone's
@@ -54,11 +54,27 @@ phone has 000000000000000. `ngage-emu imei` shows the current one, and
 permanent memory yet, where the guest reads the IMEI from, so for now the
 setting is kept and logged but not yet visible to programs (\*#06#).
 
+The memory card: `run` takes a folder or a zip file and makes a FAT16 card
+of it in memory (32 MB to 2 GB, with at least 16 MB free), whose root is
+the folder's or the zip's root; a zip whose entries all sit in one folder
+other than `System` has that folder taken away. The card is read-only by
+default: the phone can write to it while it runs, but nothing reaches the
+host. `--mmc-writable` writes the phone's changes back to the folder when
+the run ends (new and changed files; files the phone deleted are removed).
+A zip file is never written, with or without it.
+
 The memory card's CID (the 16-byte card identification register that
-copy-protected game cards are tied to) works the same way: 32 hex digits,
+copy-protected game cards are tied to) works like the IMEI: 32 hex digits,
 or 30 and the CRC byte is added; a wrong CRC is reported with the right
 one. `ngage-emu cid` shows it decoded (manufacturer, name, serial, date).
-It waits for the MMC controller model in the same way.
+For a run the CID is, in this order: `--cid`; an `(MMC-ID w0-w1-w2-w3)` in
+the folder's or zip file's name, as game archives carry the card they were
+taken from (four hex words, the CID's last word first); the kept one. Then,
+if the card holds an ECP-protected game (a folder with `nc.dat`,
+`cwivenc.dat`, `cis.dat`, `cwp.dat` and one `.app`), the game's own card
+token is decrypted from its files and put into CID bytes 1-8, the part the
+game checks (method from RazvanG's FeatureLab research note on ECP MMC ID
+token recovery); with `--cid` a CID without the token is only reported.
 
 F11 toggles fullscreen. The window can be resized; the picture always uses
 the largest whole-number scale that fits, centred, with sharp pixels.

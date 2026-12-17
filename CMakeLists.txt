@@ -74,7 +74,8 @@ target_include_directories(ngcore PUBLIC src/core)
 target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
 
 # Command-line frontend with the SDL3 backend.
-add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c)
+add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
+  src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c)
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static)
 target_compile_options(ngage-emu PRIVATE ${NGEMU_WARN})
 
@@ -86,7 +87,8 @@ target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
 add_test(NAME ngcore-tests COMMAND ngcore-tests)
 
 # Input mapping tests (keyboard/gamepad to N-Gage keys; needs SDL, no window).
-add_executable(ngfront-tests tests/test_input.c src/frontend/input.c)
+add_executable(ngfront-tests tests/test_input.c src/frontend/input.c
+  tests/test_card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c)
 target_include_directories(ngfront-tests PRIVATE src/frontend)
 target_link_libraries(ngfront-tests PRIVATE ngcore SDL3::SDL3-static)
 target_compile_options(ngfront-tests PRIVATE ${NGEMU_WARN})

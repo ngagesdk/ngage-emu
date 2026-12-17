@@ -1,0 +1,1241 @@
+/* Memory card tests: the FAT16 image, zip reading, the ECP card token. */
+#include "ecp.h"
+#include "fatimg.h"
+#include "mmccid.h"
+#include "zipread.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+void test_card(int *checks, int *failures);
+
+static int *g_checks, *g_failures;
+
+#define CHECK(name, got, want)                                               \
+    do {                                                                     \
+        unsigned long g_ = (unsigned long)(got), w_ = (unsigned long)(want); \
+        (*g_checks)++;                                                       \
+        if (g_ != w_) {                                                      \
+            (*g_failures)++;                                                 \
+            printf("FAIL %s: got %lX, want %lX\n", name, g_, w_);            \
+        }                                                                    \
+    } while (0)
+
+/* Generated with Python's zlib and zipfile. */
+/* k_dyn: 1500 bytes, crc C18920DD */
+static const u8 k_dyn[548] = {
+    0x4D,
+    0x54,
+    0xDB,
+    0x95,
+    0xE5,
+    0x30,
+    0x08,
+    0xFB,
+    0xA7,
+    0x0A,
+    0x5A,
+    0x33,
+    0xA2,
+    0xFF,
+    0x1A,
+    0x56,
+    0x0F,
+    0x72,
+    0x77,
+    0x32,
+    0x27,
+    0x99,
+    0x5C,
+    0x9B,
+    0x80,
+    0x24,
+    0x84,
+    0xE7,
+    0xE1,
+    0xBD,
+    0x37,
+    0xAF,
+    0xF8,
+    0x84,
+    0x5E,
+    0x75,
+    0xE7,
+    0x31,
+    0xD0,
+    0x46,
+    0xEE,
+    0xD7,
+    0x98,
+    0xDD,
+    0xF1,
+    0xEB,
+    0x54,
+    0xCF,
+    0xF2,
+    0xAD,
+    0xC0,
+    0xAD,
+    0x56,
+    0xD0,
+    0x4C,
+    0x2F,
+    0xFF,
+    0x35,
+    0xEF,
+    0x1D,
+    0xCC,
+    0xD3,
+    0x6E,
+    0xFB,
+    0x43,
+    0x80,
+    0xFF,
+    0x97,
+    0x4B,
+    0xE0,
+    0xBA,
+    0xB3,
+    0x3A,
+    0xD9,
+    0x53,
+    0x26,
+    0x8C,
+    0xCA,
+    0x2E,
+    0x78,
+    0x39,
+    0x0D,
+    0x03,
+    0xAF,
+    0x98,
+    0x9F,
+    0x70,
+    0x5E,
+    0x06,
+    0x6F,
+    0xB7,
+    0x61,
+    0xF0,
+    0x07,
+    0x51,
+    0xD6,
+    0xF8,
+    0x1E,
+    0xDD,
+    0xFE,
+    0x21,
+    0xB0,
+    0xA5,
+    0x88,
+    0xE1,
+    0x63,
+    0x0E,
+    0x63,
+    0x0B,
+    0xDA,
+    0xD3,
+    0x2A,
+    0x73,
+    0x3F,
+    0xD5,
+    0xDF,
+    0xAB,
+    0xBE,
+    0x5E,
+    0xE5,
+    0x55,
+    0xC7,
+    0x7C,
+    0x8A,
+    0xA9,
+    0xC5,
+    0x62,
+    0x0B,
+    0xCA,
+    0x5F,
+    0x82,
+    0xF1,
+    0x42,
+    0xA0,
+    0xAA,
+    0x0F,
+    0x4E,
+    0x71,
+    0x71,
+    0xF9,
+    0x5B,
+    0x61,
+    0x5D,
+    0x2A,
+    0xBC,
+    0xFC,
+    0x1E,
+    0xEB,
+    0x0A,
+    0x0A,
+    0x10,
+    0x1C,
+    0xC6,
+    0x88,
+    0xEF,
+    0x43,
+    0x89,
+    0xEC,
+    0x68,
+    0x89,
+    0xAA,
+    0xB1,
+    0x7C,
+    0x4D,
+    0x85,
+    0x97,
+    0x03,
+    0xB5,
+    0x29,
+    0xC4,
+    0xFE,
+    0x76,
+    0x3E,
+    0x91,
+    0xF7,
+    0x49,
+    0x3A,
+    0x37,
+    0x22,
+    0x74,
+    0x5D,
+    0x2B,
+    0x59,
+    0xB4,
+    0x4C,
+    0x28,
+    0x4C,
+    0xD5,
+    0xA8,
+    0x7C,
+    0x81,
+    0xF9,
+    0x7A,
+    0xF4,
+    0x50,
+    0x57,
+    0x7C,
+    0x56,
+    0x9A,
+    0x1D,
+    0x18,
+    0xED,
+    0xB5,
+    0xEA,
+    0x56,
+    0xE2,
+    0x2D,
+    0xA8,
+    0x69,
+    0x4F,
+    0x9B,
+    0x11,
+    0xD9,
+    0x56,
+    0x60,
+    0x09,
+    0x93,
+    0x48,
+    0xB7,
+    0xB2,
+    0x70,
+    0xF5,
+    0x05,
+    0xDC,
+    0xDB,
+    0xC6,
+    0xA9,
+    0xE5,
+    0xAC,
+    0x11,
+    0x94,
+    0x39,
+    0x49,
+    0xCA,
+    0xAD,
+    0x6A,
+    0x55,
+    0xAC,
+    0xBD,
+    0xC6,
+    0xD6,
+    0xB8,
+    0x21,
+    0x5C,
+    0x76,
+    0x37,
+    0xFB,
+    0x6B,
+    0xBB,
+    0xD0,
+    0x38,
+    0x44,
+    0x49,
+    0xD8,
+    0xEB,
+    0x2C,
+    0x05,
+    0xA1,
+    0xE2,
+    0xE1,
+    0x46,
+    0x10,
+    0x80,
+    0xBA,
+    0x2D,
+    0xA3,
+    0xE9,
+    0x62,
+    0x58,
+    0x5F,
+    0x5A,
+    0xF2,
+    0x9E,
+    0xEB,
+    0x5E,
+    0x72,
+    0xC9,
+    0x56,
+    0x28,
+    0xFB,
+    0xA7,
+    0x55,
+    0xD3,
+    0x04,
+    0x81,
+    0xB5,
+    0x24,
+    0xE8,
+    0x96,
+    0x22,
+    0xBB,
+    0xD7,
+    0xE4,
+    0xFD,
+    0x18,
+    0x4E,
+    0x19,
+    0x43,
+    0x45,
+    0x39,
+    0x1B,
+    0xA5,
+    0xED,
+    0xFA,
+    0x71,
+    0x55,
+    0xF7,
+    0x45,
+    0x8C,
+    0xEC,
+    0x53,
+    0xE9,
+    0x66,
+    0x95,
+    0xA4,
+    0xA8,
+    0xAC,
+    0x20,
+    0x30,
+    0xBF,
+    0xD1,
+    0x70,
+    0xDB,
+    0xCF,
+    0x15,
+    0x8C,
+    0x9F,
+    0xBD,
+    0x0A,
+    0xB0,
+    0xA9,
+    0xF1,
+    0x22,
+    0x8C,
+    0x0C,
+    0x0B,
+    0xFF,
+    0xC5,
+    0xD7,
+    0x6E,
+    0x4D,
+    0xFA,
+    0x73,
+    0xF2,
+    0xD0,
+    0x2C,
+    0x7D,
+    0x5B,
+    0x3B,
+    0x31,
+    0x24,
+    0xDC,
+    0x85,
+    0x9B,
+    0x3C,
+    0x68,
+    0xAC,
+    0xDC,
+    0x9A,
+    0xC9,
+    0x75,
+    0x6C,
+    0x26,
+    0x60,
+    0x45,
+    0xDC,
+    0x6D,
+    0xD3,
+    0xC0,
+    0xCD,
+    0xF1,
+    0x2C,
+    0x4F,
+    0xDF,
+    0xC4,
+    0x6B,
+    0x71,
+    0x52,
+    0xF4,
+    0x66,
+    0x5B,
+    0xDE,
+    0x49,
+    0x3D,
+    0x46,
+    0xC9,
+    0xDB,
+    0xAC,
+    0x11,
+    0x73,
+    0x70,
+    0x39,
+    0xD9,
+    0x61,
+    0xF6,
+    0x73,
+    0x67,
+    0x82,
+    0x55,
+    0x08,
+    0x24,
+    0xCF,
+    0x92,
+    0xC4,
+    0x3D,
+    0xF3,
+    0xC5,
+    0x37,
+    0x4A,
+    0x0F,
+    0x7E,
+    0x5B,
+    0x86,
+    0xB2,
+    0x8F,
+    0xCA,
+    0xBB,
+    0x73,
+    0x3E,
+    0x08,
+    0x62,
+    0x30,
+    0xBB,
+    0xF0,
+    0xE6,
+    0xEF,
+    0x66,
+    0x59,
+    0x94,
+    0x75,
+    0x92,
+    0x64,
+    0xFC,
+    0x6E,
+    0xDC,
+    0xE1,
+    0x83,
+    0xC8,
+    0xAE,
+    0x17,
+    0x42,
+    0xF7,
+    0x7A,
+    0xFD,
+    0xFD,
+    0xA9,
+    0x46,
+    0xC4,
+    0x95,
+    0xB3,
+    0x25,
+    0x49,
+    0xCA,
+    0x3A,
+    0xC4,
+    0x38,
+    0xD1,
+    0xC2,
+    0x33,
+    0xA4,
+    0x19,
+    0x7D,
+    0xEF,
+    0x77,
+    0x90,
+    0xE5,
+    0xA5,
+    0x88,
+    0x20,
+    0xF6,
+    0x94,
+    0x57,
+    0x12,
+    0x7C,
+    0x50,
+    0x50,
+    0x99,
+    0x8C,
+    0x9B,
+    0x44,
+    0x11,
+    0x6A,
+    0x79,
+    0xC3,
+    0xF2,
+    0x7C,
+    0x19,
+    0xE6,
+    0xFD,
+    0x79,
+    0xFB,
+    0xBF,
+    0xDA,
+    0x37,
+    0x1E,
+    0x46,
+    0xAB,
+    0xBB,
+    0x2C,
+    0x16,
+    0x45,
+    0xF2,
+    0x96,
+    0xDE,
+    0xEB,
+    0x05,
+    0x63,
+    0x7B,
+    0x76,
+    0xDE,
+    0x11,
+    0xF0,
+    0x21,
+    0x08,
+    0x8F,
+    0xA5,
+    0xA8,
+    0xD7,
+    0xF9,
+    0x24,
+    0x0D,
+    0x5C,
+    0x37,
+    0x51,
+    0xC3,
+    0x98,
+    0x36,
+    0xD6,
+    0x37,
+    0xD4,
+    0x39,
+    0x6E,
+    0x06,
+    0xF3,
+    0x9B,
+    0x5A,
+    0x88,
+    0xD6,
+    0xE6,
+    0x28,
+    0x40,
+    0x8E,
+    0x51,
+    0x4D,
+    0x06,
+    0x1E,
+    0xFE,
+    0x01,
+};
+static const u8 k_fix[15] = {
+    0x4B,
+    0x4C,
+    0x4A,
+    0x4E,
+    0x84,
+    0x21,
+    0x85,
+    0x8C,
+    0xD4,
+    0x9C,
+    0x9C,
+    0x7C,
+    0x64,
+    0x12,
+    0x00,
+};
+static const u8 k_zip[372] = {
+    0x50,
+    0x4B,
+    0x03,
+    0x04,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x05,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x50,
+    0x4B,
+    0x03,
+    0x04,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x08,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0x51,
+    0xBC,
+    0x49,
+    0x31,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x7C,
+    0x00,
+    0x00,
+    0x00,
+    0x1E,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x53,
+    0x79,
+    0x73,
+    0x74,
+    0x65,
+    0x6D,
+    0x2F,
+    0x41,
+    0x70,
+    0x70,
+    0x73,
+    0x2F,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2E,
+    0x61,
+    0x70,
+    0x70,
+    0xAB,
+    0x64,
+    0x60,
+    0x10,
+    0x48,
+    0x2C,
+    0x28,
+    0x18,
+    0x10,
+    0x04,
+    0x00,
+    0x50,
+    0x4B,
+    0x03,
+    0x04,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0xB5,
+    0x01,
+    0xAF,
+    0x0F,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x0F,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x72,
+    0x65,
+    0x61,
+    0x64,
+    0x6D,
+    0x65,
+    0x2E,
+    0x74,
+    0x78,
+    0x74,
+    0x73,
+    0x74,
+    0x6F,
+    0x72,
+    0x65,
+    0x64,
+    0x20,
+    0x74,
+    0x65,
+    0x78,
+    0x74,
+    0x50,
+    0x4B,
+    0x01,
+    0x02,
+    0x14,
+    0x00,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x05,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x80,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x50,
+    0x4B,
+    0x01,
+    0x02,
+    0x14,
+    0x00,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x08,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0x51,
+    0xBC,
+    0x49,
+    0x31,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x7C,
+    0x00,
+    0x00,
+    0x00,
+    0x1E,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x80,
+    0x01,
+    0x23,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x53,
+    0x79,
+    0x73,
+    0x74,
+    0x65,
+    0x6D,
+    0x2F,
+    0x41,
+    0x70,
+    0x70,
+    0x73,
+    0x2F,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2E,
+    0x61,
+    0x70,
+    0x70,
+    0x50,
+    0x4B,
+    0x01,
+    0x02,
+    0x14,
+    0x00,
+    0x14,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x21,
+    0x00,
+    0xB5,
+    0x01,
+    0xAF,
+    0x0F,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x0B,
+    0x00,
+    0x00,
+    0x00,
+    0x0F,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x80,
+    0x01,
+    0x6A,
+    0x00,
+    0x00,
+    0x00,
+    0x47,
+    0x61,
+    0x6D,
+    0x65,
+    0x2F,
+    0x72,
+    0x65,
+    0x61,
+    0x64,
+    0x6D,
+    0x65,
+    0x2E,
+    0x74,
+    0x78,
+    0x74,
+    0x50,
+    0x4B,
+    0x05,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x03,
+    0x00,
+    0x03,
+    0x00,
+    0xBC,
+    0x00,
+    0x00,
+    0x00,
+    0xA2,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+};
+
+/* --- FAT16 ------------------------------------------------------------- */
+
+typedef struct Seen
+{
+    int n;
+    char paths[16][128];
+    u32 sizes[16];
+    int dirs[16];
+} Seen;
+
+static int note(void *ctx, const NgFatEntry *e)
+{
+    Seen *s = (Seen *)ctx;
+    if (s->n < 16) {
+        snprintf(s->paths[s->n], sizeof s->paths[0], "%s", e->path);
+        s->sizes[s->n] = e->size;
+        s->dirs[s->n] = e->is_dir;
+        s->n++;
+    }
+    return 1;
+}
+
+static int find_path(const Seen *s, const char *p)
+{
+    int i;
+    for (i = 0; i < s->n; i++) {
+        if (!strcmp(s->paths[i], p)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+typedef struct Grab
+{
+    const NgFat *fat;
+    const char *path;
+    u8 *out;
+    int ok;
+} Grab;
+
+static int grab(void *ctx, const NgFatEntry *e)
+{
+    Grab *g = (Grab *)ctx;
+    if (!strcmp(e->path, g->path)) {
+        g->ok = ng_fat_read(g->fat, e, g->out);
+    }
+    return 1;
+}
+
+static void test_fat(void)
+{
+    const u32 sectors = 65536u * 2u; /* 64 MB */
+    u8 *img = (u8 *)malloc((size_t)sectors * NG_FAT_SECTOR), *big = (u8 *)malloc(100000), *back = (u8 *)malloc(100000);
+    NgFat f, g;
+    Seen s;
+    Grab gr;
+    u64 free0;
+    int i, k;
+    for (i = 0; i < 100000; i++) {
+        big[i] = (u8)(i * 7 + (i >> 8));
+    }
+    CHECK("fat format", ng_fat_format(&f, img, sectors, "NGAGE"), 1);
+    CHECK("fat mbr type", img[0x1BE + 4], 0x06);
+    CHECK("fat signature", img[511], 0xAA);
+    free0 = ng_fat_free(&f);
+    CHECK("fat free", free0 > 60u * 1024u * 1024u, 1);
+    CHECK("fat mkdir", ng_fat_mkdir(&f, "System/Apps/Game"), 1);
+    CHECK("fat mkdir again", ng_fat_mkdir(&f, "system\\apps"), 1);
+    CHECK("fat write big", ng_fat_write(&f, "System/Apps/Game/Game.app", big, 100000), 1);
+    CHECK("fat write 8.3", ng_fat_write(&f, "README.TXT", (const u8 *)"hi", 2), 1);
+    CHECK("fat write empty", ng_fat_write(&f, "System/Apps/Game/empty.dat", NULL, 0), 1);
+    CHECK("fat write long 1", ng_fat_write(&f, "System/Apps/Game/A long file name.dat", (const u8 *)"1", 1), 1);
+    CHECK("fat write long 2", ng_fat_write(&f, "System/Apps/Game/A long file name 2.dat", (const u8 *)"22", 2), 1);
+    CHECK("fat write twice", ng_fat_write(&f, "readme.txt", (const u8 *)"x", 1), 0);
+    CHECK("fat dot name", ng_fat_write(&f, "a/../b", (const u8 *)"x", 1), 0);
+    CHECK("fat file as dir", ng_fat_write(&f, "README.TXT/x", (const u8 *)"x", 1), 0);
+    /* enough entries to need a second cluster of a directory */
+    for (i = 0; i < 80; i++) {
+        char name[64];
+        snprintf(name, sizeof name, "Data/Level number %d.bin", i);
+        if (!ng_fat_write(&f, name, (const u8 *)&i, sizeof i)) {
+            break;
+        }
+    }
+    CHECK("fat many", i, 80);
+    CHECK("fat used", free0 - ng_fat_free(&f) >= 100000u, 1);
+
+    /* read back through a fresh look at the image */
+    CHECK("fat open", ng_fat_open(&g, img, sectors), 1);
+    memset(&s, 0, sizeof s);
+    CHECK("fat walk", ng_fat_walk(&g, note, &s), 1);
+    CHECK("fat walk System", s.dirs[find_path(&s, "System")], 1);
+    k = find_path(&s, "System/Apps/Game/Game.app");
+    CHECK("fat walk app", k >= 0 && s.sizes[k] == 100000u && !s.dirs[k], 1);
+    CHECK("fat walk case kept", find_path(&s, "System/Apps/Game/A long file name 2.dat") >= 0, 1);
+    CHECK("fat walk 8.3", find_path(&s, "README.TXT") >= 0, 1);
+    memset(back, 0, 100000);
+    gr.fat = &g;
+    gr.path = "System/Apps/Game/Game.app";
+    gr.out = back;
+    gr.ok = 0;
+    ng_fat_walk(&g, grab, &gr);
+    CHECK("fat read", gr.ok && !memcmp(back, big, 100000), 1);
+    {
+        u8 v[4] = { 0 };
+        int want = 79;
+        gr.path = "Data/Level number 79.bin";
+        gr.out = v;
+        gr.ok = 0;
+        ng_fat_walk(&g, grab, &gr);
+        CHECK("fat read 79", gr.ok && !memcmp(v, &want, 4), 1);
+    }
+    /* the volume alone, without the MBR, as the phone may format it */
+    memmove(img, img + 32u * NG_FAT_SECTOR, (size_t)(sectors - 32u) * NG_FAT_SECTOR);
+    CHECK("fat open no mbr", ng_fat_open(&g, img, sectors - 32u), 1);
+    memset(&s, 0, sizeof s);
+    ng_fat_walk(&g, note, &s);
+    CHECK("fat no mbr walk", find_path(&s, "README.TXT") >= 0, 1);
+    memset(img, 0, NG_FAT_SECTOR);
+    CHECK("fat open blank", ng_fat_open(&g, img, sectors), 0);
+    CHECK("fat too small", ng_fat_format(&f, img, 1000, ""), 0);
+    free(img);
+    free(big);
+    free(back);
+}
+
+/* --- zip ----------------------------------------------------------------- */
+
+static void test_zip(void)
+{
+    u8 out[1500];
+    NgZip z;
+    NgZipEntry e;
+    u32 pos = 0;
+    int n = 0;
+    CHECK("inflate dynamic", ng_inflate(k_dyn, sizeof k_dyn, out, 1500), 1);
+    CHECK("inflate dynamic crc", ng_crc32(out, 1500), 0xC18920DDu);
+    CHECK("inflate short output", ng_inflate(k_dyn, sizeof k_dyn, out, 1499), 0);
+    CHECK("inflate truncated", ng_inflate(k_dyn, sizeof k_dyn - 20, out, 1500), 0);
+    CHECK("inflate fixed", ng_inflate(k_fix, sizeof k_fix, out, 30), 1);
+    CHECK("inflate fixed text", memcmp(out, "abcabcabcabc hello hello hello", 30), 0);
+    CHECK("crc32 check value", ng_crc32((const u8 *)"123456789", 9), 0xCBF43926u);
+    CHECK("zip open", ng_zip_open(&z, k_zip, sizeof k_zip), 1);
+    CHECK("zip entries", z.entries, 3);
+    while (ng_zip_next(&z, &pos, &e)) {
+        n++;
+        if (!strcmp(e.name, "Game/System/Apps/Game/Game.app")) {
+            CHECK("zip deflated", e.method, 8);
+            CHECK("zip app extract", ng_zip_extract(&z, &e, out), 1);
+            CHECK("zip app bytes", out[0] == 0x79 && out[3] == 0x10 && out[4] == 'a', 1);
+        } else if (!strcmp(e.name, "Game/readme.txt")) {
+            CHECK("zip stored", e.method, 0);
+            CHECK("zip stored extract", ng_zip_extract(&z, &e, out), 1);
+            CHECK("zip stored text", memcmp(out, "stored text", 11), 0);
+        } else {
+            CHECK("zip dir", strcmp(e.name, "Game/"), 0);
+        }
+    }
+    CHECK("zip walked", n, 3);
+    CHECK("zip not a zip", ng_zip_open(&z, k_dyn, sizeof k_dyn), 0);
+}
+
+/* --- ECP ----------------------------------------------------------------- */
+
+/* The research note's fixtures: family (0 xor2, 1 linear), a, b, delta,
+   token. */
+static void affine_case(const char *name, int fam, int a, int b, int delta, const u8 *token)
+{
+    u8 l[16], t[NG_ECP_TOKEN];
+    char err[96];
+    int i;
+    for (i = 0; i < 8; i++) {
+        l[i] = (u8)(a * token[i] + b + (fam ? i : i ^ 2));
+        l[i + 8] = (u8)(l[i] + delta);
+    }
+    CHECK(name, ng_ecp_affine(l, t, err, sizeof err) && !memcmp(t, token, NG_ECP_TOKEN), 1);
+}
+
+static void put32(u8 *p, u32 v)
+{
+    p[0] = (u8)(v >> 24);
+    p[1] = (u8)(v >> 16);
+    p[2] = (u8)(v >> 8);
+    p[3] = (u8)v;
+}
+
+static void test_ecp(void)
+{
+    /* the note's worked example, Glimmerati */
+    static const u8 glim[16] = { 0xB2, 0x1F, 0xB0, 0x5A, 0x03, 0x7F, 0xA1, 0x7D,
+                                 0xBA, 0x27, 0xB8, 0x62, 0x0B, 0x87, 0xA9, 0x85 };
+    static const u8 t_glim[8] = { 0x00, 0x04, 0x00, 0x0B, 0x37, 0xD8, 0x17, 0xD8 };
+    static const u8 t_one[8] = { 0x00, 0x04, 0x00, 0x0B, 0x2B, 0x18, 0x79, 0x7D };
+    static const u8 t_civ[8] = { 0x00, 0x04, 0x00, 0x0B, 0x7B, 0xD9, 0x6B, 0x8C };
+    static const u8 perm[16] = { 0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3 };
+    u8 t[NG_ECP_TOKEN], bad[16], cid[16], nc[16], want[16], plain[16], st[16];
+    char err[96];
+    u8 *wb;
+    u32 sum, i, r, p, v;
+    CHECK("ecp glimmerati", ng_ecp_affine(glim, t, err, sizeof err) && !memcmp(t, t_glim, 8), 1);
+    affine_case("ecp one", 0, 243, 0xE8, 0xF8, t_one);
+    affine_case("ecp civilization", 1, 177, 0x90, 0x08, t_civ);
+    memcpy(bad, glim, 16);
+    bad[15] ^= 1;
+    CHECK("ecp halves differ", ng_ecp_affine(bad, t, err, sizeof err), 0);
+    /* The token is CID bytes 1-8: an archive's MMC-ID with it matches. */
+    CHECK("ecp name cid", ng_cid_from_name("x (MMC-ID 4a60966f-d80118a9-b37d817-6000400)", cid), 1);
+    CHECK("ecp matches", ng_ecp_matches(cid, t_glim), 1);
+    memcpy(cid, ng_cid_default, 16);
+    CHECK("ecp default differs", ng_ecp_matches(cid, t_one), 0);
+    ng_ecp_apply(cid, t_one);
+    CHECK("ecp applied", ng_ecp_matches(cid, t_one), 1);
+    CHECK("ecp crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
+    CHECK("ecp mid kept", cid[0], ng_cid_default[0]);
+
+    /* The white-box walk, with tables that only move bytes: each round
+       puts byte S[P[p]] at p, and so does the final table. */
+    wb = (u8 *)calloc(0x2807C, 1);
+    put32(wb, 0x11223344u);
+    put32(wb + 4, 2);
+    put32(wb + 12, 12);
+    memcpy(wb + 16, "WBAESDecrypt", 12);
+    memcpy(wb + 0x30, "Standard_Beta", 13);
+    for (sum = 0, r = 0; r < 9; r++) {
+        for (p = 0; p < 16; p++) {
+            for (v = 0; v < 256; v++) {
+                u32 w = v << (24 - 8 * (p % 4));
+                put32(wb + 0x74 + 4 * ((r * 16 + p) * 256 + v), w);
+                sum += w;
+            }
+        }
+    }
+    put32(wb + 0x24074, sum);
+    for (sum = 0, p = 0; p < 16; p++) {
+        for (v = 0; v < 256; v++) {
+            put32(wb + 0x24078 + 4 * (p * 256 + v), v);
+            sum += v;
+        }
+    }
+    put32(wb + 0x28078, sum);
+    for (i = 0; i < 16; i++) {
+        nc[i] = (u8)(0x30 + i);
+    }
+    memcpy(want, nc, 16);
+    for (r = 0; r < 10; r++) {
+        for (p = 0; p < 16; p++) {
+            st[p] = want[perm[p]];
+        }
+        memcpy(want, st, 16);
+    }
+    CHECK("ecp decrypt", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 1);
+    CHECK("ecp decrypt bytes", memcmp(plain, want, 16), 0);
+    CHECK("ecp nc size", ng_ecp_decrypt(nc, 15, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x1000] ^= 1;
+    CHECK("ecp round checksum", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x1000] ^= 1;
+    wb[0x25000] ^= 1;
+    CHECK("ecp final checksum", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x25000] ^= 1;
+    wb[0x30] = 'X';
+    CHECK("ecp family", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    free(wb);
+}
+
+void test_card(int *checks, int *failures)
+{
+    g_checks = checks;
+    g_failures = failures;
+    test_fat();
+    test_zip();
+    test_ecp();
+}

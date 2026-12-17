@@ -2,6 +2,7 @@
 #include "mmccid.h"
 
 #include <stdio.h>
+#include <string.h>
 
 const u8 ng_cid_default[NG_CID_BYTES] = {
     0x00, 'N', 'G', 'N', 'G', 'E', 'M', 'U', ' ', 0x10, 0x00, 0x00, 0x00, 0x01, 0x16, 0x45
@@ -75,6 +76,41 @@ int ng_cid_parse(const char *text, u8 out[NG_CID_BYTES], char *err, int errlen)
         snprintf(err, (size_t)errlen, "a CID has 32 hex digits (or 30 without the CRC byte)");
         return 0;
     }
+    return 1;
+}
+
+int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES])
+{
+    const char *p = strstr(name, "MMC-ID");
+    u8 cid[NG_CID_BYTES];
+    int w;
+    if (!p) {
+        return 0;
+    }
+    p += 6;
+    while (*p == ' ' || *p == '_') {
+        p++;
+    }
+    for (w = 3; w >= 0; w--) {
+        u32 v = 0;
+        int digits = 0, i;
+        while (hexval(*p) >= 0) {
+            if (++digits > 8) {
+                return 0;
+            }
+            v = v << 4 | (u32)hexval(*p++);
+        }
+        if (!digits || (w && *p++ != '-') || (!w && hexval(*p) >= 0)) {
+            return 0;
+        }
+        for (i = 0; i < 4; i++) {
+            cid[4 * w + i] = (u8)(v >> (24 - 8 * i));
+        }
+    }
+    if (cid[15] != (u8)((ng_crc7(cid, 15) << 1) | 1)) {
+        return 0;
+    }
+    memcpy(out, cid, sizeof cid);
     return 1;
 }
 

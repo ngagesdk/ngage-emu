@@ -6,6 +6,8 @@
 
 static int failures, checks;
 
+void test_card(int *checks, int *failures);
+
 #define CHECK(name, got, want)                                               \
     do {                                                                     \
         unsigned long g_ = (unsigned long)(got), w_ = (unsigned long)(want); \
@@ -84,6 +86,7 @@ int main(int argc, char **argv)
     CHECK("axis negative", ng_input_axis_on(-32768, 0, 0), 1);
     CHECK("axis wrong side", ng_input_axis_on(-32768, 1, 0), 0);
 
+    test_card(&checks, &failures);
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

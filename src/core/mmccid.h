@@ -10,8 +10,8 @@
  *   byte 14     MDT  manufacturing date: month in the high 4 bits, year
  *                    since 1997 in the low 4 bits
  *   byte 15     CRC7 of bytes 0-14 in bits 7-1, bit 0 always 1
- * Copy-protected N-Gage game cards are tied to their card's CID. The MMC
- * controller is not modelled yet; the machine holds the CID for it. */
+ * Copy-protected N-Gage game cards are tied to their card's CID; mmc.c
+ * answers with it. */
 #ifndef NG_MMCCID_H
 #define NG_MMCCID_H
 
@@ -29,6 +29,12 @@ u8 ng_crc7(const u8 *p, int n);
 /* Parses 32 hex digits (or 30: the CRC byte is added). Spaces, dashes and
  * colons are ignored. Returns 1, or 0 with a reason in err. */
 int ng_cid_parse(const char *text, u8 out[NG_CID_BYTES], char *err, int errlen);
+
+/* Finds a card ID written into a file or folder name the way N-Gage game
+ * archives carry it, "(MMC-ID w3-w2-w1-w0)": the CID's four 32-bit words
+ * in hex without leading zeros, last word first. Returns 1 if the name
+ * has one with a correct CRC. */
+int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES]);
 
 /* 32 hex digits and a decoded summary, for display. */
 void ng_cid_format(const u8 cid[NG_CID_BYTES], char hex[2 * NG_CID_BYTES + 1], char *desc, int desclen);
