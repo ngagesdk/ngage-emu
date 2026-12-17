@@ -35,6 +35,38 @@ static u32 sch_fn(const u8 *s)
     return 51u * ((t3 + 26u - t2) % 26u) + t3 + 51u * 26u * t1;
 }
 
+/* Runs the cell a frame at a time, up to two multiframes, until it sends
+ * message id (for frame messages, of sub-type sub); copies its payload. */
+static int wait_msg(u64 *t, u64 frame, u32 hz, u8 id, u8 sub, u8 out[40])
+{
+    u32 i, k;
+    for (k = 0; k < 102u; k++) {
+        g_rx.n = 0;
+        *t += frame;
+        ng_cell_run(&g_cell, *t, hz, rx, &g_rx);
+        for (i = 0; i < g_rx.n && i < 64u; i++) {
+            if (g_rx.id[i] == id && (id != 0x80 || g_rx.pl[i][0] == sub)) {
+                memcpy(out, g_rx.pl[i], 40);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Sends an uplink LAPDm frame (F0/0x1B) on the SDCCH. */
+static void uplink(u64 t, u32 hz, const u8 *l2, u32 n)
+{
+    u8 cmd[4 + 23 + 1];
+    memset(cmd, 0x2B, sizeof cmd);
+    cmd[0] = 0;
+    cmd[1] = 0x80;
+    cmd[2] = cmd[3] = 0;
+    memcpy(cmd + 4, l2, n);
+    cmd[sizeof cmd - 1] = 0;
+    ng_cell_command(&g_cell, t, hz, 0x1B, cmd, sizeof cmd, rx, &g_rx);
+}
+
 void test_cell(void)
 {
     const u32 hz = 104000000u;
@@ -119,8 +151,14 @@ void test_cell(void)
     CHECK_EQ("SI4 at TC 3 and 7", si[3], 2);
     CHECK_EQ("nine paging blocks a multiframe", pages, 72);
 
-    /* An access burst is confirmed at the next frame, and the clock
-     * survives a change of CPU clock. */
+    /* An access burst is confirmed at the next frame with its random
+     * access value, drawn under F0/0x1F's fixed bits, and its frame; the
+     * clock survives a change of CPU clock. */
+    cmd[0] = 0x00; /* cause bits: location updating */
+    cmd[1] = 0x04;
+    cmd[2] = 0x05; /* five random bits */
+    ng_cell_command(c, t, hz, 0x1F, cmd, 3, rx, r);
+    r->n = 0;
     ng_cell_command(c, t, hz, 0x0C, cmd, 8, rx, r);
     ng_cell_run(c, t + frame / 2u + frame / 2u, hz / 2u, rx, r);
     t += 2u * frame;
@@ -128,4 +166,55 @@ void test_cell(void)
     for (i = 0; i < r->n && r->id[i] != 0x84; i++) {
     }
     CHECK_EQ("burst confirmed", i < r->n, 1);
+    {
+        const u32 h = hz / 2u;
+        const u64 f = frame / 2u;
+        u8 m[40], ra = r->pl[i][0];
+        u32 afn = (u32)r->pl[i][1] << 16 | (u32)r->pl[i][2] << 8 | r->pl[i][3];
+        static const u8 sabm[] = { 0x01, 0x3F, 0x49, 0x05, 0x08, 0x70, 0x00, 0xF1, 0x10, 0xFF, 0xFE,
+                                   0x33, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
+        static const u8 ack1[] = { 0x03, 0x21, 0x01 };
+        static const u8 disc[] = { 0x01, 0x53, 0x01 };
+        static const u8 accept[] = { 0x03, 0x00, 0x1D, 0x05, 0x02, 0x00, 0xF1, 0x10, 0x00, 0x01, 0x2B };
+        static const u8 release[] = { 0x03, 0x02, 0x0D, 0x06, 0x0D, 0x00, 0x2B };
+        CHECK_EQ("random bits under the cause", ra & 0xE0u, 0);
+        CHECK_EQ("burst frame reported", afn < ng_cell_fn(c) && afn + 8u > ng_cell_fn(c), 1);
+
+        /* The immediate assignment answers it at a paging block. */
+        CHECK_EQ("assignment sent", wait_msg(&t, f, h, 0x80, 0x60, m), 1);
+        CHECK_EQ("an immediate assignment", m[11] == 0x06 && m[12] == 0x3F, 1);
+        CHECK_EQ("for an SDCCH/8 on timeslot 1", m[14], 0x41);
+        CHECK_EQ("request reference: the value", m[17], ra);
+        CHECK_EQ("request reference: T1' and T3", m[18], (u8)(((afn / 1326u) % 32u) << 3 | ((afn % 51u) >> 3)));
+        CHECK_EQ("request reference: T3 and T2", m[19], (u8)(((afn % 51u) & 7u) << 5 | (afn % 26u)));
+
+        /* On the SDCCH: the DSP asks for uplink frames; a SABM with the
+         * location updating request gets a UA echoing it, then the
+         * accept; its acknowledgement brings the channel release; a
+         * DISC gets a UA. */
+        memset(cmd, 0, sizeof cmd);
+        cmd[8] = 0x80;
+        r->n = 0;
+        ng_cell_command(c, t, h, 0x02, cmd, 13, rx, r);
+        CHECK_EQ("dedicated set-up acknowledged", r->n == 1 && r->id[0] == 0x89 && r->pl[0][0] == 0, 1);
+        CHECK_EQ("uplink requested", wait_msg(&t, f, h, 0x86, 0, m) && m[0] == 0x80, 1);
+        CHECK_EQ("an idle SDCCH sends fill frames", wait_msg(&t, f, h, 0x80, 0x80, m) && m[10] == 0x01 && m[11] == 0x03 && m[12] == 0x01, 1);
+        fn = (u32)m[3] << 16 | (u32)m[4] << 8 | m[5];
+        CHECK_EQ("on subchannel 0's frames", fn % 51u, 0);
+        uplink(t, h, sabm, sizeof sabm);
+        CHECK_EQ("UA", wait_msg(&t, f, h, 0x80, 0x80, m) && m[10] == 0x01 && m[11] == 0x73 && m[12] == 0x49, 1);
+        CHECK_EQ("UA echoes the request", memcmp(m + 13, sabm + 3, sizeof sabm - 3), 0);
+        CHECK_EQ("location updating accept", wait_msg(&t, f, h, 0x80, 0x80, m) && memcmp(m + 10, accept, sizeof accept) == 0, 1);
+        CHECK_EQ("then fill", wait_msg(&t, f, h, 0x80, 0x80, m) && m[11] == 0x03, 1);
+        uplink(t, h, ack1, sizeof ack1);
+        CHECK_EQ("channel release", wait_msg(&t, f, h, 0x80, 0x80, m) && memcmp(m + 10, release, sizeof release) == 0, 1);
+        uplink(t, h, disc, sizeof disc);
+        CHECK_EQ("UA to DISC", wait_msg(&t, f, h, 0x80, 0x80, m) && m[10] == 0x01 && m[11] == 0x73 && m[12] == 0x01, 1);
+
+        /* Back to idle: paging blocks again. */
+        memset(cmd, 0, sizeof cmd);
+        cmd[8] = 0x60;
+        ng_cell_command(c, t, h, 0x02, cmd, 13, rx, r);
+        CHECK_EQ("idle again", wait_msg(&t, f, h, 0x80, 0x60, m) && m[12] == 0x21, 1);
+    }
 }

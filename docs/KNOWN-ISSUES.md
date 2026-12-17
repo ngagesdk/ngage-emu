@@ -29,10 +29,11 @@ DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
 
 The phone shows an empty signal bar and no operator. The cellular DSP
 stand-in simulates one GSM cell (`src/core/cell.c`): ENOS synchronises to
-it, camps, reads its system information and attempts a location update,
-but nothing answers the attempt (no Immediate Assignment, no dedicated
-channel, no network behind it), and no received level is reported. What
-follows is how that was found and what is still missing.
+it, camps, reads its system information and registers. The cell assigns an
+SDCCH, accepts the location update and releases the channel, and ENOS
+writes the new location area to the SIM. But no received level is reported
+and there is no SACCH, and the idle screen does not change yet. What follows
+is how that was found and what is still missing.
 
 What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 
@@ -131,10 +132,14 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
     waits for DSP id 0x84 (0x514C965C). Answering 0x84 makes ENOS send a
     second burst (`00 01 09 02 00 37 …`) and, with no reply on the access
     grant channel, RR gives up the access (traces 0x8F0090-0x8F009F) and
-    goes back to idle. The phone still shows no operator and an empty
-    signal bar: it needs an Immediate Assignment for its burst, the
-    dedicated channel and a location update accepted, and a received
-    level, whose message is not found yet.
+    goes back to idle. F0/0x1F gives the random access value's fixed
+    bits and the number of random bits; F0/0x0C's byte 3 is a random
+    slot count, not the value, so the DSP draws the value itself, and RR
+    drops an F0/0x84 whose value does not carry its cause. With that,
+    `cell.c` answers with an Immediate Assignment and carries the location
+    update to acceptance (see its header for the dedicated-channel
+    messages). A received level, whose message is not found yet, and the
+    SACCH are still missing.
   - F0/0x8A with a 16-bit ARFCN in payload bytes 0-1, and F0/0x8B with no
     payload read, also end the scan wait but lead elsewhere: each moves the
     search on (to F0/0x55, then F0/0x4B, whose payloads are a flags byte

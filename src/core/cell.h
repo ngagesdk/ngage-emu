@@ -3,7 +3,8 @@
  * The cellular DSP stand-in (asic.c) has no DSP code to run, so it
  * answers ENOS's layer-1 commands (PhoNet resource 0xF0) as a DSP camped
  * near one GSM cell would: it synchronises to the cell, reads its
- * broadcast and paging channels and sends its access bursts. NgCell keeps
+ * broadcast and paging channels, sends its access bursts and carries its
+ * location update on the channel the cell assigns. NgCell keeps
  * the cell's TDMA frame clock and makes the DSP's F0 messages, through a
  * callback; see cell.c for the messages and what is known of them. All-
  * zero state is a cell that has not started. */
@@ -15,6 +16,7 @@
 #define NG_CELL_ARFCN 0u       /* the carrier: the one ENOS tries first with no stored list */
 #define NG_CELL_BSIC  0x13u    /* NCC 2, BCC 3 */
 #define NG_CELL_HYPER 2715648u /* frame numbers wrap here */
+#define NG_CELL_DLQ   4u       /* downlink frames that can wait */
 
 /* Sends a DSP-to-MCU F0 message: id and payload. */
 typedef void NgCellSend(void *ctx, u8 id, const u8 *pl, u32 n);
@@ -31,7 +33,18 @@ typedef struct NgCell
     u16 sync_arfcn; /* F0/0x56: carrier to synchronise to */
     u8 camped;      /* F0/0x02 seen: read the broadcast and paging channels */
     u8 access_want; /* F0/0x0C: burst to confirm */
-    u32 sent;       /* messages made */
+    u8 ra;          /* the access burst's value */
+    u8 ra_base;     /* F0/0x1F: its fixed bits */
+    u8 ra_bits;     /* and how many low bits are random */
+    u32 seed;       /* for those */
+    u32 access_fn;  /* frame the last burst went out in */
+    u8 dedicated;   /* on the assigned SDCCH */
+    u8 assign_want; /* answer it at the next paging block */
+    u8 vs, vr;      /* the network's LAPDm send and receive state variables */
+    u8 lu;          /* location update: 1 accepted, 2 channel released */
+    u8 dl_head, dl_n;
+    u8 dl[NG_CELL_DLQ][23]; /* LAPDm frames waiting for the SDCCH */
+    u32 sent;               /* messages made */
 } NgCell;
 
 /* Starts the frame clock at cycle now (the DSP's release). */
