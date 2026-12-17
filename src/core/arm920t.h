@@ -228,7 +228,11 @@ static inline void arm_loaded_reg(ArmCpu *c, int reg, int latency)
     }
 }
 
+/* Fills the ARM decoder's table (arm_exec.c); arm_init calls it. */
+void arm_decode_init(void);
 void arm_exec_arm(ArmCpu *cpu, u32 insn);
+/* The same without the table, for the tests. */
+void arm_exec_arm_full(ArmCpu *cpu, u32 insn);
 void arm_exec_thumb(ArmCpu *cpu, u32 insn);
 
 /* cp15.c */

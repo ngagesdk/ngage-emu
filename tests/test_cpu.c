@@ -179,6 +179,71 @@ static void idle_skip(void)
     idle_case("idle skip, pc outside the loop", 0x18, 1, 0);
 }
 
+/* --- decoding by table -------------------------------------------------- */
+
+typedef struct DecRig
+{
+    NgBus bus;
+    ArmCpu cpu;
+    u8 ram[0x1000];
+} DecRig;
+
+static u32 dec_rand(u32 *x)
+{
+    *x ^= *x << 13;
+    *x ^= *x >> 17;
+    *x ^= *x << 5;
+    return *x;
+}
+
+/* Random instructions, each from the same random state through the table
+ * and through the full decoder: the CPU and memory must end the same. */
+static void decode_table(void)
+{
+    static DecRig a, b;
+    u32 x = 0x2545F491u, n, k;
+    int same = 1;
+    for (n = 0; n < 200000 && same; n++) {
+        u32 insn = dec_rand(&x);
+        if (n & 1u) {
+            insn = (insn & 0x0FFFFFFFu) | 0xE0000000u; /* always */
+        }
+        if (((insn >> 24) & 0xFu) == 0xEu) {
+            insn ^= 0x02000000u; /* not the coprocessors: always the full decoder */
+        }
+        memset(&a, 0, sizeof a);
+        ng_bus_init(&a.bus);
+        ng_bus_map(&a.bus, "ram", 0, sizeof a.ram, a.ram, 1, 1, 1);
+        arm_init(&a.cpu, &a.bus);
+        a.cpu.strict = 0;
+        for (k = 0; k < 16; k++) {
+            a.cpu.r[k] = dec_rand(&x) & 0xFFCu;
+        }
+        a.cpu.cpsr = (dec_rand(&x) & 0xF0000000u) | 0xD3u;
+        a.cpu.pc = 0x100;
+        a.cpu.next_pc = 0x104;
+        a.cpu.r[15] = 0x108;
+        for (k = 0; k < sizeof a.ram; k++) {
+            a.ram[k] = (u8)dec_rand(&x);
+        }
+        memcpy(&b, &a, sizeof a);
+        b.cpu.bus = &b.bus;
+        b.bus.region[0].mem = b.ram;
+        b.bus.pc_for_log = &b.cpu.pc;
+        a.bus.pc_for_log = &a.cpu.pc;
+        arm_exec_arm(&a.cpu, insn);
+        arm_exec_arm_full(&b.cpu, insn);
+        same = !memcmp(a.cpu.r, b.cpu.r, sizeof a.cpu.r) && a.cpu.cpsr == b.cpu.cpsr &&
+               a.cpu.spsr == b.cpu.spsr && a.cpu.next_pc == b.cpu.next_pc &&
+               a.cpu.insn_cycles == b.cpu.insn_cycles && a.cpu.stop == b.cpu.stop &&
+               !memcmp(a.ram, b.ram, sizeof a.ram);
+        if (!same) {
+            printf("decode table differs on %08X\n", (unsigned)insn);
+        }
+    }
+    CHECK_EQ("decode table same as full decoder", same, 1);
+}
+
 void test_cpu(void)
 {
     alu();
@@ -188,4 +253,5 @@ void test_cpu(void)
     thumb();
     mul();
     idle_skip();
+    decode_table();
 }

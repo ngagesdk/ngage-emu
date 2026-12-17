@@ -560,12 +560,109 @@ static void coproc_reg(ArmCpu *c, u32 i)
 
 /* ---- decoder ---- */
 
-void arm_exec_arm(ArmCpu *c, u32 i)
+/* Decoding by table. Bits 27-20 and 7-4 of an instruction (its index into
+ * arm_decode[]) settle its class for nearly every encoding. The table is
+ * worked out from exec_arm_full's own tests: for each index each test
+ * either holds for every instruction with that index, holds for none, or
+ * depends on the other bits. The first test that holds gives the class;
+ * one that depends sends the index to exec_arm_full, which then decides
+ * exactly as before. So both give the same handler for every
+ * instruction. */
+enum
 {
-    if (!arm_cond(c->cpsr, i >> 28)) {
-        c->insn_cycles += 1;
-        return;
+    D_FULL = 0, /* exec_arm_full decides */
+    D_DP,
+    D_SINGLE,
+    D_HALF,
+    D_BLOCK,
+    D_BRANCH,
+    D_MUL,
+    D_MULL
+};
+
+#define D_FIXED 0x0FF000F0u /* the bits the index holds */
+
+static u8 arm_decode[4096];
+
+/* Does (i & m) == v hold for the instructions whose index bits are x:
+ * 0 for none, 1 for all, 2 depending on the other bits. */
+static int d_test(u32 x, u32 m, u32 v)
+{
+    if ((x ^ v) & m & D_FIXED) {
+        return 0;
     }
+    return (m & ~D_FIXED) ? 2 : 1;
+}
+
+/* exec_arm_full's tests for the index bits x, in its order. */
+static u8 d_class(u32 x)
+{
+    static const struct
+    {
+        u32 m, v;
+        u8 cls;
+    } op0[] = {
+        { 0x0FFFFFF0u, 0x012FFF10u, D_FULL }, /* BX */
+        { 0x0FC000F0u, 0x00000090u, D_MUL },
+        { 0x0F8000F0u, 0x00800090u, D_MULL },
+        { 0x0FB00FF0u, 0x01000090u, D_FULL }, /* SWP */
+        { 0x0E000090u, 0x00000090u, D_HALF }, /* and (i & 0x60) */
+        { 0x0E000090u, 0x00000090u, D_FULL }, /* undefined */
+        { 0x0FBF0FFFu, 0x010F0000u, D_FULL }, /* MRS */
+        { 0x0FB0FFF0u, 0x0120F000u, D_FULL }, /* MSR */
+        { 0x01900000u, 0x01000000u, D_FULL }, /* misc (ARMv5) */
+    };
+    size_t k;
+    int t;
+    switch ((x >> 25) & 7u) {
+    case 0:
+        for (k = 0; k < sizeof op0 / sizeof op0[0]; k++) {
+            t = d_test(x, op0[k].m, op0[k].v);
+            if (k == 4 && !(x & 0x60u)) {
+                t = 0;
+            }
+            if (t == 2) {
+                return D_FULL;
+            }
+            if (t == 1) {
+                return op0[k].cls;
+            }
+        }
+        return D_DP;
+    case 1:
+        t = d_test(x, 0x0FB0F000u, 0x0320F000u); /* MSR immediate */
+        if (t) {
+            return D_FULL;
+        }
+        t = d_test(x, 0x01900000u, 0x01000000u); /* misc immediate */
+        return t ? D_FULL : D_DP;
+    case 2:
+        return D_SINGLE;
+    case 3:
+        return (x & 0x10u) ? D_FULL : D_SINGLE;
+    case 4:
+        return D_BLOCK;
+    case 5:
+        return D_BRANCH;
+    default:
+        return D_FULL;
+    }
+}
+
+void arm_decode_init(void)
+{
+    u32 n;
+    for (n = 0; n < 4096; n++) {
+        arm_decode[n] = d_class((n & 0xFF0u) << 16 | (n & 0xFu) << 4);
+    }
+}
+
+/* ---- decoder ---- */
+
+/* The full decoder: every instruction class, in the order the
+ * architecture's encoding tables test them. */
+static void exec_arm_full(ArmCpu *c, u32 i)
+{
     switch ((i >> 25) & 7u) {
     case 0:
         if ((i & 0x0FFFFFF0u) == 0x012FFF10u) { /* BX */
@@ -644,6 +741,59 @@ void arm_exec_arm(ArmCpu *c, u32 i)
         } else {
             undefined(c, i, "CDP");
         }
+        break;
+    }
+}
+
+void arm_exec_arm_full(ArmCpu *c, u32 i)
+{
+    if (!arm_cond(c->cpsr, i >> 28)) {
+        c->insn_cycles += 1;
+        return;
+    }
+    exec_arm_full(c, i);
+}
+
+void arm_exec_arm(ArmCpu *c, u32 i)
+{
+    if (!arm_cond(c->cpsr, i >> 28)) {
+        c->insn_cycles += 1;
+        return;
+    }
+    switch (arm_decode[((i >> 16) & 0xFF0u) | ((i >> 4) & 0xFu)]) {
+    case D_DP:
+        data_processing(c, i);
+        break;
+    case D_SINGLE:
+        single_transfer(c, i);
+        break;
+    case D_HALF:
+        halfword_transfer(c, i);
+        break;
+    case D_BLOCK:
+        block_transfer(c, i);
+        break;
+    case D_BRANCH:
+    {
+        u32 off = (i & 0x00FFFFFFu) << 2;
+        if (off & 0x02000000u) {
+            off |= 0xFC000000u;
+        }
+        if (i & (1u << 24)) {
+            c->r[14] = c->pc + 4u;
+        }
+        arm_write_pc(c, c->pc + 8u + off);
+        c->insn_cycles += T_BRANCH;
+        break;
+    }
+    case D_MUL:
+        multiply(c, i);
+        break;
+    case D_MULL:
+        multiply_long(c, i);
+        break;
+    default:
+        exec_arm_full(c, i);
         break;
     }
 }

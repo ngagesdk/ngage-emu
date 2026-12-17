@@ -371,6 +371,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
 
 void arm_init(ArmCpu *c, NgBus *bus)
 {
+    arm_decode_init();
     memset(c, 0, sizeof *c);
     c->bus = bus;
     c->strict = 1;

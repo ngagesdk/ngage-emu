@@ -88,6 +88,10 @@ the same result, the same data and the same cycles as the full path:
   TLB refill, any flash command, a new mapping, reset); all remembered
   pages are then dropped.
 - Load-use interlocks are checked only while a load result is pending.
+- ARM instructions are decoded by a table indexed by bits 27-20 and 7-4,
+  worked out from the full decoder's own tests; an index whose class
+  depends on other bits (BX, SWP, MRS, MSR) goes to the full decoder. A
+  test runs random instructions both ways and compares the outcome.
 - Idle skip: ENOS waits for interrupts in a loop that reads the
   interrupt controller's six status registers (`0x514AF5C8`). When the CPU
   comes to that PC twice within one run slice in the same state
