@@ -197,26 +197,23 @@ place, and 8D 61 8F, with *AR3 as its X and Y operands, appears to load
 the word. The DA250's core may have this instruction where the C5509's
 does not; what it does exactly is not known.
 
-## An ECP game's card gets an invented CID around its token
+## ECP-protected games need their card's MMC-ID in the name
 
-For an ECP-protected game without an MMC-ID in its name, the card's CID
-is built around the game's token: the token goes into bytes 1-8, the
-revision is 0.1, and the rest is made up (manufacturer 00, serial
-00000001, made 01/2003). A real card of Glimmerati has the MMC-ID
-`5075817-6c0100c6-b24184a-7000400`, that is CID
-`07 00 04 00 0B 24 18 4A 6C 01 00 C6 05 07 58 17`. Bytes 1-8 (the
-token) and the revision match ours; the manufacturer (07), the serial
-(00C60507), the date (58h) and the CRC differ.
+ECP-protected games (a folder with `nc.dat`, `cwivenc.dat`, `cis.dat`,
+`cwp.dat` and one `.app`) check the CID of the card they run from. The
+emulator does not work out a fitting CID from the game's files yet, so
+such a game needs the real card's MMC-ID in its folder's or zip file's
+name, "(MMC-ID w3-w2-w1-w0)".
 
-These cannot be computed. The game's nc.dat is one 16-byte block that,
-once decrypted, holds only the 8 token bytes (two halves, each the token
-through a byte-wise affine map, the second the first plus a constant).
-The manufacturer, serial and date are the physical card's own, and one
-game image ships on many cards. The two real ECP CIDs known (Glimmerati,
-and FIFA 2004 `4a60966f-d80118a9-b37d817-6000400`) both have revision
-01, which is why the emulator uses it, but different manufacturers (07,
-06), so there is no one right value for that.
-
-To check: whether a game's protection looks at bytes outside the token.
-If one refuses to run from a folder without an MMC-ID in its name, put
-the card's full MMC-ID in the name to compare.
+Planned for later: compute the card token from the game's files. The
+method is in RazvanG's FeatureLab research note on ECP MMC ID token
+recovery. `nc.dat` is one 16-byte block, decrypted with the white-box
+tables in `cwivenc.dat`. It holds only the 8 token bytes (two halves,
+each the token through a byte-wise affine map, the second the first plus
+a constant), which are CID bytes 1-8. A first version (removed, in the
+history up to commit 3d1f33d) got Glimmerati's token right. The other CID
+fields are the physical card's own and cannot be computed. The two real
+ECP CIDs known (Glimmerati `5075817-6c0100c6-b24184a-7000400`, FIFA 2004
+`4a60966f-d80118a9-b37d817-6000400`) both have revision 01 but different
+manufacturers (07, 06). Still to check: whether a game looks at bytes
+outside the token.

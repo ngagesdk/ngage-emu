@@ -69,13 +69,11 @@ or 30 and the CRC byte is added; a wrong CRC is reported with the right
 one. `ngage-emu cid` shows it decoded (manufacturer, name, serial, date).
 For a run the CID is, in this order: `--cid`; an `(MMC-ID w0-w1-w2-w3)` in
 the folder's or zip file's name, as game archives carry the card they were
-taken from (four hex words, the CID's last word first); the kept one. Then,
-if the card holds an ECP-protected game (a folder with `nc.dat`,
-`cwivenc.dat`, `cis.dat`, `cwp.dat` and one `.app`), the game's own card
-token is decrypted from its files and put into CID bytes 1-8, the part the
-game checks (method from RazvanG's FeatureLab research note on ECP MMC ID
-token recovery), with revision 0.1 as on the real ECP cards known; with
-`--cid` a CID without the token is only reported.
+taken from (four hex words, the CID's last word first); the kept one. An
+MMC-ID whose last byte (its CRC) is wrong is used with the CRC corrected.
+ECP-protected games check their card's CID, so they need the card's MMC-ID
+in the name: working out the CID from such a game's own files is planned
+for later (see docs/KNOWN-ISSUES.md).
 
 F11 toggles fullscreen. The window can be resized; the picture always uses
 the largest whole-number scale that fits, centred, with sharp pixels.
