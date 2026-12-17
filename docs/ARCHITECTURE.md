@@ -96,6 +96,9 @@ the same result, the same data and the same cycles as the full path:
   worked out from the full decoder's own tests; an index whose class
   depends on other bits (BX, SWP, MRS, MSR) goes to the full decoder. A
   test runs random instructions both ways and compares the outcome.
+- Data processing has one copy per value of bits 25-20 (immediate,
+  operation, S), each with those as constants, so each does only its own
+  work; the full decoder keeps the generic one.
 - Idle skip: ENOS waits for interrupts in a loop that reads the
   interrupt controller's six status registers (`0x514AF5C8`). When the CPU
   comes to that PC twice within one run slice in the same state

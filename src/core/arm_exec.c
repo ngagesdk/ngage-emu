@@ -20,14 +20,26 @@ static void undefined(ArmCpu *c, u32 i, const char *why)
 
 /* ---- data processing ---- */
 
-static void data_processing(ArmCpu *c, u32 i)
+/* Bodies the compiler copies into each caller, so that arguments
+ * that are constants there fold away. */
+#if defined(__GNUC__)
+#define NG_ALWAYS_INLINE static inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define NG_ALWAYS_INLINE static __forceinline
+#else
+#define NG_ALWAYS_INLINE static inline
+#endif
+
+/* Data processing. op, s (bit 20) and imm (bit 25) are passed apart
+ * from the instruction so that each of dp_fn's copies has them as
+ * constants. */
+NG_ALWAYS_INLINE void dp_body(ArmCpu *c, u32 i, int op, int s, int imm)
 {
-    int op = (int)((i >> 21) & 15u), s = (int)((i >> 20) & 1u);
     int rn = (int)((i >> 16) & 15u), rd = (int)((i >> 12) & 15u);
     int cin = (c->cpsr & PSR_C) != 0, sc = cin, regshift = 0, logical = 0, write = 1;
     u32 a, b, res = 0, f = c->cpsr;
 
-    if (i & (1u << 25)) {
+    if (imm) {
         u32 rot = ((i >> 8) & 15u) * 2u;
         b = ng_ror32(i & 0xFFu, rot);
         if (rot) {
@@ -135,6 +147,145 @@ static void data_processing(ArmCpu *c, u32 i)
         c->cpsr = f;
     }
 }
+
+/* The full decoder's data processing: op, s and imm read at run time. */
+static void data_processing(ArmCpu *c, u32 i)
+{
+    dp_body(c, i, (int)((i >> 21) & 15u), (int)((i >> 20) & 1u), (int)((i >> 25) & 1u));
+}
+
+/* One copy per value of bits 25-20 (imm, op, s), for the table. */
+static void dp_00(ArmCpu *c, u32 i) { dp_body(c, i, 0, 0, 0); }
+static void dp_01(ArmCpu *c, u32 i) { dp_body(c, i, 0, 1, 0); }
+static void dp_02(ArmCpu *c, u32 i) { dp_body(c, i, 1, 0, 0); }
+static void dp_03(ArmCpu *c, u32 i) { dp_body(c, i, 1, 1, 0); }
+static void dp_04(ArmCpu *c, u32 i) { dp_body(c, i, 2, 0, 0); }
+static void dp_05(ArmCpu *c, u32 i) { dp_body(c, i, 2, 1, 0); }
+static void dp_06(ArmCpu *c, u32 i) { dp_body(c, i, 3, 0, 0); }
+static void dp_07(ArmCpu *c, u32 i) { dp_body(c, i, 3, 1, 0); }
+static void dp_08(ArmCpu *c, u32 i) { dp_body(c, i, 4, 0, 0); }
+static void dp_09(ArmCpu *c, u32 i) { dp_body(c, i, 4, 1, 0); }
+static void dp_0A(ArmCpu *c, u32 i) { dp_body(c, i, 5, 0, 0); }
+static void dp_0B(ArmCpu *c, u32 i) { dp_body(c, i, 5, 1, 0); }
+static void dp_0C(ArmCpu *c, u32 i) { dp_body(c, i, 6, 0, 0); }
+static void dp_0D(ArmCpu *c, u32 i) { dp_body(c, i, 6, 1, 0); }
+static void dp_0E(ArmCpu *c, u32 i) { dp_body(c, i, 7, 0, 0); }
+static void dp_0F(ArmCpu *c, u32 i) { dp_body(c, i, 7, 1, 0); }
+static void dp_10(ArmCpu *c, u32 i) { dp_body(c, i, 8, 0, 0); }
+static void dp_11(ArmCpu *c, u32 i) { dp_body(c, i, 8, 1, 0); }
+static void dp_12(ArmCpu *c, u32 i) { dp_body(c, i, 9, 0, 0); }
+static void dp_13(ArmCpu *c, u32 i) { dp_body(c, i, 9, 1, 0); }
+static void dp_14(ArmCpu *c, u32 i) { dp_body(c, i, 10, 0, 0); }
+static void dp_15(ArmCpu *c, u32 i) { dp_body(c, i, 10, 1, 0); }
+static void dp_16(ArmCpu *c, u32 i) { dp_body(c, i, 11, 0, 0); }
+static void dp_17(ArmCpu *c, u32 i) { dp_body(c, i, 11, 1, 0); }
+static void dp_18(ArmCpu *c, u32 i) { dp_body(c, i, 12, 0, 0); }
+static void dp_19(ArmCpu *c, u32 i) { dp_body(c, i, 12, 1, 0); }
+static void dp_1A(ArmCpu *c, u32 i) { dp_body(c, i, 13, 0, 0); }
+static void dp_1B(ArmCpu *c, u32 i) { dp_body(c, i, 13, 1, 0); }
+static void dp_1C(ArmCpu *c, u32 i) { dp_body(c, i, 14, 0, 0); }
+static void dp_1D(ArmCpu *c, u32 i) { dp_body(c, i, 14, 1, 0); }
+static void dp_1E(ArmCpu *c, u32 i) { dp_body(c, i, 15, 0, 0); }
+static void dp_1F(ArmCpu *c, u32 i) { dp_body(c, i, 15, 1, 0); }
+static void dp_20(ArmCpu *c, u32 i) { dp_body(c, i, 0, 0, 1); }
+static void dp_21(ArmCpu *c, u32 i) { dp_body(c, i, 0, 1, 1); }
+static void dp_22(ArmCpu *c, u32 i) { dp_body(c, i, 1, 0, 1); }
+static void dp_23(ArmCpu *c, u32 i) { dp_body(c, i, 1, 1, 1); }
+static void dp_24(ArmCpu *c, u32 i) { dp_body(c, i, 2, 0, 1); }
+static void dp_25(ArmCpu *c, u32 i) { dp_body(c, i, 2, 1, 1); }
+static void dp_26(ArmCpu *c, u32 i) { dp_body(c, i, 3, 0, 1); }
+static void dp_27(ArmCpu *c, u32 i) { dp_body(c, i, 3, 1, 1); }
+static void dp_28(ArmCpu *c, u32 i) { dp_body(c, i, 4, 0, 1); }
+static void dp_29(ArmCpu *c, u32 i) { dp_body(c, i, 4, 1, 1); }
+static void dp_2A(ArmCpu *c, u32 i) { dp_body(c, i, 5, 0, 1); }
+static void dp_2B(ArmCpu *c, u32 i) { dp_body(c, i, 5, 1, 1); }
+static void dp_2C(ArmCpu *c, u32 i) { dp_body(c, i, 6, 0, 1); }
+static void dp_2D(ArmCpu *c, u32 i) { dp_body(c, i, 6, 1, 1); }
+static void dp_2E(ArmCpu *c, u32 i) { dp_body(c, i, 7, 0, 1); }
+static void dp_2F(ArmCpu *c, u32 i) { dp_body(c, i, 7, 1, 1); }
+static void dp_30(ArmCpu *c, u32 i) { dp_body(c, i, 8, 0, 1); }
+static void dp_31(ArmCpu *c, u32 i) { dp_body(c, i, 8, 1, 1); }
+static void dp_32(ArmCpu *c, u32 i) { dp_body(c, i, 9, 0, 1); }
+static void dp_33(ArmCpu *c, u32 i) { dp_body(c, i, 9, 1, 1); }
+static void dp_34(ArmCpu *c, u32 i) { dp_body(c, i, 10, 0, 1); }
+static void dp_35(ArmCpu *c, u32 i) { dp_body(c, i, 10, 1, 1); }
+static void dp_36(ArmCpu *c, u32 i) { dp_body(c, i, 11, 0, 1); }
+static void dp_37(ArmCpu *c, u32 i) { dp_body(c, i, 11, 1, 1); }
+static void dp_38(ArmCpu *c, u32 i) { dp_body(c, i, 12, 0, 1); }
+static void dp_39(ArmCpu *c, u32 i) { dp_body(c, i, 12, 1, 1); }
+static void dp_3A(ArmCpu *c, u32 i) { dp_body(c, i, 13, 0, 1); }
+static void dp_3B(ArmCpu *c, u32 i) { dp_body(c, i, 13, 1, 1); }
+static void dp_3C(ArmCpu *c, u32 i) { dp_body(c, i, 14, 0, 1); }
+static void dp_3D(ArmCpu *c, u32 i) { dp_body(c, i, 14, 1, 1); }
+static void dp_3E(ArmCpu *c, u32 i) { dp_body(c, i, 15, 0, 1); }
+static void dp_3F(ArmCpu *c, u32 i) { dp_body(c, i, 15, 1, 1); }
+
+static void (*const dp_fn[64])(ArmCpu *c, u32 i) = {
+    dp_00,
+    dp_01,
+    dp_02,
+    dp_03,
+    dp_04,
+    dp_05,
+    dp_06,
+    dp_07,
+    dp_08,
+    dp_09,
+    dp_0A,
+    dp_0B,
+    dp_0C,
+    dp_0D,
+    dp_0E,
+    dp_0F,
+    dp_10,
+    dp_11,
+    dp_12,
+    dp_13,
+    dp_14,
+    dp_15,
+    dp_16,
+    dp_17,
+    dp_18,
+    dp_19,
+    dp_1A,
+    dp_1B,
+    dp_1C,
+    dp_1D,
+    dp_1E,
+    dp_1F,
+    dp_20,
+    dp_21,
+    dp_22,
+    dp_23,
+    dp_24,
+    dp_25,
+    dp_26,
+    dp_27,
+    dp_28,
+    dp_29,
+    dp_2A,
+    dp_2B,
+    dp_2C,
+    dp_2D,
+    dp_2E,
+    dp_2F,
+    dp_30,
+    dp_31,
+    dp_32,
+    dp_33,
+    dp_34,
+    dp_35,
+    dp_36,
+    dp_37,
+    dp_38,
+    dp_39,
+    dp_3A,
+    dp_3B,
+    dp_3C,
+    dp_3D,
+    dp_3E,
+    dp_3F,
+};
 
 /* ---- multiply ---- */
 
@@ -762,7 +913,7 @@ void arm_exec_arm(ArmCpu *c, u32 i)
     }
     switch (arm_decode[((i >> 16) & 0xFF0u) | ((i >> 4) & 0xFu)]) {
     case D_DP:
-        data_processing(c, i);
+        dp_fn[(i >> 20) & 63u](c, i);
         break;
     case D_SINGLE:
         single_transfer(c, i);
