@@ -27,9 +27,12 @@ DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
 
 ## No network
 
-The phone starts with an empty signal bar and no operator: no cellular
-network is modelled. The cellular DSP is a stand-in that only answers ENOS's
-link check and plays the key tones and DevSound's sample stream.
+The phone shows an empty signal bar and no operator. The cellular DSP
+stand-in simulates one GSM cell (`src/core/cell.c`): ENOS synchronises to
+it, camps, reads its system information and attempts a location update,
+but nothing answers the attempt (no Immediate Assignment, no dedicated
+channel, no network behind it), and no received level is reported. What
+follows is how that was found and what is still missing.
 
 What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 
@@ -78,7 +81,8 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   (~915M, event 3, "find the last serving cell") needs a stored last cell
   (`*0x800CD884` matching `*0x800CD8D0`); this flash has none, so it is
   left pending (result 4).
-- The answers, found with an experiment in the stand-in (not committed):
+- The answers, found with an experiment in the stand-in and now made by
+  `cell.c`:
   - A frame message (F0/0x80) of sub-type 0x40 is the synchronisation
     result. Taken while the count is non-zero (0x514D8B88), it goes to
     `Ph_cpdh.c` (0x515E4580): frame byte +06 bit 0 clear means success,

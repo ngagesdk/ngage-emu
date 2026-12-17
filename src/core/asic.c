@@ -1029,8 +1029,9 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * request, sent DSP_HELLO_DELAY_US after release but not before ENOS has
  * set up the mailboxes (Hw_mdi.c clears the ring indices at 308M cycles,
  * after the release at 284M) and enabled their interrupt. Messages ENOS
- * sends to the DSP are taken and logged; only the link check below is
- * answered.
+ * sends to the DSP are taken and logged; the link check below is
+ * answered, and layer 1's messages (resource 0xF0) go to the simulated
+ * GSM cell (cell.h), whose answers are dropped when the ring is full.
  *
  * Link check [ROM]: ENOS's MDI receive task (0x514C4970) counts its
  * wake-ups, one for every batch of DSP messages. A supervisor
@@ -1108,6 +1109,7 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
 #define PN_RES_TONE        0xF3u
 #define DSP_MSG_TONE       0x29u
 #define PN_RES_DEVSOUND    0xE8u
+#define PN_RES_CELL        0xF0u /* layer 1, cell.h */
 #define DS_OPEN            0x20u
 #define DS_START           0x23u
 #define DS_DATA_REQ        0x26u
@@ -1146,6 +1148,38 @@ static void dsp_send(NgAsic *a, const u8 *msg, u32 len)
     }
     mdi_put(a, MDI_D2M_WRITE, (u16)w);
     grp_raise(a, 2, MDI_D2M_BIT);
+}
+
+/* Free words in the DSP-to-MCU ring (one is kept empty). */
+static u32 dsp_room(const NgAsic *a)
+{
+    u32 w = mdi_get(a, MDI_D2M_WRITE), r = mdi_get(a, MDI_D2M_READ);
+    if (w >= MDI_RING_WORDS || r >= MDI_RING_WORDS) {
+        return 0;
+    }
+    return (r + MDI_RING_WORDS - w - 1u) % MDI_RING_WORDS;
+}
+
+/* NgCellSend: an F0 message from the DSP, dropped when ENOS has left no
+ * room for it, as a DSP would have to. */
+static void cell_send(void *ctx, u8 id, const u8 *pl, u32 n)
+{
+    NgAsic *a = (NgAsic *)ctx;
+    u8 m[10 + 64] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_CELL, 0, 0, 0x03, 0x01, 0x00, 0 };
+    u32 len = 4u + n;
+    if (n > sizeof m - 10u) {
+        return;
+    }
+    m[4] = (u8)(len >> 8);
+    m[5] = (u8)len;
+    m[9] = id;
+    memcpy(m + 10, pl, n);
+    len = (len + 1u) & ~1u;
+    if (dsp_room(a) < (6u + len) / 2u) {
+        a->cell_dropped++;
+        return;
+    }
+    dsp_send(a, m, 6u + len);
 }
 
 /* The stream's gain, Q15, for each 3 dB step below full scale [HYP]. */
@@ -1305,6 +1339,10 @@ static void dsp_take(NgAsic *a)
         if (b[3] == PN_RES_DEVSOUND) {
             ds_take(a, b, n);
         }
+        if (n >= 10 && b[3] == PN_RES_CELL && len >= 4) {
+            u32 pn = len - 4u < n - 10u ? len - 4u : n - 10u;
+            ng_cell_command(&a->cell, a->cpu->cycles, a->cpu_hz, b[9], b + 10, pn, cell_send, a);
+        }
         if (n >= 10 && b[3] == PN_RES_LINK_CHECK && len == 4) {
             u8 reply[10];
             memcpy(reply, b, sizeof reply);
@@ -1323,6 +1361,7 @@ static void dsp_release(NgAsic *a)
     a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
     a->pcm_open = a->pcm_run = a->pcm_asked = 0;
     a->tone.pcm_n = 0;
+    ng_cell_start(&a->cell, a->cpu->cycles, a->cpu_hz);
 }
 
 static void dsp_advance(NgAsic *a, u64 now)
@@ -1339,6 +1378,9 @@ static void dsp_advance(NgAsic *a, u64 now)
         dsp_take(a);
     }
     ds_advance(a, now);
+    if ((a->grp_en[2] & MDI_D2M_BIT) && now >= ng_cell_next(&a->cell)) {
+        ng_cell_run(&a->cell, now, a->cpu_hz, cell_send, a);
+    }
 }
 
 /* --- audio DSP stand-in -------------------------------------------------
@@ -2242,6 +2284,12 @@ u64 ng_asic_next_event(const NgAsic *a)
     }
     if (a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT) && a->dsp_hello_at < best) {
         best = a->dsp_hello_at > a->now ? a->dsp_hello_at : a->now;
+    }
+    if (a->grp_en[2] & MDI_D2M_BIT) {
+        u64 at = ng_cell_next(&a->cell);
+        if (at < best) {
+            best = at > a->now ? at : a->now;
+        }
     }
     if (a->adsp_boot_at && a->adsp_boot_at < best) {
         best = a->adsp_boot_at;

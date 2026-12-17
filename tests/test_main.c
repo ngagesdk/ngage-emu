@@ -58,6 +58,7 @@ int main(void)
     test_c55x();
     test_c5509();
     test_tone();
+    test_cell();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
