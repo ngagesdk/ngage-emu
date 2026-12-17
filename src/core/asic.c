@@ -973,6 +973,8 @@ static void grp_raise(NgAsic *a, int g, u16 bits)
 }
 
 /* The MMC controller's interrupt lines (bank 0 sources 21-24) are levels. */
+static void dma_card_wake(NgAsic *a);
+
 static void mmc_lines(NgAsic *a)
 {
     int id;
@@ -985,6 +987,7 @@ static void mmc_lines(NgAsic *a)
         }
     }
     update_lines(a);
+    dma_card_wake(a);
 }
 
 void ng_asic_set_source(NgAsic *a, int id, int level)
@@ -1430,8 +1433,12 @@ static void dsp_advance(NgAsic *a, u64 now)
  * run, acknowledges every frame that asks for it, and answers each first
  * fragment of a resource 0x82 request with the same body, the objects
  * swapped and message id + 0x60, the offset of the answers the server
- * itself expects (0x4B -> 0xAB, 0x17 -> 0x77, 0x1C -> 0x7C). Device 0x10
- * is a guess; the server copies the devices into its answers.
+ * itself expects (0x4B -> 0xAB, 0x17 -> 0x77, 0x1C -> 0x7C). Only ids
+ * below 0x60 are requests [HYP]: the phone also sends 0xE5 (to object 0,
+ * after its 0x1F requests), and answering that with 0x45 made the phone
+ * pass the 0x45 on to object 0x3C, whose answer it answered in turn, without
+ * end, keeping the serial line and the CPU busy. Device 0x10 is a guess;
+ * the server copies the devices into its answers.
  */
 #define UART_TX_DATA    0x54u
 #define UART_RX_DATA    0x56u
@@ -1449,6 +1456,7 @@ static void dsp_advance(NgAsic *a, u64 now)
 #define PN_RES_ADSP_ISI 0x82u /* requests to the audio DSP's program */
 #define ADSP_READY      0x04u /* message: the audio DSP has started */
 #define ST_ADSP_RUN_REQ 0x2Bu /* ENOS's start-up self-test of the audio DSP */
+#define ADSP_ANSWER     0x60u /* message ids from here on are not requests */
 
 static u16 uart_rx_take(NgAsic *a)
 {
@@ -1531,7 +1539,8 @@ static void adsp_frame(NgAsic *a, const u8 *f, u32 n)
         ack[7] = (u8)(f[6 + len - 1] & 7u);
         adsp_send(a, ack, sizeof ack);
     }
-    if (f[3] == PN_RES_ADSP_ISI && len >= 6 && (f[6 + len - 1] & 0x40u) && f[6 + len - 2] == 1) {
+    if (f[3] == PN_RES_ADSP_ISI && len >= 6 && (f[6 + len - 1] & 0x40u) && f[6 + len - 2] == 1 &&
+        f[9] < ADSP_ANSWER) {
         /* [HYP] A request: answered with the same body, its message id
          * plus 0x60 (ENOS's ST_ADSP_RUN_REQ 0x2B is answered by 0x8B,
          * and the server reads 0xAB for its 0x4B; 0x510ECE24). */
@@ -2446,7 +2455,6 @@ static u32 dma_addr(u32 x)
 }
 
 /* [HYP] How often a channel waiting for the card checks again, cycles. */
-#define DMA_CARD_RETRY 500u
 
 /* Whether DMA address x is the card's data port. */
 static int dma_card_port(u32 x)
@@ -2472,8 +2480,12 @@ static void dma_finish(NgAsic *a, int ch)
     if ((dma_card_port(src) && !ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
         (dma_card_port(dst) && !ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE))) {
         /* [HYP] The card paces the channel: nothing moves until it has
-           data for the port, or takes data, after its command. */
-        a->dma_done_at[ch] = a->now + DMA_CARD_RETRY;
+           data for the port, or takes data, after its command. The
+           channel waits for that without a deadline (dma_card_wake): the
+           driver may leave one armed with no command to follow, as the
+           phone does after reading the FAT, which must cost nothing. */
+        a->dma_card_wait[ch] = 1;
+        a->dma_done_at[ch] = 0;
         return;
     }
     a->dma_done_at[ch] = 0;
@@ -2487,6 +2499,23 @@ static void dma_finish(NgAsic *a, int ch)
     ng_asic_set_source(a, DMA_SRC0 + ch, 1);
 }
 
+/* Restarts the channels waiting for the card once it has data for the
+ * port or takes data. */
+static void dma_card_wake(NgAsic *a)
+{
+    int ch;
+    for (ch = 0; ch < NG_DMA_CHANNELS; ch++) {
+        const u32 *r = a->dma_reg[ch];
+        if (a->dma_card_wait[ch] &&
+            ((dma_card_port(r[5]) && ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
+             (dma_card_port(r[8]) && ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE)))) {
+            u64 t = a->now > a->cpu->cycles ? a->now : a->cpu->cycles;
+            a->dma_card_wait[ch] = 0;
+            a->dma_done_at[ch] = t + 1u;
+        }
+    }
+}
+
 static void dma_write(NgAsic *a, u32 off, u32 v)
 {
     int ch = (int)(off / DMA_STEP), reg = (int)((off % DMA_STEP) >> 2);
@@ -2494,6 +2523,7 @@ static void dma_write(NgAsic *a, u32 off, u32 v)
     if (reg != 2) {
         return;
     }
+    a->dma_card_wait[ch] = 0;
     if (v == 2u) {
         u64 words = dma_words(a, ch);
         a->dma_done_at[ch] = a->cpu->cycles + 1u + words * DMA_WORD_NS * a->cpu_hz / 1000000000u;

@@ -111,7 +111,8 @@ typedef struct NgAsic
     /* DMA controller at 0x120060 and 0x120300, see asic.c. */
     u32 dma_cfg; /* 0x120060: 4 bits per channel */
     u32 dma_reg[NG_DMA_CHANNELS][NG_DMA_REGS];
-    u64 dma_done_at[NG_DMA_CHANNELS]; /* cycle a running transfer ends; 0: idle */
+    u64 dma_done_at[NG_DMA_CHANNELS];  /* cycle a running transfer ends; 0: idle */
+    u8 dma_card_wait[NG_DMA_CHANNELS]; /* waits for the card's data port */
     /* Serial bus to the companion chips at 0x150420, see asic.c. */
     u16 sbus_len, sbus_cmd, sbus_data, sbus_data_hi;
     u32 sbus_regs[0x200]; /* by register address */
