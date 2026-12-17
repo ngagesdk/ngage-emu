@@ -36,6 +36,8 @@ ngage-emu cid 02544D4E47414745311012345678378D  # sets the memory card's CID (ke
 Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IMEI`, `--cid CID`, `--fresh`, `--screenshot FILE.bmp`, `--trace`, `--lenient`,
 `--adsp-firmware` (runs the audio DSP's own firmware next to the phone's
 instead of its stand-in; slower).
+With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as
+`ngage-emu keys` lists it, for 100 ms from CPU cycle C.
 
 The IMEI is 15 digits; given 14, the check digit is added. Without one the
 phone has 000000000000000. `ngage-emu imei` shows the current one, and

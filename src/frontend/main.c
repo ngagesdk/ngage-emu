@@ -63,7 +63,9 @@ static void usage(void)
             "  --trace          log every instruction\n"
             "  --trace-from N   log every instruction from CPU cycle N on\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
-            "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n",
+            "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
+            "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
+            "                   for 100 ms from CPU cycle C\n",
             "0.1.0");
 }
 
@@ -893,6 +895,17 @@ static int cmd_run(int argc, char **argv)
             lenient = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {
             adsp_firmware = 1;
+        } else if (!strcmp(argv[i], "--press") && i + 2 < argc && opt.presses < NG_HOST_PRESSES) {
+            int k;
+            opt.press_at[opt.presses] = strtoull(argv[++i], NULL, 0);
+            for (k = 0; k < NG_KEY_COUNT && strcmp(ng_key_name((NgKey)k), argv[i + 1]); k++) {
+            }
+            if (k == NG_KEY_COUNT) {
+                fprintf(stderr, "unknown key \"%s\"\n", argv[i + 1]);
+                return 1;
+            }
+            opt.press_key[opt.presses++] = k;
+            i++;
         } else if (!strcmp(argv[i], "--fresh")) {
             fresh = 1;
         } else if (!strcmp(argv[i], "--fullscreen")) {

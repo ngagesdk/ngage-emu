@@ -95,12 +95,44 @@ static int report_stop(NgMachine *m, ArmStop s)
     return 2;
 }
 
+/* The keys --press holds at cycle now, and the cycle that changes next
+ * (or ~0). Presses last NG_HOST_PRESS_US at the CPU's top speed. */
+static u32 pressed_keys(const NgHostOptions *opt, u64 now, u64 *next)
+{
+    const u64 hold = (u64)NG_CPU_MAX_HZ / 1000000u * NG_HOST_PRESS_US;
+    u32 keys = 0;
+    int k;
+    *next = ~(u64)0;
+    for (k = 0; k < opt->presses; k++) {
+        u64 on = opt->press_at[k], off = on + hold;
+        if (now >= on && now < off) {
+            keys |= NG_KEY_BIT(opt->press_key[k]);
+        }
+        if (on > now && on < *next) {
+            *next = on;
+        }
+        if (off > now && off < *next) {
+            *next = off;
+        }
+    }
+    return keys;
+}
+
 static int run_headless(NgMachine *m, const NgHostOptions *opt)
 {
     u64 left = opt->max_cycles ? opt->max_cycles : (u64)NG_CPU_MAX_HZ * 10u;
     while (left) {
         u64 slice = left < 1000000u ? left : 1000000u;
-        u64 before = m->cpu.cycles;
+        u64 before = m->cpu.cycles, next;
+        u32 keys = pressed_keys(opt, before, &next);
+        if (keys != m->keys) {
+            ng_log(NG_LOG_INFO, "keys %08X at cycle %llu", (unsigned)keys,
+                   (unsigned long long)before);
+            ng_machine_set_keys(m, keys);
+        }
+        if (next - before < slice) {
+            slice = next - before;
+        }
         ArmStop s = ng_machine_run(m, slice);
         u64 done = m->cpu.cycles - before;
         if (s != ARM_STOP_BUDGET) {

@@ -234,6 +234,7 @@ each access by name):
 | 0x2800-, 0x2C00-, 0x3000- | McBSP 0, 1, 2 | resets all three; McBSP1: receive 9 16-bit words a frame, transmit one 32-bit word a frame; PCR 4905h: the receive clock from the DSP's sample rate generator (CPU clock / 29, about 2.07 MHz), the receive frame sync and the transmit clock from the device on the other end, the transmit frame sync on each DXR-to-XSR copy; receiver, transmitter, sample rate and frame sync generators out of reset |
 | 0x3400-0x3401 | GPIO | GPIO5 made an output (IODIR 0034h) |
 | 0x3C01-0x3C0C | I2C | as master transmitter: writes the device at address 1Ah, two bytes a register (7-bit register number, 9-bit value): registers 15 (reset), 0-9 at start, 2 and 3 when the phone sets the volume [IMG]. 1Ah is the AIC23's address with its CS pin low [HYP] |
+| | | The codec's start-up setting [SPEC: TI SLWS106 3.1.3]: register 7 = 043h, master (it drives BCLK and the frame syncs), 16-bit words, DSP format (a frame sync, then the left and right words); register 8 = 023h, USB mode, SR 1000 and BOSR 1: 44.117 kHz from the 12 MHz clock, BCLK = MCLK; register 9 = 1, interface active; register 6 = 06Ch, DAC, ADC and outputs powered down. Request 0x17 sets the headphone volume (registers 2 and 3; 080h mutes); request 0x4B resets the codec and powers it all down (register 6 = 0FFh), then sets it up again with the outputs off [IMG, run with the phone] |
 | 0x4000-0x4003 | watchdog | WDPRD, WDTCR 240Ch (time-out to reset, prescaler 2^13), enabled with the 5C6h/A7Eh keys and serviced in its main loop |
 | 0x6C00 | external bus selection (EBSR) | reads it |
 
@@ -246,7 +247,8 @@ euart1.pdd as "ADSPComm" (see the stand-in in asic.c) [IMG, ROM]:
   that, message 4: the one adspserver.exe waits for before it talks to
   the DSP. Both carry sequence byte 0x60. After message 5 the DSP sends
   resource 0x82 message 0xE8 to objects FF/FF and answers the server's
-  requests (0x17 -> 0x77, 0x4B -> 0xAB, 0x1C -> 0x7C); its frames count
+  requests (0x17 -> 0x77, 0x4B -> 0xAB, 0x1C -> 0x7C, and ENOS's
+  start-up self-test 0x2B -> 0x8B with result 0, passed); its frames count
   one byte more than they hold, so one stray byte follows each, which
   the server's receiver skips while it looks for media 0x20 [IMG, run
   with the phone].
