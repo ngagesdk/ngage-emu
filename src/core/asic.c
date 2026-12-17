@@ -1076,8 +1076,18 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * [HYP] the DSP plays the stream at 16000 Hz; it answers each request
  * with the message id + 1 and a zero status (0x21 and 0x24 keep the
  * phone going), 0x27 with nothing; it asks for the next samples when
- * one request's worth is left, so two are queued. Volume and the audio
- * path (ENOS's audio server, resource 0x0B) are not applied.
+ * one request's worth is left, so two are queued.
+ *
+ * Volume [run with the phone]: ENOS's Audio_control.c (0x5165947C) sends
+ * resource 0xF3 sub-block 1 (frame bytes 8-9, 0 and 1) when a sound
+ * starts and when its volume changes. Bytes 12-13 follow the profile's
+ * ringing volume: level 3 sends 02 04, 4 sends 03 06, 5 sends 04 08,
+ * 7 sends 06 0A; 05 09 (level 6) comes first with every stream, 05 07
+ * and 05 04 with key tones, 00 00 at start-up. How the DSP turns them
+ * into gain is in its own code. [HYP] byte 12 is the level less one,
+ * 0-9; the stand-in plays the stream 3 dB lower (ds_gain) for each level
+ * below 10, and not at all when byte 13 is 0. The audio path (ENOS's
+ * audio server, resource 0x0B) is not applied.
  */
 #define DSP_RELEASE        0x14B004u
 #define DSP_RELEASE_RUN    0x0500u
@@ -1106,6 +1116,8 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
 #define DS_CLOSE           0x2Au
 #define DS_HZ              16000u
 #define DS_MAX_LEN         4096u /* samples one request may bring */
+#define DS_LEVELS          10u   /* volume levels; the top one is full scale */
+#define DS_MUTE            0xFFu /* pcm_cut: silent */
 
 static u16 mdi_get(const NgAsic *a, u32 off)
 {
@@ -1134,6 +1146,17 @@ static void dsp_send(NgAsic *a, const u8 *msg, u32 len)
     }
     mdi_put(a, MDI_D2M_WRITE, (u16)w);
     grp_raise(a, 2, MDI_D2M_BIT);
+}
+
+/* The stream's gain, Q15, for each 3 dB step below full scale [HYP]. */
+static const u16 ds_gain[DS_LEVELS] = { 32767, 23197, 16423, 11627, 8231,
+                                        5827, 4125, 2920, 2067, 1464 };
+
+/* The volume frame (resource 0xF3, sub-block 1): bytes 12-13. */
+static void ds_volume(NgAsic *a, u8 level, u8 fine)
+{
+    a->pcm_cut = !fine ? DS_MUTE : level >= DS_LEVELS - 1u ? 0
+                                                           : (u8)(DS_LEVELS - 1u - level);
 }
 
 /* Sends the stream's owner a DevSound message with a two-byte payload. */
@@ -1190,7 +1213,8 @@ static void ds_take(NgAsic *a, const u8 *b, u32 n)
                 len = DS_MAX_LEN;
             }
             for (k = 0; k < len; k++) {
-                v[k] = (s16)ng_bus_read(a->bus, a->pcm_buf + 2 * k, 2, &cyc);
+                s32 x = (s16)ng_bus_read(a->bus, a->pcm_buf + 2 * k, 2, &cyc);
+                v[k] = a->pcm_cut == DS_MUTE ? 0 : (s16)((x * ds_gain[a->pcm_cut]) >> 15);
             }
             ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
             ng_tone_stream(&a->tone, v, (int)len, DS_HZ);
@@ -1274,6 +1298,9 @@ static void dsp_take(NgAsic *a)
             ng_log(NG_LOG_DEBUG, "dsp: tone %s, %u.%02u Hz + %u.%02u Hz", on ? "on" : "off",
                    (unsigned)(f1 / 4), (unsigned)(f1 % 4 * 25), (unsigned)(f2 / 4),
                    (unsigned)(f2 % 4 * 25));
+        }
+        if (n >= 14 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 1) {
+            ds_volume(a, b[12], b[13]);
         }
         if (b[3] == PN_RES_DEVSOUND) {
             ds_take(a, b, n);

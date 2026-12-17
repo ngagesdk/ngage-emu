@@ -171,6 +171,7 @@ typedef struct NgAsic
     u32 pcm_buf;             /* where the phone puts the samples */
     u32 pcm_len;             /* samples a request asks for */
     u64 pcm_check_at;        /* when to look at the queue again */
+    u8 pcm_cut;              /* volume: 3 dB steps below full scale; DS_MUTE: none */
     NgTone tone;             /* the tones it is asked to play */
     u8 rom_seen[128];        /* on-chip ROM entries already reported, one bit a word */
     NgMmc mmc;               /* MMC host controller 0x120600, see mmc.h */

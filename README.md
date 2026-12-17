@@ -45,8 +45,8 @@ also writes the phone's sound (16-bit mono, 48 kHz) to a file.
 Sound: the window plays the phone's key tones, its ring tones and other
 DevSound sound (MIDI, mixed on the main processor and streamed to the
 cellular DSP's stand-in) and, with `--adsp-firmware`, what the audio DSP's
-codec plays (nothing the phone does so far makes it play). The phone's
-volume setting is not applied yet.
+codec plays (nothing the phone does so far makes it play). The ringing volume
+follows the profile, by a guessed curve (3 dB a level).
 
 The IMEI is 15 digits; given 14, the check digit is added. Without one the
 phone has 000000000000000. `ngage-emu imei` shows the current one, and

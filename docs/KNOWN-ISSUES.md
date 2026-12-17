@@ -15,11 +15,15 @@ virtual phone's IMEI (set with `ngage-emu imei`).
   answer or a refusal. To fix this, find the request in the ROM and answer it
   with `m->imei`.
 
-## Sound is at full volume
+## Ring tone volume is a guess
 
-DevSound's stream (ring tones, MIDI) plays as the phone mixes it, at full
-scale: the volume and audio path the phone sets through ENOS's audio
-server (resource 0x0B) are not applied, and loud passages clip.
+ENOS tells the cellular DSP the profile's volume level (resource 0xF3,
+sub-block 1), but how the DSP turns it into gain is in the DSP's own
+code, which is not emulated. The stand-in plays DevSound's stream 3 dB
+quieter for each level below 10. The audio path the phone sets through
+ENOS's audio server (resource 0x0B) is not applied. Loud passages of some
+tunes are clipped by the phone's own MIDI mixer (MiniBAE), before the
+DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
 
 ## No network
 
