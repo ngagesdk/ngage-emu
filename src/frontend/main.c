@@ -60,7 +60,8 @@ static void usage(void)
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
-            "  --trace          log every instruction\n"
+            "  --verbose        also log each message and setting between the chips\n"
+            "  --trace          log every instruction (and what --verbose logs)\n"
             "  --trace-from N   log every instruction from CPU cycle N on\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
             "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
@@ -72,7 +73,7 @@ static void usage(void)
 
 static void log_sink(NgLogLevel level, const char *msg)
 {
-    static const char *tag[] = { "error", "warn", "info", "trace" };
+    static const char *tag[] = { "error", "warn", "info", "debug", "trace" };
     fprintf(level <= NG_LOG_WARN ? stderr : stdout, "[%s] %s\n", tag[level], msg);
 }
 
@@ -877,7 +878,7 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, code, from_rom, fresh = 0, adsp_firmware = 0;
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0;
     u64 trace_from = 0;
     u8 *flash, *image;
     SDL_PathInfo pi;
@@ -894,6 +895,8 @@ static int cmd_run(int argc, char **argv)
             trace_from = strtoull(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--lenient")) {
             lenient = 1;
+        } else if (!strcmp(argv[i], "--verbose")) {
+            verbose = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {
             adsp_firmware = 1;
         } else if (!strcmp(argv[i], "--press") && i + 2 < argc && opt.presses < NG_HOST_PRESSES) {
@@ -992,6 +995,8 @@ static int cmd_run(int argc, char **argv)
     m->cpu.strict = !lenient;
     if (trace) {
         ng_log_set_level(NG_LOG_TRACE);
+    } else if (verbose) {
+        ng_log_set_level(NG_LOG_DEBUG);
     }
     ng_log(NG_LOG_INFO, "application directory %s (MMC emulation not implemented yet)", app_dir);
     ng_log(NG_LOG_INFO, "IMEI %s", m->imei);

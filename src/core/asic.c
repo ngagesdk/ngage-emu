@@ -1140,7 +1140,7 @@ static void dsp_take(NgAsic *a)
                 hex[3 * i + 2] = ' ';
             }
             hex[n ? 3 * n - 1 : 0] = 0;
-            ng_log(NG_LOG_INFO, "dsp: from MCU (%u bytes): %s", (unsigned)(len + 6), hex);
+            ng_log(NG_LOG_DEBUG, "dsp: from MCU (%u bytes): %s", (unsigned)(len + 6), hex);
         }
         a->dsp_m2d_msgs++;
         r = (r + words) % MDI_RING_WORDS;
@@ -1148,7 +1148,7 @@ static void dsp_take(NgAsic *a)
             u32 f1 = (u32)(b[14] << 8 | b[15]), f2 = (u32)(b[16] << 8 | b[17]);
             int on = b[11] & 1;
             ng_tone_set(&a->tone, a->cpu->cycles, a->cpu_hz, on, (u16)(b[12] << 8 | b[13]), f1, f2);
-            ng_log(NG_LOG_TRACE, "dsp: tone %s, %u.%02u Hz + %u.%02u Hz", on ? "on" : "off",
+            ng_log(NG_LOG_DEBUG, "dsp: tone %s, %u.%02u Hz + %u.%02u Hz", on ? "on" : "off",
                    (unsigned)(f1 / 4), (unsigned)(f1 % 4 * 25), (unsigned)(f2 / 4),
                    (unsigned)(f2 % 4 * 25));
         }
@@ -1274,7 +1274,7 @@ static void adsp_log(const char *what, const u8 *f, u32 n)
         hex[3 * i + 2] = ' ';
     }
     hex[m ? 3 * m - 1 : 0] = 0;
-    ng_log(NG_LOG_INFO, "adsp: %s (%u bytes): %s%s", what, (unsigned)n, hex, n > m ? " ..." : "");
+    ng_log(NG_LOG_DEBUG, "adsp: %s (%u bytes): %s%s", what, (unsigned)n, hex, n > m ? " ..." : "");
 }
 
 /* Queues a frame from the audio DSP: header (6 bytes) and payload. */
@@ -1647,7 +1647,7 @@ static void lprf_command(NgAsic *a, unsigned len)
         return;
     }
     op = in[2] | ((unsigned)in[3] << 8);
-    ng_log(NG_LOG_INFO, "lprf: HCI command %04X", op);
+    ng_log(NG_LOG_DEBUG, "lprf: HCI command %04X", op);
     switch (op) {
     case 0x1001:
         ret = version;
@@ -1843,7 +1843,7 @@ static void sim_uem(NgAsic *a, u32 v)
         return;
     }
     a->sim_out_n = ng_simcard_reset(&a->sim, a->sim_out);
-    ng_log(NG_LOG_INFO, "sim: card powered, sends its ATR");
+    ng_log(NG_LOG_DEBUG, "sim: card powered, sends its ATR");
     sim_schedule(a, a->cpu->cycles);
 }
 
@@ -2607,13 +2607,16 @@ static int rom_hle(ArmCpu *c, void *ctx, u32 off)
 {
     NgAsic *a = (NgAsic *)ctx;
     u32 lr = c->r[14];
-    (void)a;
+    int seen = off < 0x1000u && (a->rom_seen[off >> 5] >> ((off >> 2) & 7) & 1);
+    if (off < 0x1000u) {
+        a->rom_seen[off >> 5] |= (u8)(1u << ((off >> 2) & 7));
+    }
     switch (off) {
     case 0xCF4u:
         c->r[0] = 1u; /* record is valid */
         break;
     default:
-        ng_log(NG_LOG_INFO,
+        ng_log(seen ? NG_LOG_DEBUG : NG_LOG_INFO,
                "on-chip ROM: entry +%03X called (lr %08X) - returning 1 [HYP]",
                off, lr);
         c->r[0] = 1u;

@@ -33,7 +33,9 @@ ngage-emu imei 490154203237518     # sets the virtual phone's IMEI (kept)
 ngage-emu cid 02544D4E47414745311012345678378D  # sets the memory card's CID (kept)
 ```
 
-Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IMEI`, `--cid CID`, `--fresh`, `--screenshot FILE.bmp`, `--trace`, `--lenient`,
+Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IMEI`, `--cid CID`, `--fresh`, `--screenshot FILE.bmp`, `--verbose` (also logs each message and setting
+between the chips: the DSPs' mailbox and serial-line frames, the codec's
+registers, Bluetooth commands, keys), `--trace`, `--lenient`,
 `--adsp-firmware` (runs the audio DSP's own firmware next to the phone's
 instead of its stand-in; slower).
 With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as

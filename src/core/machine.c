@@ -254,7 +254,7 @@ void ng_machine_set_keys(NgMachine *m, u32 keys)
     int k;
     for (k = 0; k < NG_KEY_COUNT; k++) {
         if (changed & NG_KEY_BIT(k)) {
-            ng_log(NG_LOG_TRACE, "key %s %s", ng_key_name((NgKey)k),
+            ng_log(NG_LOG_DEBUG, "key %s %s", ng_key_name((NgKey)k),
                    (keys & NG_KEY_BIT(k)) ? "down" : "up");
         }
     }

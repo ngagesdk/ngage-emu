@@ -166,6 +166,7 @@ typedef struct NgAsic
     u64 dsp_hello_at; /* cycle of the DSP's first message; 0: none due */
     u32 dsp_m2d_msgs; /* MCU-to-DSP messages taken */
     NgTone tone;      /* the tones it is asked to play */
+    u8 rom_seen[128]; /* on-chip ROM entries already reported, one bit a word */
     NgMmc mmc;        /* MMC host controller 0x120600, see mmc.h */
     /* SIM interface and card, see asic.c */
     NgSimCard sim;

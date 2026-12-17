@@ -214,7 +214,7 @@ static int codec_byte(void *ctx, u16 sar, int byte)
         u32 reg = d->codec_b0 >> 1;
         u16 v = (u16)(((d->codec_b0 & 1u) << 8) | (u8)byte);
         d->codec[reg & 15] = v;
-        ng_log(NG_LOG_INFO, "adsp: codec register %u = %03X", (unsigned)reg, (unsigned)v);
+        ng_log(NG_LOG_DEBUG, "adsp: codec register %u = %03X", (unsigned)reg, (unsigned)v);
     }
     return 1;
 }
@@ -354,8 +354,10 @@ void ng_adsp_link_send(NgAdsp *d, u8 byte, u64 at)
     u32 clk = p ? c5509_mcbsp_rclk(p, LINK_PORT) : 0, words, k;
     u16 b = 0x2C00;
     if (!clk) {
+        /* A receiver in reset drops what arrives, as the chip does; the
+         * phone sends a byte or so before the DSP's firmware listens. */
         if (!d->link_warned) {
-            ng_log(NG_LOG_WARN, "adsp: McBSP1 does not receive yet: byte %02X from the phone lost",
+            ng_log(NG_LOG_DEBUG, "adsp: McBSP1 does not receive yet: byte %02X from the phone lost",
                    (unsigned)byte);
             d->link_warned = 1;
         }
