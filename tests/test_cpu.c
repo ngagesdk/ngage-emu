@@ -197,7 +197,9 @@ static u32 dec_rand(u32 *x)
 }
 
 /* Random instructions, each from the same random state through the table
- * and through the full decoder: the CPU and memory must end the same. */
+ * and through the full decoder (ARM), or through the decoder's copies and
+ * the decoder reading every bit at run time (Thumb): the CPU and memory
+ * must end the same. */
 static void decode_table(void)
 {
     static DecRig a, b;
@@ -231,8 +233,18 @@ static void decode_table(void)
         b.bus.region[0].mem = b.ram;
         b.bus.pc_for_log = &b.cpu.pc;
         a.bus.pc_for_log = &a.cpu.pc;
-        arm_exec_arm(&a.cpu, insn);
-        arm_exec_arm_full(&b.cpu, insn);
+        if (n >= 100000) { /* the second half: Thumb */
+            insn &= 0xFFFFu;
+            a.cpu.cpsr |= PSR_T;
+            b.cpu.cpsr |= PSR_T;
+            a.cpu.next_pc = b.cpu.next_pc = 0x102;
+            a.cpu.r[15] = b.cpu.r[15] = 0x104;
+            arm_exec_thumb(&a.cpu, insn);
+            arm_exec_thumb_full(&b.cpu, insn);
+        } else {
+            arm_exec_arm(&a.cpu, insn);
+            arm_exec_arm_full(&b.cpu, insn);
+        }
         same = !memcmp(a.cpu.r, b.cpu.r, sizeof a.cpu.r) && a.cpu.cpsr == b.cpu.cpsr &&
                a.cpu.spsr == b.cpu.spsr && a.cpu.next_pc == b.cpu.next_pc &&
                a.cpu.insn_cycles == b.cpu.insn_cycles && a.cpu.stop == b.cpu.stop &&
@@ -241,7 +253,7 @@ static void decode_table(void)
             printf("decode table differs on %08X\n", (unsigned)insn);
         }
     }
-    CHECK_EQ("decode table same as full decoder", same, 1);
+    CHECK_EQ("decode tables same as full decoders", same, 1);
 }
 
 void test_cpu(void)

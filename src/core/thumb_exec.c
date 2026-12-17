@@ -267,10 +267,14 @@ static void ldm_stm(ArmCpu *c, u32 i)
     }
 }
 
-void arm_exec_thumb(ArmCpu *c, u32 i)
+/* The decoder. top is bits 15-11 of i, passed apart so that each of
+ * thumb_fn's copies has it as a constant: putting it back into i tells
+ * the compiler those bits, and every test on them folds away. */
+NG_ALWAYS_INLINE void thumb_body(ArmCpu *c, u32 i, u32 top)
 {
     u32 f = c->cpsr, v, addr;
     int rd, rs, co;
+    i = (i & 0x7FFu) | (top << 11);
 
     switch (i >> 13) {
     case 0:
@@ -535,3 +539,77 @@ void arm_exec_thumb(ArmCpu *c, u32 i)
         }
     }
 }
+
+/* The decoder with bits 15-11 read at run time, for the tests. */
+void arm_exec_thumb_full(ArmCpu *c, u32 i) { thumb_body(c, i, (i >> 11) & 31u); }
+
+/* One copy per value of bits 15-11. */
+static void th_00(ArmCpu *c, u32 i) { thumb_body(c, i, 0u); }
+static void th_01(ArmCpu *c, u32 i) { thumb_body(c, i, 1u); }
+static void th_02(ArmCpu *c, u32 i) { thumb_body(c, i, 2u); }
+static void th_03(ArmCpu *c, u32 i) { thumb_body(c, i, 3u); }
+static void th_04(ArmCpu *c, u32 i) { thumb_body(c, i, 4u); }
+static void th_05(ArmCpu *c, u32 i) { thumb_body(c, i, 5u); }
+static void th_06(ArmCpu *c, u32 i) { thumb_body(c, i, 6u); }
+static void th_07(ArmCpu *c, u32 i) { thumb_body(c, i, 7u); }
+static void th_08(ArmCpu *c, u32 i) { thumb_body(c, i, 8u); }
+static void th_09(ArmCpu *c, u32 i) { thumb_body(c, i, 9u); }
+static void th_0A(ArmCpu *c, u32 i) { thumb_body(c, i, 10u); }
+static void th_0B(ArmCpu *c, u32 i) { thumb_body(c, i, 11u); }
+static void th_0C(ArmCpu *c, u32 i) { thumb_body(c, i, 12u); }
+static void th_0D(ArmCpu *c, u32 i) { thumb_body(c, i, 13u); }
+static void th_0E(ArmCpu *c, u32 i) { thumb_body(c, i, 14u); }
+static void th_0F(ArmCpu *c, u32 i) { thumb_body(c, i, 15u); }
+static void th_10(ArmCpu *c, u32 i) { thumb_body(c, i, 16u); }
+static void th_11(ArmCpu *c, u32 i) { thumb_body(c, i, 17u); }
+static void th_12(ArmCpu *c, u32 i) { thumb_body(c, i, 18u); }
+static void th_13(ArmCpu *c, u32 i) { thumb_body(c, i, 19u); }
+static void th_14(ArmCpu *c, u32 i) { thumb_body(c, i, 20u); }
+static void th_15(ArmCpu *c, u32 i) { thumb_body(c, i, 21u); }
+static void th_16(ArmCpu *c, u32 i) { thumb_body(c, i, 22u); }
+static void th_17(ArmCpu *c, u32 i) { thumb_body(c, i, 23u); }
+static void th_18(ArmCpu *c, u32 i) { thumb_body(c, i, 24u); }
+static void th_19(ArmCpu *c, u32 i) { thumb_body(c, i, 25u); }
+static void th_1A(ArmCpu *c, u32 i) { thumb_body(c, i, 26u); }
+static void th_1B(ArmCpu *c, u32 i) { thumb_body(c, i, 27u); }
+static void th_1C(ArmCpu *c, u32 i) { thumb_body(c, i, 28u); }
+static void th_1D(ArmCpu *c, u32 i) { thumb_body(c, i, 29u); }
+static void th_1E(ArmCpu *c, u32 i) { thumb_body(c, i, 30u); }
+static void th_1F(ArmCpu *c, u32 i) { thumb_body(c, i, 31u); }
+
+static void (*const thumb_fn[32])(ArmCpu *c, u32 i) = {
+    th_00,
+    th_01,
+    th_02,
+    th_03,
+    th_04,
+    th_05,
+    th_06,
+    th_07,
+    th_08,
+    th_09,
+    th_0A,
+    th_0B,
+    th_0C,
+    th_0D,
+    th_0E,
+    th_0F,
+    th_10,
+    th_11,
+    th_12,
+    th_13,
+    th_14,
+    th_15,
+    th_16,
+    th_17,
+    th_18,
+    th_19,
+    th_1A,
+    th_1B,
+    th_1C,
+    th_1D,
+    th_1E,
+    th_1F,
+};
+
+void arm_exec_thumb(ArmCpu *c, u32 i) { thumb_fn[(i >> 11) & 31u](c, i); }

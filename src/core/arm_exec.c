@@ -20,16 +20,6 @@ static void undefined(ArmCpu *c, u32 i, const char *why)
 
 /* ---- data processing ---- */
 
-/* Bodies the compiler copies into each caller, so that arguments
- * that are constants there fold away. */
-#if defined(__GNUC__)
-#define NG_ALWAYS_INLINE static inline __attribute__((always_inline))
-#elif defined(_MSC_VER)
-#define NG_ALWAYS_INLINE static __forceinline
-#else
-#define NG_ALWAYS_INLINE static inline
-#endif
-
 /* Data processing. op, s (bit 20) and imm (bit 25) are passed apart
  * from the instruction so that each of dp_fn's copies has them as
  * constants. */

@@ -99,6 +99,9 @@ the same result, the same data and the same cycles as the full path:
 - Data processing has one copy per value of bits 25-20 (immediate,
   operation, S), each with those as constants, so each does only its own
   work; the full decoder keeps the generic one.
+- Each table entry holds the handler itself: one indirect call per ARM
+  instruction. Thumb has one decoder copy per value of bits 15-11, each
+  with those bits as constants, also reached by one indirect call.
 - Idle skip: ENOS waits for interrupts in a loop that reads the
   interrupt controller's six status registers (`0x514AF5C8`). When the CPU
   comes to that PC twice within one run slice in the same state
