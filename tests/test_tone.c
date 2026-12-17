@@ -92,4 +92,36 @@ void test_tone(void)
         CHECK_EQ("interpolated in order", ok, 1);
         CHECK_EQ("ends at the input's end", prev >= 4409 && prev <= 4411, 1);
     }
+
+    /* a 16 kHz stream: 1600 samples of 1000 play for 100 ms, then silence */
+    {
+        static s16 in[1600];
+        u32 k, start = 0;
+        memset(t, 0, sizeof *t);
+        ng_tone_run(t, 0, hz);
+        for (k = 0; k < 1600u; k++) {
+            in[k] = 1000;
+        }
+        CHECK_EQ("stream taken", ng_tone_stream(t, in, 1600, 16000), 1600);
+        CHECK_EQ("stream level", ng_tone_stream_level(t), 1600);
+        ng_tone_run(t, hz / 20u, hz);
+        CHECK_EQ("half played", ng_tone_stream_level(t), 800);
+        ng_tone_run(t, hz / 5u, hz);
+        n = drain(t, &rises, &peak);
+        CHECK_EQ("200 ms of samples", n, 9600);
+        CHECK_EQ("stream played", ng_tone_stream_level(t), 0);
+        CHECK_EQ("stream level kept", peak, 1000);
+        /* mixed with a tone, clipped to 16 bits */
+        start = hz / 5u;
+        for (k = 0; k < 1600u; k++) {
+            in[k] = 30000;
+        }
+        ng_tone_stream(t, in, 1600, 16000);
+        ng_tone_set(t, start, hz, 1, 0x7FFF, 4000, 0);
+        ng_tone_run(t, start + hz / 20u, hz);
+        n = drain(t, &rises, &peak);
+        CHECK_EQ("mixed: 50 ms", n, 2400);
+        CHECK_EQ("mixed: clipped", peak, 32767);
+        CHECK_EQ("stream full", ng_tone_stream(t, in, 1600, 16000) + ng_tone_stream(t, in, 1600, 16000) + ng_tone_stream(t, in, 1600, 16000) + ng_tone_stream(t, in, 1600, 16000) + ng_tone_stream(t, in, 1600, 16000) + ng_tone_stream(t, in, 1600, 16000), NG_TONE_PCM - 800);
+    }
 }

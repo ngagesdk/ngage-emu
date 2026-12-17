@@ -65,9 +65,33 @@ int ng_pcm_take(NgPcm *p, s16 *out, int max)
     return k;
 }
 
-static void put(NgTone *t, s16 v)
+/* The stream's next sample at NG_AUDIO_HZ, interpolated; 0 when empty. */
+static s32 stream_next(NgTone *t)
 {
-    ng_pcm_push(&t->q, v);
+    s32 a, b, v;
+    if (!t->pcm_n) {
+        return 0;
+    }
+    a = t->pcm[t->pcm_head];
+    b = t->pcm_n > 1 ? t->pcm[(t->pcm_head + 1u) % NG_TONE_PCM] : a;
+    v = a + (s32)((s64)(b - a) * (s64)t->pcm_phase / (s64)NG_AUDIO_HZ);
+    t->pcm_phase += t->pcm_hz;
+    while (t->pcm_phase >= NG_AUDIO_HZ && t->pcm_n) {
+        t->pcm_phase -= NG_AUDIO_HZ;
+        t->pcm_head = (t->pcm_head + 1u) % NG_TONE_PCM;
+        t->pcm_n--;
+    }
+    if (!t->pcm_n) {
+        t->pcm_phase = 0;
+    }
+    return v;
+}
+
+static void put(NgTone *t, s32 v)
+{
+    v += stream_next(t);
+    ng_pcm_push(&t->q, (s16)(v > 32767 ? 32767 : v < -32768 ? -32768
+                                                            : v));
 }
 
 void ng_tone_run(NgTone *t, u64 now, u32 cpu_hz)
@@ -101,7 +125,7 @@ void ng_tone_run(NgTone *t, u64 now, u32 cpu_hz)
             s = (s + (s32)sine[t->phase[1] >> (32u - SINE_BITS)]) / 2;
         }
         v = (s32)(((s64)s * t->amp) >> 15);
-        put(t, (s16)v);
+        put(t, v);
         t->phase[0] += t->step[0];
         t->phase[1] += t->step[1];
     }
@@ -123,6 +147,21 @@ void ng_tone_set(NgTone *t, u64 now, u32 cpu_hz, int on, u16 amp, u32 f1_q2, u32
     t->amp = amp > 0x7FFFu ? 0x7FFFu : amp;
     t->step[0] = step_for(f1_q2 ? f1_q2 : f2_q2);
     t->step[1] = f1_q2 ? step_for(f2_q2) : 0;
+}
+
+int ng_tone_stream(NgTone *t, const s16 *v, int n, u32 hz)
+{
+    int k;
+    t->pcm_hz = hz;
+    for (k = 0; k < n && t->pcm_n < NG_TONE_PCM; k++) {
+        t->pcm[(t->pcm_head + t->pcm_n++) % NG_TONE_PCM] = v[k];
+    }
+    return k;
+}
+
+u32 ng_tone_stream_level(const NgTone *t)
+{
+    return t->pcm_n;
 }
 
 int ng_tone_take(NgTone *t, s16 *out, int max)

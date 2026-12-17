@@ -15,11 +15,17 @@ virtual phone's IMEI (set with `ngage-emu imei`).
   answer or a refusal. To fix this, find the request in the ROM and answer it
   with `m->imei`.
 
+## Sound is at full volume
+
+DevSound's stream (ring tones, MIDI) plays as the phone mixes it, at full
+scale: the volume and audio path the phone sets through ENOS's audio
+server (resource 0x0B) are not applied, and loud passages clip.
+
 ## No network
 
 The phone starts with an empty signal bar and no operator: no cellular
 network is modelled. The cellular DSP is a stand-in that only answers ENOS's
-link check and plays the key tones; ENOS's physical-layer requests (cell
+link check and plays the key tones and DevSound's sample stream; ENOS's physical-layer requests (cell
 search, measurements) get no answer.
 
 (The "SIM card registration failed" note and the menu that stayed white were

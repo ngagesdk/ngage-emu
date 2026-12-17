@@ -1056,6 +1056,28 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * bytes 12-15 are 0507 0022h on the press and 0504 0020h on the
  * release, perhaps the audio path). The stand-in plays the pair itself
  * (tone.h).
+ *
+ * DevSound's samples (ring tones, MIDI, digital sounds) [run with the
+ * phone]: Symbian's SoundDevice.mda builds its requests with isimsg.dll
+ * (builders at 0x503542D2-0x50354928, resource 0xE8: messages 0x19,
+ * 0x1C, 0x1E, 0x20, 0x23, 0x27, 0x28, 0x2A) and ENOS's proxies pass them
+ * to the DSP's object 1. Seen when a MIDI tone is previewed:
+ *   0x20  opens the stream: bytes 14-17 are the sample buffer's physical
+ *         address (0x0A061000, in SDRAM); the rest (82 02 15 E0, a
+ *         second address 0x0A063BC0, 00 46) is not understood.
+ *   0x23  starts it: byte 11 a buffer index (2), bytes 12-13 the samples
+ *         a request gets (0x0780).
+ *   0x26  (from the DSP) asks for samples; the phone writes them to the
+ *         buffer, 16-bit little-endian (the next words correlate only
+ *         that way), and answers 0x27 with the index and the count.
+ *   0x22, 0x25 (from the DSP) make the phone close the stream (0x2A).
+ * MiniBAE.dll mixes MIDI at its rate setting 3, 16000 Hz (0x50B22E00),
+ * and the samples' pitches sit on the equal-tempered scale at that rate.
+ * [HYP] the DSP plays the stream at 16000 Hz; it answers each request
+ * with the message id + 1 and a zero status (0x21 and 0x24 keep the
+ * phone going), 0x27 with nothing; it asks for the next samples when
+ * one request's worth is left, so two are queued. Volume and the audio
+ * path (ENOS's audio server, resource 0x0B) are not applied.
  */
 #define DSP_RELEASE        0x14B004u
 #define DSP_RELEASE_RUN    0x0500u
@@ -1075,6 +1097,15 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
 #define PN_RES_LINK_CHECK  0xDAu
 #define PN_RES_TONE        0xF3u
 #define DSP_MSG_TONE       0x29u
+#define PN_RES_DEVSOUND    0xE8u
+#define DS_OPEN            0x20u
+#define DS_START           0x23u
+#define DS_DATA_REQ        0x26u
+#define DS_DATA            0x27u
+#define DS_STOP            0x28u
+#define DS_CLOSE           0x2Au
+#define DS_HZ              16000u
+#define DS_MAX_LEN         4096u /* samples one request may bring */
 
 static u16 mdi_get(const NgAsic *a, u32 off)
 {
@@ -1103,6 +1134,98 @@ static void dsp_send(NgAsic *a, const u8 *msg, u32 len)
     }
     mdi_put(a, MDI_D2M_WRITE, (u16)w);
     grp_raise(a, 2, MDI_D2M_BIT);
+}
+
+/* Sends the stream's owner a DevSound message with a two-byte payload. */
+static void ds_send(NgAsic *a, u8 trans, u8 id, u8 p0, u8 p1)
+{
+    u8 m[12] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_DEVSOUND, 0x00, 0x06, 0, 0, 0, 0, 0, 0 };
+    m[6] = a->pcm_obj;
+    m[7] = a->pcm_dsp_obj;
+    m[8] = trans;
+    m[9] = id;
+    m[10] = p0;
+    m[11] = p1;
+    dsp_send(a, m, sizeof m);
+}
+
+static void ds_request(NgAsic *a)
+{
+    a->pcm_asked = 1;
+    ds_send(a, 0, DS_DATA_REQ, 0, 0);
+}
+
+/* A DevSound request from the phone (frame b, n bytes). */
+static void ds_take(NgAsic *a, const u8 *b, u32 n)
+{
+    u8 id = b[9];
+    if (n < 10) {
+        return;
+    }
+    a->pcm_obj = b[7];
+    a->pcm_dsp_obj = b[6];
+    switch (id) {
+    case DS_OPEN:
+        if (n >= 18) {
+            a->pcm_buf = (u32)b[14] << 24 | (u32)b[15] << 16 | (u32)b[16] << 8 | b[17];
+        }
+        a->pcm_open = 1;
+        ng_log(NG_LOG_DEBUG, "dsp: sample stream opened, buffer %08X", (unsigned)a->pcm_buf);
+        break;
+    case DS_START:
+        if (n >= 14) {
+            a->pcm_len = (u32)(b[12] << 8 | b[13]);
+        }
+        if (a->pcm_len > DS_MAX_LEN) {
+            a->pcm_len = DS_MAX_LEN;
+        }
+        a->pcm_run = a->pcm_open && a->pcm_len;
+        break;
+    case DS_DATA:
+        if (n >= 14 && a->pcm_run) {
+            s16 v[DS_MAX_LEN];
+            u32 k, len = (u32)(b[12] << 8 | b[13]);
+            int cyc;
+            if (len > DS_MAX_LEN) {
+                len = DS_MAX_LEN;
+            }
+            for (k = 0; k < len; k++) {
+                v[k] = (s16)ng_bus_read(a->bus, a->pcm_buf + 2 * k, 2, &cyc);
+            }
+            ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
+            ng_tone_stream(&a->tone, v, (int)len, DS_HZ);
+            a->pcm_asked = 0;
+            a->pcm_check_at = a->cpu->cycles;
+        }
+        return; /* no answer [HYP] */
+    case DS_STOP:
+    case DS_CLOSE:
+        a->pcm_run = a->pcm_asked = 0;
+        a->pcm_open = id == DS_STOP && a->pcm_open;
+        break;
+    default:
+        break;
+    }
+    ds_send(a, b[8], (u8)(id + 1u), 0, 0);
+    if (id == DS_START && a->pcm_run) {
+        ds_request(a);
+    }
+}
+
+/* Asks for more samples once one request's worth is left to play. */
+static void ds_advance(NgAsic *a, u64 now)
+{
+    u32 level;
+    if (!a->pcm_run || a->pcm_asked || now < a->pcm_check_at) {
+        return;
+    }
+    ng_tone_run(&a->tone, now, a->cpu_hz);
+    level = ng_tone_stream_level(&a->tone);
+    if (level <= a->pcm_len) {
+        ds_request(a);
+    } else {
+        a->pcm_check_at = now + (u64)(level - a->pcm_len) * a->cpu_hz / DS_HZ;
+    }
 }
 
 /* Takes what ENOS has put in the MCU-to-DSP ring, logging each frame. */
@@ -1152,6 +1275,9 @@ static void dsp_take(NgAsic *a)
                    (unsigned)(f1 / 4), (unsigned)(f1 % 4 * 25), (unsigned)(f2 / 4),
                    (unsigned)(f2 % 4 * 25));
         }
+        if (b[3] == PN_RES_DEVSOUND) {
+            ds_take(a, b, n);
+        }
         if (n >= 10 && b[3] == PN_RES_LINK_CHECK && len == 4) {
             u8 reply[10];
             memcpy(reply, b, sizeof reply);
@@ -1168,6 +1294,8 @@ static void dsp_take(NgAsic *a)
 static void dsp_release(NgAsic *a)
 {
     a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
+    a->pcm_open = a->pcm_run = a->pcm_asked = 0;
+    a->tone.pcm_n = 0;
 }
 
 static void dsp_advance(NgAsic *a, u64 now)
@@ -1183,6 +1311,7 @@ static void dsp_advance(NgAsic *a, u64 now)
     if (mdi_get(a, MDI_M2D_WRITE) != mdi_get(a, MDI_M2D_READ)) {
         dsp_take(a);
     }
+    ds_advance(a, now);
 }
 
 /* --- audio DSP stand-in -------------------------------------------------

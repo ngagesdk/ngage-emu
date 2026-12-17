@@ -165,9 +165,15 @@ typedef struct NgAsic
     /* Stand-in for the DSP's side of the MDI mailboxes, see asic.c. */
     u64 dsp_hello_at; /* cycle of the DSP's first message; 0: none due */
     u32 dsp_m2d_msgs; /* MCU-to-DSP messages taken */
-    NgTone tone;      /* the tones it is asked to play */
-    u8 rom_seen[128]; /* on-chip ROM entries already reported, one bit a word */
-    NgMmc mmc;        /* MMC host controller 0x120600, see mmc.h */
+    /* DevSound's sample stream to the DSP (resource 0xE8, asic.c) */
+    u8 pcm_open, pcm_run, pcm_asked;
+    u8 pcm_obj, pcm_dsp_obj; /* ENOS's object that opened it; the DSP's */
+    u32 pcm_buf;             /* where the phone puts the samples */
+    u32 pcm_len;             /* samples a request asks for */
+    u64 pcm_check_at;        /* when to look at the queue again */
+    NgTone tone;             /* the tones it is asked to play */
+    u8 rom_seen[128];        /* on-chip ROM entries already reported, one bit a word */
+    NgMmc mmc;               /* MMC host controller 0x120600, see mmc.h */
     /* SIM interface and card, see asic.c */
     NgSimCard sim;
     int sim_on; /* card powered and out of reset */
