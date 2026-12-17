@@ -712,13 +712,14 @@ static void coproc_reg(ArmCpu *c, u32 i)
 /* ---- decoder ---- */
 
 /* Decoding by table. Bits 27-20 and 7-4 of an instruction (its index into
- * arm_decode[]) settle its class for nearly every encoding. The table is
+ * arm_handler[]) settle its class for nearly every encoding. The table is
  * worked out from exec_arm_full's own tests: for each index each test
  * either holds for every instruction with that index, holds for none, or
  * depends on the other bits. The first test that holds gives the class;
  * one that depends sends the index to exec_arm_full, which then decides
  * exactly as before. So both give the same handler for every
- * instruction. */
+ * instruction. Each index holds the handler itself, so an instruction
+ * costs one indirect call (data processing: the copy for its bits 25-20). */
 enum
 {
     D_FULL = 0, /* exec_arm_full decides */
@@ -733,7 +734,10 @@ enum
 
 #define D_FIXED 0x0FF000F0u /* the bits the index holds */
 
-static u8 arm_decode[4096];
+/* The handler for each index; filled by arm_decode_init. */
+static void (*arm_handler[4096])(ArmCpu *c, u32 i);
+
+static void exec_arm_full(ArmCpu *c, u32 i);
 
 /* Does (i & m) == v hold for the instructions whose index bits are x:
  * 0 for none, 1 for all, 2 depending on the other bits. */
@@ -800,11 +804,52 @@ static u8 d_class(u32 x)
     }
 }
 
+/* B, BL */
+static void branch(ArmCpu *c, u32 i)
+{
+    u32 off = (i & 0x00FFFFFFu) << 2;
+    if (off & 0x02000000u) {
+        off |= 0xFC000000u;
+    }
+    if (i & (1u << 24)) {
+        c->r[14] = c->pc + 4u;
+    }
+    arm_write_pc(c, c->pc + 8u + off);
+    c->insn_cycles += T_BRANCH;
+}
+
 void arm_decode_init(void)
 {
     u32 n;
     for (n = 0; n < 4096; n++) {
-        arm_decode[n] = d_class((n & 0xFF0u) << 16 | (n & 0xFu) << 4);
+        void (*h)(ArmCpu *, u32);
+        switch (d_class((n & 0xFF0u) << 16 | (n & 0xFu) << 4)) {
+        case D_DP:
+            h = dp_fn[(n >> 4) & 63u]; /* bits 25-20 */
+            break;
+        case D_SINGLE:
+            h = single_transfer;
+            break;
+        case D_HALF:
+            h = halfword_transfer;
+            break;
+        case D_BLOCK:
+            h = block_transfer;
+            break;
+        case D_BRANCH:
+            h = branch;
+            break;
+        case D_MUL:
+            h = multiply;
+            break;
+        case D_MULL:
+            h = multiply_long;
+            break;
+        default:
+            h = exec_arm_full;
+            break;
+        }
+        arm_handler[n] = h;
     }
 }
 
@@ -869,18 +914,8 @@ static void exec_arm_full(ArmCpu *c, u32 i)
         block_transfer(c, i);
         break;
     case 5:
-    { /* B, BL */
-        u32 off = (i & 0x00FFFFFFu) << 2;
-        if (off & 0x02000000u) {
-            off |= 0xFC000000u;
-        }
-        if (i & (1u << 24)) {
-            c->r[14] = c->pc + 4u;
-        }
-        arm_write_pc(c, c->pc + 8u + off);
-        c->insn_cycles += T_BRANCH;
+        branch(c, i);
         break;
-    }
     case 6:
         undefined(c, i, "LDC/STC");
         break;
@@ -911,40 +946,5 @@ void arm_exec_arm(ArmCpu *c, u32 i)
         c->insn_cycles += 1;
         return;
     }
-    switch (arm_decode[((i >> 16) & 0xFF0u) | ((i >> 4) & 0xFu)]) {
-    case D_DP:
-        dp_fn[(i >> 20) & 63u](c, i);
-        break;
-    case D_SINGLE:
-        single_transfer(c, i);
-        break;
-    case D_HALF:
-        halfword_transfer(c, i);
-        break;
-    case D_BLOCK:
-        block_transfer(c, i);
-        break;
-    case D_BRANCH:
-    {
-        u32 off = (i & 0x00FFFFFFu) << 2;
-        if (off & 0x02000000u) {
-            off |= 0xFC000000u;
-        }
-        if (i & (1u << 24)) {
-            c->r[14] = c->pc + 4u;
-        }
-        arm_write_pc(c, c->pc + 8u + off);
-        c->insn_cycles += T_BRANCH;
-        break;
-    }
-    case D_MUL:
-        multiply(c, i);
-        break;
-    case D_MULL:
-        multiply_long(c, i);
-        break;
-    default:
-        exec_arm_full(c, i);
-        break;
-    }
+    arm_handler[((i >> 16) & 0xFF0u) | ((i >> 4) & 0xFu)](c, i);
 }
