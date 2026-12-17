@@ -29,8 +29,27 @@ DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
 
 The phone starts with an empty signal bar and no operator: no cellular
 network is modelled. The cellular DSP is a stand-in that only answers ENOS's
-link check and plays the key tones and DevSound's sample stream; ENOS's physical-layer requests (cell
-search, measurements) get no answer.
+link check and plays the key tones and DevSound's sample stream.
+
+What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
+
+- Its traffic with the DSP is PhoNet resource 0xF0 over the MDI rings. At
+  start-up (~887M cycles) it sends one 174-byte F0/0x56 (built in
+  `Ph_m2d.c`, 0x515D1F80); F1/0xA0 and F2/0x0A come just before. Nothing
+  else is sent: no cell search is ever requested.
+- The DSP's F0 messages reach `Ph_ctrl.c` (0x514DAAE0 on) as event 0x1802,
+  laid out `02 18 | length | message id | payload`; the state machine
+  takes ids 0x80, 0x86 and 0x8C. For 0x80, the frame dispatch (0x515DC930,
+  table 0x515DC97C) reads payload byte 0 as a sub-type (0x50, 0x51, 0x52,
+  0x61, 0x62, 0x71, 0x72, 0x81, 0x92, 0xA1, 0xB1 have handlers), bit 0 of
+  byte 2, and bytes 3-5 as a 24-bit value, likely the TDMA frame number.
+- An experiment sending F0/0x80 sub-type 0x50 every 4.615 ms after F0/0x56
+  is taken: each becomes an internal event 0x03FA, `Ph_rph.c` runs, ENOS
+  stops sending the link check, and the phone stays up. Still no cell
+  search: the network side (`Rm_ctrl.c`, `Rr_ctrl.c`) never asks layer 1
+  to scan, so what it waits for is the next thing to find.
+- Answering F1/0xA0 with id + 1 and a zero payload stops layer 1 before
+  F0/0x56: a wrong answer stalls it, so answers must be decoded, not guessed.
 
 (The "SIM card registration failed" note and the menu that stayed white were
 both the SIM interface's receive count: it re-armed too early, so ENOS's SIM
