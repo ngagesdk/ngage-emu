@@ -65,6 +65,9 @@ typedef struct NgMmc
     int data_dir; /* 0 none, NG_MMC_READ (card to host), NG_MMC_WRITE */
     int multi;    /* a multiple-block transfer, open until CMD12 */
     u64 prog_at;  /* when the card has finished programming, 0 if not */
+    /* a read the audio DSP's controller started: the next byte's address */
+    u32 ext_addr;
+    int ext_read;
 } NgMmc;
 
 #define NG_MMC_READ  1
@@ -82,6 +85,17 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
 
 u32 ng_mmc_read(NgMmc *m, u32 off);
 void ng_mmc_write(NgMmc *m, u32 off, u32 v, u64 now);
+
+/* Command idx with argument arg to the card from another host on its
+ * lines (the audio DSP's controller): its response as sent, index byte
+ * first (6 bytes, or 17 for an R2), in out. Returns the length, 0 when the
+ * card does not answer. A read command opens a read for
+ * ng_mmc_card_read; writes are the phone's only. */
+int ng_mmc_card_command(NgMmc *m, unsigned idx, u32 arg, u8 out[17], u64 now);
+
+/* Up to n bytes of the read the other host started (CMD17 or CMD18) into
+ * out; returns how many (0: none open, or past the card's end). */
+int ng_mmc_card_read(NgMmc *m, u8 *out, int n);
 
 /* Finishes a command whose time has come. */
 void ng_mmc_advance(NgMmc *m, u64 now);

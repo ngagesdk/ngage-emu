@@ -28,6 +28,7 @@
 
 #include "c5509.h"
 #include "c55x.h"
+#include "mmc.h"
 #include "ng_types.h"
 #include "tone.h"
 
@@ -72,6 +73,10 @@ typedef struct NgAdsp
     /* Bytes McBSP1 has sent to the main processor, for ng_adsp_link_take. */
     u8 link_out[256];
     u16 link_out_head, link_out_n;
+    /* The memory card slot, which MMC/SD2's pins reach as well (set by the
+     * owner; NULL: none), and the main processor's cycle for it. */
+    NgMmc *card;
+    u64 card_now;
 } NgAdsp;
 
 /* Checks that a file is an ADSP flash image. Returns 1, or 0 with a

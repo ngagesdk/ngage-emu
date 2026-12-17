@@ -206,6 +206,8 @@ static ArmStop adsp_follow(NgMachine *m)
     budget = num / mcu_hz;
     m->adsp_frac = num % mcu_hz;
     m->adsp_mcu_at = now;
+    d->card = &a->mmc;
+    d->card_now = now;
     s = ng_adsp_run(d, budget);
     while (ng_adsp_link_take(d, &b)) {
         ng_asic_link_put(a, b);

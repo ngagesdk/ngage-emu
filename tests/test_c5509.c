@@ -1,6 +1,6 @@
 /* The audio DSP's peripherals (C5509 I/O space): register reset values,
  * the PLL's lock, the timers, the watchdog, the I2C master, the DMA
- * controller, the McBSPs and the strict refusals. */
+ * controller, the McBSPs, the MMC/SD controllers and the strict refusals. */
 #include "c5509.h"
 #include "test.h"
 
@@ -337,6 +337,114 @@ static void test_frames(NgC5509 *p, char *why)
     CHECK_EQ("the next one 16 bit clocks on", c5509_sync(p, 5800), 80);
 }
 
+/* A card on MMC/SD2: answers CMD1 (R3) and CMD17 (R1) and then sends
+ * the bytes of card_bytes. */
+static const u8 card_bytes[4] = { 0x12, 0x34, 0x56, 0x78 };
+static int card_i;
+
+static int card_cmd(void *ctx, int n, unsigned idx, u32 arg, u8 resp[17])
+{
+    static const u8 r3[6] = { 0x3F, 0x80, 0xFF, 0x80, 0x00, 0xFF };
+    static const u8 r1[6] = { 0x11, 0x00, 0x00, 0x09, 0x00, 0x01 };
+    (void)ctx;
+    (void)arg;
+    if (n != 1 || (idx != 1 && idx != 17)) {
+        return 0;
+    }
+    memcpy(resp, idx == 1 ? r3 : r1, 6);
+    card_i = 0;
+    return 6;
+}
+
+static int card_data(void *ctx, int n, u8 *buf, int len)
+{
+    int i;
+    (void)ctx;
+    (void)n;
+    for (i = 0; i < len && card_i < 4; i++) {
+        buf[i] = card_bytes[card_i++];
+    }
+    return i;
+}
+
+static void test_mmc_ctl(NgC5509 *p, char *why)
+{
+    u16 v = 0;
+    u64 t;
+
+    /* MMC/SD2, a CLK bit every 2 cycles (FDIV 0, CDIV 0) */
+    c5509_reset(p);
+    p->mmc_cmd = card_cmd;
+    p->mmc_data = card_data;
+    c5509_write(p, 0x6C00, 0x0013, 0, why, 160); /* EBSR: serial port 2 to MMC */
+    c5509_write(p, 0x4C00, 0x0000, 0, why, 160); /* MMCFCLK */
+    c5509_write(p, 0x4C02, 0x0100, 0, why, 160); /* MMCCLK: CLKEN */
+    c5509_write(p, 0x4C06, 0x0010, 0, why, 160); /* MMCTOR: 16 clocks */
+    c5509_read(p, 0x4C03, 0, &v, why, 160);
+    CHECK_EQ("MMCST0 after reset: DXRDY", v, 0x0200);
+
+    /* CMD0, no response: RSPDNE once the 48 bits are out */
+    CHECK_EQ("CMD0", c5509_write(p, 0x4C0D, 0x0000, 0, why, 160), C5509_OK);
+    CHECK_EQ("done in 48 clocks", c5509_sync(p, 0), 96);
+    c5509_sync(p, 96);
+    c5509_read(p, 0x4C03, 96, &v, why, 160);
+    CHECK_EQ("RSPDNE", v & 0x0004, 0x0004);
+    c5509_read(p, 0x4C03, 96, &v, why, 160);
+    CHECK_EQ("MMCST0 clears on reading", v & 0x0004, 0);
+
+    /* no card answers CMD5: TOUTRS MMCTOR clocks later */
+    c5509_write(p, 0x4C0D, 0x0205, 100, why, 160);
+    CHECK_EQ("time-out after 48 + 16 clocks", c5509_sync(p, 100), 128);
+    c5509_sync(p, 228);
+    c5509_read(p, 0x4C03, 228, &v, why, 160);
+    CHECK_EQ("TOUTRS", v & 0x0014, 0x0010);
+
+    /* CMD1, R3: the response in MMCCIDX and MMCRSP7-5 */
+    c5509_write(p, 0x4C0D, 0x0601, 300, why, 160);
+    CHECK_EQ("response after Ncr", c5509_sync(p, 300), 2 * (48 + 2 + 48));
+    c5509_sync(p, 496);
+    c5509_read(p, 0x4C1A, 496, &v, why, 160);
+    CHECK_EQ("MMCCIDX", v, 0x3F);
+    c5509_read(p, 0x4C17, 496, &v, why, 160);
+    CHECK_EQ("MMCRSP7", v, 0x80FF);
+    c5509_read(p, 0x4C16, 496, &v, why, 160);
+    CHECK_EQ("MMCRSP6", v, 0x8000);
+    c5509_read(p, 0x4C15, 496, &v, why, 160);
+    CHECK_EQ("MMCRSP5: bits 7-0", v, 0x00FF);
+
+    /* CMD17 with DATA, a 4-byte block: DRRDY per word, the first byte high */
+    c5509_take_irqs(p);
+    c5509_write(p, 0x4C08, 4, 500, why, 160);      /* MMCBLEN */
+    c5509_write(p, 0x4C09, 1, 500, why, 160);      /* MMCNBLK */
+    c5509_write(p, 0x4C05, 0x0401, 500, why, 160); /* MMCIE: DRRDY, DATDNE */
+    CHECK_EQ("read command", c5509_write(p, 0x4C0D, 0x2211, 500, why, 160), C5509_OK);
+    t = 500 + 2 * (48 + 2 + 48) + 2 * (3 + 16);
+    c5509_sync(p, t - 1);
+    c5509_read(p, 0x4C03, t - 1, &v, why, 160);
+    CHECK_EQ("response first", v & 0x0404, 0x0004);
+    c5509_sync(p, t);
+    CHECK_EQ("DRRDY raises MMC2's interrupt", c5509_take_irqs(p), 1u << 13);
+    c5509_read(p, 0x4C0A, t, &v, why, 160);
+    CHECK_EQ("MMCNBLC", v, 1);
+    c5509_sync(p, t + 100);
+    c5509_read(p, 0x4C04, t + 100, &v, why, 160);
+    CHECK_EQ("DRFUL while MMCDRR waits", v & 0x0008, 0x0008);
+    c5509_read(p, 0x4C0B, t + 100, &v, why, 160);
+    CHECK_EQ("MMCDRR: first byte high", v, 0x1234);
+    CHECK_EQ("next word 16 clocks on", c5509_sync(p, t + 100), 32);
+    c5509_sync(p, t + 132);
+    c5509_read(p, 0x4C0B, t + 132, &v, why, 160);
+    CHECK_EQ("second word", v, 0x5678);
+    c5509_sync(p, t + 132 + 34);
+    c5509_read(p, 0x4C03, t + 166, &v, why, 160);
+    CHECK_EQ("DATDNE after the CRC", v & 0x0001, 0x0001);
+    c5509_read(p, 0x4C0A, t + 166, &v, why, 160);
+    CHECK_EQ("MMCNBLC counted down", v, 0);
+
+    /* writes are not modelled */
+    CHECK_EQ("MMC write refused", c5509_write(p, 0x4C0D, 0x2A18, 1000, why, 160), C5509_UNMODELLED);
+}
+
 void test_c5509(void)
 {
     NgC5509 *p = (NgC5509 *)malloc(sizeof *p);
@@ -405,5 +513,6 @@ void test_c5509(void)
     test_i2c(p, why);
     test_frames(p, why);
     test_dma(p, why);
+    test_mmc_ctl(p, why);
     free(p);
 }

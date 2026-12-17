@@ -211,11 +211,43 @@ What is known:
   0x4D, 0x1F or 0x1C answer, zeroing their data, or adding the real
   firmware's start-up indications (0xE8 to object FF with 00 05 00 00 and
   00 05 00 0F) or a type 00 04 one leaves both the icon and the message.
-- With `--adsp-firmware` the real firmware answers 0x17, 0x4B and 0x4D,
-  then writes 0003h to its own MMC controller (port 4C01h, MMCCTL), which
-  the C5509 model does not have yet, and the emulation stops before the
-  home screen. So it cannot yet show the genuine exchange.
+- With `--adsp-firmware` and the C5509's MMC controllers now modelled,
+  the real firmware gets further. Without a card answering on MMC/SD2 it
+  answers the phone's 0x1F requests with 7F `00 04 00 00 80 15 BE EF`
+  and `00 04 00 01 80 15`, sends indications E8 `00 05 00 2A`, EA
+  `00 09 01 18` and EB `00 09 01 19 80 15`, answers 0xE5 with the
+  indication E4 `00 04 00 00`, 0x1C with 7C `00 01 00 00` and 0x3E with
+  9E `00 04 00 00`, and runs to the home screen. The USB icon stays.
+- With the card connected to MMC/SD2 as on the board, the firmware
+  initialises it itself (CMD0, 1, 2, 3, 10, 9, 7, 16) and reads blocks
+  0, 20h and 0: the partition table and the boot sector. Then it stops at
+  DSP address 021C70h on the opcode 8Dh (bytes 8D 61 8F). TI's SPRU374G
+  has no opcodes 88h-8Fh, but the code is genuine. A loop called with a
+  constant flag (`MOV #1,T0` at 45326Fh) swaps the bytes of each word of
+  the sector in place, and 8D 61 8F, with *AR3 as its X and Y operands,
+  appears to load the word. The DA250's core may have this instruction
+  where the C5509's does not; what it does exactly is not known.
+- The Hotswap application (a native Symbian program that mounts and
+  dismounts drive E:) connects to the System Agent and imports three of
+  its functions, and Sysagx.exe uses state UIDs 101F5CE0h-101F5CE2h. One
+  of these states is likely the cable or card state that keeps E:
+  unmounted.
 
-Next: model the C5509's MMC controller (TI SPRU) far enough for the real
-firmware to answer 0x1F and run on, see what it reports about the cable and
-the card, then give the stand-in the same answer.
+Next: find what 8D 61 8F does, so that the real firmware runs on with the
+card, and see what it reports about the cable then; or read the System
+Agent state Sysagx.exe derives from the audio DSP's indications.
+
+## An ECP game's card gets an invented CID around its token
+
+For an ECP-protected game without an MMC-ID in its name, the card's CID
+is built around the game's token: the token goes into bytes 1-8 and the
+rest is invented (manufacturer 00, revision 1.0, serial 00000001, made
+01/2003). A real card of Glimmerati has the MMC-ID
+`5075817-6c0100c6-b24184a-7000400`, that is CID
+`07 00 04 00 0B 24 18 4A 6C 01 00 C6 05 07 58 17`. Bytes 1-8 match ours,
+but the manufacturer (07), the revision (01), the serial (00C60507), the
+date (58h) and the CRC differ.
+
+To check: whether a game's protection looks at bytes outside the token
+(the manufacturer or the serial); if so, such a game needs the full
+MMC-ID in its file or folder name.

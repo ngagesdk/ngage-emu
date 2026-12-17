@@ -97,6 +97,7 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     size >>= 2;
     m->present = 1;
     m->state = ST_IDLE;
+    m->ext_read = 0;
     m->data = data;
     m->blocks = (size << (mult + 2));
     m->read_only = read_only;
@@ -418,6 +419,60 @@ void ng_mmc_advance(NgMmc *m, u64 now)
            (unsigned)m->reg[R_ARG],
            (m->status & ST_RESP) ? "answered" : fmt != FMT_NONE ? "time-out"
                                                                 : "no response");
+}
+
+int ng_mmc_card_command(NgMmc *m, unsigned idx, u32 arg, u8 out[17], u64 now)
+{
+    u32 keep[4];
+    int keep_n = m->resp_n, keep_i = m->resp_i, len = 0, i;
+    memcpy(keep, m->resp, sizeof keep);
+    m->ext_read = 0; /* a command ends the other host's read */
+    if (idx >= 24 && idx <= 27) {
+        return 0; /* [HYP] not from the DSP: refused as if no card answered */
+    }
+    if (card_command(m, idx, arg, now)) {
+        if ((idx == 17 || idx == 18) && m->data_dir == NG_MMC_READ) {
+            /* the transfer is the other host's: the phone's controller has none */
+            m->data_dir = 0;
+            m->data_left = 0;
+            m->status &= ~ST_DATA_BUSY;
+            m->ext_addr = arg;
+            m->ext_read = 1;
+            if (idx == 17) {
+                m->multi = 0;
+                m->state = ST_TRAN; /* [HYP] back once the block is out */
+            }
+        }
+        if (m->resp_n == 4) { /* R2: the register with its own CRC */
+            out[0] = 0x3F;
+            for (i = 0; i < 16; i++) {
+                out[1 + i] = (u8)(m->resp[i / 4] >> (24 - 8 * (i % 4)));
+            }
+            len = 17;
+        } else {
+            u32 w = m->resp[0];
+            out[0] = idx == 1 ? 0x3Fu : (u8)idx; /* R3 carries 111111b and no CRC */
+            out[1] = (u8)(w >> 24);
+            out[2] = (u8)(w >> 16);
+            out[3] = (u8)(w >> 8);
+            out[4] = (u8)w;
+            out[5] = idx == 1 ? 0xFFu : (u8)(ng_crc7(out, 5) << 1 | 1u);
+            len = 6;
+        }
+    }
+    memcpy(m->resp, keep, sizeof keep);
+    m->resp_n = keep_n;
+    m->resp_i = keep_i;
+    return len;
+}
+
+int ng_mmc_card_read(NgMmc *m, u8 *out, int n)
+{
+    int i;
+    for (i = 0; i < n && m->ext_read && m->ext_addr < m->blocks * NG_MMC_BLOCK; i++) {
+        out[i] = m->data[m->ext_addr++];
+    }
+    return i;
 }
 
 u64 ng_mmc_next_event(const NgMmc *m)

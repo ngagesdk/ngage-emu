@@ -35,7 +35,7 @@
  *   enabled flags raise IIC (vector 23) as they are set, and I2CISRC
  *   reads the highest one's code, clearing AL and NACK [SPRU146D 3].
  *   IRS = 0 resets the module (XRDY and XSMT set);
- * - GPIO inputs read 0 [HYP].
+ * - GPIO inputs read the levels the owner gives (gpio_pins).
  * - the DMA controller [SPRU587E]: six channels with working registers
  *   copied from the configuration registers on enable and, with AUTOINIT,
  *   between blocks (REPEAT, ENDPROG); synchronization events (McBSP
@@ -65,16 +65,25 @@
  *   (c5509_mcbsp_receive) land in DRR at their time, raising REVT and,
  *   with RINTM = 0, RINT; its clock can come from the sample rate
  *   generator (c5509_mcbsp_rclk tells the device its rate);
+ * - the MMC/SD controllers [SPRU593A]: commands with their timing from the
+ *   clock dividers, responses (R1/R3, R2) from the card the owner connects
+ *   (mmc_cmd), response time-outs, and block reads (mmc_data) into MMCDRR
+ *   with DRRDY, the receive DMA event, DATDNE and MMCNBLC; their interrupts
+ *   while EBSR gives them the serial port's pins;
+ * - the ID words at 3800h-3802h, which read 0 [HYP], and REVID;
  * Refused (strict): a timer started without auto-reload (what it does at 0
  * is not documented), a timer clocked from its pin, a McBSP side that
  * would shift data on its own clock and frame sync, digital loopback, a
  * watchdog time-out to NMI or reset, the I2C module as receiver or slave,
- * in repeat mode, with 10-bit addresses, free data format or loopback, any access to the RTC, MMC/SD, USB, ADC and
- * revision registers and the USB clock registers, which are not modelled
- * yet; 8-bit DMA elements, a DMA address outside its port (a time-out on
+ * in repeat mode, with 10-bit addresses, free data format or loopback, any
+ * access to the RTC, USB and ADC registers and the USB clock registers,
+ * which are not modelled yet; MMC writes and stream transfers, DAT3 edge
+ * detection; 8-bit DMA elements, a DMA address outside its port (a time-out on
  * the chip), a DMA access to a register the DMA cannot reach (SPRU587E
  * Table 13) or to the CPU's memory-mapped registers. */
 #include "c5509.h"
+
+#include "log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1202,6 +1211,319 @@ static u64 event_at(const NgC5509 *p, int *what)
     return at;
 }
 
+/* --- MMC/SD controllers [SPRU593A] ----------------------------------- */
+
+#define MMC_FCLK   0x00u
+#define MMC_CTL    0x01u
+#define MMC_CLK    0x02u
+#define MMC_ST0    0x03u
+#define MMC_ST1    0x04u
+#define MMC_IE     0x05u
+#define MMC_TOR    0x06u
+#define MMC_BLEN   0x08u
+#define MMC_NBLK   0x09u
+#define MMC_NBLC   0x0Au
+#define MMC_DRR    0x0Bu
+#define MMC_CMD    0x0Du
+#define MMC_ARGL   0x0Eu
+#define MMC_ARGH   0x0Fu
+#define MMC_RSP0   0x10u
+#define MMC_RSVD   0x19u
+#define MMC_CIDX   0x1Au
+#define MMC_DATRST (1u << 0)
+#define MMC_CMDRST (1u << 1)
+#define MMC_WIDTH  (1u << 2)
+#define MMC_DMAEN  (1u << 8)
+#define MMC_CLKEN  (1u << 8)
+#define ST0_DRRDY  (1u << 10)
+#define ST0_DXRDY  (1u << 9)
+#define ST0_TOUTRS (1u << 4)
+#define ST0_TOUTRD (1u << 3)
+#define ST0_RSPDNE (1u << 2)
+#define ST0_BSYDNE (1u << 1)
+#define ST0_DATDNE (1u << 0)
+#define CMD_DCLR   (1u << 15)
+#define CMD_INIT   (1u << 14)
+#define CMD_DATA   (1u << 13)
+#define CMD_STREAM (1u << 12)
+#define CMD_WRITE  (1u << 11)
+#define CMD_BSYEXP (1u << 8)
+
+static const int mmc_vec[2] = { 7, 13 }; /* XINT1/MMCSD1, XINT2/MMCSD2: SPRS205K Table 3-40 */
+
+static u16 mmc_base(int n)
+{
+    return n ? 0x4C00u : 0x4800u;
+}
+
+/* CPU cycles a bit on the CLK pin takes: the CPU clock divided by FDIV + 1
+ * for the function clock, and that by 2 (CDIV + 1) [SPRU593A 1.4]. */
+static u64 mmc_bit(const NgC5509 *p, int n)
+{
+    u16 b = mmc_base(n);
+    u32 fdiv = p->reg[b + MMC_FCLK] & 0xFFu, cdiv = p->reg[b + MMC_CLK] & 0xFFu;
+    return 2u * (u64)(fdiv + 1u) * (cdiv + 1u);
+}
+
+/* Sets MMCST0 bits; a bit going from 0 to 1 with its MMCIE bit set raises
+ * the MMC interrupt [SPRU593A 1.5] while EBSR gives the serial port to the
+ * MMC controller (mode 01, SPRS205K 3.5.1). */
+static void mmc_raise(NgC5509 *p, int n, u16 bits)
+{
+    u16 b = mmc_base(n), now = (u16)(bits & ~p->reg[b + MMC_ST0]);
+    p->reg[b + MMC_ST0] |= bits;
+    if ((now & p->reg[b + MMC_IE]) && ((p->reg[0x6C00] >> (2 + 2 * n)) & 3) == 1) {
+        p->irq |= 1u << mmc_vec[n];
+    }
+}
+
+/* CMDRST and DATRST together reset the controller: every register but
+ * MMCCTL to its default, the command in progress dropped [SPRU593A
+ * 1.8.3]. DXRDY reads 1 once it has settled (SPRU593A Figure 5-4; the
+ * data manual's 0100h is taken to be off by one bit). */
+static void mmc_reset(NgC5509 *p, int n)
+{
+    int i;
+    u16 b = mmc_base(n);
+    for (i = 0; i < NREGS; i++) {
+        if (regs[i].port >= b && regs[i].port < b + 0x20u && regs[i].port != b + MMC_CTL) {
+            p->reg[regs[i].port] = regs[i].reset;
+        }
+    }
+    p->reg[b + MMC_ST0] = ST0_DXRDY;
+    p->mmc_done[n] = 0;
+    p->mmc_rx[n] = p->mmc_rx_full[n] = 0;
+    p->mmc_rx_at[n] = 0;
+}
+
+/* Clocks a 16-bit word of data takes on DAT0, or on DAT3-0 with WIDTH. */
+static u64 mmc_word_bits(const NgC5509 *p, int n)
+{
+    return p->reg[mmc_base(n) + MMC_CTL] & MMC_WIDTH ? 4u : 16u;
+}
+
+/* A write to MMCCMD sends the command [SPRU593A 5.15]: 80 clocks first
+ * with INIT, then the 48-bit command; a response follows 2 clocks later
+ * (Ncr, [HYP]: the card's fastest) and takes 48 or 136 clocks, and sets
+ * RSPDNE (with BSYEXP also BSYDNE: the card is not busy [HYP]); without a
+ * response RSPDNE is set as the command has gone out. When no card
+ * answers, TOUTRS is set MMCTOR clocks after the command (none with
+ * MMCTOR = 0). With DATA a read follows the response: MMCNBLK blocks
+ * (0: until the next command) of MMCBLEN bytes each, see mmc_rx_step. A
+ * new command ends a read in progress. */
+static const char *mmc_command(NgC5509 *p, int n, u64 now)
+{
+    u16 b = mmc_base(n), cmd = p->reg[b + MMC_CMD];
+    unsigned fmt = (cmd >> 9) & 3u;
+    u64 bit = mmc_bit(p, n), t = now + bit * ((cmd & CMD_INIT ? 80u : 0u) + 48u);
+    int len;
+    if (p->reg[b + MMC_CTL] & MMC_CMDRST) {
+        return NULL; /* the CMD logic is held in reset */
+    }
+    if ((cmd & CMD_DATA) && (cmd & (CMD_WRITE | CMD_STREAM))) {
+        return cmd & CMD_STREAM ? "an MMC stream transfer" : "an MMC write";
+    }
+    if ((cmd & CMD_DATA) && !(p->reg[b + MMC_BLEN] & 0x0FFFu)) {
+        return "an MMC read with MMCBLEN 0";
+    }
+    p->mmc_rx[n] = p->mmc_rx_full[n] = 0;
+    p->mmc_rx_at[n] = 0;
+    if (cmd & CMD_DCLR) {
+        p->reg[b + MMC_ST0] = (u16)((p->reg[b + MMC_ST0] & ~ST0_DRRDY) | ST0_DXRDY);
+    }
+    p->mmc_st[n] = ST0_RSPDNE;
+    p->mmc_resp_len[n] = 0;
+    {
+        /* the card takes every command; a response only counts when one is expected */
+        u32 arg = ((u32)p->reg[b + MMC_ARGH] << 16) | p->reg[b + MMC_ARGL];
+        len = p->mmc_cmd ? p->mmc_cmd(p->mem_ctx, n, cmd & 0x3Fu, arg, p->mmc_resp[n]) : 0;
+    }
+    if (fmt) {
+        if (len) {
+            p->mmc_resp_len[n] = (u8)len;
+            t += bit * (2u + (len > 6 ? 136u : 48u));
+            if (cmd & CMD_BSYEXP) {
+                p->mmc_st[n] |= ST0_BSYDNE;
+            }
+        } else if (p->reg[b + MMC_TOR] & 0xFFu) {
+            t += bit * (p->reg[b + MMC_TOR] & 0xFFu);
+            p->mmc_st[n] = ST0_TOUTRS;
+        } else {
+            t = 0; /* no time-out: it waits for ever */
+        }
+    }
+    p->mmc_done[n] = t;
+    if ((cmd & CMD_DATA) && fmt && p->mmc_resp_len[n]) {
+        /* the start bit 2 clocks after the response (Nac [HYP]), the first word after it */
+        p->mmc_rx[n] = 1;
+        p->mmc_rx_left[n] = p->reg[b + MMC_BLEN] & 0x0FFFu;
+        p->reg[b + MMC_NBLC] = p->reg[b + MMC_NBLK];
+        p->mmc_rx_at[n] = t + bit * (3u + mmc_word_bits(p, n));
+    }
+    ng_log(NG_LOG_DEBUG, "adsp: MMC%d command %u (%04X%04X), %s", n + 1, (unsigned)(cmd & 0x3Fu),
+           (unsigned)p->reg[b + MMC_ARGH], (unsigned)p->reg[b + MMC_ARGL],
+           !fmt ? "no response" : p->mmc_resp_len[n] ? "answered"
+                                                     : "no card answers");
+    return NULL;
+}
+
+/* The command's end: the response into MMCCIDX and MMCRSP7 down
+ * [SPRU593A Tables 5-19, 5-20], then the status. */
+static void mmc_finish(NgC5509 *p, int n)
+{
+    u16 b = mmc_base(n);
+    const u8 *r = p->mmc_resp[n];
+    int len = p->mmc_resp_len[n], i;
+    p->mmc_done[n] = 0;
+    if (len) {
+        p->reg[b + MMC_CIDX] = r[0];
+        for (i = 0; 1 + 2 * i < len; i++) {
+            u16 w = (u16)(r[1 + 2 * i] << 8);
+            if (2 + 2 * i < len) {
+                w |= r[2 + 2 * i];
+            } else {
+                w >>= 8; /* bits 7-0 go to the low half of MMCRSP5 */
+            }
+            p->reg[b + MMC_RSP0 + 7 - i] = w;
+        }
+    }
+    mmc_raise(p, n, p->mmc_st[n]);
+}
+
+/* The next word of a read [SPRU593A 1.7]: two bytes into MMCDRR, the
+ * first in the high half (a last odd byte in the low half), then DRRDY
+ * and with DMAEN the receive event (the McBSP's REVT sync code, SPRS205K
+ * Table 3-4). While MMCDRR is full the clock stops (DRFUL) until it is
+ * read. After a block come its CRC and end bit (17 clocks); MMCNBLC
+ * counts the blocks down, and the last one sets DATDNE. When the card has
+ * no more data, TOUTRD is set [HYP: at once, not after MMCTOD]. */
+static void mmc_rx_step(NgC5509 *p, int n, u64 now)
+{
+    u16 b = mmc_base(n);
+    u64 bit = mmc_bit(p, n);
+    u8 buf[2];
+    int k, got;
+    p->mmc_rx_at[n] = 0;
+    if (p->mmc_rx[n] == 2) { /* the last block's CRC is in */
+        p->mmc_rx[n] = 0;
+        mmc_raise(p, n, ST0_DATDNE);
+        return;
+    }
+    if (p->reg[b + MMC_ST0] & ST0_DRRDY) {
+        p->mmc_rx_full[n] = 1;
+        return;
+    }
+    k = p->mmc_rx_left[n] >= 2 ? 2 : 1;
+    got = p->mmc_data ? p->mmc_data(p->mem_ctx, n, buf, k) : 0;
+    if (got < k) {
+        p->mmc_rx[n] = 0;
+        mmc_raise(p, n, ST0_TOUTRD);
+        ng_log(NG_LOG_DEBUG, "adsp: MMC%d read, the card sends no more data", n + 1);
+        return;
+    }
+    p->reg[b + MMC_DRR] = k == 2 ? (u16)(buf[0] << 8 | buf[1]) : buf[0];
+    mmc_raise(p, n, ST0_DRRDY);
+    if (p->reg[b + MMC_CTL] & MMC_DMAEN) {
+        dma_event(p, revt_sync[n + 1], now);
+    }
+    p->mmc_rx_left[n] -= (u32)k;
+    if (p->mmc_rx_left[n]) {
+        p->mmc_rx_at[n] = now + bit * mmc_word_bits(p, n);
+        return;
+    }
+    if (p->reg[b + MMC_NBLK] && !--p->reg[b + MMC_NBLC]) {
+        p->mmc_rx[n] = 2;
+        p->mmc_rx_at[n] = now + bit * 17u;
+        return;
+    }
+    p->mmc_rx_left[n] = p->reg[b + MMC_BLEN] & 0x0FFFu;
+    p->mmc_rx_at[n] = now + bit * (17u + 3u + mmc_word_bits(p, n));
+}
+
+/* A read of an MMC register: MMCST0 clears on reading but for DRRDY and
+ * DXRDY [SPRU593A 5.5]; MMCST1 shows DRFUL while a read waits on MMCDRR
+ * and CLKSTP while the CLK pin is off; reading MMCDRR clears DRRDY and
+ * lets a waiting read go on. */
+static u16 mmc_read(NgC5509 *p, u16 port, u64 now)
+{
+    int n = port >= 0x4C00;
+    u16 b = mmc_base(n), v = p->reg[port];
+    if (port == b + MMC_ST0) {
+        p->reg[port] &= ST0_DRRDY | ST0_DXRDY;
+    } else if (port == b + MMC_ST1) {
+        v = (u16)(p->mmc_rx_full[n] ? 8u | 2u : p->reg[b + MMC_CLK] & MMC_CLKEN ? 0u
+                                                                                : 2u);
+    } else if (port == b + MMC_DRR) {
+        p->reg[b + MMC_ST0] = (u16)(p->reg[b + MMC_ST0] & ~ST0_DRRDY);
+        if (p->mmc_rx_full[n]) {
+            p->mmc_rx_full[n] = 0;
+            p->mmc_rx_at[n] = now + mmc_bit(p, n) * mmc_word_bits(p, n);
+        }
+    }
+    return v;
+}
+
+static const char *mmc_write(NgC5509 *p, u16 port, u16 v, u16 old, u64 now)
+{
+    int n = port >= 0x4C00;
+    u16 b = mmc_base(n), off = (u16)(port - b);
+    switch (off) {
+    case MMC_CTL:
+        p->reg[port] = (u16)(v & 0x0FFFu);
+        if ((v & (MMC_CMDRST | MMC_DATRST)) == (MMC_CMDRST | MMC_DATRST)) {
+            mmc_reset(p, n);
+        } else if ((v & MMC_DATRST) && !(old & MMC_DATRST)) {
+            p->reg[b + MMC_ST0] = (u16)((p->reg[b + MMC_ST0] & ~ST0_DRRDY) | ST0_DXRDY);
+            p->mmc_rx[n] = p->mmc_rx_full[n] = 0; /* the DAT logic drops the read */
+            p->mmc_rx_at[n] = 0;
+        }
+        if (v & 0x0E38u) {
+            return "MMCCTL's reserved bits";
+        }
+        if (v & 0x00C0u) {
+            return "DAT3 edge detection";
+        }
+        break;
+    case MMC_ST0:
+    case MMC_ST1:
+    case MMC_NBLC:
+        p->reg[port] = old; /* read only */
+        break;
+    case MMC_RSVD:
+        p->reg[port] = 0; /* reserved: reads 0, takes writes [HYP] */
+        break;
+    case MMC_CMD:
+        p->reg[port] = (u16)(v & 0xFF3Fu);
+        return mmc_command(p, n, now);
+    default:
+        break;
+    }
+    return NULL;
+}
+
+/* The MMC controllers' commands and read words that are due by cycle now;
+ * returns the cycles until the next one (U64 max for none). */
+static u64 mmc_sync(NgC5509 *p, u64 now)
+{
+    u64 next = ~(u64)0;
+    int n;
+    for (n = 0; n < 2; n++) {
+        if (p->mmc_done[n] && p->mmc_done[n] <= now) {
+            mmc_finish(p, n);
+        }
+        while (p->mmc_rx_at[n] && p->mmc_rx_at[n] <= now && !p->mmc_done[n]) {
+            mmc_rx_step(p, n, p->mmc_rx_at[n]);
+        }
+        if (p->mmc_done[n] && p->mmc_done[n] - now < next) {
+            next = p->mmc_done[n] - now;
+        }
+        if (p->mmc_rx_at[n] && p->mmc_rx_at[n] > now && p->mmc_rx_at[n] - now < next) {
+            next = p->mmc_rx_at[n] - now;
+        }
+    }
+    return next;
+}
+
 u64 c5509_sync(NgC5509 *p, u64 now)
 {
     u64 next = ~(u64)0;
@@ -1243,6 +1565,12 @@ u64 c5509_sync(NgC5509 *p, u64 now)
     if (p->lock_at && p->lock_at - now < next) {
         next = p->lock_at - now;
     }
+    {
+        u64 m = mmc_sync(p, now);
+        if (m < next) {
+            next = m;
+        }
+    }
     return next;
 }
 
@@ -1277,6 +1605,8 @@ static int modelled(u8 periph)
     case C5509_I2C:
     case C5509_EBSR:
     case C5509_WDT:
+    case C5509_MMC:
+    case C5509_REVID:
         return 1;
     default:
         return 0;
@@ -1302,12 +1632,15 @@ int c5509_read(NgC5509 *p, u16 port, u64 now, u16 *v, char *why, int whylen)
     if (per == C5509_WDT) {
         wd_count(p, now);
     }
+    if (per == C5509_MMC) {
+        mmc_sync(p, now);
+    }
     if (port == I2CISRC) {
         p->reg[port] = i2c_isrc(p);
     }
-    *v = p->reg[port];
-    if (port == 0x3401) { /* IODATA: inputs read 0 [HYP] */
-        *v &= p->reg[0x3400];
+    *v = per == C5509_MMC ? mmc_read(p, port, now) : p->reg[port];
+    if (port == 0x3401) { /* IODATA: inputs read the pins' levels */
+        *v = (u16)((*v & p->reg[0x3400]) | (p->gpio_pins & ~p->reg[0x3400] & 0xFFu));
     }
     if (per == C5509_MCBSP && (port & 0xFF) == 1) {
         p->reg[port + 4] = (u16)(p->reg[port + 4] & ~6u); /* DRR1 read: RRDY, RFULL off */
@@ -1398,6 +1731,17 @@ int c5509_write(NgC5509 *p, u16 port, u16 v, u64 now, char *why, int whylen)
         const char *no;
         wd_count(p, now);
         no = wd_write(p, port, v, old, now);
+        if (no) {
+            return refuse(why, whylen, no, port);
+        }
+        break;
+    }
+    case C5509_REVID:
+        p->reg[port] = old; /* read only */
+        break;
+    case C5509_MMC:
+    {
+        const char *no = mmc_write(p, port, v, old, now);
         if (no) {
             return refuse(why, whylen, no, port);
         }

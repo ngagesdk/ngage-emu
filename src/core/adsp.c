@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define ADSP_GPIO_PULLUPS 0x0003u /* GPIO0, GPIO1 */
+
 #define LINK_PORT 1 /* McBSP1: the link to the main processor */
 
 /* The version string, UTF-16 big-endian: "ENOS<x>-ADSP<y>-HH<z>" [IMG]. */
@@ -309,6 +311,29 @@ static void codec_dac(NgAdsp *d, int slot, u32 w)
     ng_pcm_put(&d->dac, (s16)v, (d->codec_bclk_hz + d->codec_bclks / 2u) / d->codec_bclks);
 }
 
+/* A command MMC controller n sends: only MMC/SD2's pins reach the memory
+ * card slot [SCH: NEM-4 schematics, ADSP and FLASH: MMC2_CMD, MMC2_CLK,
+ * MMC2_DAT0 on the McBSP2 pins; Card and USB Interface: through a level
+ * shifter to the slot the main processor's controller uses too]. */
+static int card_command(void *ctx, int n, unsigned idx, u32 arg, u8 resp[17])
+{
+    NgAdsp *d = (NgAdsp *)ctx;
+    if (n != 1 || !d->card) {
+        return 0;
+    }
+    return ng_mmc_card_command(d->card, idx, arg, resp, d->card_now);
+}
+
+/* The read data the card sends MMC controller n. */
+static int card_data(void *ctx, int n, u8 *buf, int len)
+{
+    NgAdsp *d = (NgAdsp *)ctx;
+    if (n != 1 || !d->card) {
+        return 0;
+    }
+    return ng_mmc_card_read(d->card, buf, len);
+}
+
 static int codec_byte(void *ctx, u16 sar, int byte)
 {
     NgAdsp *d = (NgAdsp *)ctx;
@@ -366,6 +391,13 @@ int ng_adsp_boot(NgAdsp *d, char *err, int errlen)
     d->io->mem_write = dma_mem_write;
     d->io->mem_ctx = d;
     d->io->i2c_byte = codec_byte;
+    d->io->mmc_cmd = card_command;
+    d->io->mmc_data = card_data;
+    /* [SCH: NEM-4 schematics, ADSP and FLASH] GPIO0 and GPIO1 have 100k
+     * pull-ups to VAUX2, GPIO4 a pull-down; GPIO7 is "ADSP USB detect",
+     * high while a USB cable brings VBUS (Card and USB Interface sheet): low,
+     * no cable. The others read low [HYP]. */
+    d->io->gpio_pins = ADSP_GPIO_PULLUPS;
     codec_reset(d);
     d->codec_n = 0;
     d->codec_bclk_hz = d->codec_bclks = 0;

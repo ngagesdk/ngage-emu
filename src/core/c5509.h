@@ -40,6 +40,13 @@ typedef int (*C5509MemWrite)(void *ctx, u32 word, u16 v);
 /* A byte the I2C master sends to the device at 7-bit address sar (byte -1
  * for the address byte itself, a write): 1 if the device acknowledges. */
 typedef int (*C5509I2cByte)(void *ctx, u16 sar, int byte);
+/* A command MMC controller n (0: MMC/SD1, 1: MMC/SD2) sends on its pins:
+ * the card's response (index byte first, 6 bytes for R1/R3, 17 for R2)
+ * into resp; returns its length, 0 when no card answers. */
+typedef int (*C5509MmcCmd)(void *ctx, int n, unsigned idx, u32 arg, u8 resp[17]);
+/* Up to len bytes of the data a card sends to MMC controller n after a
+ * read command, into buf; returns how many it has (0: none). */
+typedef int (*C5509MmcData)(void *ctx, int n, u8 *buf, int len);
 
 /* A DMA channel's working registers [SPRU587E 2]. */
 #define C5509_RXQ 1024 /* words on their way to the McBSP receivers */
@@ -97,11 +104,24 @@ typedef struct NgC5509
     u16 rx_word[C5509_RXQ];
     u8 rx_port[C5509_RXQ];
     u16 rx_head, rx_n;
+    /* MMC/SD controllers 1 and 2 */
+    u64 mmc_done[2];    /* cycle the command in progress ends, 0: none */
+    u16 mmc_st[2];      /* the MMCST0 bits it sets then */
+    u8 mmc_resp[2][17]; /* the card's response it stores then */
+    u8 mmc_resp_len[2];
+    /* a block read in progress: bytes left of the block, the next word's
+     * cycle (0: none), and whether it waits on a full MMCDRR */
+    u32 mmc_rx_left[2];
+    u64 mmc_rx_at[2];
+    u8 mmc_rx[2], mmc_rx_full[2];
     /* Set by the owner after c5509_reset. */
     C5509MemRead mem_read;
     C5509MemWrite mem_write;
     void *mem_ctx;
     C5509I2cByte i2c_byte; /* the devices on the I2C bus (mem_ctx); none: no ACK */
+    C5509MmcCmd mmc_cmd;   /* the cards on the MMC controllers' pins (mem_ctx); none: no card */
+    C5509MmcData mmc_data; /* the card's read data (mem_ctx); none: no data */
+    u16 gpio_pins;         /* levels on GPIO0-7 where the board drives them (set by the owner) */
     /* A DMA transfer met something not modelled: the reason. */
     int failed;
     char why[160];
