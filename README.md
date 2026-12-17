@@ -37,7 +37,9 @@ Run options: `--headless`, `--cycles N`, `--scale N`, `--fullscreen`, `--imei IM
 between the chips: the DSPs' mailbox and serial-line frames, the codec's
 registers, Bluetooth commands, keys), `--trace`, `--lenient`,
 `--adsp-firmware` (runs the audio DSP's own firmware next to the phone's
-instead of its stand-in; slower).
+instead of its stand-in; slower), `--no-idle-skip` (runs every pass of the
+phone's idle loop instead of counting the ones that cannot differ: the
+same run, only slower; for checking).
 With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as
 `ngage-emu keys` lists it, for 100 ms from CPU cycle C. `--wav FILE.wav`
 also writes the phone's sound (16-bit mono, 48 kHz) to a file.

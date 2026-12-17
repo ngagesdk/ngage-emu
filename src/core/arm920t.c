@@ -117,6 +117,7 @@ static void enter_exception(ArmCpu *c, u32 vector, u32 mode, u32 lr, int mask_fi
     arm_switch_mode(c, mode);
     c->spsr = old;
     c->r[14] = lr;
+    c->bus->effects++;
     c->cpsr = (c->cpsr & ~(PSR_T | 0x1Fu)) | mode | PSR_I | (mask_fiq ? PSR_F : 0u);
     arm_write_pc(c, ((c->cp15.control & CR_V) ? 0xFFFF0000u : 0u) + vector);
     c->insn_cycles += T_EXCEPTION;
@@ -155,6 +156,7 @@ void arm_exc_data_abort(ArmCpu *c)
 
 static void data_fault(ArmCpu *c, u32 va, u32 fsr)
 {
+    c->bus->effects++;
     if (c->abort) {
         return; /* only the first fault is recorded */
     }
@@ -290,6 +292,7 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
     u8 cb = 0;
     int cyc = 0, buffered;
     ArmFastPage *e;
+    c->bus->effects++;
     if ((c->cp15.control & CR_A) && (va & (u32)(size - 1))) {
         data_fault(c, va, 0x1);
         return;
@@ -383,7 +386,7 @@ void arm_reset(ArmCpu *c)
     u64 cycles = c->cycles;
     int (*rom_hle)(struct ArmCpu *, void *, u32) = c->rom_hle;
     void *rom_hle_ctx = c->rom_hle_ctx;
-    u32 fw_hook_pc = c->fw_hook_pc;
+    u32 fw_hook_pc = c->fw_hook_pc, idle_pc = c->idle_pc;
     int (*fw_hook)(struct ArmCpu *, void *) = c->fw_hook;
     void *fw_hook_ctx = c->fw_hook_ctx;
     memset(c, 0, sizeof *c);
@@ -397,6 +400,7 @@ void arm_reset(ArmCpu *c)
     c->fw_hook_pc = fw_hook_pc;
     c->fw_hook = fw_hook;
     c->fw_hook_ctx = fw_hook_ctx;
+    c->idle_pc = idle_pc;
     c->lfsr = 0xACE1u;
     /* Registers other than CPSR are UNPREDICTABLE after reset; zero them
      * so runs are deterministic. CPSR: SVC, IRQ and FIQ masked, ARM. */
@@ -408,10 +412,76 @@ void arm_reset(ArmCpu *c)
 void arm_set_irq(ArmCpu *c, int level) { c->irq_line = level; }
 void arm_set_fiq(ArmCpu *c, int level) { c->fiq_line = level; }
 
+/* ---- idle skip ----
+ *
+ * When the CPU comes to idle_pc twice in one arm_run in the same state
+ * (registers, banked registers, PSRs, interrupt lines, pending load
+ * latencies counted from the cycle count, the bus's last address for
+ * sequential accesses, and the fast paths' generation, which moves with
+ * any TLB or CP15 change) and nothing in between can have changed the
+ * machine (NgBus.effects: no store, exception, fault, coprocessor write,
+ * hook or device access other than a read that changes nothing), then the
+ * pass between the two is a pure function of a state that it left as it
+ * found it. Every later pass is the same pass with the same cycles, until
+ * something outside the CPU changes, which only happens between arm_run
+ * calls (machine.c advances the devices there). So the passes that end
+ * before the budget does are counted instead of run: the cycle count and
+ * the pending load latencies move on by whole passes. What the CPU and the
+ * machine do afterwards is the same, cycle for cycle, as if they had run.
+ * Off while tracing, so that the trace shows every instruction. */
+static void idle_state(const ArmCpu *c, ArmIdleState *s)
+{
+    int i;
+    memset(s, 0, sizeof *s);
+    s->effects = c->bus->effects;
+    s->gen = c->bus->gen;
+    for (i = 0; i < 16; i++) {
+        s->ready[i] = c->reg_ready[i] > c->cycles ? c->reg_ready[i] - c->cycles : 0;
+    }
+    memcpy(s->r, c->r, sizeof s->r);
+    s->cpsr = c->cpsr;
+    s->spsr = c->spsr;
+    memcpy(s->bank_r13, c->bank_r13, sizeof s->bank_r13);
+    memcpy(s->bank_r14, c->bank_r14, sizeof s->bank_r14);
+    memcpy(s->bank_spsr, c->bank_spsr, sizeof s->bank_spsr);
+    memcpy(s->usr_r8_12, c->usr_r8_12, sizeof s->usr_r8_12);
+    memcpy(s->fiq_r8_12, c->fiq_r8_12, sizeof s->fiq_r8_12);
+    s->last_addr = c->bus->last_addr;
+    s->irq_line = c->irq_line;
+    s->fiq_line = c->fiq_line;
+    s->wfi = c->wfi;
+}
+
+static void idle_check(ArmCpu *c, u64 end)
+{
+    ArmIdleState now;
+    idle_state(c, &now);
+    if (c->idle.valid && !memcmp(&now, &c->idle.st, sizeof now)) {
+        u64 pass = c->cycles - c->idle.cycles;
+        u64 n = (end - 1u - c->cycles) / pass, skip = n * pass;
+        int i;
+        for (i = 0; i < 16; i++) {
+            if (c->reg_ready[i] > c->cycles) {
+                c->reg_ready[i] += skip;
+            }
+        }
+        if (c->ready_max > c->cycles) {
+            c->ready_max += skip;
+        }
+        c->cycles += skip;
+        c->idle.cycles = c->cycles;
+        return;
+    }
+    memcpy(&c->idle.st, &now, sizeof now);
+    c->idle.cycles = c->cycles;
+    c->idle.valid = 1;
+}
+
 ArmStop arm_run(ArmCpu *c, u64 budget)
 {
     u64 end = c->cycles + budget;
     c->stop = ARM_STOP_NONE;
+    c->idle.valid = 0;
     while (c->cycles < end) {
         u32 insn = 0;
         int f, thumb;
@@ -443,14 +513,22 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
             continue;
         }
 
-        if (c->fw_hook && c->pc == c->fw_hook_pc && c->fw_hook(c, c->fw_hook_ctx)) {
-            c->cycles += 1u;
-            continue;
+        if (c->pc == c->idle_pc && !c->trace) {
+            idle_check(c, end);
+        }
+
+        if (c->fw_hook && c->pc == c->fw_hook_pc) {
+            c->bus->effects++;
+            if (c->fw_hook(c, c->fw_hook_ctx)) {
+                c->cycles += 1u;
+                continue;
+            }
         }
 
         /* On-chip ROM: emulate the routine instead of fetching (asic.c). */
         if (c->rom_hle && (c->pc & ~0xFFFu) == 0x58000000u) {
             u32 off = c->pc & 0xFFFu;
+            c->bus->effects++;
             if (off >= 0xCF4u && off <= 0xF38u &&
                 c->rom_hle(c, c->rom_hle_ctx, off)) {
                 c->cycles += (u64)(c->insn_cycles > 0 ? c->insn_cycles : 1);

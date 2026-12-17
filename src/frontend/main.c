@@ -69,6 +69,8 @@ static void usage(void)
             "  --verbose        also log each message and setting between the chips\n"
             "  --trace          log every instruction (and what --verbose logs)\n"
             "  --trace-from N   log every instruction from CPU cycle N on\n"
+            "  --no-idle-skip   run every pass of the phone's idle loop (the run is the\n"
+            "                   same, only slower; for checking)\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
             "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
@@ -885,7 +887,7 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, from_name;
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, from_name, idle_skip = 1;
     NgCard card;
     u64 trace_from = 0;
     u8 *flash, *image;
@@ -902,6 +904,8 @@ static int cmd_run(int argc, char **argv)
             trace_from = strtoull(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--lenient")) {
             lenient = 1;
+        } else if (!strcmp(argv[i], "--no-idle-skip")) {
+            idle_skip = 0;
         } else if (!strcmp(argv[i], "--verbose")) {
             verbose = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {
@@ -1022,6 +1026,9 @@ static int cmd_run(int argc, char **argv)
     m->asic.rtc_start = host_local_seconds();
     m->cpu.trace = trace;
     m->cpu.trace_from = trace_from;
+    if (!idle_skip) {
+        m->cpu.idle_pc = 0;
+    }
     m->cpu.strict = !lenient;
     if (trace) {
         ng_log_set_level(NG_LOG_TRACE);

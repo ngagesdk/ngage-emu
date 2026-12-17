@@ -83,13 +83,34 @@ typedef struct ArmCp15
 
 typedef struct ArmFastPage
 {
-    u64 gen;   /* NgBus.gen when filled; 0 = empty */
-    u32 key;   /* virtual page | 1 for user-mode permissions */
-    u32 pa;    /* physical page */
-    u8 *host;  /* host memory for the page, or NULL: use the bus */
+    u64 gen;  /* NgBus.gen when filled; 0 = empty */
+    u32 key;  /* virtual page | 1 for user-mode permissions */
+    u32 pa;   /* physical page */
+    u8 *host; /* host memory for the page, or NULL: use the bus */
     int cost_n, cost_s;
     int free_; /* no memory cycles (cache hit or write buffer) */
 } ArmFastPage;
+
+/* The idle skip (arm920t.c): what the CPU looked like when it last came
+ * to ArmCpu.idle_pc. Compared whole with memcmp, so it is filled from a
+ * zeroed one and copied with memcpy. */
+typedef struct ArmIdleState
+{
+    u64 effects, gen; /* NgBus.effects, NgBus.gen */
+    u64 ready[16];    /* reg_ready[] less the cycle count; 0 = no wait */
+    u32 r[16], cpsr, spsr;
+    u32 bank_r13[6], bank_r14[6], bank_spsr[6];
+    u32 usr_r8_12[5], fiq_r8_12[5];
+    u32 last_addr; /* NgBus.last_addr */
+    int irq_line, fiq_line, wfi;
+} ArmIdleState;
+
+typedef struct ArmIdleMark
+{
+    int valid; /* set in this arm_run */
+    u64 cycles;
+    ArmIdleState st;
+} ArmIdleMark;
 
 /* Why run() returned */
 typedef enum
@@ -154,6 +175,13 @@ typedef struct ArmCpu
     u32 fw_hook_pc;
     int (*fw_hook)(struct ArmCpu *c, void *ctx);
     void *fw_hook_ctx;
+
+    /* Idle skip (arm920t.c): a PC where the software polls for something
+     * that only an event outside the CPU brings (machine.c: ENOS's idle
+     * loop); 0 = none. Passes of a loop through it that cannot differ
+     * from the last one are counted instead of run. */
+    u32 idle_pc;
+    ArmIdleMark idle;
 } ArmCpu;
 
 void arm_init(ArmCpu *cpu, NgBus *bus);

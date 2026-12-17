@@ -88,6 +88,20 @@ the same result, the same data and the same cycles as the full path:
   TLB refill, any flash command, a new mapping, reset); all remembered
   pages are then dropped.
 - Load-use interlocks are checked only while a load result is pending.
+- Idle skip: ENOS waits for interrupts in a loop that reads the
+  interrupt controller's six status registers (`0x514AF5C8`). When the CPU
+  comes to that PC twice within one run slice in the same state
+  (registers, PSRs, interrupt lines, pending load latencies, the bus's
+  last address, `NgBus.gen`) and nothing between could have changed the
+  machine (`NgBus.effects`: no store, exception, fault, coprocessor write,
+  hook, or device access other than a read the device marks as changing
+  nothing), every later pass is the same pass. The passes that end before
+  the slice does are counted instead of run. Devices change only between
+  slices, so the result is the same, cycle for cycle. `--no-idle-skip`
+  runs every pass; a boot to the home screen, the Memory screen through
+  the menus, and a run with `--adsp-firmware` end in the same registers,
+  cycles, screen and flash both ways (with the clock pinned, since it
+  starts from the host's).
 
 A full boot with a scripted key sequence, hashed (registers, cycles, SDRAM,
 screen, flash) every 25M cycles, matches the plain path exactly.

@@ -549,6 +549,7 @@ static void coproc_reg(ArmCpu *c, u32 i)
         c->insn_cycles += T_MRC;
     } else {
         v = (rd == 15) ? c->pc + 12u : R(c, rd);
+        c->bus->effects++;
         if (!cp15_mcr(c, opc1, crn, crm, opc2, v)) {
             undefined(c, i, "MCR p15");
             return;

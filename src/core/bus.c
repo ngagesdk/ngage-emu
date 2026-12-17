@@ -146,11 +146,13 @@ u32 ng_bus_read(NgBus *bus, u32 addr, int size, int *cycles)
     if (!r || addr - r->base + (u32)size > r->size) {
         fault(bus, addr, 0, size, 0);
         bus->last_addr = 0xFFFFFFFFu;
+        bus->effects++;
         return 0;
     }
     charge(bus, r, addr, cycles);
     off = addr - r->base;
     if (!r->mem) {
+        bus->effects++;
         return r->io_read ? r->io_read(r->io_ctx, off, size) : 0;
     }
     switch (size) {
@@ -171,6 +173,7 @@ void ng_bus_write(NgBus *bus, u32 addr, u32 value, int size, int *cycles)
 {
     NgRegion *r = find(bus, addr);
     u32 off;
+    bus->effects++;
     if (!r || addr - r->base + (u32)size > r->size) {
         fault(bus, addr, 1, size, value);
         bus->last_addr = 0xFFFFFFFFu;

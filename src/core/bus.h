@@ -53,6 +53,12 @@ typedef struct NgBus
     /* Moves on whenever something that the CPU's fast paths remember may
      * have changed: a mapping, a device's read mode, a TLB, CP15. */
     u64 gen;
+    /* Moves on with everything that may change the machine as the CPU
+     * runs: every device register access (a device takes back a read
+     * that changes nothing with ng_bus_no_effect), every write, every
+     * fault, and the CPU's stores, exceptions, coprocessor writes and
+     * hooks (arm920t.c). The CPU's idle skip compares it. */
+    u64 effects;
 } NgBus;
 
 void ng_bus_init(NgBus *bus);
@@ -80,6 +86,11 @@ void ng_bus_unhandled(NgBus *bus, const char *dev, u32 addr, int write, int size
 u8 *ng_bus_direct(NgBus *bus, u32 addr, int write, u32 *avail, int *cost_n, int *cost_s);
 
 static inline void ng_bus_changed(NgBus *bus) { bus->gen++; }
+
+/* For a device's register read, from its read function: the read changes
+ * nothing (no state, no interrupt line) and its value does not depend on
+ * the time, so the same read again gives the same value. */
+static inline void ng_bus_no_effect(NgBus *bus) { bus->effects--; }
 
 /* Charges an access the way ng_bus_read and ng_bus_write do. */
 static inline void ng_bus_charge(NgBus *bus, u32 addr, int cost_n, int cost_s, int *cycles)

@@ -911,7 +911,9 @@ static void update_lines(NgAsic *a)
 }
 
 /* Reads of +14: the lowest pending source among `enable`, plus 1; 0 if
- * none. A latched source (a timer) is acknowledged by the read; a source
+ * none, a read that changes nothing (so the CPU's idle skip can count the
+ * idle loop's passes). A latched source (a timer) is acknowledged by the
+ * read; a source
  * held by an interrupt group stays until the group's handler clears it,
  * since ENOS's idle loop (flash 0xAF5C8) polls +14 of every bank with
  * interrupts masked and then expects them to be taken [ROM]. */
@@ -920,6 +922,7 @@ static u32 intc_take(NgAsic *a, int b, u32 enable)
     u32 p = (a->source[b] | a->level[b]) & enable;
     int n = 0;
     if (!p) {
+        ng_bus_no_effect(a->bus);
         return 0;
     }
     while (!(p & (1u << n))) {
@@ -2659,10 +2662,12 @@ static u32 periph_read(void *ctx, u32 off, int size)
          * the three banks to see whether any interrupt is waiting. [ROM] */
         if (off >= INTC_IRQ && off < INTC_IRQ + NG_INTC_BANKS * INTC_STEP && (off & 0x3F) == 0x10) {
             int b = (int)((off - INTC_IRQ) / INTC_STEP);
+            ng_bus_no_effect(a->bus);
             return (a->source[b] | a->level[b]) & a->irq_enable[b];
         }
         if (off >= INTC_FIQ && off < INTC_FIQ + NG_INTC_BANKS * INTC_STEP && (off & 0x3F) == 0x10) {
             int b = (int)((off - INTC_FIQ) / INTC_STEP);
+            ng_bus_no_effect(a->bus);
             return (a->source[b] | a->level[b]) & a->fiq_enable[b];
         }
         if (off >= INTC_IRQ && off < INTC_IRQ + NG_INTC_BANKS * INTC_STEP && (off & 0x3F) == 0x14) {

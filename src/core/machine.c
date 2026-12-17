@@ -25,7 +25,8 @@
 
 /* [ROM] RAM: kind-2 region at 0x0A000000, 16 MB, the size of the NEM-4's
  * 128 Mbit SDRAM. The bootstrap probes it with test patterns. */
-#define SDRAM_PA 0x0A000000u
+#define SDRAM_PA     0x0A000000u
+#define ENOS_IDLE_PC 0x514AF5C8u
 
 /* --- first boot: C: drive -------------------------------------------------
  *
@@ -117,6 +118,12 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     ng_bus_map(&m->bus, "sdram", SDRAM_PA, SDRAM_SIZE, m->sdram, 1, SDRAM_COST_N, SDRAM_COST_S);
 
     arm_init(&m->cpu, &m->bus);
+    /* [ROM] ENOS's idle loop (0x514AF5C8-0x514AF620) reads +14 of the
+     * interrupt controller's three IRQ and three FIQ banks until one has
+     * something pending. Its passes are counted instead of run while
+     * nothing is (arm920t.c: the skip is exact, so this only says where
+     * to look for it). */
+    m->cpu.idle_pc = ENOS_IDLE_PC;
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     for (i = 0; i < NG_FLASH_CHIPS; i++) {
         ng_flash_set_clock(&m->flash[i], &m->cpu.cycles, &m->asic.cpu_hz);

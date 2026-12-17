@@ -1,6 +1,9 @@
 #include "test.h"
 #include "test_programs.h"
 
+#include <stdio.h>
+#include <string.h>
+
 static TestRig rig;
 
 #define RUN(p) rig_run(&rig, p, sizeof p)
@@ -84,6 +87,98 @@ static void mul(void)
     CHECK_EQ("umlal hi", REG(8), 2);
 }
 
+/* --- idle skip ---------------------------------------------------------- */
+
+/* A loop polling a device register at 0x10000 until it reads non-zero,
+ * then storing the value + 1 at 0x2000 (a byte load: its result comes
+ * late enough to hold up the add):
+ *   00 mov r0, #0x10000    08 loop: ldrb r1, [r0]   10 cmp r1, #0
+ *   04 mov r2, #0x2000     0C add r3, r1, #1        14 beq loop
+ *   18 str r3, [r2]        1C b . */
+static const u32 idle_prog[] = { 0xE3A00801u, 0xE3A02A02u, 0xE5D01000u, 0xE2813001u,
+                                 0xE3510000u, 0x0AFFFFFBu, 0xE5823000u, 0xEAFFFFFEu };
+
+typedef struct IdleRig
+{
+    NgBus bus;
+    ArmCpu cpu;
+    u8 ram[0x4000];
+    u32 value;
+    int reads, pure;
+} IdleRig;
+
+static u32 idle_io_read(void *ctx, u32 off, int size)
+{
+    IdleRig *r = (IdleRig *)ctx;
+    (void)off;
+    (void)size;
+    r->reads++;
+    if (r->pure) {
+        ng_bus_no_effect(&r->bus);
+    }
+    return r->value;
+}
+
+static void idle_rig(IdleRig *r, u32 idle_pc, int pure)
+{
+    u32 i;
+    memset(r, 0, sizeof *r);
+    for (i = 0; i < sizeof idle_prog / 4; i++) {
+        r->ram[4 * i] = (u8)idle_prog[i];
+        r->ram[4 * i + 1] = (u8)(idle_prog[i] >> 8);
+        r->ram[4 * i + 2] = (u8)(idle_prog[i] >> 16);
+        r->ram[4 * i + 3] = (u8)(idle_prog[i] >> 24);
+    }
+    ng_bus_init(&r->bus);
+    ng_bus_map(&r->bus, "ram", 0, sizeof r->ram, r->ram, 1, 1, 1);
+    ng_bus_map_io(&r->bus, "io", 0x10000, 0x100, idle_io_read, NULL, r, 5, 5);
+    arm_init(&r->cpu, &r->bus);
+    r->cpu.idle_pc = idle_pc;
+    r->pure = pure;
+}
+
+/* Runs both rigs through the same budgets, the register turning non-zero
+ * between two runs, and checks that they stay the same cycle for cycle. */
+static void idle_case(const char *name, u32 idle_pc, int pure, int skips)
+{
+    static IdleRig a, b;
+    static const u64 budget[] = { 3, 1000, 4567, 100000, 77, 250000 };
+    char what[80];
+    int i, same = 1;
+    idle_rig(&a, idle_pc, pure);
+    idle_rig(&b, 0, pure);
+    for (i = 0; i < 8; i++) {
+        u64 n = i < 6 ? budget[i] : 1000;
+        int k;
+        if (i == 6) {
+            a.value = b.value = 5;
+        }
+        arm_run(&a.cpu, n);
+        arm_run(&b.cpu, n);
+        same &= a.cpu.cycles == b.cpu.cycles && a.cpu.next_pc == b.cpu.next_pc &&
+                !memcmp(a.cpu.r, b.cpu.r, sizeof a.cpu.r) && a.cpu.cpsr == b.cpu.cpsr;
+        for (k = 0; k < 16; k++) {
+            u64 ra = a.cpu.reg_ready[k] > a.cpu.cycles ? a.cpu.reg_ready[k] - a.cpu.cycles : 0;
+            u64 rb = b.cpu.reg_ready[k] > b.cpu.cycles ? b.cpu.reg_ready[k] - b.cpu.cycles : 0;
+            same &= ra == rb;
+        }
+    }
+    snprintf(what, sizeof what, "%s: same run", name);
+    CHECK_EQ(what, same, 1);
+    snprintf(what, sizeof what, "%s: loop left", name);
+    CHECK_EQ(what, a.ram[0x2000], 6);
+    snprintf(what, sizeof what, "%s: passes skipped", name);
+    CHECK_EQ(what, a.reads * 100 < b.reads, skips);
+}
+
+static void idle_skip(void)
+{
+    idle_case("idle skip", 0x08, 1, 1);
+    idle_case("idle skip, load pending", 0x0C, 1, 1);
+    idle_case("idle skip, read with an effect", 0x08, 0, 0);
+    idle_case("idle skip, pc outside the loop", 0x18, 1, 0);
+}
+
 void test_cpu(void)
 {
     alu();
@@ -92,4 +187,5 @@ void test_cpu(void)
     modes();
     thumb();
     mul();
+    idle_skip();
 }
