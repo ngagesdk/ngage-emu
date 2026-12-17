@@ -38,40 +38,57 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   `Ph_m2d.c`, 0x515D1F80); F1/0xA0 and F2/0x0A come just before. Nothing
   else is sent: no cell search is ever requested.
 - The DSP's F0 messages reach `Ph_ctrl.c` (0x514DAAE0 on) as event 0x1802,
-  laid out `02 18 | length | message id | payload`; the state machine
-  takes ids 0x80, 0x86 and 0x8C. For 0x80, the frame dispatch (0x515DC930,
+  laid out `02 18 | length | message id | payload`. Each state of the
+  state machine waits for an event, checks it is 0x1802 and compares the
+  id byte at 0x800C91A4; ids tested somewhere are 0x80, 0x82-0x84,
+  0x86-0x8C, 0x8F, 0x90, 0x93, 0x9D, 0x9E and 0xA0-0xA3. For 0x80, the frame dispatch (0x515DC930,
   table 0x515DC97C) reads payload byte 0 as a sub-type (0x50, 0x51, 0x52,
   0x61, 0x62, 0x71, 0x72, 0x81, 0x92, 0xA1, 0xB1 have handlers), bit 0 of
   byte 2, and bytes 3-5 as a 24-bit value, likely the TDMA frame number.
 - An experiment sending F0/0x80 sub-type 0x50 every 4.615 ms after F0/0x56
   is taken: each becomes an internal event 0x03FA, `Ph_rph.c` runs, ENOS
-  stops sending the link check, and the phone stays up. Still no cell
-  search: the network side (`Rm_ctrl.c`, `Rr_ctrl.c`) never asks layer 1
-  to scan, so what it waits for is the next thing to find.
+  stops sending the link check, and the phone stays up. Sub-type 0x50
+  frames are read only up to payload byte 7 (sub-type, flags, frame
+  number, a 16-bit value at bytes 6-7); they carry no measurements.
 - Answering F1/0xA0 with id + 1 and a zero payload stops layer 1 before
   F0/0x56: a wrong answer stalls it, so answers must be decoded, not guessed.
 - ENOS has about 24 layer-1 commands for the DSP, F0 ids 0x03-0x5A, all
   built in `Ph_m2d.c` (0x515D1E18-0x515D3A00) and sent mostly from
   `Ph_ctrl.c`'s state machine; F0/0x56 is the only one sent at start-up.
 - F0/0x86 from the DSP with payload byte 0 = 0x80 (handler 0x515DD544,
-  internal event 0x14) is taken as the DSP's start-up acknowledgement:
-  sent after F0/0x56, ENOS answers with F0/0x1B carrying a 23-byte LAPDm
-  frame (`01 03 01` then 0x2B fill), priming the uplink.
-- ENOS's trace points (0x51529098, r0 = module << 16 | event) show the
-  sequence. At ~915M cycles RM decides, RR asks layer 1 for a cell search
-  (internal message 0x3EC), and `Ph_cssh.c`'s handler (0x515DA79C)
-  receives it with argument 3: "find the last serving cell again". That
-  path (0x515DAC04) needs the last cell's record at `*0x800CD884`, kept by
-  `Ph_cpdh.c` from data in flash, to match the stored frequency list at
-  `*0x800CD8D0` (0x80060AF8). On this flash there is no last cell, so it
-  returns 4 without a command to the DSP. `Ph_ctrl` (0x514DADC6) always
-  passes event 3 for RR's request and stores the 4 in the request's status
-  byte (+6); 3 there would go on at once (0x514D9596), so 4 looks like
-  "pending". Event 2 starts a search at once (0x515DB0FC); `Ph_ctrl` sends
-  it only from the handler with trace 0x2C3 (0x514CB622, then 0x514DC7F6),
-  which runs when its pending flag 0x3A is set (0x514DD11C tests it; it is
-  set at 0x514C95B8 on a path that needs a serving cell). How a phone with
-  no stored cell gets from "pending" to a full band search is the next
+  internal event 0x14) is taken a- ENOS's trace points (0x51529098, r0 = module << 16 | event) show the
+  sequence. The cell search is `Ph_cssh.c`'s state machine (0x515DA79C,
+  state halfword at 0x8000B974, 11 states, table 0x515DA7C8). Its result
+  tells `Ph_ctrl` what to send, through the request's byte +6
+  (0x514D8E0E on): 0 = the power scan F0/0x56 (0x514D99B8 -> 0x515E4990),
+  1 = F0/0x55 (0x515D1EE0; payload a flags byte and a table value chosen
+  by the request's type, here `03 05 00 00`), 2 = F0/0x4B (0x515D2088;
+  here `03 01 00 00`), 4 = nothing yet.
+- The first search does start, at ~887M cycles: `Ph_ctrl` passes event 1
+  twice, then event 0, which moves the search from state 8 to state 5 and
+  sends F0/0x56 (`01 00 00 00` and 160 bytes of 0xFF: no carriers stored,
+  likely "scan the band"). In state 5 `Ph_ctrl` waits (0x514D8AD0) for the
+  DSP's ids 0x87 (ignored), 0x89, 0x80, 0x8A and 0x8B. RR's later request
+  (~915M, event 3, "find the last serving cell") needs a stored last cell
+  (`*0x800CD884` matching `*0x800CD8D0`); this flash has none, so it is
+  left pending (result 4) while the scan runs. Without answers to the scan
+  nothing more happens.
+- An experiment answering the scan moves the search on:
+  - F0/0x8A with a 16-bit ARFCN in payload bytes 0-1 (only those are read;
+    0x515E4470 files the carrier in `Ph_cpdh.c`'s list, 0x800CD870 counts
+    the expected reports down) takes the search from state 5 to 10, and
+    ENOS sends F0/0x55.
+  - F0/0x8B, whose payload is not read (a "done" indication, handled by
+    0x515DBFBC), moves it on again, and ENOS sends F0/0x4B.
+  - The search then loops in states 9 and 10, picking its next command
+    from its list on each event 0 (0x515DACB0). Where the received levels
+    come from is not found: no message read so far carries one, so they may
+    sit in memory the DSP shares with the MCU. Decoding F0/0x55 and 0x4B,
+    and the answers they expect (likely frequency correction and
+    synchronisation on the carrier, then its broadcast channel), is the
+    next step.
+
+m "pending" to a full band search is the next
   thing to find; Ph_cpdh's power measurements (F0/0x56 may carry the
   carrier list, all 0xFF here) are the likely link.
 
