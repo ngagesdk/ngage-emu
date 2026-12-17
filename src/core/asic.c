@@ -2189,7 +2189,7 @@ void ng_asic_advance(NgAsic *a, u64 now)
     adsp_advance(a, now);
     lprf_advance(a, now);
     sim_advance(a, now);
-    if (a->mmc.done_at && now >= a->mmc.done_at) {
+    if (ng_mmc_next_event(&a->mmc) <= now) {
         ng_mmc_advance(&a->mmc, now);
         mmc_lines(a);
     }
@@ -2434,8 +2434,9 @@ static void lcd_data(NgAsic *a, u32 v)
  * cleared through +68 and set through +64 (0x50324D04).
  * [EXT] (MiSTer core) +08 = 2 starts, 0 stops; +14 source, +20
  * destination, +2C count: 32-bit words minus one towards the LCD port,
- * but bytes for the card port (0x10120624; card transfers are not
- * modelled yet). Addresses 0x10xxxxxx are the peripherals at 0x0Cxxxxxx.
+ * but bytes minus one for the card port (0x10120624; epbus.dll reads a
+ * block with +14 = the port, +18 = 0, +24 = 4, +2C = 511). Addresses
+ * 0x10xxxxxx are the peripherals at 0x0Cxxxxxx.
  * [HYP] +18 / +24 are the source / destination step in bytes; when the
  * transfer ends +08 reads 0 and the channel's interrupt (bank 0 source
  * 6 + n, the kernel's DMA0-DMA6) is raised. */
@@ -2444,11 +2445,37 @@ static u32 dma_addr(u32 x)
     return (x >> 28) == 1u ? x - 0x04000000u : x;
 }
 
+/* [HYP] How often a channel waiting for the card checks again, cycles. */
+#define DMA_CARD_RETRY 500u
+
+/* Whether DMA address x is the card's data port. */
+static int dma_card_port(u32 x)
+{
+    return dma_addr(x) == NG_PERIPH_PA + MMC + 0x24u;
+}
+
+/* The 32-bit words channel ch moves. */
+static u32 dma_words(const NgAsic *a, int ch)
+{
+    const u32 *r = a->dma_reg[ch];
+    if (dma_card_port(r[5]) || dma_card_port(r[8])) {
+        return (r[11] + 1u + 3u) / 4u; /* bytes minus one */
+    }
+    return r[11] + 1u;
+}
+
 static void dma_finish(NgAsic *a, int ch)
 {
     u32 *r = a->dma_reg[ch];
-    u32 src = r[5], dst = r[8], n = r[11] + 1u, i;
+    u32 src = r[5], dst = r[8], n = dma_words(a, ch), i;
     int cyc = 0;
+    if ((dma_card_port(src) && !ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
+        (dma_card_port(dst) && !ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE))) {
+        /* [HYP] The card paces the channel: nothing moves until it has
+           data for the port, or takes data, after its command. */
+        a->dma_done_at[ch] = a->now + DMA_CARD_RETRY;
+        return;
+    }
     a->dma_done_at[ch] = 0;
     for (i = 0; i < n; i++) {
         u32 w = ng_bus_read(a->bus, dma_addr(src), 4, &cyc);
@@ -2468,7 +2495,7 @@ static void dma_write(NgAsic *a, u32 off, u32 v)
         return;
     }
     if (v == 2u) {
-        u64 words = (u64)a->dma_reg[ch][11] + 1u;
+        u64 words = dma_words(a, ch);
         a->dma_done_at[ch] = a->cpu->cycles + 1u + words * DMA_WORD_NS * a->cpu_hz / 1000000000u;
     } else if (v == 0u) {
         a->dma_done_at[ch] = 0;

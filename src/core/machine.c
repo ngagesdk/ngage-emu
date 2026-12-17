@@ -146,6 +146,9 @@ void ng_machine_reset(NgMachine *m)
     int i;
     arm_reset(&m->cpu);
     ng_asic_reset(&m->asic);
+    if (m->card) {
+        ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, 0);
+    }
     for (i = 0; i < NG_FLASH_CHIPS; i++) {
         ng_flash_reset(&m->flash[i]);
     }

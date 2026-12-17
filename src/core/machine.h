@@ -43,6 +43,10 @@ typedef struct NgMachine
     u32 keys;
     char imei[NG_IMEI_DIGITS + 1]; /* see imei.h */
     u8 mmc_cid[NG_CID_BYTES];      /* the memory card's CID, see mmccid.h */
+    /* The memory card in the slot: its contents (card_blocks 512-byte
+     * blocks, kept by the host), or NULL for an empty slot. */
+    u8 *card;
+    u32 card_blocks;
     /* Current ARM920T clock: NG_SYSCLK_HZ after reset, then whatever the
      * guest programs into the MCU DPLL. */
     u32 cpu_hz;

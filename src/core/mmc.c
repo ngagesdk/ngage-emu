@@ -1,5 +1,6 @@
 /* ngage-emu: the MMC host controller and the card in the slot. See mmc.h. */
 #include "mmc.h"
+#include "mmccid.h"
 
 #include "log.h"
 
@@ -9,6 +10,8 @@
 #define R_STATUS (0x18u >> 2)
 #define R_CMD    (0x1Cu >> 2)
 #define R_ARG    (0x20u >> 2)
+#define R_DCTRL  (0x08u >> 2)
+#define R_DATA   (0x24u >> 2)
 
 #define CTRL_START 0x01u
 #define FMT_NONE   0u
@@ -16,6 +19,13 @@
 #define FMT_R3     2u
 #define FMT_R2     3u
 #define FMT_R1B    4u
+/* [ROM] The data commands' types (epbus.dll 0x503F4B48-0x503F4B84, the
+ * request's mode and direction): 5 and 8 start a transfer with a command
+ * (answered with an R1), 6 and 9 move the next block of a multiple-block
+ * transfer (no command), 7 and 10 stop it with the command in +1C (CMD12);
+ * 5-7 towards the card, 8-10 from it. */
+#define FMT_NEXT_WRITE 6u /* the next block, no command */
+#define FMT_NEXT_READ  9u
 
 #define ST_DATA_BUSY 0x004u
 #define ST_CMD_BUSY  0x008u
@@ -26,6 +36,19 @@
  * real bus it is about 100 card clocks (command, turn-round, response);
  * the card clock set-up in +0C/+10/+14 is not understood yet. */
 #define CMD_CYCLES 2000u
+
+/* [HYP] An R2 (136 bits) is readable word by word as it arrives: response
+ * ready comes this long before the bus is idle. epbus.dll waits for
+ * either before each word and gives up if idle came without ready
+ * (0x503F49F4). */
+#define R2_TAIL_CYCLES 1000u
+
+/* [HYP] How long the card takes to program what it was sent. */
+#define PROG_CYCLES 20000u
+
+/* R1 card status error bits. */
+#define CS_OUT_OF_RANGE 0x80000000u
+#define CS_WP_VIOLATION 0x04000000u
 
 /* Card states (MMC spec 3.x, card status bits 12-9). */
 enum
@@ -46,11 +69,126 @@ void ng_mmc_reset(NgMmc *m)
     memset(m, 0, sizeof *m);
 }
 
+/* Sets bits hi..lo (counted from 0 = the CRC's end bit) of a 128-bit
+ * register held most significant byte first. */
+static void reg_bits(u8 *r, int hi, int lo, u32 v)
+{
+    int b;
+    for (b = lo; b <= hi; b++, v >>= 1) {
+        u8 mask = (u8)(1u << (b & 7));
+        if (v & 1u) {
+            r[15 - b / 8] |= mask;
+        } else {
+            r[15 - b / 8] &= (u8)~mask;
+        }
+    }
+}
+
+void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_only)
+{
+    u32 mult = 0, size = blocks;
+    u8 *c = m->csd;
+    /* Capacity = (C_SIZE + 1) x 2^(C_SIZE_MULT + 2) blocks, C_SIZE up to
+       4095 and C_SIZE_MULT up to 7. */
+    while (size > 4096u && mult < 7u) {
+        size >>= 1;
+        mult++;
+    }
+    size >>= 2;
+    m->present = 1;
+    m->state = ST_IDLE;
+    m->data = data;
+    m->blocks = (size << (mult + 2));
+    m->read_only = read_only;
+    memcpy(m->cid, cid, 16);
+    memset(c, 0, 16);
+    /* CSD, MultiMediaCard system specification 3.x 5.3. */
+    reg_bits(c, 127, 126, 2);                 /* CSD_STRUCTURE 1.2 */
+    reg_bits(c, 125, 122, 3);                 /* SPEC_VERS 3.x */
+    reg_bits(c, 119, 112, 0x26);              /* TAAC 1.5 ms */
+    reg_bits(c, 103, 96, 0x2A);               /* TRAN_SPEED 20 MHz */
+    reg_bits(c, 95, 84, 0x0F5);               /* CCC: classes 0, 2, 4-7 */
+    reg_bits(c, 83, 80, 9);                   /* READ_BL_LEN 512 */
+    reg_bits(c, 79, 79, 1);                   /* READ_BL_PARTIAL */
+    reg_bits(c, 73, 62, size - 1);            /* C_SIZE */
+    reg_bits(c, 61, 50, 0xFFF);               /* VDD currents: the most */
+    reg_bits(c, 49, 47, mult);                /* C_SIZE_MULT */
+    reg_bits(c, 46, 37, 0x3FF);               /* ERASE_GRP_SIZE, _MULT */
+    reg_bits(c, 36, 32, 0x1F);                /* WP_GRP_SIZE */
+    reg_bits(c, 28, 26, 2);                   /* R2W_FACTOR 4 */
+    reg_bits(c, 25, 22, 9);                   /* WRITE_BL_LEN 512 */
+    reg_bits(c, 12, 12, read_only ? 1u : 0u); /* TMP_WRITE_PROTECT */
+    c[15] = (u8)(ng_crc7(c, 15) << 1 | 1u);
+}
+
 static void cmd_reset(NgMmc *m)
 {
     m->status &= ~(ST_CMD_BUSY | ST_TIMEOUT | ST_RESP | 0x002u | 0x200u);
     m->resp_n = m->resp_i = 0;
-    m->done_at = 0;
+    m->done_at = m->idle_at = 0;
+}
+
+/* Ends the data transfer: the card is back in the transfer state. */
+static void data_end(NgMmc *m)
+{
+    m->data_dir = 0;
+    m->data_left = 0;
+    m->multi = 0;
+    m->status &= ~ST_DATA_BUSY;
+    if (m->state == ST_DATA || m->state == ST_RCV || m->state == ST_PRG) {
+        m->state = ST_TRAN;
+    }
+}
+
+/* [HYP] The data port gives the card's bytes four at a time, the first
+ * in the low byte, so that a DMA copy to memory keeps their order. */
+static u32 data_read(NgMmc *m)
+{
+    u32 v = 0;
+    int i;
+    if (m->data_dir != NG_MMC_READ || !m->data_left) {
+        return 0;
+    }
+    for (i = 0; i < 4 && m->data_left; i++) {
+        v |= (u32)m->data[m->data_addr++] << (8 * i);
+        m->data_left--;
+    }
+    if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
+        data_end(m); /* the end of the card */
+    } else if (!m->data_left) {
+        /* A multiple-block read stays open for the next block. */
+        if (m->multi) {
+            m->status &= ~ST_DATA_BUSY;
+        } else {
+            data_end(m);
+        }
+    }
+    return v;
+}
+
+static void data_write(NgMmc *m, u32 v, u64 now)
+{
+    int i;
+    if (m->data_dir != NG_MMC_WRITE || !m->data_left) {
+        return;
+    }
+    for (i = 0; i < 4 && m->data_left; i++) {
+        m->data[m->data_addr++] = (u8)(v >> (8 * i));
+        m->data_left--;
+    }
+    if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
+        m->data_left = 0;
+        m->multi = 0;
+    }
+    if (!m->data_left) {
+        /* Programming: busy for a while; a multiple-block write then
+           takes the next block. */
+        if (!m->multi) {
+            m->data_dir = 0;
+            m->state = ST_PRG;
+        }
+        m->prog_at = now + PROG_CYCLES;
+    }
 }
 
 u32 ng_mmc_read(NgMmc *m, u32 off)
@@ -70,6 +208,8 @@ u32 ng_mmc_read(NgMmc *m, u32 off)
             return v;
         }
         return 0;
+    case R_DATA:
+        return data_read(m);
     default:
         return m->reg[r];
     }
@@ -81,12 +221,27 @@ void ng_mmc_write(NgMmc *m, u32 off, u32 v, u64 now)
     if (r == R_STATUS) {
         return;
     }
+    if (r == R_DATA) {
+        data_write(m, v, now);
+        return;
+    }
     m->reg[r] = v;
     if (r != R_CTRL) {
         return;
     }
     cmd_reset(m);
     if (!(v & CTRL_START)) {
+        return;
+    }
+    if (((v >> 2) & 15u) == FMT_NEXT_WRITE || ((v >> 2) & 15u) == FMT_NEXT_READ) {
+        /* The next block of an open multiple-block transfer: no command
+           goes to the card, nothing answers [ROM: epbus.dll expects no
+           response for these, 0x503F4F78]. */
+        int dir = ((v >> 2) & 15u) == FMT_NEXT_READ ? NG_MMC_READ : NG_MMC_WRITE;
+        if (m->multi && m->data_dir == dir && !m->data_left) {
+            m->data_left = m->reg[R_DCTRL];
+            m->status |= ST_DATA_BUSY;
+        }
         return;
     }
     m->status |= ST_CMD_BUSY;
@@ -96,7 +251,8 @@ void ng_mmc_write(NgMmc *m, u32 off, u32 v, u64 now)
 /* The card's status word for an R1 response. */
 static u32 card_status(const NgMmc *m)
 {
-    return ((u32)m->state << 9) | 0x100u; /* state, READY_FOR_DATA */
+    /* state, READY_FOR_DATA unless programming */
+    return ((u32)m->state << 9) | (m->state == ST_PRG ? 0u : 0x100u);
 }
 
 static void put_r2(NgMmc *m, const u8 *reg)
@@ -115,7 +271,7 @@ static void put_word(NgMmc *m, u32 w)
 }
 
 /* The card's answer to command idx; 0 if it does not answer. */
-static int card_command(NgMmc *m, unsigned idx, u32 arg)
+static int card_command(NgMmc *m, unsigned idx, u32 arg, u64 now)
 {
     if (!m->present) {
         return 0;
@@ -183,6 +339,45 @@ static int card_command(NgMmc *m, unsigned idx, u32 arg)
     case 16: /* SET_BLOCKLEN */
         put_word(m, card_status(m));
         return 1;
+    case 12: /* STOP_TRANSMISSION */
+        put_word(m, card_status(m));
+        if (m->state == ST_RCV) { /* busy until what it has is programmed */
+            m->data_dir = 0;
+            m->data_left = 0;
+            m->multi = 0;
+            m->state = ST_PRG;
+            m->status |= ST_DATA_BUSY;
+            if (!m->prog_at) {
+                m->prog_at = now + PROG_CYCLES;
+            }
+        } else if (m->state == ST_DATA) {
+            data_end(m);
+        }
+        return 1;
+    case 17: /* READ_SINGLE_BLOCK */
+    case 18: /* READ_MULTIPLE_BLOCK */
+    case 24: /* WRITE_BLOCK */
+    case 25: /* WRITE_MULTIPLE_BLOCK */
+        if (m->state != ST_TRAN) {
+            put_word(m, card_status(m) | 0x00400000u); /* ILLEGAL_COMMAND */
+            return 1;
+        }
+        if (arg >= m->blocks * NG_MMC_BLOCK) {
+            put_word(m, card_status(m) | CS_OUT_OF_RANGE);
+            return 1;
+        }
+        if (idx >= 24 && m->read_only) {
+            put_word(m, card_status(m) | CS_WP_VIOLATION);
+            return 1;
+        }
+        put_word(m, card_status(m));
+        m->data_addr = arg;
+        m->data_left = m->reg[R_DCTRL];
+        m->data_dir = idx >= 24 ? NG_MMC_WRITE : NG_MMC_READ;
+        m->multi = idx == 18 || idx == 25;
+        m->state = idx >= 24 ? ST_RCV : ST_DATA;
+        m->status |= ST_DATA_BUSY;
+        return 1;
     default:
         return 0;
     }
@@ -191,15 +386,31 @@ static int card_command(NgMmc *m, unsigned idx, u32 arg)
 void ng_mmc_advance(NgMmc *m, u64 now)
 {
     u32 ctrl = m->reg[R_CTRL];
-    unsigned fmt = (ctrl >> 2) & 7u;
+    unsigned fmt = (ctrl >> 2) & 15u;
+    if (m->idle_at && now >= m->idle_at) {
+        m->idle_at = 0;
+        m->status &= ~ST_CMD_BUSY;
+    }
+    if (m->prog_at && now >= m->prog_at) {
+        m->prog_at = 0;
+        if (m->state == ST_PRG) {
+            data_end(m);
+        } else if (!m->data_left) {
+            m->status &= ~ST_DATA_BUSY; /* ready for the next block */
+        }
+    }
     if (!m->done_at || now < m->done_at) {
         return;
     }
     m->done_at = 0;
     m->status &= ~ST_CMD_BUSY;
     m->resp_n = m->resp_i = 0;
-    if (card_command(m, m->reg[R_CMD] & 0x3Fu, m->reg[R_ARG]) && fmt != FMT_NONE) {
+    if (card_command(m, m->reg[R_CMD] & 0x3Fu, m->reg[R_ARG], now) && fmt != FMT_NONE) {
         m->status |= ST_RESP;
+        if (fmt == FMT_R2) {
+            m->status |= ST_CMD_BUSY;
+            m->idle_at = now + R2_TAIL_CYCLES;
+        }
     } else if (fmt != FMT_NONE) {
         m->status |= ST_TIMEOUT;
     }
@@ -211,7 +422,23 @@ void ng_mmc_advance(NgMmc *m, u64 now)
 
 u64 ng_mmc_next_event(const NgMmc *m)
 {
-    return m->done_at ? m->done_at : ~(u64)0;
+    u64 t = ~(u64)0;
+    if (m->done_at) {
+        t = m->done_at;
+    }
+    if (m->idle_at && m->idle_at < t) {
+        t = m->idle_at;
+    }
+    if (m->prog_at && m->prog_at < t) {
+        t = m->prog_at;
+    }
+    return t;
+}
+
+int ng_mmc_data_ready(const NgMmc *m, int dir)
+{
+    /* not while it answers a command or programs the last block */
+    return m->data_dir == dir && m->data_left && !(m->status & ST_CMD_BUSY) && !m->prog_at;
 }
 
 int ng_mmc_line(const NgMmc *m, int id)
