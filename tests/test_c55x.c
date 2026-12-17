@@ -283,6 +283,21 @@ static const u8 prog5[] = {
 };
 #define PROG5_END 0x1032u
 
+/* A sixth: a single repeat that an interrupt cuts into. */
+static const u8 prog6[] = {
+    0x46,
+    0xB2, /* 1000 BCLR INTM */
+    0x3C,
+    0x00, /* 1002 MOV #0, AC0 */
+    0x4C,
+    0x09, /* 1004 RPT #9 */
+    0x40,
+    0x10, /* 1006 ADD #1, AC0 */
+    0x4A,
+    0x7E, /* 1008 B 1008h */
+};
+#define PROG6_END 0x1008u
+
 /* The interrupt service routine for vector 2, at byte 1180h (word 8C0h). */
 static const u8 isr[] = {
     0xAF,
@@ -489,6 +504,27 @@ void test_c55x(void)
     CHECK_EQ("B in a pair: from after the pair", c->mmr[C55X_AR0 + 5], 0);
     CHECK_EQ("B in a pair: the partner runs", c->mmr[C55X_T0], 1);
     ng_adsp_free(&d);
+
+    /* an interrupt during a single repeat: RETI returns into it and the
+     * repeat runs to its end (the firmware's task switch relies on it) */
+    {
+        int i;
+        boot_and_run(&d, prog6, sizeof prog6, 0x1006);
+        for (i = 0; i < 3; i++) {
+            c55x_run(c, 1);
+        }
+        CHECK_EQ("three runs of the repeat", (u32)c55x_ac(c, 0), 3);
+        c->mmr[C55X_IVPD] = 1; /* the vectors at byte 100h */
+        c->mmr[C55X_IER0] = 1u << 2;
+        c55x_raise(c, 2);
+        for (i = 0; i < 40 && c->pc != PROG6_END; i++) {
+            c55x_run(c, 1);
+        }
+        CHECK_EQ("the ISR ran in the repeat", c->mmr[C55X_AR0 + 6], 9);
+        CHECK_EQ("the repeat finished after RETI", (u32)c55x_ac(c, 0), 10);
+        CHECK_EQ("past the repeat", c->pc, PROG6_END);
+        ng_adsp_free(&d);
+    }
 
     /* strict mode */
     CHECK_EQ("read outside the memory stops", boot_and_run(&d, bad_read, sizeof bad_read, 0x1005),

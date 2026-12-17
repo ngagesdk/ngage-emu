@@ -700,6 +700,7 @@ static int cmd_adsp(int argc, char **argv)
             c55x_disasm(c, c->pc, line, (int)sizeof line);
             printf("audio DSP: stopped after %llu cycles: %s\n  %s\n",
                    (unsigned long long)c->cycles, c->why, line);
+            c55x_log_jumps(c);
         }
         if (dump_len) {
             u32 w;

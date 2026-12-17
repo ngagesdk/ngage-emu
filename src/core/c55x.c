@@ -1,4 +1,5 @@
 #include "c55x.h"
+#include "log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -3173,12 +3174,19 @@ static int run_pair(C55x *c, Insn *b, int skip, const Regs *before)
     return ok; /* pc: the first's, unless the second branched */
 }
 
+static void note_jump(C55x *c, u32 from, u32 to)
+{
+    c->jump_from[c->jump_n % C55X_JUMPS] = from;
+    c->jump_to[c->jump_n % C55X_JUMPS] = to;
+    c->jump_n++;
+}
+
 static int step(C55x *c)
 {
     Insn a, b;
     Regs before;
     u32 start = c->pc, end;
-    int paired = 0, skip, ok;
+    int paired = 0, skip, ok, repeated;
     c->insn_pc = start;
     if (!decode(c, start, &a)) {
         return 0;
@@ -3196,6 +3204,9 @@ static int step(C55x *c)
     if (c->rpt_state == 1) {
         c->rpt_state = 2;
     }
+    /* This instruction is the one a single repeat runs; a RETI that
+     * returns into a repeat restores rpt_state but is not repeated. */
+    repeated = c->rpt_state == 2;
     skip = c->skip;
     c->skip = 0;
     if (!skip && c->rpt_state == 2 && c->rpt_cond >= 0) {
@@ -3235,7 +3246,10 @@ static int step(C55x *c)
         c->pc = start;
         return 0;
     }
-    if (c->rpt_state == 2) {
+    if (c->pc != end) {
+        note_jump(c, start, c->pc);
+    }
+    if (repeated && c->rpt_state == 2) {
         if (c->pc == end && (c->mmr[C55X_RPTC] & (c->rpt_cond >= 0 ? 0xFF : 0xFFFF))) {
             c->mmr[C55X_RPTC]--;
             c->pc = start;
@@ -3248,11 +3262,27 @@ static int step(C55x *c)
     return 1;
 }
 
+void c55x_log_jumps(const C55x *c)
+{
+    u32 n = c->jump_n < C55X_JUMPS ? c->jump_n : C55X_JUMPS, i;
+    for (i = c->jump_n - n; i != c->jump_n; i++) {
+        ng_log(NG_LOG_INFO, "  jump %06X -> %06X", (unsigned)c->jump_from[i % C55X_JUMPS],
+               (unsigned)c->jump_to[i % C55X_JUMPS]);
+    }
+}
+
 C55xStop c55x_run(C55x *c, u64 budget)
 {
     u64 end = c->cycles + budget;
     while (!c->stopped && c->cycles < end) {
-        if (!take_interrupt(c) || !step(c)) {
+        u32 at = c->pc;
+        if (!take_interrupt(c)) {
+            break;
+        }
+        if (c->pc != at) {
+            note_jump(c, at, c->pc); /* an interrupt */
+        }
+        if (!step(c)) {
             break;
         }
         if (c->yield) {

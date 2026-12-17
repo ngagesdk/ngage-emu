@@ -122,6 +122,8 @@ typedef int (*C55xIoWrite)(void *ctx, u16 port, u16 v);
 typedef int (*C55xExtRead)(void *ctx, u32 word, u16 *v);
 typedef int (*C55xExtWrite)(void *ctx, u32 word, u16 v);
 
+#define C55X_JUMPS 32
+
 typedef struct C55x
 {
     u16 mmr[C55X_MMRS]; /* by canonical address; aliases fold onto these */
@@ -156,6 +158,10 @@ typedef struct C55x
     char why[160];
     char io_why[160]; /* set by an I/O hook that refuses an access */
     int yield;        /* set by an I/O hook: c55x_run returns after this step */
+    /* The last C55X_JUMPS changes of flow (branches, calls, returns,
+     * interrupts, loop ends): from, to; jump_n counts all of them. */
+    u32 jump_from[C55X_JUMPS], jump_to[C55X_JUMPS];
+    u32 jump_n;
 } C55x;
 
 /* The core in its hardware-reset state [TRM 2.10, Figure 2-16] over the
@@ -176,6 +182,8 @@ C55xStop c55x_run(C55x *c, u64 budget);
  * returns its length (with operand extension and qualifier bytes) or 0 if
  * it does not decode. */
 int c55x_disasm(C55x *c, u32 pc, char *out, int cap);
+/* Logs the last changes of flow, oldest first (after a stop). */
+void c55x_log_jumps(const C55x *c);
 
 /* Data space, by 23-bit word address; 0 when outside the modelled memory. */
 int c55x_read(C55x *c, u32 addr, u16 *v);

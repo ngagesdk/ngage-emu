@@ -211,6 +211,8 @@ static ArmStop adsp_follow(NgMachine *m)
     if (s != C55X_STOP_BUDGET) {
         ng_log(NG_LOG_ERROR, "the audio DSP stopped after %llu cycles: %s",
                (unsigned long long)d->cpu.cycles, d->cpu.why);
+        ng_log(NG_LOG_INFO, "its last changes of flow:");
+        c55x_log_jumps(&d->cpu);
         m->adsp_running = 0;
         return ARM_STOP_UNSUPPORTED;
     }
