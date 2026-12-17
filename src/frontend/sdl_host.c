@@ -14,8 +14,11 @@
 #define HOST_FRAME_NS (1000000000ull / 60u)
 /* Most emulated time the host owes the guest. When the emulation runs
  * slower than the phone, older debt is dropped: the guest's time runs
- * slower than wall-clock time instead of the window stalling to catch up. */
-#define MAX_LAG_NS (HOST_FRAME_NS * 2u)
+ * slower than wall-clock time instead of the window stalling to catch up
+ * (each host frame gives the emulation one frame of wall-clock time at
+ * most). Up to 100 ms is kept, so after a short dip in speed the
+ * emulation catches up and the sound it owes reaches the device. */
+#define MAX_LAG_NS (HOST_FRAME_NS * 6u)
 
 /* Loads the device bezel and finds the magenta area the LCD goes into. */
 static SDL_Texture *load_frame(SDL_Renderer *ren, SDL_FRect *screen)
@@ -85,10 +88,11 @@ typedef struct Sound
 #define SOUND_MAX_QUEUED ((int)(NG_AUDIO_HZ / 4u) * 2)
 /* Sound arrives once per host frame (~16 ms). Below SOUND_LOW the device
  * would run dry before the next frame, a crackle: the queue is padded
- * with silence up to SOUND_LEAD, which then absorbs late frames. In
- * bytes: 20 ms and 50 ms. */
+ * with silence up to SOUND_LEAD, which then absorbs late frames and short
+ * dips in speed (a busy moment after a key press) at the cost of that
+ * much delay. In bytes: 20 ms and 100 ms. */
 #define SOUND_LOW  ((int)(NG_AUDIO_HZ / 50u) * 2)
-#define SOUND_LEAD ((int)(NG_AUDIO_HZ / 20u) * 2)
+#define SOUND_LEAD ((int)(NG_AUDIO_HZ / 10u) * 2)
 
 static void put_le(Uint8 *p, Uint32 v, int n)
 {
