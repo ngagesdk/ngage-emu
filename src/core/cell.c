@@ -42,6 +42,14 @@
  *       sub-type (0x80); ENOS answers with F0/0x1B (0x515D1168): byte 1 the
  *       sub-type, 4-26 the uplink LAPDm frame, a fill frame when it has
  *       nothing to send. (The start-up indication is this same message.)
+ *   F0/0xA0 to ENOS: the serving cell's measurements (Ph_ctrl.c's
+ *       0x514CE070 passes it to Ph_mdh.c, 0x515CE610). Bytes 2 and 3 are
+ *       signed received levels in dBm (-128: none), averaged over the last
+ *       five reports; Cs.c reads the average of byte 3 as the cell's level
+ *       (+111 for RXLEV) and Cs_net.c turns it into the signal bars, which
+ *       it reports to the user interface only while registered (0x515FBCA8).
+ *       The field test display shows byte 5 bits 0-2 ([HYP] the quality,
+ *       RXQUAL). Bytes 0, 1, 4 and 6-7 are not understood; the cell sends 0.
  *
  * The cell broadcasts SI1-SI4 of a test network (MCC 001, MNC 01, LAC 1,
  * cell 1) on ARFCN 0 with no neighbours, and empty paging blocks. With
@@ -52,7 +60,8 @@
  * a UA to the SABM that carries the location updating request, the
  * location updating accept, the channel release once that is
  * acknowledged, and a UA to the DISC that follows. ENOS then camps again,
- * registered. There is no SACCH yet. */
+ * registered. While camped it reports the received level (NG_CELL_LEVEL)
+ * once per 51-multiframe. There is no SACCH yet. */
 #include "cell.h"
 
 #include <string.h>
@@ -250,7 +259,7 @@ static int frame_work(const NgCell *c, u32 fn)
     if (c->dedicated) {
         return t51 == 3u || t51 == 12u;
     }
-    return c->camped && (t51 == 5u || (t51 >= 9u && t51 <= 49u && (t51 % 10u == 9u || t51 % 10u == 5u)));
+    return c->camped && (t51 == 5u || t51 == 20u || (t51 >= 9u && t51 <= 49u && (t51 % 10u == 9u || t51 % 10u == 5u)));
 }
 
 /* Frame fn has ended: report what the DSP received in it. */
@@ -303,6 +312,13 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
     } else if (c->camped) {
         if (t51 == 5u) {
             send_block(c, 0x50, fn - 3u, bcch_block(fn), send, ctx);
+        } else if (t51 == 20u) {
+            /* [HYP] once per multiframe: a real DSP's measuring period is
+               not known. */
+            u8 pl[8] = { 0 };
+            pl[2] = pl[3] = (u8)(s8)NG_CELL_LEVEL;
+            c->sent++;
+            send(ctx, 0xA0u, pl, sizeof pl);
         } else if (t51 >= 9u && t51 <= 49u && (t51 % 10u == 9u || t51 % 10u == 5u)) {
             if (c->assign_want) {
                 u8 ia[BLOCK];

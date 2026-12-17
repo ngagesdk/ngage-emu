@@ -75,7 +75,7 @@ void test_cell(void)
     Rx *r = &g_rx;
     u8 cmd[16];
     u8 s[4];
-    u32 i, si[4] = { 0, 0, 0, 0 }, pages = 0, fn;
+    u32 i, si[4] = { 0, 0, 0, 0 }, pages = 0, levels = 0, fn;
     u64 t = 1000;
 
     ng_cell_sch(s, NG_CELL_BSIC, 1234558u); /* an SCH frame: mod 51 = 1 */
@@ -135,6 +135,10 @@ void test_cell(void)
             u8 *p;
             r->n--;
             p = r->pl[r->n];
+            if (r->id[r->n] == 0xA0) {
+                levels++;
+                continue;
+            }
             fn = (u32)p[3] << 16 | (u32)p[4] << 8 | p[5];
             if (p[0] == 0x50 && fn % 51u == 2u && p[11] == 0x06) {
                 si[(p[12] - 0x19u) & 3u]++;
@@ -145,6 +149,7 @@ void test_cell(void)
             CHECK_EQ("blocks carry 33 bytes", r->len[r->n], 33);
         }
     }
+    CHECK_EQ("a level report each multiframe", levels, 8);
     CHECK_EQ("SI1 once in eight multiframes", si[0], 1);
     CHECK_EQ("SI2 once", si[1], 1);
     CHECK_EQ("SI3 at TC 2, 4, 5 and 6", si[2], 4);
@@ -170,6 +175,7 @@ void test_cell(void)
         const u32 h = hz / 2u;
         const u64 f = frame / 2u;
         u8 m[40], ra = r->pl[i][0];
+        u32 lfn;
         u32 afn = (u32)r->pl[i][1] << 16 | (u32)r->pl[i][2] << 8 | r->pl[i][3];
         static const u8 sabm[] = { 0x01, 0x3F, 0x49, 0x05, 0x08, 0x70, 0x00, 0xF1, 0x10, 0xFF, 0xFE,
                                    0x33, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
@@ -216,5 +222,10 @@ void test_cell(void)
         cmd[8] = 0x60;
         ng_cell_command(c, t, h, 0x02, cmd, 13, rx, r);
         CHECK_EQ("idle again", wait_msg(&t, f, h, 0x80, 0x60, m) && m[12] == 0x21, 1);
+        /* Camped: the received level once a multiframe. */
+        CHECK_EQ("level reported", wait_msg(&t, f, h, 0xA0, 0, m), 1);
+        CHECK_EQ("level in dBm", (s8)m[3], NG_CELL_LEVEL);
+        lfn = ng_cell_fn(c);
+        CHECK_EQ("next a multiframe later", wait_msg(&t, f, h, 0xA0, 0, m) && ng_cell_fn(c) - lfn == 51u, 1);
     }
 }

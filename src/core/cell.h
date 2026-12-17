@@ -15,6 +15,7 @@
 
 #define NG_CELL_ARFCN 0u       /* the carrier: the one ENOS tries first with no stored list */
 #define NG_CELL_BSIC  0x13u    /* NCC 2, BCC 3 */
+#define NG_CELL_LEVEL (-60)    /* received level in dBm: a strong signal, full bars */
 #define NG_CELL_HYPER 2715648u /* frame numbers wrap here */
 #define NG_CELL_DLQ   4u       /* downlink frames that can wait */
 

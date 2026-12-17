@@ -25,15 +25,17 @@ ENOS's audio server (resource 0x0B) is not applied. Loud passages of some
 tunes are clipped by the phone's own MIDI mixer (MiniBAE), before the
 DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
 
-## No network
+## Only a simulated network, without SACCH
 
-The phone shows an empty signal bar and no operator. The cellular DSP
-stand-in simulates one GSM cell (`src/core/cell.c`): ENOS synchronises to
-it, camps, reads its system information and registers. The cell assigns an
-SDCCH, accepts the location update and releases the channel, and ENOS
-writes the new location area to the SIM. But no received level is reported
-and there is no SACCH, and the idle screen does not change yet. What follows
-is how that was found and what is still missing.
+The cellular DSP stand-in simulates one GSM cell (`src/core/cell.c`): ENOS
+synchronises to it, camps, reads its system information and registers. The
+cell assigns an SDCCH, accepts the location update and releases the channel,
+and ENOS writes the new location area to the SIM. Once camped, the cell
+reports a received level of -60 dBm each multiframe, and the home screen
+shows full signal bars and the network as "001 01" (the test network has no
+name, so ENOS shows its MCC and MNC; the clock covers part of it). There is
+no SACCH, so nothing is measured in dedicated mode, and there are no calls
+or SMS. What follows is how this was found and what is still missing.
 
 What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 
@@ -138,15 +140,21 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
     drops an F0/0x84 whose value does not carry its cause. With that,
     `cell.c` answers with an Immediate Assignment and carries the location
     update to acceptance (see its header for the dedicated-channel
-    messages). A received level, whose message is not found yet, and the
-    SACCH are still missing.
+    messages). The SACCH is still missing.
+  - The received level is F0/0xA0 from the DSP (see `cell.c`'s header):
+    bytes 2-3 signed levels in dBm, averaged by `Ph_mdh.c`; `Cs_net.c`
+    (0x515FBCA8) turns the average into the bars and tells the user
+    interface (0x515FBEAC) only while a flag at 0x8000B9D8 is set. RM sets
+    it when it is registered (`Rm_ctrl.c`, 0x514FDA2E) and clears it when
+    it falls back to no service (0x514FD934). With the SIM interface out of
+    step after ENOS's EF LOCI write (below), MM reported a failure (status
+    code 8, message 0x1589), RM fell back and the bars stayed empty.
   - F0/0x8A with a 16-bit ARFCN in payload bytes 0-1, and F0/0x8B with no
     payload read, also end the scan wait but lead elsewhere: each moves the
     search on (to F0/0x55, then F0/0x4B, whose payloads are a flags byte
     and a value from a table indexed by RR's request type, 0x515D1FB0).
-    They look like failure reports. No message read so far carries a
-    received level, and ENOS reads no memory shared with the DSP after
-    start-up.
+    They look like failure reports. ENOS reads no memory shared with the
+    DSP after start-up.
 
 (The "SIM card registration failed" note and the menu that stayed white were
 both the SIM interface's receive count: it re-armed too early, so ENOS's SIM
