@@ -1,6 +1,8 @@
 /* ngage-emu: the MMC host controller and the card in the slot. See mmc.h. */
 #include "mmc.h"
 
+#include "log.h"
+
 #include <string.h>
 
 #define R_CTRL   (0x04u >> 2)
@@ -201,6 +203,10 @@ void ng_mmc_advance(NgMmc *m, u64 now)
     } else if (fmt != FMT_NONE) {
         m->status |= ST_TIMEOUT;
     }
+    ng_log(NG_LOG_DEBUG, "mmc: command %u (%08X), %s", (unsigned)(m->reg[R_CMD] & 0x3Fu),
+           (unsigned)m->reg[R_ARG],
+           (m->status & ST_RESP) ? "answered" : fmt != FMT_NONE ? "time-out"
+                                                                : "no response");
 }
 
 u64 ng_mmc_next_event(const NgMmc *m)
