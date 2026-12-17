@@ -64,9 +64,16 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   path (0x515DAC04) needs the last cell's record at `*0x800CD884`, kept by
   `Ph_cpdh.c` from data in flash, to match the stored frequency list at
   `*0x800CD8D0` (0x80060AF8). On this flash there is no last cell, so it
-  returns 4 without a command to the DSP. Argument 2 would start a search
-  at once (0x515DB0FC). What should follow the return of 4 (a full search
-  over the band) is the next thing to find.
+  returns 4 without a command to the DSP. `Ph_ctrl` (0x514DADC6) always
+  passes event 3 for RR's request and stores the 4 in the request's status
+  byte (+6); 3 there would go on at once (0x514D9596), so 4 looks like
+  "pending". Event 2 starts a search at once (0x515DB0FC); `Ph_ctrl` sends
+  it only from the handler with trace 0x2C3 (0x514CB622, then 0x514DC7F6),
+  which runs when its pending flag 0x3A is set (0x514DD11C tests it; it is
+  set at 0x514C95B8 on a path that needs a serving cell). How a phone with
+  no stored cell gets from "pending" to a full band search is the next
+  thing to find; Ph_cpdh's power measurements (F0/0x56 may carry the
+  carrier list, all 0xFF here) are the likely link.
 
 (The "SIM card registration failed" note and the menu that stayed white were
 both the SIM interface's receive count: it re-armed too early, so ENOS's SIM
