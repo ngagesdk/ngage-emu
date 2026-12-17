@@ -42,10 +42,8 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   state machine waits for an event, checks it is 0x1802 and compares the
   id byte at 0x800C91A4; ids tested somewhere are 0x80, 0x82-0x84,
   0x86-0x8C, 0x8F, 0x90, 0x93, 0x9D, 0x9E and 0xA0-0xA3. For 0x80, the
-  frame dispatch (0x515DC930, table 0x515DC980) reads payload byte 0 as a
-  sub-type (0x50, 0x51, 0x60, 0x61, 0x70, 0x71, 0x80, 0x91, 0xA0, 0xB0,
-  0xB1 have handlers), bit 0 of byte 2, and bytes 3-5 as a 24-bit value,
-  likely the TDMA frame number.
+  frame dispatch (0x515DC930) reads payload byte 0 as a sub-type, bit 0
+  of byte 2, and bytes 3-5 as the TDMA frame number (see below).
 - An experiment sending F0/0x80 sub-type 0x50 every 4.615 ms after F0/0x56
   is taken: each becomes an internal event 0x03FA, `Ph_rph.c` runs, ENOS
   stops sending the link check, and the phone stays up. Sub-type 0x50
@@ -95,20 +93,46 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
     (trace 0x325) for F0/0x89 whose payload byte 0 bit 0 matches a toggle
     in the struct at 0x800CD748 (+6 = 1, +7 = the toggle; `89 01` is
     taken). After it, RM, MM and RR run (trace modules 0x7F, 0x82, 0x8F)
-    and `Ph_ctrl` waits in state 0x27 for its timers only. About 4.9 s
-    later (~1395M cycles) one runs out and the search moves on to its next
-    command, F0/0x55: the broadcast channel was expected meanwhile.
-  - Broadcast blocks are not taken yet: the sub-type 0x60 handler
-    (0x515DCD30, which feeds `Ph_bch.c` and `Sys_info.c`) drops data while
-    the layer-1 mode word at 0x800CD4B4 is 0 or 4, and it is still 0.
-    The mode follows the carrier's status (0x515DBE68: status 1-2 -> 1,
-    3-4 -> 2, 5-6 -> 4, 7 -> 5), but that runs only when a `Ph_ctrl`
-    procedure called with return id 0x17 returns (0x514CAE68; 0x514DD058
-    pushes return ids, 0x514DD11C pops them). Which step sets the mode
-    during camping is the next thing to find; sub-types 0x61, 0x70, 0x71,
-    0x91 and 0xA0 read no block data either.
+    and `Ph_ctrl` waits in state 0x27 for the broadcast channel. Without
+    it, a timer runs out about 4.9 s later (~1395M cycles) and the search
+    moves on to its next command, F0/0x55.
+  - Broadcast blocks are frame messages of sub-type 0x50. The frame
+    dispatch indexes its table (0x515DC980) by sub-type - 0x50, one entry
+    per value: 0x50 -> 0x515DCC0C, 0x51 -> 0x515DD8D8, 0x60 -> 0x515DCD30,
+    0x61 -> 0x515DD97C, 0x70 -> 0x515DCEF8, 0x71 -> 0x515DD804, 0x80 ->
+    0x515DCEBC, 0x91 -> 0x515DD79C, 0xA0 -> 0x515DCECC, 0xB0/0xB1 ->
+    0x515DCEBC. A sub-type 0x60 block (the paging and access-grant channel,
+    0x515DCD30, dropped while the mode word at 0x800CD4B4 is 0 or 4) whose
+    message type is a system-information type and whose frame number mod
+    51 is at most 9 is relabelled 0x50 (0x515DCBD0). The block layout is:
+    payload byte 0 sub-type, 1 must equal byte 1 of F0/0x02 (0x13), 2 bit 0
+    set for a failed decode, 3-5 the frame number, 6-7 the ARFCN, which
+    must be the serving cell's, 8-9 not read, 10-32 the 23-byte LAPDm
+    block (pseudo-length, protocol discriminator 6, message type, body).
+    0x515DCC0C passes it on as event 0x809 to RR, whose decoder
+    (`Rr_si_decoder.c`, 0x5168BE38) checks the discriminator and copies the
+    message.
+  - With SI1, SI2, SI3 and SI4 sent once each (frame numbers with TC 0-3
+    and mod 51 = 2), `Ph_ctrl` reconfigures the cell: it sends a second
+    F0/0x02 (`04 13 03 09 00 00 00 10 60 …`) and enters state 0x25, where
+    it waits for F0/0x89 again, with the toggle flipped (`89 00`). An
+    experiment broadcasting SI1-SI4 by TC and empty paging blocks (Paging
+    Request type 1, no identity) every 51-multiframe, and answering each
+    F0/0x02 with the toggle, gets ENOS through cell selection: the search
+    ends (state 5 -> 8), ENOS sends F0/0x46 (`32 10 32 10 00 01 FF FF`),
+    F0/0x0F (the neighbour list, `84 00` then 0xFF fill) and more
+    set-ups, RR, RM and MM run their procedures (MM traces 0x138-0x1AF),
+    and RR starts a random access: F0/0x1F (`00 04 05 FF …`) and F0/0x0C
+    (`00 00 00 6A …`, likely the access burst), after which `Ph_ctrl`
+    waits for DSP id 0x84 (0x514C965C). Answering 0x84 makes ENOS send a
+    second burst (`00 01 09 02 00 37 …`) and, with no reply on the access
+    grant channel, RR gives up the access (traces 0x8F0090-0x8F009F) and
+    goes back to idle. The phone still shows no operator and an empty
+    signal bar: it needs an Immediate Assignment for its burst, the
+    dedicated channel and a location update accepted, and a received
+    level, whose message is not found yet.
   - F0/0x8A with a 16-bit ARFCN in payload bytes 0-1, and F0/0x8B with no
-    payload read, also end the wait but lead elsewhere: each moves the
+    payload read, also end the scan wait but lead elsewhere: each moves the
     search on (to F0/0x55, then F0/0x4B, whose payloads are a flags byte
     and a value from a table indexed by RR's request type, 0x515D1FB0).
     They look like failure reports. No message read so far carries a
