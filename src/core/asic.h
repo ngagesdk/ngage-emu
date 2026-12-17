@@ -173,7 +173,8 @@ typedef struct NgAsic
     int sim_on; /* card powered and out of reset */
     u16 sim_reg[NG_SIM_REGS];
     u16 sim_status;
-    int sim_rx_want; /* receive count (+08 plus one) */
+    int sim_rx_want; /* receive count: +08 plus one, then 16 */
+    int sim_rx_got;  /* bytes received towards it */
     u8 sim_rx[288];  /* received, not yet read */
     int sim_rx_pos, sim_rx_n;
     u8 sim_tx[32]; /* written, not yet sent */

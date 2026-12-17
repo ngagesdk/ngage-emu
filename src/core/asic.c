@@ -1765,7 +1765,12 @@ static void lprf_advance(NgAsic *a, u64 now)
  *          wants more (0x235E14 refills up to 16 bytes), 0x08 transmission
  *          finished (0x235D28 turns the line round to receive), 0x10 the
  *          receive count was reached (0x1250A0 reads that many bytes).
- *     +08  receive count minus one (0x217B48).
+ *     +08  receive count minus one (0x217B48). The interrupt handler
+ *          (0x235C20) reads that many bytes at the first event, then 16 at
+ *          each further one without writing +08 again, until 31 or fewer
+ *          remain; then it writes the rest minus one (0x235CC4). So [HYP]
+ *          after the count is reached the receiver counts on in blocks of
+ *          16 (a 16-byte FIFO's level) until +08 is written.
  *     +0C  write: next byte to send (0x217BA0); read: next byte received
  *          (0x217B90).
  *     +06  control: written 0x7C, 0xFC, 0x7E, 0x79, 0x0E; the driver then
@@ -1790,6 +1795,7 @@ static void lprf_advance(NgAsic *a, u64 now)
 #define SIM_GROUP_BIT  0x0004u
 #define SIM_CLK_HZ     3250000u
 #define SIM_CHAR_CLKS  (12u * 372u)
+#define SIM_RX_BLOCK   16
 #define UEM_SIM_CTRL   0x28u
 #define UEM_SIM_CMD    0xC0u /* [HYP] bits 7-6 pick what the rest means */
 #define UEM_SIM_PINS   0x40u /* [HYP] the card pins: */
@@ -1819,7 +1825,9 @@ static void sim_schedule(NgAsic *a, u64 from)
 
 static void sim_rx_check(NgAsic *a)
 {
-    if (a->sim_rx_n && a->sim_rx_n >= a->sim_rx_want) {
+    if (a->sim_rx_want && a->sim_rx_got >= a->sim_rx_want) {
+        a->sim_rx_got -= a->sim_rx_want;
+        a->sim_rx_want = SIM_RX_BLOCK;
         a->sim_status |= SIM_ST_RX;
         sim_irq(a);
     }
@@ -1836,7 +1844,7 @@ static void sim_uem(NgAsic *a, u32 v)
         return;
     }
     a->sim_on = on;
-    a->sim_tx_n = a->sim_rx_n = a->sim_rx_pos = 0;
+    a->sim_tx_n = a->sim_rx_n = a->sim_rx_pos = a->sim_rx_got = 0;
     a->sim_out_n = a->sim_out_pos = 0;
     a->sim_next_at = a->sim_txdone_at = 0;
     if (!on) {
@@ -1870,6 +1878,7 @@ static void sim_advance(NgAsic *a, u64 now)
             if (a->sim_rx_pos + a->sim_rx_n < (int)sizeof a->sim_rx) {
                 a->sim_rx[a->sim_rx_pos + a->sim_rx_n++] = a->sim_out[a->sim_out_pos];
             }
+            a->sim_rx_got++;
             a->sim_out_pos++;
             sim_rx_check(a);
         }
@@ -1927,6 +1936,7 @@ static int sim_write(NgAsic *a, u32 r, u16 v)
         break;
     case 0x08:
         a->sim_rx_want = v + 1;
+        a->sim_rx_got = a->sim_rx_n; /* unread bytes count towards it */
         sim_rx_check(a);
         break;
     case 0x0C:
