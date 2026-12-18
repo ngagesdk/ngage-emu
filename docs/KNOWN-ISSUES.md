@@ -251,13 +251,11 @@ from an image of its real card runs a quick race. Not checked yet: the
 game from a folder (its CID's serial and date made up).
 
 The card is write-protected (CSD TMP_WRITE_PROTECT, writes refused with
-WP_VIOLATION), which ECP games check.
+WP_VIOLATION), which ECP games check, unless --mmc-writable is given,
+which comes first.
 
 A write to a write-protected card is refused with WP_VIOLATION in the
 command's R1, and then nothing more happens: no data phase, no end of
 it. On a real card the host still sends its block, the card does not
 take it, and the controller reports the missing CRC status. What the
 phone's driver waits for then is not modelled yet; it may wait forever.
-With a write-protected card, Glimmerati crashes the emulator (from a
-folder at start-up, from a real card's image when the game starts); the
-cause is not known yet.

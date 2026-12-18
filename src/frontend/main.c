@@ -65,8 +65,8 @@ static void usage(void)
             "                   ECP-protected game's own card token goes into it)\n"
             "  --mmc-writable   write the phone's changes to the card back to its folder\n"
             "                   when the run ends (default: they are dropped; a zip file\n"
-            "                   is never written, and an ECP-protected game's card is\n"
-            "                   write-protected)\n"
+            "                   is never written; an ECP-protected game's card, else\n"
+            "                   write-protected, stays writable)\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -1017,15 +1017,16 @@ static int cmd_run(int argc, char **argv)
     /* An ECP-protected game: its card token, from the game's own files,
      * belongs in CID bytes 1-8; a CID given or named keeps its other
      * fields, the physical card's own. Its card is write-protected, as a
-     * retail game card is: the game checks. An image of a real card is
-     * that card as it is: nothing of this applies to it. */
+     * retail game card is: the game checks. --mmc-writable comes first: it
+     * leaves the card writable. An image of a real card is that card as
+     * it is: nothing of this applies to it. */
     ecp = card.is_image ? 0 : ng_card_ecp(&card, token, err, (int)sizeof err);
     if (ecp) {
-        ng_log(NG_LOG_INFO, "ECP-protected game: the card is write-protected");
         if (writable) {
-            ng_log(NG_LOG_WARN, "--mmc-writable: an ECP-protected game's card is write-protected, so nothing "
-                                "is written back");
-            writable = 0;
+            ng_log(NG_LOG_WARN, "ECP-protected game: --mmc-writable keeps its card writable; the game checks "
+                                "for a write-protected card and may refuse it");
+        } else {
+            ng_log(NG_LOG_INFO, "ECP-protected game: the card is write-protected");
         }
     }
     if (ecp < 0) {
@@ -1082,7 +1083,7 @@ static int cmd_run(int argc, char **argv)
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
     m->card = card.image;
     m->card_blocks = card.blocks;
-    m->card_read_only = ecp != 0;
+    m->card_read_only = ecp != 0 && !writable;
     if (card.is_image && card.real.has_csd) {
         u32 n = ng_mmc_csd_blocks(card.real.csd);
         memcpy(m->card_csd, card.real.csd, sizeof m->card_csd);

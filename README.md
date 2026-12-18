@@ -156,10 +156,10 @@ belongs in CID bytes 1-8, the part the game checks. A CID that carries it
 is used as it is; otherwise the token goes into bytes 1-8, a real card's
 other fields (from its image or MMC-ID) kept, and the kept CID's with revision 0.1,
 as on the real ECP cards known; with `--cid` a CID without the token is
-only reported. An ECP game's card is write-protected, as a retail game
-card is (the game checks): the phone cannot write to it and
-`--mmc-writable` is ignored; a real card's CSD is made to say so if it
-does not.
+only reported. An ECP game's card is a write-protected ROM card, as a
+retail game card is (the game checks), unless `--mmc-writable` is given:
+that comes first and keeps the card writable (the game may then refuse
+it). A card image is used as the real card is: none of this applies.
 
 F11 toggles fullscreen. The window can be resized; the picture uses the
 largest whole-number scale that fits, centred, with sharp pixels. In a window
