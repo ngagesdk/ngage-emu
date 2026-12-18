@@ -48,7 +48,8 @@ static void usage(void)
             "                   [--disasm B N] [--send C HEX]...\n"
             "                                  boot the audio DSP on its own and show where it stops\n"
             "  ngage-emu run [options] <card>  boot with a memory card made from <card>, a folder\n"
-            "                                  or a zip file (its root is the card's root, E:)\n"
+            "                                  or a zip file (its root is the card's root, E:),\n"
+            "                                  or an AaruFormat image of a real card (.aaruf)\n"
             "  ngage-emu keys                  show the keyboard and gamepad layout\n"
             "  ngage-emu imei [IMEI]           show or set the virtual phone's IMEI (kept)\n"
             "  ngage-emu cid [CID]             show or set the memory card's CID, 32 hex digits (kept)\n\n"
@@ -972,8 +973,9 @@ static int cmd_run(int argc, char **argv)
         ng_card_free(&card);
         return 1;
     }
-    if (writable && card.is_zip) {
-        ng_log(NG_LOG_WARN, "--mmc-writable: %s is a zip file, which is never written", app_dir);
+    if (writable && (card.is_zip || card.is_image)) {
+        ng_log(NG_LOG_WARN, "--mmc-writable: %s is a %s, which is never written", app_dir,
+               card.is_zip ? "zip file" : "card image");
         writable = 0;
     }
     if (cid_arg) {
@@ -982,6 +984,13 @@ static int cmd_run(int argc, char **argv)
             ng_card_free(&card);
             return 1;
         }
+    } else if (card.is_image && card.real.has_cid) {
+        /* a real card's: counts as named */
+        memcpy(cid, card.real.cid, sizeof cid);
+        from_name = 1;
+        ng_log(card.real.fixed_cid ? NG_LOG_WARN : NG_LOG_INFO,
+               card.real.fixed_cid ? "memory card CID from the image, whose last byte (the CRC) was not set: set"
+                                   : "memory card CID from the image");
     } else if ((from_name = ng_cid_from_name(app_dir, cid)) > 0) {
         ng_log(from_name == 1 ? NG_LOG_INFO : NG_LOG_WARN,
                from_name == 1 ? "memory card CID from the card's name"
@@ -1020,8 +1029,9 @@ static int cmd_run(int argc, char **argv)
             ng_log(NG_LOG_WARN, "ECP-protected game: --cid does not carry its card token (CID bytes 1-8)");
         } else {
             if (from_name > 0) {
-                ng_log(NG_LOG_WARN, "ECP-protected game: the MMC-ID in the card's name does not carry its "
-                                    "card token (a card of another build?): the token goes into CID bytes 1-8");
+                ng_log(NG_LOG_WARN, "ECP-protected game: the real card's CID (%s) does not carry its card "
+                                    "token (a card of another build?): the token goes into CID bytes 1-8",
+                       card.is_image ? "from the image" : "the MMC-ID in its name");
             } else {
                 ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8, revision 0.1");
             }
@@ -1064,7 +1074,25 @@ static int cmd_run(int argc, char **argv)
     m->card = card.image;
     m->card_blocks = card.blocks;
     m->card_read_only = ecp != 0;
+    if (card.is_image && card.real.has_csd) {
+        u32 n = ng_mmc_csd_blocks(card.real.csd);
+        memcpy(m->card_csd, card.real.csd, sizeof m->card_csd);
+        m->card_has_csd = 1;
+        ng_log(NG_LOG_INFO, "memory card CSD from the image: %u MB%s%s", (unsigned)(n / 2048u),
+               ng_mmc_csd_protected(card.real.csd) ? ", write-protected" : "",
+               card.real.fixed_csd ? " (its CRC byte was not set: set)" : "");
+        if (n != card.blocks) {
+            ng_log(NG_LOG_WARN, "memory card: its CSD gives %u blocks, the image holds %u: the card has %u", (unsigned)n,
+                   (unsigned)card.blocks, (unsigned)(n < card.blocks ? n : card.blocks));
+        }
+    } else if (card.is_image) {
+        ng_log(NG_LOG_WARN, "memory card: the image has no CSD, one is made from its size");
+    }
+    if (card.is_image && card.real.has_ocr) {
+        m->card_ocr = card.real.ocr;
+    }
     ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, m->card_read_only);
+    ng_mmc_card_registers(&m->asic.mmc, m->card_has_csd ? m->card_csd : NULL, m->card_ocr, m->card_read_only);
     m->asic.rtc_start = host_local_seconds();
     m->cpu.trace = trace;
     m->cpu.trace_from = trace_from;

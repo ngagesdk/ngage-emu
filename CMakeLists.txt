@@ -26,6 +26,30 @@ FetchContent_Declare(SDL3
   GIT_PROGRESS   TRUE)
 FetchContent_MakeAvailable(SDL3)
 
+# Memory cards from AaruFormat images (a real card's blocks with its CID,
+# CSD and OCR), read with libaaruformat (LGPL 2.1), fetched the same way,
+# pinned to a release and linked statically. NGEMU_AARUFORMAT=OFF builds
+# without it; such images are then refused.
+option(NGEMU_AARUFORMAT "Read memory card images in AaruFormat (libaaruformat)" ON)
+set(NGEMU_AARUFORMAT_TAG "v1.0.0-beta.4.3" CACHE STRING "libaaruformat git tag to fetch")
+if(NGEMU_AARUFORMAT)
+  set(AARU_BUILD_PACKAGE ON CACHE BOOL "" FORCE) # no tests, tool or documentation
+  # FLAC's hand-written assembly (for audio discs) needs NASM; not needed.
+  set(WITH_ASM OFF CACHE BOOL "" FORCE)
+  set(BUILD_SHARED_LIBS OFF)
+  FetchContent_Declare(aaruformat
+    GIT_REPOSITORY https://github.com/aaru-dps/libaaruformat.git
+    GIT_TAG        ${NGEMU_AARUFORMAT_TAG}
+    GIT_SUBMODULES 3rdparty/flac 3rdparty/uthash 3rdparty/xxHash 3rdparty/BLAKE3 3rdparty/zstd
+    GIT_SHALLOW    TRUE
+    GIT_PROGRESS   TRUE
+    # Two fixes for building it with cl and clang-cl (see the script).
+    PATCH_COMMAND  ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/aaruformat-windows.cmake)
+  FetchContent_MakeAvailable(aaruformat)
+  # Its headers are someone else's: no warnings from them in ours.
+  set_target_properties(aaruformat PROPERTIES SYSTEM ON)
+endif()
+
 if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
   message(STATUS "Note: built with clang-cl instead of cl, the emulator runs about a third faster (README, Build)")
 endif()
@@ -81,8 +105,12 @@ target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
 
 # Command-line frontend with the SDL3 backend.
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
-  src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c)
+  src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/aaruimg.c)
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static)
+if(NGEMU_AARUFORMAT)
+  target_link_libraries(ngage-emu PRIVATE aaruformat)
+  target_compile_definitions(ngage-emu PRIVATE NGEMU_AARUFORMAT)
+endif()
 target_compile_options(ngage-emu PRIVATE ${NGEMU_WARN})
 
 # Profile-guided optimisation (README, "A faster build"): configure with

@@ -10,8 +10,9 @@ being mapped from the ROM. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Build
 
-Needs CMake 3.16+, a C99 compiler and git. SDL3 is fetched and linked
-statically by CMake.
+Needs CMake 3.16+, a C99 compiler and git. SDL3 and libaaruformat (for
+memory card images, see Use; LGPL 2.1) are fetched and linked statically
+by CMake; `-DNGEMU_AARUFORMAT=OFF` builds without libaaruformat.
 
 ```
 cmake -S . -B build -G Ninja
@@ -76,6 +77,7 @@ ngage-emu adsp --dump W N          # ...and prints N data words from word W when
 ngage-emu adsp --disasm B N        # ...and lists N instructions from program byte B first
 ngage-emu adsp --send C HEX        # ...and sends it the bytes HEX over its link at cycle C
 ngage-emu run <folder|file.zip>    # boots with a memory card (E:) made from a folder or zip
+ngage-emu run <card.aaruf>         # ...or with a real card, from an AaruFormat image of it
 ngage-emu imei 490154203237518     # sets the virtual phone's IMEI (kept)
 ngage-emu cid 02544D4E47414745311012345678378D  # sets the memory card's CID (kept)
 ```
@@ -120,11 +122,20 @@ host. `--mmc-writable` writes the phone's changes back to the folder when
 the run ends (new and changed files; files the phone deleted are removed).
 A zip file is never written, with or without it.
 
+A real card: `run` also takes an AaruFormat image of a card (made with
+Aaru, read with libaaruformat), which keeps the card's blocks together
+with its registers. The card is then that card: its blocks, its CID, its
+CSD (and with it its size and write protection) and its OCR. A register
+whose CRC byte is not set (dumps through some card readers) gets it; an
+image without a CSD gets one made from its size. The image is never
+written: what the phone writes is gone when the run ends. Its files are
+read from its FAT16 volume to look for an ECP-protected game (below).
+
 The memory card's CID (the 16-byte card identification register that
 copy-protected game cards are tied to) works like the IMEI: 32 hex digits,
 or 30 and the CRC byte is added; a wrong CRC is reported with the right
 one. `ngage-emu cid` shows it decoded (manufacturer, name, serial, date).
-For a run the CID is, in this order: `--cid`; an `(MMC-ID w0-w1-w2-w3)` in
+For a run the CID is, in this order: `--cid`; a card image's own; an `(MMC-ID w0-w1-w2-w3)` in
 the folder's or zip file's name, as game archives carry the card they were
 taken from (four hex words, the CID's last word first); the kept one. An
 MMC-ID whose last byte (its CRC) is wrong is used with the CRC corrected.
@@ -134,11 +145,12 @@ token is decrypted from its files (method from RazvanG's FeatureLab
 research note on ECP MMC ID token recovery) and the log shows it. It
 belongs in CID bytes 1-8, the part the game checks. A CID that carries it
 is used as it is; otherwise the token goes into bytes 1-8, a real card's
-other fields (from its MMC-ID) kept, and the kept CID's with revision 0.1,
+other fields (from its image or MMC-ID) kept, and the kept CID's with revision 0.1,
 as on the real ECP cards known; with `--cid` a CID without the token is
 only reported. An ECP game's card is write-protected, as a retail game
 card is (the game checks): the phone cannot write to it and
-`--mmc-writable` is ignored.
+`--mmc-writable` is ignored; a real card's CSD is made to say so if it
+does not.
 
 F11 toggles fullscreen. The window can be resized; the picture uses the
 largest whole-number scale that fits, centred, with sharp pixels. In a window

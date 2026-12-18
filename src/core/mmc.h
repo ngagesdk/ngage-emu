@@ -58,9 +58,11 @@ typedef struct NgMmc
     u16 rca;     /* relative card address */
     u8 cid[16];
     u8 csd[16];
-    u8 *data;      /* the card's contents, blocks * 512 bytes (not owned) */
-    u32 blocks;    /* 512-byte blocks */
-    int read_only; /* write-protected (CSD TMP_WRITE_PROTECT) */
+    u32 ocr;
+    u8 *data;        /* the card's contents, data_blocks * 512 bytes (not owned) */
+    u32 data_blocks; /* blocks in data */
+    u32 blocks;      /* 512-byte blocks the card has, per its CSD */
+    int read_only;   /* write-protected (CSD TMP or PERM_WRITE_PROTECT) */
     /* a data transfer: the card's byte address, bytes left of it (from
      * +08), and its direction */
     u32 data_addr, data_left;
@@ -86,6 +88,18 @@ void ng_mmc_reset(NgMmc *m);
  * by the caller, at least 1024 and a power of two times 256 up to 2 GB),
  * the CID, and whether the card is write-protected. Builds its CSD. */
 void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_only);
+
+/* After ng_mmc_insert: a real card's own CSD (csd, NULL to keep the one
+ * built) and OCR (0 to keep 80FF8000h). The card's size is then its CSD's,
+ * at most the blocks given to ng_mmc_insert; it is write-protected if its
+ * CSD says so, and if read_only is set its CSD is made to say so
+ * (TMP_WRITE_PROTECT, CRC set again). */
+void ng_mmc_card_registers(NgMmc *m, const u8 csd[16], u32 ocr, int read_only);
+
+/* Blocks of 512 bytes a CSD gives the card (C_SIZE, C_SIZE_MULT,
+ * READ_BL_LEN), and whether it is write-protected (TMP or PERM). */
+u32 ng_mmc_csd_blocks(const u8 csd[16]);
+int ng_mmc_csd_protected(const u8 csd[16]);
 
 u32 ng_mmc_read(NgMmc *m, u32 off);
 void ng_mmc_write(NgMmc *m, u32 off, u32 v, u64 now);

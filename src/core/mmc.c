@@ -71,6 +71,7 @@ enum
 void ng_mmc_reset(NgMmc *m)
 {
     memset(m, 0, sizeof *m);
+    m->ocr = 0x80FF8000u; /* powered up, 2.7-3.6 V */
 }
 
 /* Sets bits hi..lo (counted from 0 = the CRC's end bit) of a 128-bit
@@ -103,6 +104,8 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     m->state = ST_IDLE;
     m->ext_read = 0;
     m->data = data;
+    m->data_blocks = blocks;
+    m->ocr = 0x80FF8000u;
     m->blocks = (size << (mult + 2));
     m->read_only = read_only;
     memcpy(m->cid, cid, 16);
@@ -124,6 +127,48 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     reg_bits(c, 25, 22, 9);                   /* WRITE_BL_LEN 512 */
     reg_bits(c, 12, 12, read_only ? 1u : 0u); /* TMP_WRITE_PROTECT */
     c[15] = (u8)(ng_crc7(c, 15) << 1 | 1u);
+}
+
+/* Bits hi..lo of a 128-bit register held most significant byte first. */
+static u32 get_bits(const u8 *r, int hi, int lo)
+{
+    u32 v = 0;
+    int b;
+    for (b = hi; b >= lo; b--) {
+        v = v << 1 | ((r[15 - b / 8] >> (b & 7)) & 1u);
+    }
+    return v;
+}
+
+u32 ng_mmc_csd_blocks(const u8 csd[16])
+{
+    u64 n = (u64)(get_bits(csd, 73, 62) + 1u) << (get_bits(csd, 49, 47) + 2u);
+    u32 bl = get_bits(csd, 83, 80);
+    n = bl >= 9u ? n << (bl - 9u) : n >> (9u - bl);
+    return n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)n;
+}
+
+int ng_mmc_csd_protected(const u8 csd[16])
+{
+    return (int)get_bits(csd, 13, 12) != 0;
+}
+
+void ng_mmc_card_registers(NgMmc *m, const u8 csd[16], u32 ocr, int read_only)
+{
+    if (csd) {
+        u32 n;
+        memcpy(m->csd, csd, 16);
+        if (read_only && !ng_mmc_csd_protected(m->csd)) {
+            reg_bits(m->csd, 12, 12, 1u);
+            m->csd[15] = (u8)(ng_crc7(m->csd, 15) << 1 | 1u);
+        }
+        n = ng_mmc_csd_blocks(m->csd);
+        m->blocks = n < m->data_blocks ? n : m->data_blocks;
+        m->read_only = ng_mmc_csd_protected(m->csd);
+    }
+    if (ocr) {
+        m->ocr = ocr;
+    }
 }
 
 static void cmd_reset(NgMmc *m)
@@ -308,7 +353,7 @@ static int card_command(NgMmc *m, unsigned idx, u32 arg, u64 now)
             return 0;
         }
         m->state = ST_READY;
-        put_word(m, 0x80FF8000u);
+        put_word(m, m->ocr);
         return 1;
     case 2: /* ALL_SEND_CID */
         if (m->state != ST_READY) {

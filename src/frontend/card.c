@@ -243,6 +243,54 @@ static int load_zip(NgCard *c, const char *path, char *err, int errlen)
     return ok;
 }
 
+/* An image's files, for ng_card_ecp: all names, and the contents of the
+ * ECP files and programs (.app) only. */
+typedef struct List
+{
+    NgCard *c;
+    const NgFat *fat;
+} List;
+
+static int list_entry(void *ctx, const NgFatEntry *e)
+{
+    List *l = (List *)ctx;
+    const char *b = strrchr(e->path, '/');
+    size_t bl;
+    u8 *data = NULL;
+    b = b ? b + 1 : e->path;
+    bl = strlen(b);
+    if (!e->is_dir &&
+        (ieq(b, "nc.dat") || ieq(b, "cwivenc.dat") || (bl > 4 && ieq(b + bl - 4, ".app") && e->size >= 4u))) {
+        if (!(data = (u8 *)malloc(e->size ? e->size : 1u)) || !ng_fat_read(l->fat, e, data)) {
+            free(data);
+            data = NULL;
+        }
+    }
+    return add(l->c, e->path, strlen(e->path), data, data ? e->size : 0u, e->is_dir); /* frees data if not */
+}
+
+static int load_image(NgCard *c, const char *path, char *err, int errlen)
+{
+    NgFat fat;
+    List l;
+    if (!ng_aaru_load(path, &c->real, err, errlen)) {
+        return 0;
+    }
+    c->image = c->real.image;
+    c->blocks = c->real.blocks;
+    c->real.image = NULL;
+    if (ng_fat_open(&fat, c->image, c->blocks)) {
+        l.c = c;
+        l.fat = &fat;
+        if (!ng_fat_walk(&fat, list_entry, &l)) {
+            ng_log(NG_LOG_WARN, "memory card %s: its directories are damaged, not all files were seen", path);
+        }
+    } else {
+        ng_log(NG_LOG_WARN, "memory card %s: no FAT16 volume, its files are not looked at", path);
+    }
+    return 1;
+}
+
 int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
 {
     SDL_PathInfo pi;
@@ -257,6 +305,10 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
     if (pi.type == SDL_PATHTYPE_DIRECTORY) {
         return load_dir(c, path, err, errlen);
     }
+    if (ng_aaru_is_image(path)) {
+        c->is_image = 1;
+        return load_image(c, path, err, errlen);
+    }
     c->is_zip = 1;
     return load_zip(c, path, err, errlen);
 }
@@ -268,6 +320,15 @@ int ng_card_build(NgCard *c, char *err, int errlen)
     u64 need = CARD_SPARE, size = 32u * MB;
     NgFat fat;
     int i;
+    if (c->is_image) {
+        ng_log(NG_LOG_INFO, "memory card: %u MB, %d files and folders, image of a real card %s (read-only)",
+               (unsigned)(c->blocks / 2048u), c->n, c->source);
+        if (c->real.missing) {
+            ng_log(NG_LOG_WARN, "memory card: the image lacks %llu of its %u blocks, which read as zeros",
+                   (unsigned long long)c->real.missing, (unsigned)c->blocks);
+        }
+        return 1;
+    }
     for (i = 0; i < c->n; i++) {
         /* at most a 32 KB cluster each, and a directory entry */
         need += ((u64)c->files[i].size + 32767u) / 32768u * 32768u + 32768u;
@@ -434,8 +495,8 @@ int ng_card_save(NgCard *c, char *err, int errlen)
     NgFat fat;
     Save s;
     int i, removed = 0;
-    if (c->is_zip) {
-        snprintf(err, (size_t)errlen, "a zip file is never written");
+    if (c->is_zip || c->is_image) {
+        snprintf(err, (size_t)errlen, "a zip file or a card image is never written");
         return 0;
     }
     if (!ng_fat_open(&fat, c->image, c->blocks)) {

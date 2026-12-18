@@ -155,6 +155,7 @@ void ng_machine_reset(NgMachine *m)
     ng_asic_reset(&m->asic);
     if (m->card) {
         ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, m->card_read_only);
+        ng_mmc_card_registers(&m->asic.mmc, m->card_has_csd ? m->card_csd : NULL, m->card_ocr, m->card_read_only);
     }
     for (i = 0; i < NG_FLASH_CHIPS; i++) {
         ng_flash_reset(&m->flash[i]);

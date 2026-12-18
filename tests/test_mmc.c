@@ -194,6 +194,39 @@ static void test_mmc_data(void)
         CHECK_EQ("mmc csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
         CHECK_EQ("mmc protected flag", p.read_only, 1);
     }
+    {
+        /* A real card's CSD and OCR: its size (at most the blocks there
+           are), its protection; read_only makes the CSD say so. */
+        NgMmc p;
+        u8 real[16];
+        ng_mmc_reset(&p);
+        ng_mmc_insert(&p, card, 1024, cid, 0);
+        memcpy(real, p.csd, 16);
+        CHECK_EQ("mmc csd blocks", ng_mmc_csd_blocks(real), 1024);
+        ng_mmc_card_registers(&p, NULL, 0x80FF8080u, 0);
+        CHECK_EQ("mmc own ocr", p.ocr, 0x80FF8080u);
+        CHECK_EQ("mmc csd kept", memcmp(p.csd, real, 16), 0);
+        real[6] = (u8)(real[6] & ~3u); /* C_SIZE 2047 -> 1023 + its low bits */
+        real[7] = 0x3F;
+        real[15] = (u8)(ng_crc7(real, 15) << 1 | 1u);
+        ng_mmc_card_registers(&p, real, 0, 0);
+        CHECK_EQ("mmc real csd size", p.blocks, ng_mmc_csd_blocks(real) < 1024u ? ng_mmc_csd_blocks(real) : 1024u);
+        CHECK_EQ("mmc real csd writable", p.read_only, 0);
+        ng_mmc_card_registers(&p, real, 0, 1);
+        CHECK_EQ("mmc real csd made protected", ng_mmc_csd_protected(p.csd), 1);
+        CHECK_EQ("mmc real csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
+        CHECK_EQ("mmc real csd read-only", p.read_only, 1);
+        real[14] |= 0x20; /* PERM_WRITE_PROTECT */
+        real[15] = (u8)(ng_crc7(real, 15) << 1 | 1u);
+        ng_mmc_card_registers(&p, real, 0, 0);
+        CHECK_EQ("mmc perm protected", p.read_only, 1);
+        CHECK_EQ("mmc perm csd unchanged", memcmp(p.csd, real, 16), 0);
+        p.blocks = 0;
+        real[6] = 0xFF;
+        real[7] = 0xFF; /* larger than the data: the data's size */
+        ng_mmc_card_registers(&p, real, 0, 0);
+        CHECK_EQ("mmc csd larger than data", p.blocks, 1024);
+    }
     m.read_only = 1;
     data_command(&m, 24, 0, 512, 0x14, t += 5000);
     CHECK_EQ("mmc write protected", ng_mmc_read(&m, 0x20), 0x04000900u);

@@ -48,6 +48,11 @@ typedef struct NgMachine
     u8 *card;
     u32 card_blocks;
     int card_read_only; /* write-protected (as a retail game card is) */
+    /* A real card's own CSD and OCR (from an image of it), used instead of
+     * the ones built: card_csd if card_has_csd, card_ocr if not 0. */
+    u8 card_csd[16];
+    int card_has_csd;
+    u32 card_ocr;
     /* Current ARM920T clock: NG_SYSCLK_HZ after reset, then whatever the
      * guest programs into the MCU DPLL. */
     u32 cpu_hz;
