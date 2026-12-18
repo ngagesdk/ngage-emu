@@ -1087,7 +1087,17 @@ static int cmd_run(int argc, char **argv)
         u32 n = ng_mmc_csd_blocks(card.real.csd);
         memcpy(m->card_csd, card.real.csd, sizeof m->card_csd);
         m->card_has_csd = 1;
-        ng_log(NG_LOG_INFO, "memory card CSD from the image: %u MB%s%s", (unsigned)(n / 2048u),
+        u32 ccc = ng_mmc_csd_ccc(card.real.csd);
+        char csd_hex[33];
+        int k;
+        for (k = 0; k < 16; k++) {
+            snprintf(csd_hex + 2 * k, 3, "%02X", card.real.csd[k]);
+        }
+        ng_log(NG_LOG_INFO, "memory card CSD from the image: %s, %u MB, classes %03X (%s)%s%s", csd_hex,
+               (unsigned)(n / 2048u), (unsigned)ccc,
+               (ccc & 0x214u) == 0x014u   ? "read/write card"
+               : (ccc & 0x214u) == 0x004u ? "ROM card"
+                                          : "other",
                ng_mmc_csd_protected(card.real.csd) ? ", write-protected" : "",
                card.real.fixed_csd ? " (its CRC byte was not set: set)" : "");
         if (n != card.blocks) {

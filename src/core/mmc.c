@@ -111,11 +111,14 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     memcpy(m->cid, cid, 16);
     memset(c, 0, 16);
     /* CSD, MultiMediaCard system specification 3.x 5.3. */
-    reg_bits(c, 127, 126, 2);                 /* CSD_STRUCTURE 1.2 */
-    reg_bits(c, 125, 122, 3);                 /* SPEC_VERS 3.x */
-    reg_bits(c, 119, 112, 0x26);              /* TAAC 1.5 ms */
-    reg_bits(c, 103, 96, 0x2A);               /* TRAN_SPEED 20 MHz */
-    reg_bits(c, 95, 84, 0x0F5);               /* CCC: classes 0, 2, 4-7 */
+    reg_bits(c, 127, 126, 2);    /* CSD_STRUCTURE 1.2 */
+    reg_bits(c, 125, 122, 3);    /* SPEC_VERS 3.x */
+    reg_bits(c, 119, 112, 0x26); /* TAAC 1.5 ms */
+    reg_bits(c, 103, 96, 0x2A);  /* TRAN_SPEED 20 MHz */
+    /* CCC: classes 0, 2, 4-7; a write-protected card is a ROM card, as a
+     * retail game card is: classes 0 and 2, no block write (the phone's
+     * GD1DRV.ldd tells games a ROM card by that, see mmc.h). */
+    reg_bits(c, 95, 84, read_only ? NG_MMC_CCC_ROM : 0x0F5u);
     reg_bits(c, 83, 80, 9);                   /* READ_BL_LEN 512 */
     reg_bits(c, 79, 79, 1);                   /* READ_BL_PARTIAL */
     reg_bits(c, 73, 62, size - 1);            /* C_SIZE */
@@ -147,6 +150,8 @@ u32 ng_mmc_csd_blocks(const u8 csd[16])
     n = bl >= 9u ? n << (bl - 9u) : n >> (9u - bl);
     return n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)n;
 }
+
+u32 ng_mmc_csd_ccc(const u8 csd[16]) { return get_bits(csd, 95, 84); }
 
 int ng_mmc_csd_protected(const u8 csd[16])
 {

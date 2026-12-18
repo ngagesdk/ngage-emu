@@ -193,6 +193,10 @@ static void test_mmc_data(void)
         CHECK_EQ("mmc csd write-protected", bits(p.csd, 12, 12), 1);
         CHECK_EQ("mmc csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
         CHECK_EQ("mmc protected flag", p.read_only, 1);
+        /* GD1DRV.ldd's sorting (mmc.h): a ROM card, as a retail game card. */
+        CHECK_EQ("mmc protected: rom card", ng_mmc_csd_ccc(p.csd) & 0x214u, 0x004u);
+        ng_mmc_insert(&p, card, 1024, cid, 0);
+        CHECK_EQ("mmc writable: read/write card", ng_mmc_csd_ccc(p.csd) & 0x214u, 0x014u);
     }
     {
         /* A real card's CSD and OCR: its size (at most the blocks there

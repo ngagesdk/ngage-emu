@@ -233,10 +233,20 @@ card first. DoControl 3 starts something through the card socket and
 completes later. So the game can see the whole CID and the CCC, not only
 the token.
 
-Glimmerati still closes on its ECP check, from a folder and from an image
-of the real card alike, so the CID's bytes are not the cause. To see what
-it asks and gets: `--trace-mmcif` logs every DoControl of the driver
-(function, arguments, result) and, for 6, the 20 bytes returned.
+Bytes 16-19 are not the CCC itself: epbus.dll sorts the card by its
+classes (a table at 503FCBAC: no class 0 gives 4; 2 and 4 without 9, 1,
+a read/write card; 2 without 4 and 9, 0, a ROM card; 9, 2; else 3).
+`--trace-mmcif` (it logs every DoControl of the driver, and for 6 the 20
+bytes) on the tester's machine, Glimmerati from an image of its real
+card: 4 then 6, three times, each answering the real CID reversed and 0,
+a ROM card. A retail game card is a ROM MMC, so a card built for an ECP
+game is one too now (classes 0 and 2); before, it was a read/write card
+(classes 0, 2, 4-7), answer 1.
+
+With that the game still closes. Before it starts ECP it asks
+HAL::Get(EMemoryRAMFree) and, under 3 MB (300000h) free, logs "Not
+enough memory to safely initialize ECP" and quits; after it, a step that
+may leave ends it too. Which of these ends it is not known yet.
 
 The card is write-protected (CSD TMP_WRITE_PROTECT, writes refused with
 WP_VIOLATION), which ECP games check.

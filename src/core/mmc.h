@@ -84,9 +84,18 @@ typedef struct NgMmc
 /* Empties the slot and resets the controller. */
 void ng_mmc_reset(NgMmc *m);
 
+/* Card command classes (CSD CCC) of a ROM card: 0 (basic) and 2 (block
+ * read). The phone's GD1DRV.ldd, which games ask about their card, sorts
+ * a card by its classes (epbus.dll): 2 and 4 (block write) without 9
+ * (I/O) a read/write card, 2 without 4 and 9 a ROM card. A retail ECP
+ * game card is a ROM card (Glimmerati's, from its CSD), and the game
+ * checks. */
+#define NG_MMC_CCC_ROM 0x005u
+
 /* Puts a card in the slot: contents data of blocks 512-byte blocks (kept
  * by the caller, at least 1024 and a power of two times 256 up to 2 GB),
- * the CID, and whether the card is write-protected. Builds its CSD. */
+ * the CID, and whether the card is write-protected. Builds its CSD: a
+ * write-protected card is a ROM card (NG_MMC_CCC_ROM). */
 void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_only);
 
 /* After ng_mmc_insert: a real card's own CSD (csd, NULL to keep the one
@@ -95,6 +104,9 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
  * CSD says so, and if read_only is set its CSD is made to say so
  * (TMP_WRITE_PROTECT, CRC set again). */
 void ng_mmc_card_registers(NgMmc *m, const u8 csd[16], u32 ocr, int read_only);
+
+/* A CSD's card command classes (CCC, bits 95-84). */
+u32 ng_mmc_csd_ccc(const u8 csd[16]);
 
 /* Blocks of 512 bytes a CSD gives the card (C_SIZE, C_SIZE_MULT,
  * READ_BL_LEN), and whether it is write-protected (TMP or PERM). */
