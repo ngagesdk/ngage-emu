@@ -214,11 +214,30 @@ static void fast_forget(ArmFastPage *t, u32 va)
     }
 }
 
+/* Forgets every page of table t whose modified virtual address lies in
+ * mva/mask. Live entries were all filled under the current process ID
+ * (a change to it moves NgBus.gen), so cp15_mva maps them as it did. */
+static void fast_scan(ArmCpu *c, ArmFastPage *t, u32 mva, u32 mask)
+{
+    u32 n;
+    for (n = 0; n < ARM_FAST_PAGES; n++) {
+        if ((cp15_mva(c, t[n].key & ~0x3FFu) & mask) == mva) {
+            t[n].gen = 0;
+        }
+    }
+}
+
 void arm_fast_drop(ArmCpu *c, int fetch, u32 mva, u32 mask)
 {
     u32 pages = (~mask >> 10) + 1u, n;
     if (pages > 64u) {
-        ng_bus_changed(c->bus);
+        /* A section, say: look through the tables instead. */
+        if (fetch) {
+            fast_scan(c, c->fast_fetch, mva, mask);
+        } else {
+            fast_scan(c, c->fast_read, mva, mask);
+            fast_scan(c, c->fast_write, mva, mask);
+        }
         return;
     }
     for (n = 0; n < pages; n++) {

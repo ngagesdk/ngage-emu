@@ -85,12 +85,14 @@ the same result, the same data and the same cycles as the full path:
   or flash in read-array mode, a host pointer. A TLB hit has no side
   effects, so reusing it is exact; misses and faults take the full path.
 - `NgBus.gen` moves whenever any of that may change (a CP15 write that
-  changes the control register, the table base, the domains or the
-  process ID, any TLB operation, any flash command, a new mapping, reset);
-  all remembered pages are then dropped. A TLB refill drops only the pages
-  the replaced entry and the new one cover (all of them for a range over
-  64 KB), so a page whose entry is gone takes the full path, walk and
-  cycles included, again.
+  changes the control register, the table base or the process ID, any
+  TLB operation, any flash command, a new mapping, reset); all remembered
+  pages are then dropped. A domain change does so only if it changes a
+  domain that a translation went through since the last such drop. A TLB
+  refill drops only the pages the replaced entry and the new one cover
+  (for a range over 64 KB, found by looking through the tables), so a page
+  whose entry is gone takes the full path, walk and cycles included,
+  again.
 - Load-use interlocks are checked only while a load result is pending.
 - ARM instructions are decoded by a table indexed by bits 27-20 and 7-4,
   worked out from the full decoder's own tests; an index whose class

@@ -72,6 +72,10 @@ typedef struct ArmCp15
     u32 dcache_lock, icache_lock;
     u32 c15_test;
     ArmTlb itlb, dtlb;
+    /* Bit n set: a translation through domain n succeeded since the fast
+     * paths last forgot everything over a domain change (cp15.c). Not
+     * architectural state. */
+    u32 fast_domains;
 } ArmCp15;
 
 /* Fast paths (arm920t.c): what one successful translation of a 1 KB
@@ -248,7 +252,7 @@ u32 cp15_mva(const ArmCpu *cpu, u32 va);
 
 /* arm920t.c: the fast paths forget every page in the range a TLB entry
  * (mva, mask) covers: fetches for the I-TLB (fetch != 0), loads and
- * stores for the D-TLB. For a range wider than 64 KB, all of them. */
+ * stores for the D-TLB. */
 void arm_fast_drop(ArmCpu *cpu, int fetch, u32 mva, u32 mask);
 
 #endif

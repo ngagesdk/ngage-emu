@@ -61,6 +61,40 @@ static void fast_after_eviction(void)
     CHECK_EQ("fast page: walk cycles again", again, first);
 }
 
+/* Domain changes and the fast paths: a page read through domain 1 stays
+ * remembered while only other domains change (no new walk), and the
+ * moment domain 1 loses access the next read faults, as without the fast
+ * paths. MCR p15, 0, r0, c3, c0 through the CPU, as the kernel does it. */
+static void fast_after_domain_change(void)
+{
+    ArmCpu *c = &rig.cpu;
+    u64 gen;
+    memset(&rig, 0, sizeof rig);
+    ng_bus_init(&rig.bus);
+    ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
+    arm_init(c, &rig.bus);
+    put_word(rig.ram + 0x4000, 0x00000C02u | (2u << 5));     /* 1 MB at 0, domain 2: the code */
+    put_word(rig.ram + 0x4000 + 4, 0x00000C02u | (1u << 5)); /* 1 MB at 0x100000 onto 0, domain 1 */
+    c->cp15.ttb = 0x4000;
+    c->cp15.dacr = (1u << 2) | (1u << 4); /* domains 1 and 2: client */
+    c->cp15.control |= 1u;                /* MMU on */
+    ng_bus_changed(&rig.bus);
+    (void)arm_read(c, 0x100400, 4, 0);
+    gen = rig.bus.gen;
+    c->r[0] = c->cp15.dacr | (3u << 6); /* domain 3 (unused): manager */
+    arm_exec_arm(c, 0xEE030F10u);
+    CHECK_EQ("fast page: other domain changes, page kept", rig.bus.gen == gen, 1);
+    c->abort = 0;
+    (void)arm_read(c, 0x100400, 4, 0);
+    CHECK_EQ("fast page: read still allowed", c->abort, 0);
+    c->r[0] = c->cp15.dacr & ~(3u << 2); /* domain 1: no access */
+    arm_exec_arm(c, 0xEE030F10u);
+    CHECK_EQ("fast page: its domain changes, page forgotten", rig.bus.gen != gen, 1);
+    (void)arm_read(c, 0x100400, 4, 0);
+    CHECK_EQ("fast page: read now faults", c->abort, 1);
+    CHECK_EQ("fast page: domain fault in FSR", c->cp15.dfsr, 0x19u);
+}
+
 void test_mmu(void)
 {
     rig_run(&rig, prog_mmu, sizeof prog_mmu);
@@ -70,4 +104,5 @@ void test_mmu(void)
     CHECK_EQ("FAR", rig.cpu.r[12], 0x20000000u);
     CHECK_EQ("stale TLB entry still used", rig.cpu.r[13], 0x5A5A5A5Au);
     fast_after_eviction();
+    fast_after_domain_change();
 }

@@ -246,6 +246,9 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
             return (section ? 0xDu : 0xFu) | ((u32)e->domain << 4);
         }
     }
+    /* What the fast paths may now remember depends on this domain's
+     * access bits (cp15_mcr, c3). */
+    c->cp15.fast_domains |= 1u << e->domain;
     *pa = e->pa | (mva & ~e->mask);
     *cb = e->cb;
     return 0;
@@ -305,7 +308,7 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
     }
     /* Control, TTB, domains, TLB operations and the process ID may
      * change a translation the fast paths remember: those move NgBus.gen
-     * when they change something. Fault status, cache and write-buffer
+     * when they change something (domains: see c3). Fault status, cache and write-buffer
      * maintenance, lockdown (which only picks the next TLB victim) and the
      * test register do not. */
     switch (crn) {
@@ -326,11 +329,24 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
         p->ttb = v & 0xFFFFC000u;
         return 1;
     case 3:
-        if (v != p->dacr) {
+    {
+        /* Translations depend on the domains' access bits only through
+         * the permission check, so only a change to a domain that a
+         * remembered translation went through matters. Symbian changes
+         * the register on every switch between kernel and user data. */
+        u32 changed = v ^ p->dacr, n, doms = 0;
+        for (n = 0; n < 16; n++) {
+            if ((changed >> (n * 2u)) & 3u) {
+                doms |= 1u << n;
+            }
+        }
+        if (doms & p->fast_domains) {
             ng_bus_changed(c->bus);
+            p->fast_domains = 0;
         }
         p->dacr = v;
         return 1;
+    }
     case 5:
         if (opc2 == 1) {
             p->ifsr = v;
