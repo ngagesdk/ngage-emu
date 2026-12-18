@@ -19,6 +19,27 @@ cmake --build build
 ctest --test-dir build
 ```
 
+With Visual Studio's own generator, build with `--config Release`:
+without it the build is a debug build, many times slower.
+
+### A faster build
+
+A profile-guided build is some 10% faster. The compiler arranges the
+code after a run that records which paths are taken; what the emulator
+computes stays the same. Train it on what should be fast, such as a game:
+
+```
+cmake -S . -B build -G Ninja -DNGEMU_PGO=generate
+cmake --build build
+build/ngage-emu run game.zip     # boot, play a few minutes, quit (runs slower)
+cmake -DNGEMU_PGO=use build
+cmake --build build
+```
+
+With MSVC, run these from a Visual Studio developer prompt: the training
+build needs the compiler's `pgort140.dll`. Configure with `-DNGEMU_PGO=`
+to go back to a plain build.
+
 ## Use
 
 ```

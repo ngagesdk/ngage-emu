@@ -79,6 +79,48 @@ add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/fronten
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static)
 target_compile_options(ngage-emu PRIVATE ${NGEMU_WARN})
 
+# Profile-guided optimisation (README, "A faster build"): configure with
+# NGEMU_PGO=generate, build, run the emulator the way it is meant to be
+# fast (boot, play a game), then configure the same build folder with
+# NGEMU_PGO=use and build again. Only the compiler's arrangement of the
+# code changes, not what it computes. The emulator's own code only, not
+# SDL's.
+set(NGEMU_PGO "" CACHE STRING "Profile-guided optimisation: generate, use, or empty for none")
+set(NGEMU_PGO_DIR "${CMAKE_BINARY_DIR}/pgo")
+if(NGEMU_PGO)
+  if(NOT NGEMU_PGO MATCHES "^(generate|use)$")
+    message(FATAL_ERROR "NGEMU_PGO must be generate, use or empty, not ${NGEMU_PGO}")
+  endif()
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    file(MAKE_DIRECTORY "${NGEMU_PGO_DIR}")
+    if(NGEMU_PGO STREQUAL "generate")
+      set(NGEMU_PGO_FLAGS -fprofile-generate -fprofile-update=single "-fprofile-dir=${NGEMU_PGO_DIR}")
+      target_link_options(ngcore INTERFACE -fprofile-generate)
+    else()
+      # Code changed since the run keeps its profile only where it still fits.
+      set(NGEMU_PGO_FLAGS -fprofile-use -fprofile-partial-training -Wno-coverage-mismatch "-fprofile-dir=${NGEMU_PGO_DIR}")
+    endif()
+    target_compile_options(ngcore PRIVATE ${NGEMU_PGO_FLAGS})
+    target_compile_options(ngage-emu PRIVATE ${NGEMU_PGO_FLAGS})
+  elseif(MSVC)
+    if(NOT NGEMU_IPO)
+      message(FATAL_ERROR "NGEMU_PGO needs whole-program optimisation (/GL), which is off: ${NGEMU_IPO_MSG}")
+    endif()
+    # The profile (ngage-emu.pgd) and the run's counts (ngage-emu!N.pgc)
+    # sit next to the executable, where the linker looks for both. The
+    # instrumented build needs the compiler's pgort140.dll: run it from a
+    # Visual Studio developer prompt.
+    if(NGEMU_PGO STREQUAL "generate")
+      target_link_options(ngage-emu PRIVATE /LTCG /GENPROFILE)
+    else()
+      target_link_options(ngage-emu PRIVATE /LTCG /USEPROFILE)
+    endif()
+  else()
+    message(WARNING "NGEMU_PGO: not supported for ${CMAKE_C_COMPILER_ID}; building without it")
+  endif()
+  message(STATUS "Profile-guided optimisation: ${NGEMU_PGO}")
+endif()
+
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
 add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c)
