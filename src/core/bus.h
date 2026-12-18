@@ -37,6 +37,7 @@ typedef struct NgRegion
     NgIoWrite io_write;
     NgIoDirect io_direct; /* optional */
     void *io_ctx;
+    u64 io_reads, io_writes; /* I/O regions: accesses so far (--profile) */
 } NgRegion;
 
 typedef struct NgBus

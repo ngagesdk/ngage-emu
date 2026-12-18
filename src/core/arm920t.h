@@ -186,6 +186,9 @@ typedef struct ArmCpu
      * from the last one are counted instead of run. */
     u32 idle_pc;
     ArmIdleMark idle;
+    /* Accesses that missed the fast paths (for --profile; counted on the
+     * full path only). Not architectural state. */
+    u64 miss_fetch, miss_read, miss_write;
 } ArmCpu;
 
 void arm_init(ArmCpu *cpu, NgBus *bus);

@@ -153,6 +153,7 @@ u32 ng_bus_read(NgBus *bus, u32 addr, int size, int *cycles)
     off = addr - r->base;
     if (!r->mem) {
         bus->effects++;
+        r->io_reads++;
         return r->io_read ? r->io_read(r->io_ctx, off, size) : 0;
     }
     switch (size) {
@@ -182,6 +183,7 @@ void ng_bus_write(NgBus *bus, u32 addr, u32 value, int size, int *cycles)
     charge(bus, r, addr, cycles);
     off = addr - r->base;
     if (!r->mem) {
+        r->io_writes++;
         if (r->io_write) {
             r->io_write(r->io_ctx, off, value, size);
         }

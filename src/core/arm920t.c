@@ -325,6 +325,7 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         }
         cached = e->free_;
     } else {
+        c->miss_read++;
         fsr = cp15_translate(c, va, 0, user, &pa, &cb);
         if (fsr) {
             data_fault(c, va, fsr);
@@ -368,6 +369,7 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
         }
         buffered = e->free_;
     } else {
+        c->miss_write++;
         fsr = cp15_translate(c, va, 1, user, &pa, &cb);
         if (fsr) {
             data_fault(c, va, fsr);
@@ -405,6 +407,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
         }
         cached = e->free_;
     } else {
+        c->miss_fetch++;
         fsr = cp15_translate(c, va, 2, user, &pa, &cb);
         if (fsr) {
             c->cp15.ifsr = fsr;

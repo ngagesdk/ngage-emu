@@ -75,7 +75,10 @@ static void usage(void)
             "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
             "                   for 100 ms from CPU cycle C\n"
-            "  --wav F          also write the phone's sound to the WAV file F\n",
+            "  --wav F          also write the phone's sound to the WAV file F\n"
+            "  --profile        when the run ends, report where the time went (host and\n"
+            "                   emulated code) and the phone clock, for finding what is\n"
+            "                   slow\n",
             "0.1.0");
 }
 
@@ -906,6 +909,8 @@ static int cmd_run(int argc, char **argv)
             lenient = 1;
         } else if (!strcmp(argv[i], "--no-idle-skip")) {
             idle_skip = 0;
+        } else if (!strcmp(argv[i], "--profile")) {
+            opt.profile = 1;
         } else if (!strcmp(argv[i], "--verbose")) {
             verbose = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {

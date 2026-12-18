@@ -3,6 +3,7 @@
 #include "log.h"
 
 #include <SDL3/SDL.h>
+#include <stdio.h>
 
 #include "frame_png.h"
 
@@ -19,6 +20,144 @@
  * most). Up to 100 ms is kept, so after a short dip in speed the
  * emulation catches up and the sound it owes reaches the device. */
 #define MAX_LAG_NS (HOST_FRAME_NS * 6u)
+
+/* ---- --profile ----
+ *
+ * Where the host's time went (emulation, sound, screen, waiting), what
+ * the emulated CPU did (the code it was in when each slice ended, by 256
+ * bytes; ARM or Thumb), and what took the core's full paths (fast-path
+ * misses, device registers). Nothing here is on the emulation's own path:
+ * the core counts only on its slow paths, and samples are taken between
+ * slices. */
+#define PROF_SLOTS 8192u
+#define PROF_TOP   16
+
+typedef struct Profile
+{
+    int on;
+    Uint64 start, emu, sound, window, wait; /* ns */
+    u64 cycles0;
+    double emu_ns;
+    u64 samples, thumb, lost;
+    u32 *key; /* PROF_SLOTS: 256-byte block | 2, | 1 for Thumb; 0 = free */
+    u64 *n;
+} Profile;
+
+static Profile prof;
+
+static void prof_start(const NgMachine *m, int on)
+{
+    SDL_zero(prof);
+    if (on) {
+        /* Allocated only when asked for, so that a run without it keeps
+         * the same memory layout. */
+        prof.key = (u32 *)SDL_calloc(PROF_SLOTS, sizeof *prof.key);
+        prof.n = (u64 *)SDL_calloc(PROF_SLOTS, sizeof *prof.n);
+        prof.on = prof.key && prof.n;
+    }
+    prof.start = SDL_GetTicksNS();
+    prof.cycles0 = m->cpu.cycles;
+}
+
+/* One sample: where the CPU is now. */
+static void prof_sample(const NgMachine *m)
+{
+    int thumb = (m->cpu.cpsr & PSR_T) != 0;
+    u32 key = (m->cpu.next_pc & ~0xFFu) | (thumb ? 1u : 0u) | 2u, h, k;
+    prof.samples++;
+    prof.thumb += (u64)thumb;
+    h = (key >> 8) * 2654435761u >> 19; /* 13 bits */
+    for (k = 0; k < 64; k++) {
+        u32 s = (h + k) & (PROF_SLOTS - 1u);
+        if (prof.key[s] == key || !prof.key[s]) {
+            prof.key[s] = key;
+            prof.n[s]++;
+            return;
+        }
+    }
+    prof.lost++;
+}
+
+/* Time since *t, added to *sum; *t moves to now. */
+static void prof_time(Uint64 *sum, Uint64 *t)
+{
+    Uint64 now = SDL_GetTicksNS();
+    *sum += now - *t;
+    *t = now;
+}
+
+static void prof_print(const NgMachine *m);
+
+static void prof_report(const NgMachine *m)
+{
+    prof_print(m);
+    SDL_free(prof.key);
+    SDL_free(prof.n);
+    SDL_zero(prof);
+}
+
+static void prof_print(const NgMachine *m)
+{
+    Uint64 wall = SDL_GetTicksNS() - prof.start;
+    u64 cycles = m->cpu.cycles - prof.cycles0;
+    double mc = (double)cycles / 1e6, host = (double)(prof.emu + prof.sound + prof.window + prof.wait);
+    int i, j, top[PROF_TOP];
+    if (!prof.on || !cycles || !wall) {
+        return;
+    }
+    prof.on = 0;
+    printf("profile: %.1f s, %.0fM cycles (phone clock now %u MHz)\n", (double)wall / 1e9, mc,
+           (unsigned)(m->cpu_hz / 1000000u));
+    if (prof.emu_ns > 0.0) {
+        printf("  speed: %.0f%% of the phone over the run\n", prof.emu_ns * 100.0 / (double)wall);
+    }
+    printf("  emulation ran at %.1fM cycles per second of its own time\n",
+           prof.emu ? mc * 1e9 / (double)prof.emu : 0.0);
+    if (host > 0.0) {
+        printf("  host time: emulation %.1f%%, sound %.1f%%, window (events, screen) %.1f%%,"
+               " waiting %.1f%%\n",
+               (double)prof.emu * 100.0 / host, (double)prof.sound * 100.0 / host,
+               (double)prof.window * 100.0 / host, (double)prof.wait * 100.0 / host);
+    }
+    printf("  full-path accesses per million cycles: fetch %.0f, read %.0f, write %.0f;"
+           " all remembered pages forgotten %llu times\n",
+           (double)m->cpu.miss_fetch / mc, (double)m->cpu.miss_read / mc,
+           (double)m->cpu.miss_write / mc, (unsigned long long)m->bus.gen);
+    printf("  device registers per million cycles (reads, writes):\n");
+    for (i = 0; i < m->bus.count; i++) {
+        const NgRegion *r = &m->bus.region[i];
+        if (r->io_reads + r->io_writes) {
+            printf("    %-10s %10.1f %10.1f\n", r->name ? r->name : "?", (double)r->io_reads / mc,
+                   (double)r->io_writes / mc);
+        }
+    }
+    if (!prof.samples) {
+        return;
+    }
+    printf("  CPU in Thumb in %.0f%% of %llu samples; code sampled most (256-byte blocks):\n",
+           (double)prof.thumb * 100.0 / (double)prof.samples, (unsigned long long)prof.samples);
+    for (i = 0; i < PROF_TOP; i++) {
+        top[i] = -1;
+        for (j = 0; j < (int)PROF_SLOTS; j++) {
+            int k, taken = 0;
+            for (k = 0; k < i; k++) {
+                taken |= top[k] == j;
+            }
+            if (prof.key[j] && !taken && (top[i] < 0 || prof.n[j] > prof.n[top[i]])) {
+                top[i] = j;
+            }
+        }
+        if (top[i] < 0) {
+            break;
+        }
+        printf("    %08X %-5s %5.1f%%\n", (unsigned)(prof.key[top[i]] & ~0xFFu),
+               (prof.key[top[i]] & 1u) ? "Thumb" : "ARM",
+               (double)prof.n[top[i]] * 100.0 / (double)prof.samples);
+    }
+    if (prof.lost) {
+        printf("    (%llu samples in blocks past the table)\n", (unsigned long long)prof.lost);
+    }
+}
 
 /* Loads the device bezel and finds the magenta area the LCD goes into. */
 static SDL_Texture *load_frame(SDL_Renderer *ren, SDL_FRect *screen)
@@ -236,7 +375,10 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
 {
     u64 left = opt->max_cycles ? opt->max_cycles : (u64)NG_CPU_MAX_HZ * 10u;
     Sound snd;
+    Uint64 t;
     sound_open(&snd, opt, 0);
+    prof_start(m, opt->profile);
+    t = prof.start;
     while (left) {
         u64 slice = left < 1000000u ? left : 1000000u;
         u64 before = m->cpu.cycles, next;
@@ -251,14 +393,23 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         }
         ArmStop s = ng_machine_run(m, slice);
         u64 done = m->cpu.cycles - before;
+        if (prof.on) {
+            prof_sample(m);
+            prof_time(&prof.emu, &t);
+        }
         sound_pump(&snd, m);
+        if (prof.on) {
+            prof_time(&prof.sound, &t);
+        }
         if (s != ARM_STOP_BUDGET) {
             sound_close(&snd, m);
+            prof_report(m);
             return report_stop(m, s);
         }
         left = done >= left ? 0 : left - done;
     }
     sound_close(&snd, m);
+    prof_report(m);
     ng_log(NG_LOG_INFO, "ran %llu cycles", (unsigned long long)m->cpu.cycles);
     arm_dump(&m->cpu);
     return 0;
@@ -270,7 +421,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     SDL_Renderer *ren;
     SDL_Texture *tex, *frame;
     SDL_FRect screen;
-    Uint64 start_ns, next_frame_ns, title_ns;
+    Uint64 start_ns, next_frame_ns, title_ns, t;
     double emu_ns = 0.0; /* emulated time so far, against start_ns */
     double title_emu_ns = 0.0;
     int scale = opt->scale > 0 ? opt->scale : 1;
@@ -306,6 +457,8 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     ng_input_init(&input);
     ng_log(NG_LOG_INFO, "controls: run \"ngage-emu keys\" for the layout");
     sound_open(&snd, opt, 1);
+    prof_start(m, opt->profile);
+    t = prof.start;
 
     start_ns = SDL_GetTicksNS();
     next_frame_ns = start_ns;
@@ -345,8 +498,15 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             if (want > (u64)(hz / 1000.0)) {
                 want = (u64)(hz / 1000.0);
             }
+            if (prof.on) {
+                prof_time(&prof.window, &t);
+            }
             s = ng_machine_run(m, want);
             emu_ns += (double)(m->cpu.cycles - before) * 1e9 / hz;
+            if (prof.on) {
+                prof_sample(m);
+                prof_time(&prof.emu, &t);
+            }
             /* On a stop the machine freezes; the window stays open. */
             if (s != ARM_STOP_BUDGET) {
                 code = report_stop(m, s);
@@ -360,6 +520,9 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             halted = 1;
         }
         sound_pump(&snd, m);
+        if (prof.on) {
+            prof_time(&prof.sound, &t);
+        }
         now = SDL_GetTicksNS();
         if (halted) {
             emu_ns = (double)(now - start_ns);
@@ -386,13 +549,21 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         /* Caught up (or stopped): wait for the next host frame. */
         next_frame_ns += HOST_FRAME_NS;
         now = SDL_GetTicksNS();
+        if (prof.on) {
+            prof_time(&prof.window, &t);
+        }
         if (next_frame_ns > now) {
             SDL_DelayNS(next_frame_ns - now);
         } else {
             next_frame_ns = now;
         }
+        if (prof.on) {
+            prof_time(&prof.wait, &t);
+        }
     }
     sound_close(&snd, m);
+    prof.emu_ns = emu_ns;
+    prof_report(m);
     ng_input_quit(&input);
     SDL_DestroyTexture(tex);
     if (frame) {
