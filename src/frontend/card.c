@@ -243,36 +243,15 @@ static int load_zip(NgCard *c, const char *path, char *err, int errlen)
     return ok;
 }
 
-/* An image's files, for ng_card_ecp: all names, and the contents of the
- * ECP files and programs (.app) only. */
-typedef struct List
-{
-    NgCard *c;
-    const NgFat *fat;
-} List;
-
+/* An image's files and folders, by name only (for the log). */
 static int list_entry(void *ctx, const NgFatEntry *e)
 {
-    List *l = (List *)ctx;
-    const char *b = strrchr(e->path, '/');
-    size_t bl;
-    u8 *data = NULL;
-    b = b ? b + 1 : e->path;
-    bl = strlen(b);
-    if (!e->is_dir &&
-        (ieq(b, "nc.dat") || ieq(b, "cwivenc.dat") || (bl > 4 && ieq(b + bl - 4, ".app") && e->size >= 4u))) {
-        if (!(data = (u8 *)malloc(e->size ? e->size : 1u)) || !ng_fat_read(l->fat, e, data)) {
-            free(data);
-            data = NULL;
-        }
-    }
-    return add(l->c, e->path, strlen(e->path), data, data ? e->size : 0u, e->is_dir); /* frees data if not */
+    return add((NgCard *)ctx, e->path, strlen(e->path), NULL, 0u, e->is_dir);
 }
 
 static int load_image(NgCard *c, const char *path, char *err, int errlen)
 {
     NgFat fat;
-    List l;
     if (!ng_aaru_load(path, &c->real, err, errlen)) {
         return 0;
     }
@@ -280,13 +259,11 @@ static int load_image(NgCard *c, const char *path, char *err, int errlen)
     c->blocks = c->real.blocks;
     c->real.image = NULL;
     if (ng_fat_open(&fat, c->image, c->blocks)) {
-        l.c = c;
-        l.fat = &fat;
-        if (!ng_fat_walk(&fat, list_entry, &l)) {
+        if (!ng_fat_walk(&fat, list_entry, c)) {
             ng_log(NG_LOG_WARN, "memory card %s: its directories are damaged, not all files were seen", path);
         }
     } else {
-        ng_log(NG_LOG_WARN, "memory card %s: no FAT16 volume, its files are not looked at", path);
+        ng_log(NG_LOG_INFO, "memory card %s: no FAT16 volume the emulator reads (the phone may)", path);
     }
     return 1;
 }

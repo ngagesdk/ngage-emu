@@ -105,7 +105,8 @@ target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
 
 # Command-line frontend with the SDL3 backend.
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
-  src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/aaruimg.c)
+  src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/aaruimg.c
+  src/frontend/crash.c)
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static)
 if(NGEMU_AARUFORMAT)
   target_link_libraries(ngage-emu PRIVATE aaruformat)

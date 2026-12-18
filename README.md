@@ -128,8 +128,13 @@ with its registers. The card is then that card: its blocks, its CID, its
 CSD (and with it its size and write protection) and its OCR. A register
 whose CRC byte is not set (dumps through some card readers) gets it; an
 image without a CSD gets one made from its size. The image is never
-written: what the phone writes is gone when the run ends. Its files are
-read from its FAT16 volume to look for an ECP-protected game (below).
+written: what the phone writes is gone when the run ends. It is used as
+the card it is: the ECP handling below does not apply to it.
+
+If the emulator itself crashes, it says so on stderr with what the phone
+was doing: its CPU's instruction address, mode and cycle count, and the
+memory card's last command and state. Every log line is written out at
+once, so none is lost to a crash.
 
 The memory card's CID (the 16-byte card identification register that
 copy-protected game cards are tied to) works like the IMEI: 32 hex digits,

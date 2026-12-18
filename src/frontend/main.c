@@ -9,6 +9,7 @@
  *   ngage-emu cid [CID]             show or set the memory card's CID
  */
 #include "card.h"
+#include "crash.h"
 #include "host.h"
 #include "input.h"
 #include "log.h"
@@ -88,7 +89,11 @@ static void usage(void)
 static void log_sink(NgLogLevel level, const char *msg)
 {
     static const char *tag[] = { "error", "warn", "info", "debug", "trace" };
-    fprintf(level <= NG_LOG_WARN ? stderr : stdout, "[%s] %s\n", tag[level], msg);
+    FILE *f = level <= NG_LOG_WARN ? stderr : stdout;
+    fprintf(f, "[%s] %s\n", tag[level], msg);
+    /* At once: stdout is buffered when it is not a terminal (and on
+     * Windows), and a crash would lose the last lines. */
+    fflush(f);
 }
 
 /* Directory the installed ROM lives in, with a trailing separator. */
@@ -1008,8 +1013,9 @@ static int cmd_run(int argc, char **argv)
     /* An ECP-protected game: its card token, from the game's own files,
      * belongs in CID bytes 1-8; a CID given or named keeps its other
      * fields, the physical card's own. Its card is write-protected, as a
-     * retail game card is: the game checks. */
-    ecp = ng_card_ecp(&card, token, err, (int)sizeof err);
+     * retail game card is: the game checks. An image of a real card is
+     * that card as it is: nothing of this applies to it. */
+    ecp = card.is_image ? 0 : ng_card_ecp(&card, token, err, (int)sizeof err);
     if (ecp) {
         ng_log(NG_LOG_INFO, "ECP-protected game: the card is write-protected");
         if (writable) {
@@ -1029,9 +1035,8 @@ static int cmd_run(int argc, char **argv)
             ng_log(NG_LOG_WARN, "ECP-protected game: --cid does not carry its card token (CID bytes 1-8)");
         } else {
             if (from_name > 0) {
-                ng_log(NG_LOG_WARN, "ECP-protected game: the real card's CID (%s) does not carry its card "
-                                    "token (a card of another build?): the token goes into CID bytes 1-8",
-                       card.is_image ? "from the image" : "the MMC-ID in its name");
+                ng_log(NG_LOG_WARN, "ECP-protected game: the MMC-ID in the card's name does not carry its "
+                                    "card token (a card of another build?): the token goes into CID bytes 1-8");
             } else {
                 ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8, revision 0.1");
             }
@@ -1109,7 +1114,9 @@ static int cmd_run(int argc, char **argv)
     ng_cid_format(m->mmc_cid, cid_hex, cid_desc, (int)sizeof cid_desc);
     ng_log(NG_LOG_INFO, "memory card CID %s (%s)", cid_hex, cid_desc);
 
+    ng_crash_watch(m);
     code = ng_host_run(m, &opt);
+    ng_crash_watch(NULL);
     if (shot) {
         save_screenshot(m, shot);
     }
