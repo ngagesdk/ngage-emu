@@ -47,7 +47,7 @@ static void memory(void)
     CHECK_EQ("stmdb writeback", REG(10), 0x1FF4);
     CHECK_EQ("ldmia r4", REG(4), 1);
     CHECK_EQ("ldmia r6", REG(6), 3);
-    CHECK_EQ("stm base not first stores new base", REG(12), 0x1FFC);
+    CHECK_EQ("stm base not first stores the old base", REG(12), 0x1FF4);
 }
 
 static void modes(void)
@@ -256,6 +256,35 @@ static void decode_table(void)
     CHECK_EQ("decode tables same as full decoders", same, 1);
 }
 
+/* STMDB sp!, {r4-r12, sp, lr} stores sp as it was; LDMIA sp!, {r4-r12,
+ * sp, lr} then returns it, overriding the writeback: a function that
+ * saves and restores sp so (Glimmerati's span renderer) leaves sp where
+ * it found it. */
+static void stm_saves_base(void)
+{
+    ArmCpu *c = &rig.cpu;
+    int k;
+    memset(&rig, 0, sizeof rig);
+    ng_bus_init(&rig.bus);
+    ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
+    arm_init(c, &rig.bus);
+    for (k = 4; k <= 12; k++) {
+        c->r[k] = 0x100u + (u32)k;
+    }
+    c->r[13] = 0x2000;
+    c->r[14] = 0x1234;
+    arm_exec_arm(c, 0xE92D7FF0u); /* stmdb sp!, {r4-r12, sp, lr} */
+    CHECK_EQ("stm sp in list: writeback", c->r[13], 0x2000 - 44);
+    CHECK_EQ("stm sp in list: sp stored as it was", rig_word(&rig, 0x2000 - 8), 0x2000);
+    c->r[13] -= 40; /* the function's locals */
+    c->r[4] = c->r[14] = 0;
+    c->r[13] += 40;
+    arm_exec_arm(c, 0xE8BD7FF0u); /* ldmia sp!, {r4-r12, sp, lr} */
+    CHECK_EQ("ldm sp in list: sp back", c->r[13], 0x2000);
+    CHECK_EQ("ldm sp in list: lr back", c->r[14], 0x1234);
+    CHECK_EQ("ldm sp in list: r4 back", c->r[4], 0x104);
+}
+
 void test_cpu(void)
 {
     alu();
@@ -266,4 +295,5 @@ void test_cpu(void)
     mul();
     idle_skip();
     decode_table();
+    stm_saves_base();
 }

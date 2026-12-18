@@ -21,7 +21,7 @@ start:
     stmdb r10!, {r1-r3}            @ r10 = 0x1FF4
     ldmia r10, {r4-r6}             @ 1,2,3
     mov   r11, r10
-    stmia r11!, {r0, r11}          @ base not first: stores new base 0x1FFC
+    stmia r11!, {r0, r11}          @ base not first: stores it as it was, 0x1FF4 (ARM9TDMI)
     ldr   r12, [r10, #4]
     b     .
     .ltorg

@@ -243,10 +243,12 @@ a ROM card. A retail game card is a ROM MMC, so a card built for an ECP
 game is one too now (classes 0 and 2); before, it was a read/write card
 (classes 0, 2, 4-7), answer 1.
 
-With that the game still closes. Before it starts ECP it asks
-HAL::Get(EMemoryRAMFree) and, under 3 MB (300000h) free, logs "Not
-enough memory to safely initialize ECP" and quits; after it, a step that
-may leave ends it too. Which of these ends it is not known yet.
+The game closing ("App closed") when a race starts was not ECP: its span
+renderer saves sp with STMDB sp!, {r4-r12, sp, lr}, which stored the new
+sp (ARM7TDMI behaviour) instead of the old (ARM9TDMI), so the caller
+returned into data and hit an undefined instruction. Fixed; Glimmerati
+from an image of its real card runs a quick race. Not checked yet: the
+game from a folder (its CID's serial and date made up).
 
 The card is write-protected (CSD TMP_WRITE_PROTECT, writes refused with
 WP_VIOLATION), which ECP games check.

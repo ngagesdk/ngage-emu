@@ -221,7 +221,7 @@ static void push_pop(ArmCpu *c, u32 i)
 
 static void ldm_stm(ArmCpu *c, u32 i)
 {
-    int load = (i >> 11) & 1u, rb = (int)((i >> 8) & 7u), r, first = 1;
+    int load = (i >> 11) & 1u, rb = (int)((i >> 8) & 7u), r;
     u32 list = i & 0xFFu, base = R(c, rb), addr = base;
     int n = ng_popcount16(list);
     u32 new_base = base + 4u * (u32)n;
@@ -255,9 +255,8 @@ static void ldm_stm(ArmCpu *c, u32 i)
             if (!(list & (1u << r))) {
                 continue;
             }
-            arm_write(c, addr, (r == rb && !first) ? new_base : R(c, r), 4, 0);
+            arm_write(c, addr, R(c, r), 4, 0); /* the base as it was (arm_exec.c) */
             addr += 4u;
-            first = 0;
         }
         if (c->abort) {
             arm_exc_data_abort(c);

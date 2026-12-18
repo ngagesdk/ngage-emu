@@ -12,6 +12,7 @@ primary source or measured on a real N-Gage.
 | Multiply timing | base + Booth steps of Rs | [CAL] |
 | LDM/STM timing | max(n, 2) cycles, +4 when PC is loaded | [CAL] |
 | STR/STM of PC | stores PC + 12 | believed correct for ARM9TDMI, to verify |
+| STM with the base in the list (writeback) | stores the base as it was, wherever it is in the list (ARM9TDMI: written back after the transfer; an ARM7TDMI stores the new base unless it is first); LDM: a loaded base overrides the writeback | [GAME] Glimmerati's span renderer saves and restores sp with STMDB/LDMIA sp!, {r4-r12, sp, lr} and works on the phone only so |
 | MULS / MULLS C flag | left unchanged (ARMv4: UNPREDICTABLE) | verify on hardware |
 | MSR writing T | ignored and logged (UNPREDICTABLE) | verify |
 | Unaligned LDRH | aligned read, logged | verify |

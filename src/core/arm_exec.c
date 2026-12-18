@@ -491,7 +491,7 @@ static void block_transfer(ArmCpu *c, u32 i)
     int p = (i >> 24) & 1u, u = (i >> 23) & 1u, s = (i >> 22) & 1u;
     int w = (i >> 21) & 1u, load = (i >> 20) & 1u, rn = (int)((i >> 16) & 15u);
     u32 list = i & 0xFFFFu, base = R(c, rn), addr, new_base;
-    int n = ng_popcount16(list), r, first = 1;
+    int n = ng_popcount16(list), r;
     int user_bank = s && !(load && (list & 0x8000u));
 
     if (n == 0) {
@@ -570,16 +570,19 @@ static void block_transfer(ArmCpu *c, u32 i)
             if (!(list & (1u << r))) {
                 continue;
             }
+            /* The base, wherever it is in the list, is stored as it was:
+             * the ARM9TDMI writes it back after the transfer (unlike the
+             * ARM7TDMI, which stores the new base unless it is first).
+             * Games rely on it: Glimmerati's span renderer saves sp with
+             * STMDB sp!, {r4-r12, sp, lr} and returns with LDMIA sp!,
+             * {r4-r12, sp, lr}. */
             if (r == 15) {
                 v = c->pc + 12u;
-            } else if (r == rn && w && !first) {
-                v = new_base; /* base not first: new value */
             } else {
                 v = user_bank ? arm_get_user_reg(c, r) : R(c, r);
             }
             arm_write(c, addr, v, 4, 0);
             addr += 4u;
-            first = 0;
         }
         if (c->abort) {
             arm_exc_data_abort(c);
