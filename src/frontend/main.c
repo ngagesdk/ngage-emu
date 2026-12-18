@@ -92,6 +92,7 @@ static void usage(void)
             "                   leaves. Addresses are virtual ones as the phone's MMU maps them\n"
             "  --gdb-wait [PORT]  like --gdb, and the phone waits for the debugger's first\n"
             "                   continue before it starts\n"
+            "  --gdb-app [PORT]  wait for a debug-built --app and relocate its symbols\n"
             "  --profile        when the run ends, report where the time went (host and\n"
             "                   emulated code) and the phone clock, for finding what is\n"
             "                   slow\n",
@@ -937,8 +938,9 @@ static int cmd_run(int argc, char **argv)
             idle_skip = 0;
         } else if (!strcmp(argv[i], "--profile")) {
             opt.profile = 1;
-        } else if (!strcmp(argv[i], "--gdb") || !strcmp(argv[i], "--gdb-wait")) {
-            opt.gdb_wait = argv[i][5] == '-';
+        } else if (!strcmp(argv[i], "--gdb") || !strcmp(argv[i], "--gdb-wait") ||
+                   !strcmp(argv[i], "--gdb-app")) {
+            opt.gdb_wait = !strcmp(argv[i], "--gdb-app") ? 2 : !strcmp(argv[i], "--gdb-wait");
             opt.gdb_port = NG_GDB_DEFAULT_PORT;
             if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
                 opt.gdb_port = atoi(argv[++i]);
@@ -998,6 +1000,28 @@ static int cmd_run(int argc, char **argv)
     if (app && writable) {
         fprintf(stderr, "--app cannot be combined with --mmc-writable\n");
         return 1;
+    }
+    if (opt.gdb_wait == 2) {
+        static const u8 marker[] = {0x08, 0x80, 0xA0, 0xE1, 0x09, 0x90, 0xA0, 0xE1,
+                                    0x0A, 0xA0, 0xA0, 0xE1, 0x0B, 0xB0, 0xA0, 0xE1,
+                                    0x1E, 0xFF, 0x2F, 0xE1};
+        const char *ext = app ? strrchr(app, '.') : NULL;
+        size_t size = 0, pos;
+        u8 *bytes = app ? (u8 *)SDL_LoadFile(app, &size) : NULL;
+        int found = 0;
+        if (ext && SDL_strcasecmp(ext, ".exe") == 0 && bytes) {
+            for (pos = 0; pos + sizeof marker <= size; pos++) {
+                if (!memcmp(bytes + pos, marker, sizeof marker)) {
+                    found = 1;
+                    break;
+                }
+            }
+        }
+        SDL_free(bytes);
+        if (!found) {
+            fprintf(stderr, "--gdb-app requires a debug-built --app .exe with the current SDK debug stub\n");
+            return 1;
+        }
     }
     if (recognizer && !app) {
         fprintf(stderr, "--recognizer requires --app\n");

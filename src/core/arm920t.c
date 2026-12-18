@@ -455,12 +455,13 @@ void arm_reset(ArmCpu *c)
     int (*fw_hook)(struct ArmCpu *, void *) = c->fw_hook;
     void *fw_hook_ctx = c->fw_hook_ctx;
     u32 bp[ARM_MAX_BP];
-    int nbp = c->nbp, dbg = c->dbg;
+    int nbp = c->nbp, dbg = c->dbg, app_wait = c->dbg_app_wait;
     memcpy(bp, c->bp, sizeof bp);
     memset(c, 0, sizeof *c);
     memcpy(c->bp, bp, sizeof bp);
     c->nbp = nbp;
     c->dbg = dbg;
+    c->dbg_app_wait = app_wait;
     c->bus = bus;
     c->strict = strict;
     c->trace = trace;
@@ -627,11 +628,14 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 hit = 1;
             } else if (c->dbg_step == 1) {
                 c->dbg_step = 2;
-            } else if (c->dbg_skip) {
-                c->dbg_skip = 0;
-            } else {
-                for (i = 0; i < c->nbp; i++) {
-                    hit |= c->bp[i] == c->pc;
+            } else if (!c->dbg_app_context ||
+                       (c->cp15.ttb == c->dbg_app_ttb && c->cp15.fcse_pid == c->dbg_app_pid)) {
+                if (c->dbg_skip && c->dbg_skip_pc == c->pc) {
+                    c->dbg_skip = 0;
+                } else {
+                    for (i = 0; i < c->nbp; i++) {
+                        hit |= c->bp[i] == c->pc;
+                    }
                 }
             }
             if (hit) {
@@ -684,6 +688,30 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                     }
                 }
                 f = fetch(c, va, thumb ? 2 : 4, &insn);
+            }
+        }
+        if (f > 0 && c->dbg_app_wait && !thumb && (c->cpsr & 0x1Fu) == ARM_MODE_USR &&
+            insn == 0xE1A08008u) {
+            static const u32 marker[] = {0xE1A09009u, 0xE1A0A00Au, 0xE1A0B00Bu, 0xE12FFF1Eu};
+            u32 v, info[5], addr = c->r[0];
+            int i, valid = addr <= 0xFFFFFFECu && c->pc <= 0xFFFFFFECu;
+            for (i = 0; valid && i < 4; i++) {
+                valid = arm_peek(c, c->pc + 4u * (u32)(i + 1), 4, &v) && v == marker[i];
+            }
+            for (i = 0; valid && i < 5; i++) {
+                valid = arm_peek(c, addr + 4u * (u32)i, 4, &info[i]);
+            }
+            if (valid && info[0] == 0x4E474442u) {
+                c->dbg_app_text = info[1] - info[2];
+                c->dbg_app_data = info[3] - info[4];
+                c->dbg_app_ttb = c->cp15.ttb;
+                c->dbg_app_pid = c->cp15.fcse_pid;
+                c->dbg_app_context = 1;
+                c->dbg_app_ready = 1;
+                c->dbg_app_wait = 0;
+                c->next_pc = c->pc;
+                c->stop = ARM_STOP_BREAK;
+                break;
             }
         }
         if (thumb) {

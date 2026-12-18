@@ -195,6 +195,9 @@ typedef struct ArmCpu
      * breakpoint again. A stop leaves next_pc at the instruction. */
     u32 bp[ARM_MAX_BP];
     int nbp, dbg, dbg_step, dbg_skip;
+    u32 dbg_skip_pc;
+    int dbg_app_wait, dbg_app_ready, dbg_app_context;
+    u32 dbg_app_text, dbg_app_data, dbg_app_ttb, dbg_app_pid;
     /* Accesses that missed the fast paths (for --profile; counted on the
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;

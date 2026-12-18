@@ -10,6 +10,7 @@ struct GdbNet
     NET_Server *server;
     NET_StreamSocket *client;
     int wait; /* hold the target until the first debugger continues it */
+    int app_wait;
     int port;
 };
 
@@ -36,7 +37,9 @@ GdbNet *gdbnet_open(ArmCpu *cpu, int port, int wait)
     }
     gdb_init(&n->stub, cpu, net_send, n);
     n->port = port;
-    n->wait = wait;
+    n->wait = wait == 1;
+    n->app_wait = wait == 2;
+    cpu->dbg_app_wait = n->app_wait;
     addr = NET_ResolveHostname("127.0.0.1");
     if (addr && NET_WaitUntilResolved(addr, 2000) == NET_SUCCESS) {
         n->server = NET_CreateServer(addr, (Uint16)port, 0);
@@ -51,7 +54,8 @@ GdbNet *gdbnet_open(ArmCpu *cpu, int port, int wait)
         return NULL;
     }
     ng_log(NG_LOG_INFO, "gdb: listening on 127.0.0.1:%d (target remote :%d)%s", port, port,
-           wait ? ", the phone waits for the debugger" : "");
+           wait == 1 ? ", the phone waits for the debugger" :
+           wait == 2 ? ", waiting for the application" : "");
     return n;
 }
 
@@ -70,6 +74,7 @@ void gdbnet_close(GdbNet *n)
         return;
     }
     drop_client(n);
+    n->stub.cpu->dbg_app_wait = 0;
     NET_DestroyServer(n->server);
     free(n);
     NET_Quit();
@@ -83,10 +88,15 @@ void gdbnet_poll(GdbNet *n)
         NET_StreamSocket *c = NULL;
         if (NET_AcceptClient(n->server, &c) && c) {
             n->client = c;
-            n->wait = 0;
-            gdb_attach(&n->stub);
-            ng_log(NG_LOG_INFO, "gdb: debugger connected, the phone is stopped");
+            if (!n->app_wait) {
+                n->wait = 0;
+                gdb_attach(&n->stub);
+                ng_log(NG_LOG_INFO, "gdb: debugger connected, the phone is stopped");
+            }
         }
+        return;
+    }
+    if (n->app_wait) {
         return;
     }
     while ((got = NET_ReadFromStreamSocket(n->client, buf, (int)sizeof buf)) > 0) {
@@ -103,10 +113,23 @@ void gdbnet_poll(GdbNet *n)
 
 int gdbnet_runnable(const GdbNet *n)
 {
-    return n->client ? gdb_runnable(&n->stub) : !n->wait;
+    return n->app_wait || (n->client ? gdb_runnable(&n->stub) : !n->wait);
 }
 
 int gdbnet_stopped(GdbNet *n, ArmStop s)
 {
+    if (n->app_wait && n->stub.cpu->dbg_app_ready && s == ARM_STOP_BREAK) {
+        n->app_wait = 0;
+        n->wait = 1;
+        n->stub.text_offset = n->stub.cpu->dbg_app_text;
+        n->stub.data_offset = n->stub.cpu->dbg_app_data;
+        ng_log(NG_LOG_INFO, "gdb: application ready (text offset %08X, data offset %08X)",
+               n->stub.text_offset, n->stub.data_offset);
+        if (n->client) {
+            n->wait = 0;
+            gdb_attach(&n->stub);
+        }
+        return 1;
+    }
     return n->client && gdb_stopped(&n->stub, s);
 }

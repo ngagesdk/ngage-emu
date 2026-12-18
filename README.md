@@ -106,8 +106,13 @@ already exist. A real card image and `--mmc-writable` cannot be combined with
 in the guest log and on screen.
 `.app` launch has not yet been verified end to end.
 
-To pause the phone at boot before launching the app, add `--gdb-wait` and
-continue it from GDB. The recognizer does not run until the phone boots.
+For a debug-built SDK `.exe`, `--gdb-app --app FILE` boots the phone and stops
+at application startup, before connecting GDB. It reports the relocated code and
+data addresses for source breakpoints. The executable must contain the current
+SDK debug stub; rebuild it after updating the SDK. Application breakpoints are
+matched in its address space, but stepping and pausing still control the whole
+phone. `.app` debugging is not supported. Alternatively, `--gdb-wait` pauses
+at boot and the recognizer runs only after GDB continues the phone.
 
 `--gdb [PORT]` (default 2345) starts a GDB remote-protocol server on
 127.0.0.1 (SDL3_net), so gdb, VS Code or Visual Studio can attach with
@@ -117,9 +122,9 @@ gdb has the phone stopped, its time stops too. The target is the whole
 phone, not one process: addresses are virtual through the current MMU,
 breakpoints (`break`, `hbreak`) match the PC in any process and also work
 in ROM, and memory writes reach RAM only. Registers are r0-r12, sp, lr,
-pc and cpsr of the current mode; Ctrl-C stops the phone. This server does
-not deploy or start an application, and process-aware debugging and
-application symbol relocation have not been verified.
+pc and cpsr of the current mode; Ctrl-C stops the phone. `--gdb-app` requires
+`--app` and uses the guest startup notification to relocate symbols. Thread-aware
+debugging is not supported.
 `--profile` reports, when the run ends, where the time went: the build,
 the speed reached and the phone's clock, how much of the run was idle,
 the host's time split between emulation, sound, the window and waiting,

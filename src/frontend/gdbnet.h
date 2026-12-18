@@ -11,8 +11,7 @@
 
 typedef struct GdbNet GdbNet;
 
-/* Starts listening. With wait, the target stays stopped until a debugger
- * has connected and continued. NULL (and a log line) on failure. */
+/* wait: 0 runs immediately, 1 waits at boot, 2 waits for the staged app. */
 GdbNet *gdbnet_open(ArmCpu *cpu, int port, int wait);
 void gdbnet_close(GdbNet *n);
 /* Accepts a debugger and serves what it sent; call between slices. */

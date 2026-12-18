@@ -125,6 +125,7 @@ static void resume(GdbStub *g, int step)
     for (i = 0; i < c->nbp; i++) {
         if (c->bp[i] == c->next_pc) {
             c->dbg_skip = 1; /* the breakpoint it stopped at does not stop it again */
+            c->dbg_skip_pc = c->next_pc;
         }
     }
     c->dbg_step = step ? 1 : 0;
@@ -267,7 +268,9 @@ static void packet(GdbStub *g, char *p, size_t plen)
     } else if (!strcmp(p, "qAttached")) {
         reply(g, "1");
     } else if (!strcmp(p, "qOffsets")) {
-        reply(g, "Text=0;Data=0;Bss=0");
+        snprintf(out, sizeof out, "Text=%x;Data=%x;Bss=%x", (unsigned)g->text_offset,
+                 (unsigned)g->data_offset, (unsigned)g->data_offset);
+        reply(g, out);
     } else if (!strcmp(p, "?")) {
         stop_reply(g, SIGTRAP_);
     } else if (!strcmp(p, "qfThreadInfo")) {
@@ -383,6 +386,7 @@ void gdb_detach(GdbStub *g)
     }
     c->dbg_step = 0;
     c->dbg_skip = 0;
+    c->dbg_app_context = 0;
     g->attached = 0;
     g->running = 1;
     g->stepping = 0;

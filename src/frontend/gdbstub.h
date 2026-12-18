@@ -34,6 +34,7 @@ typedef struct GdbStub
     int attached; /* a debugger is connected */
     int running;  /* the target may run */
     int stepping;
+    u32 text_offset, data_offset;
 } GdbStub;
 
 void gdb_init(GdbStub *g, ArmCpu *cpu, GdbSend send, void *ctx);

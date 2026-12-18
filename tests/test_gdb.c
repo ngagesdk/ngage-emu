@@ -89,6 +89,12 @@ void test_gdb(void)
 
     packet("?");
     CHECK_EQ("gdb: ack and stop reply", has("+$T05thread:1;#"), 1);
+    packet("qOffsets");
+    CHECK_EQ("gdb: default offsets", has("$Text=0;Data=0;Bss=0#"), 1);
+    stub.text_offset = 0xFFA00000u;
+    stub.data_offset = 0xFFFFFF00u;
+    packet("qOffsets");
+    CHECK_EQ("gdb: application offsets", has("$Text=ffa00000;Data=ffffff00;Bss=ffffff00#"), 1);
     packet("g");
     CHECK_EQ("gdb: g length (ack, $, 136 digits, #xx)", out.len, 1u + 1u + 136u + 3u);
     packet("m0,4");
@@ -145,4 +151,55 @@ void test_gdb(void)
     packet("D");
     CHECK_EQ("gdb: detach clears breakpoints", c->nbp, 0);
     CHECK_EQ("gdb: detach lets it run", gdb_runnable(&stub), 1);
+
+    setup();
+    c = &rig.cpu;
+    put_word(rig.ram + 0, 0xE1A08008u);
+    put_word(rig.ram + 4, 0xE1A09009u);
+    put_word(rig.ram + 8, 0xE1A0A00Au);
+    put_word(rig.ram + 12, 0xE1A0B00Bu);
+    put_word(rig.ram + 16, 0xE12FFF1Eu);
+    put_word(rig.ram + 0x80, 0x4E474442u);
+    put_word(rig.ram + 0x84, 0xFFE00000u);
+    put_word(rig.ram + 0x88, 0x00400000u);
+    put_word(rig.ram + 0x8c, 0x00400000u);
+    put_word(rig.ram + 0x90, 0x00402000u);
+    arm_set_cpsr(c, ARM_MODE_USR);
+    c->r[0] = 0x80;
+    c->dbg_app_wait = 1;
+    CHECK_EQ("gdb: application startup stops", arm_run(c, 100), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: application startup pc", c->next_pc, 0);
+    CHECK_EQ("gdb: application startup ready", c->dbg_app_ready, 1);
+    CHECK_EQ("gdb: application text offset", c->dbg_app_text, 0xFFA00000u);
+    CHECK_EQ("gdb: application data offset", c->dbg_app_data, 0xFFFFE000u);
+    put_word(rig.ram + 0x20, 0xEAFFFFFEu);
+    arm_bp_add(c, 0x20);
+    c->next_pc = 0x20;
+    c->cp15.fcse_pid = 0x02000000u;
+    CHECK_EQ("gdb: other process ignores breakpoint", arm_run(c, 100), ARM_STOP_BUDGET);
+    c->cp15.fcse_pid = c->dbg_app_pid;
+    CHECK_EQ("gdb: target process hits breakpoint", arm_run(c, 100), ARM_STOP_BREAK);
+    packet("c");
+    put_word(rig.ram + 0x24, 0xEAFFFFFEu);
+    c->next_pc = 0x24;
+    CHECK_EQ("gdb: unrelated instructions run", arm_run(c, 100), ARM_STOP_BUDGET);
+    CHECK_EQ("gdb: breakpoint skip remains pending", c->dbg_skip, 1);
+    c->next_pc = 0x20;
+    CHECK_EQ("gdb: continued loop hits breakpoint again", arm_run(c, 100), ARM_STOP_BREAK);
+
+    setup();
+    c = &rig.cpu;
+    put_word(rig.ram + 0, 0xE1A08008u);
+    put_word(rig.ram + 4, 0xE1A09009u);
+    put_word(rig.ram + 8, 0xE1A0A00Au);
+    put_word(rig.ram + 12, 0xE1A0B00Bu);
+    put_word(rig.ram + 16, 0xE12FFF1Eu);
+    put_word(rig.ram + 0x80, 0);
+    arm_set_cpsr(c, ARM_MODE_USR);
+    c->r[0] = 0x80;
+    c->r[14] = 0x20;
+    put_word(rig.ram + 0x20, 0xEAFFFFFEu);
+    c->dbg_app_wait = 1;
+    CHECK_EQ("gdb: invalid marker continues", arm_run(c, 100), ARM_STOP_BUDGET);
+    CHECK_EQ("gdb: invalid marker still waits", c->dbg_app_wait, 1);
 }
