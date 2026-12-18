@@ -254,7 +254,9 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
     return 0;
 }
 
-int arm_peek(ArmCpu *c, u32 va, int size, u32 *out)
+/* va to physical address the way a debugger sees it: no permission check,
+ * no TLB fill, no cost, no fault. Returns 0 if va is not mapped. */
+static int peek_pa(ArmCpu *c, u32 va, u32 *out_pa)
 {
     u32 mva = cp15_mva(c, va), pa, l1, l2;
     ArmTlbEntry *e;
@@ -297,7 +299,32 @@ int arm_peek(ArmCpu *c, u32 va, int size, u32 *out)
             return 0;
         }
     }
-    return ng_bus_peek(c->bus, pa, size, out);
+    *out_pa = pa;
+    return 1;
+}
+
+int arm_peek(ArmCpu *c, u32 va, int size, u32 *out)
+{
+    u32 pa;
+    return peek_pa(c, va, &pa) && ng_bus_peek(c->bus, pa, size, out);
+}
+
+int arm_poke(ArmCpu *c, u32 va, u32 value, int size)
+{
+    u32 pa, avail = 0;
+    int cn, cs, i;
+    u8 *p;
+    if (!peek_pa(c, va, &pa)) {
+        return 0;
+    }
+    p = ng_bus_direct(c->bus, pa, 1, &avail, &cn, &cs);
+    if (!p || avail < (u32)size) {
+        return 0;
+    }
+    for (i = 0; i < size; i++) {
+        p[i] = (u8)(value >> (8 * i));
+    }
+    return 1;
 }
 
 /* ---- register access ---- */

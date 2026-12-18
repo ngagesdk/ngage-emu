@@ -39,9 +39,12 @@ typedef struct NgCard
     u32 blocks;
 } NgCard;
 
-/* Reads a folder, a zip file or an AaruFormat image. Returns 0 with a
- * reason in err. */
+/* Reads a folder, a zip file or an AaruFormat image; NULL makes an empty card.
+ * Returns 0 with a reason in err. */
 int ng_card_load(NgCard *c, const char *path, char *err, int errlen);
+
+/* Stage a host application and boot recognizer on a folder/zip card in memory. */
+int ng_card_stage_app(NgCard *c, const char *app, const char *recognizer, char *err, int errlen);
 
 /* Lays the files out as a card with room to spare (an image is a card
  * already). Returns 0 with a reason in err. */

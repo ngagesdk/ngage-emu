@@ -1,9 +1,11 @@
 /* Memory card tests: the FAT16 image, zip reading, the ECP card token. */
+#include "card.h"
 #include "ecp.h"
 #include "fatimg.h"
 #include "mmccid.h"
 #include "zipread.h"
 
+#include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1269,6 +1271,102 @@ static void test_ecp(void)
     free(wb);
 }
 
+static void test_launch(void)
+{
+    const char *base = SDL_GetBasePath();
+    char exe[1024], app[1024], mdl[1024], rsc[1024], caption[1024], err[256], expected[256];
+    unsigned long long id = (unsigned long long)SDL_GetTicksNS();
+    NgCard c;
+    int ok, i, resources;
+    if (!base) {
+        CHECK("launch test directory", 0, 1);
+        return;
+    }
+    snprintf(exe, sizeof exe, "%sstage-%llu.exe", base, id);
+    snprintf(app, sizeof app, "%sstage-%llu.app", base, id);
+    snprintf(mdl, sizeof mdl, "%sstage-%llu.mdl", base, id);
+    snprintf(rsc, sizeof rsc, "%sSTAGE-%llu.rsc", base, id);
+    snprintf(caption, sizeof caption, "%sstage-%llu_caption.RSC", base, id);
+    ok = SDL_SaveFile(exe, "exe", 3) && SDL_SaveFile(app, "app", 3) && SDL_SaveFile(mdl, "mdl", 3) &&
+         SDL_SaveFile(rsc, "rsc", 3) && SDL_SaveFile(caption, "caption", 7);
+    CHECK("launch fixtures", ok, 1);
+    if (ok) {
+        CHECK("empty launch card", ng_card_load(&c, NULL, err, sizeof err), 1);
+        CHECK("stage exe", ng_card_stage_app(&c, exe, mdl, err, sizeof err), 1);
+        CHECK("stage exe entries", c.n, 3);
+        if (c.n == 3) {
+            snprintf(expected, sizeof expected, "E:\\system\\programs\\stage-%llu.exe", id);
+            CHECK("launch request length", c.files[2].size, strlen(expected));
+            if (c.files[2].size == strlen(expected)) {
+                CHECK("launch request path", memcmp(c.files[2].data, expected, strlen(expected)), 0);
+            }
+            CHECK("stage rejects conflict", ng_card_stage_app(&c, exe, mdl, err, sizeof err), 0);
+        }
+        ng_card_free(&c);
+
+        memset(&c, 0, sizeof c);
+        CHECK("stage app", ng_card_stage_app(&c, app, mdl, err, sizeof err), 1);
+        CHECK("app includes companion resources", c.n, 5);
+        if (c.n == 5) {
+            snprintf(expected, sizeof expected, "E:\\system\\apps\\stage-%llu\\stage-%llu.app", id, id);
+            CHECK("app request length", c.files[2].size, strlen(expected));
+            if (c.files[2].size == strlen(expected)) {
+                CHECK("app request path", memcmp(c.files[2].data, expected, strlen(expected)), 0);
+            }
+            resources = 0;
+            for (i = 3; i < c.n; i++) {
+                snprintf(expected, sizeof expected, "system/apps/stage-%llu/STAGE-%llu.rsc", id, id);
+                if (!strcmp(c.files[i].path, expected) && c.files[i].size == 3 &&
+                    !memcmp(c.files[i].data, "rsc", 3)) {
+                    resources |= 1;
+                }
+                snprintf(expected, sizeof expected, "system/apps/stage-%llu/stage-%llu_caption.RSC", id, id);
+                if (!strcmp(c.files[i].path, expected) && c.files[i].size == 7 &&
+                    !memcmp(c.files[i].data, "caption", 7)) {
+                    resources |= 2;
+                }
+            }
+            CHECK("companion paths and contents", resources, 3);
+        }
+        ng_card_free(&c);
+
+        memset(&c, 0, sizeof c);
+        c.files = (NgCardFile *)calloc(1, sizeof *c.files);
+        if (c.files) {
+            snprintf(expected, sizeof expected, "system/apps/stage-%llu/STAGE-%llu.rsc", id, id);
+            c.files[0].path = (char *)malloc(strlen(expected) + 1);
+            c.files[0].data = (u8 *)malloc(4);
+            if (c.files[0].path && c.files[0].data) {
+                memcpy(c.files[0].path, expected, strlen(expected) + 1);
+                memcpy(c.files[0].data, "card", 4);
+                c.files[0].size = 4;
+                c.n = c.cap = 1;
+                CHECK("stage app with existing resource", ng_card_stage_app(&c, app, mdl, err, sizeof err), 1);
+                CHECK("existing resource retained", memcmp(c.files[0].data, "card", 4), 0);
+            } else {
+                free(c.files[0].path);
+                free(c.files[0].data);
+                CHECK("allocate existing resource", 0, 1);
+            }
+        } else {
+            CHECK("allocate existing resource", 0, 1);
+        }
+        ng_card_free(&c);
+
+        memset(&c, 0, sizeof c);
+        CHECK("invalid image extension", ng_card_stage_app(&c, mdl, mdl, err, sizeof err), 0);
+        c.is_image = 1;
+        CHECK("real card image rejected", ng_card_stage_app(&c, exe, mdl, err, sizeof err), 0);
+        c.is_image = 0;
+        ng_card_free(&c);
+    }
+    SDL_RemovePath(exe);
+    SDL_RemovePath(app);
+    SDL_RemovePath(mdl);
+    SDL_RemovePath(rsc);
+    SDL_RemovePath(caption);
+}
+
 void test_card(int *checks, int *failures)
 {
     g_checks = checks;
@@ -1276,4 +1374,5 @@ void test_card(int *checks, int *failures)
     test_fat();
     test_zip();
     test_ecp();
+    test_launch();
 }

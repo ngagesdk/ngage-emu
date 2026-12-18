@@ -20,6 +20,8 @@ typedef struct NgHostOptions
     int press_key[NG_HOST_PRESSES];
     const char *wav; /* also write the sound to this WAV file; NULL: none */
     int profile;     /* report where the time went when the run ends */
+    int gdb_port;    /* serve the GDB remote protocol on this port; 0 = no */
+    int gdb_wait;    /* with gdb_port: hold the phone until a debugger continues it */
 } NgHostOptions;
 
 /* Returns the process exit code. */

@@ -92,6 +92,34 @@ same run, only slower; for checking).
 With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as
 `ngage-emu keys` lists it, for 100 ms from CPU cycle C. `--wav FILE.wav`
 also writes the phone's sound (16-bit mono, 48 kHz) to a file.
+
+`ngage-emu run --app FILE --recognizer FILE.mdl` stages an `.exe` or
+`.app` and the ngage-toolchain boot recognizer on a temporary card; Symbian
+starts the app during boot. Build the recognizer with `ngage-setup
+--ngage-link-only`. If `NGAGESDK` names that toolchain, `--recognizer` defaults
+to its `lib/ngagelink/ngagelink.mdl`. For `.app` files, matching `.rsc`,
+`_caption.rsc`, `.aif` and `.mbm` files alongside the app are staged too.
+An optional card folder or zip supplies additional files and takes precedence
+for companion resources; application, recognizer and request paths must not
+already exist. A real card image and `--mmc-writable` cannot be combined with
+`--app`. Changes to the temporary card are discarded. Launch failures are shown
+in the guest log and on screen.
+`.app` launch has not yet been verified end to end.
+
+To pause the phone at boot before launching the app, add `--gdb-wait` and
+continue it from GDB. The recognizer does not run until the phone boots.
+
+`--gdb [PORT]` (default 2345) starts a GDB remote-protocol server on
+127.0.0.1 (SDL3_net), so gdb, VS Code or Visual Studio can attach with
+`target remote :2345` and no Bluetooth or on-device agent. `--gdb-wait
+[PORT]` also keeps the phone stopped until a debugger connects. While
+gdb has the phone stopped, its time stops too. The target is the whole
+phone, not one process: addresses are virtual through the current MMU,
+breakpoints (`break`, `hbreak`) match the PC in any process and also work
+in ROM, and memory writes reach RAM only. Registers are r0-r12, sp, lr,
+pc and cpsr of the current mode; Ctrl-C stops the phone. This server does
+not deploy or start an application, and process-aware debugging and
+application symbol relocation have not been verified.
 `--profile` reports, when the run ends, where the time went: the build,
 the speed reached and the phone's clock, how much of the run was idle,
 the host's time split between emulation, sound, the window and waiting,

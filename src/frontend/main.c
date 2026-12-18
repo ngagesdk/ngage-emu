@@ -10,6 +10,7 @@
  */
 #include "card.h"
 #include "crash.h"
+#include "gdbnet.h"
 #include "host.h"
 #include "input.h"
 #include "log.h"
@@ -51,6 +52,7 @@ static void usage(void)
             "  ngage-emu run [options] <card>  boot with a memory card made from <card>, a folder\n"
             "                                  or a zip file (its root is the card's root, E:),\n"
             "                                  or an AaruFormat image of a real card (.aaruf)\n"
+            "  ngage-emu run --app FILE       use an empty temporary card for the application\n"
             "  ngage-emu keys                  show the keyboard and gamepad layout\n"
             "  ngage-emu imei [IMEI]           show or set the virtual phone's IMEI (kept)\n"
             "  ngage-emu cid [CID]             show or set the memory card's CID, 32 hex digits (kept)\n\n"
@@ -59,6 +61,8 @@ static void usage(void)
             "  --cycles N       stop after N CPU cycles\n"
             "  --scale N        window scale of the 640x480 frame (default 1)\n"
             "  --fullscreen     start fullscreen (F11 toggles while running)\n"
+            "  --app FILE       stage and start an .exe or .app on the emulated card\n"
+            "  --recognizer FILE  boot recognizer for --app (or $NGAGESDK/lib/ngagelink/ngagelink.mdl)\n"
             "  --imei IMEI      use this IMEI for this run only\n"
             "  --cid CID        use this memory card CID for this run only (otherwise an\n"
             "                   \"(MMC-ID ...)\" in the card's name, or the kept one; an\n"
@@ -82,6 +86,12 @@ static void usage(void)
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
             "                   for 100 ms from CPU cycle C\n"
             "  --wav F          also write the phone's sound to the WAV file F\n"
+            "  --gdb [PORT]     serve the GDB remote protocol on 127.0.0.1:PORT (default 2345):\n"
+            "                   gdb, VS Code or Visual Studio attach with \"target remote :PORT\".\n"
+            "                   The phone stops when a debugger connects and runs on when it\n"
+            "                   leaves. Addresses are virtual ones as the phone's MMU maps them\n"
+            "  --gdb-wait [PORT]  like --gdb, and the phone waits for the debugger's first\n"
+            "                   continue before it starts\n"
             "  --profile        when the run ends, report where the time went (host and\n"
             "                   emulated code) and the phone clock, for finding what is\n"
             "                   slow\n",
@@ -898,7 +908,9 @@ static int cmd_run(int argc, char **argv)
 {
     NgHostOptions opt;
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
-    char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
+    const char *app = NULL, *recognizer = NULL;
+    char *default_recognizer = NULL;
+    char imei[NG_IMEI_DIGITS + 1], err[256], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
     int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp,
            from_name = 0, idle_skip = 1, trace_mmcif = 0;
@@ -925,6 +937,16 @@ static int cmd_run(int argc, char **argv)
             idle_skip = 0;
         } else if (!strcmp(argv[i], "--profile")) {
             opt.profile = 1;
+        } else if (!strcmp(argv[i], "--gdb") || !strcmp(argv[i], "--gdb-wait")) {
+            opt.gdb_wait = argv[i][5] == '-';
+            opt.gdb_port = NG_GDB_DEFAULT_PORT;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                opt.gdb_port = atoi(argv[++i]);
+                if (opt.gdb_port < 1 || opt.gdb_port > 65535) {
+                    fprintf(stderr, "--gdb: the port must be 1 to 65535\n");
+                    return 1;
+                }
+            }
         } else if (!strcmp(argv[i], "--verbose")) {
             verbose = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {
@@ -950,6 +972,10 @@ static int cmd_run(int argc, char **argv)
             opt.max_cycles = strtoull(argv[++i], NULL, 0);
         } else if (!strcmp(argv[i], "--scale") && i + 1 < argc) {
             opt.scale = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--app") && i + 1 < argc) {
+            app = argv[++i];
+        } else if (!strcmp(argv[i], "--recognizer") && i + 1 < argc) {
+            recognizer = argv[++i];
         } else if (!strcmp(argv[i], "--imei") && i + 1 < argc) {
             imei_arg = argv[++i];
         } else if (!strcmp(argv[i], "--cid") && i + 1 < argc) {
@@ -965,8 +991,16 @@ static int cmd_run(int argc, char **argv)
             app_dir = argv[i];
         }
     }
-    if (!app_dir) {
+    if (!app_dir && !app) {
         usage();
+        return 1;
+    }
+    if (app && writable) {
+        fprintf(stderr, "--app cannot be combined with --mmc-writable\n");
+        return 1;
+    }
+    if (recognizer && !app) {
+        fprintf(stderr, "--recognizer requires --app\n");
         return 1;
     }
     if (imei_arg) {
@@ -977,11 +1011,29 @@ static int cmd_run(int argc, char **argv)
     } else if (!load_imei(imei)) {
         return 1;
     }
-    if (!ng_card_load(&card, app_dir, err, (int)sizeof err) || !ng_card_build(&card, err, (int)sizeof err)) {
+    if (!ng_card_load(&card, app_dir, err, (int)sizeof err)) {
         fprintf(stderr, "%s\n", err);
         ng_card_free(&card);
         return 1;
     }
+    if (app && !recognizer) {
+        const char *sdk = SDL_getenv("NGAGESDK");
+        if (sdk && *sdk && SDL_asprintf(&default_recognizer, "%s/lib/ngagelink/ngagelink.mdl", sdk) >= 0) {
+            recognizer = default_recognizer;
+        } else {
+            fprintf(stderr, "--app needs --recognizer FILE or NGAGESDK set to the toolchain directory\n");
+            ng_card_free(&card);
+            return 1;
+        }
+    }
+    if ((app && !ng_card_stage_app(&card, app, recognizer, err, (int)sizeof err)) ||
+        !ng_card_build(&card, err, (int)sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        SDL_free(default_recognizer);
+        ng_card_free(&card);
+        return 1;
+    }
+    SDL_free(default_recognizer);
     if (writable && (card.is_zip || card.is_image)) {
         ng_log(NG_LOG_WARN, "--mmc-writable: %s is a %s, which is never written", app_dir,
                card.is_zip ? "zip file" : "card image");
@@ -1000,7 +1052,7 @@ static int cmd_run(int argc, char **argv)
         ng_log(card.real.fixed_cid ? NG_LOG_WARN : NG_LOG_INFO,
                card.real.fixed_cid ? "memory card CID from the image, whose last byte (the CRC) was not set: set"
                                    : "memory card CID from the image");
-    } else if ((from_name = ng_cid_from_name(app_dir, cid)) > 0) {
+    } else if ((from_name = ng_cid_from_name(app_dir ? app_dir : "", cid)) > 0) {
         ng_log(from_name == 1 ? NG_LOG_INFO : NG_LOG_WARN,
                from_name == 1 ? "memory card CID from the card's name"
                               : "memory card CID from the card's name, whose last byte (the CRC) is wrong: corrected");

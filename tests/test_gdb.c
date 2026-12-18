@@ -1,0 +1,148 @@
+/* The GDB server's protocol (src/frontend/gdbstub.c) against a small CPU. */
+#include "gdbstub.h"
+#include "test.h"
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct Out
+{
+    char buf[4096];
+    size_t len;
+} Out;
+
+static TestRig rig;
+static GdbStub stub;
+static Out out;
+
+static void capture(void *ctx, const u8 *data, size_t len)
+{
+    Out *o = (Out *)ctx;
+    if (o->len + len < sizeof o->buf) {
+        memcpy(o->buf + o->len, data, len);
+        o->len += len;
+    }
+    o->buf[o->len] = 0;
+}
+
+static void put_word(u8 *p, u32 v)
+{
+    ng_wr32le(p, v);
+}
+
+static void setup(void)
+{
+    memset(&rig, 0, sizeof rig);
+    ng_bus_init(&rig.bus);
+    ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
+    arm_init(&rig.cpu, &rig.bus);
+    put_word(rig.ram + 0, 0xE3A00001u);  /* mov r0, #1 */
+    put_word(rig.ram + 4, 0xE3A01002u);  /* mov r1, #2 */
+    put_word(rig.ram + 8, 0xE3A02003u);  /* mov r2, #3 */
+    put_word(rig.ram + 12, 0xEAFFFFFEu); /* b . */
+    gdb_init(&stub, &rig.cpu, capture, &out);
+    gdb_attach(&stub);
+    out.len = 0;
+    out.buf[0] = 0;
+}
+
+static void packet(const char *data)
+{
+    char frame[600];
+    unsigned sum = 0;
+    const char *p;
+    for (p = data; *p; p++) {
+        sum += (u8)*p;
+    }
+    snprintf(frame, sizeof frame, "$%s#%02x", data, sum & 0xFFu);
+    out.len = 0;
+    out.buf[0] = 0;
+    gdb_input(&stub, (const u8 *)frame, strlen(frame));
+}
+
+static int has(const char *s)
+{
+    return strstr(out.buf, s) != NULL;
+}
+
+/* Runs the CPU the way the host's loop does until it stops. */
+static ArmStop run_until_stop(void)
+{
+    int n;
+    for (n = 0; n < 100; n++) {
+        ArmStop s = arm_run(&rig.cpu, 100);
+        if (s != ARM_STOP_BUDGET) {
+            out.len = 0;
+            out.buf[0] = 0;
+            gdb_stopped(&stub, s);
+            return s;
+        }
+    }
+    return ARM_STOP_BUDGET;
+}
+
+void test_gdb(void)
+{
+    ArmCpu *c;
+    setup();
+    c = &rig.cpu;
+
+    packet("?");
+    CHECK_EQ("gdb: ack and stop reply", has("+$T05thread:1;#"), 1);
+    packet("g");
+    CHECK_EQ("gdb: g length (ack, $, 136 digits, #xx)", out.len, 1u + 1u + 136u + 3u);
+    packet("m0,4");
+    CHECK_EQ("gdb: memory read", has("$0100a0e3#"), 1);
+    packet("M20,4:deadbeef");
+    CHECK_EQ("gdb: memory write", has("$OK#"), 1);
+    CHECK_EQ("gdb: memory write landed", rig_word(&rig, 0x20), 0xEFBEADDEu);
+    packet("m20,4");
+    CHECK_EQ("gdb: memory read back", has("$deadbeef#"), 1);
+    packet("m1000000,4");
+    CHECK_EQ("gdb: unmapped read is an error", has("$E14#"), 1);
+    packet("P1=78563412");
+    CHECK_EQ("gdb: register write", c->r[1], 0x12345678u);
+    packet("p1");
+    CHECK_EQ("gdb: register read", has("$78563412#"), 1);
+
+    /* a bad checksum is refused */
+    out.len = 0;
+    out.buf[0] = 0;
+    gdb_input(&stub, (const u8 *)"$g#00", 5);
+    CHECK_EQ("gdb: bad checksum", has("-"), 1);
+
+    /* breakpoint, continue, stop */
+    packet("Z0,8,4");
+    CHECK_EQ("gdb: breakpoint set", has("$OK#"), 1);
+    CHECK_EQ("gdb: breakpoint in the CPU", c->nbp, 1);
+    packet("c");
+    CHECK_EQ("gdb: continue runs the target", gdb_runnable(&stub), 1);
+    CHECK_EQ("gdb: stopped at the breakpoint", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: stop reply", has("$T05thread:1;#"), 1);
+    CHECK_EQ("gdb: stopped target", gdb_runnable(&stub), 0);
+    CHECK_EQ("gdb: pc at the breakpoint", c->next_pc, 8);
+    CHECK_EQ("gdb: before the instruction there", c->r[0], 1);
+    CHECK_EQ("gdb: not yet run", c->r[2], 0);
+
+    /* step off the breakpoint */
+    packet("s");
+    CHECK_EQ("gdb: step stops again", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: step ran one instruction", c->r[2], 3);
+    CHECK_EQ("gdb: step pc", c->next_pc, 12);
+
+    /* remove it: the target runs on and Ctrl-C stops it */
+    packet("z0,8,4");
+    CHECK_EQ("gdb: breakpoint removed", c->nbp, 0);
+    packet("c");
+    out.len = 0;
+    out.buf[0] = 0;
+    gdb_input(&stub, (const u8 *)"\x03", 1);
+    CHECK_EQ("gdb: Ctrl-C reply", has("$T02thread:1;#"), 1);
+    CHECK_EQ("gdb: Ctrl-C stops", gdb_runnable(&stub), 0);
+
+    /* leaving takes the breakpoints along and lets the target run */
+    packet("Z0,c,4");
+    packet("D");
+    CHECK_EQ("gdb: detach clears breakpoints", c->nbp, 0);
+    CHECK_EQ("gdb: detach lets it run", gdb_runnable(&stub), 1);
+}

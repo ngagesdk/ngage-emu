@@ -454,7 +454,13 @@ void arm_reset(ArmCpu *c)
     u32 fw_hook_pc = c->fw_hook_pc, idle_pc = c->idle_pc;
     int (*fw_hook)(struct ArmCpu *, void *) = c->fw_hook;
     void *fw_hook_ctx = c->fw_hook_ctx;
+    u32 bp[ARM_MAX_BP];
+    int nbp = c->nbp, dbg = c->dbg;
+    memcpy(bp, c->bp, sizeof bp);
     memset(c, 0, sizeof *c);
+    memcpy(c->bp, bp, sizeof bp);
+    c->nbp = nbp;
+    c->dbg = dbg;
     c->bus = bus;
     c->strict = strict;
     c->trace = trace;
@@ -472,6 +478,35 @@ void arm_reset(ArmCpu *c)
     c->cpsr = ARM_MODE_SVC | PSR_I | PSR_F;
     cp15_reset(c);
     c->next_pc = (c->cp15.control & CR_V) ? 0xFFFF0000u : 0u;
+}
+
+int arm_bp_add(ArmCpu *c, u32 addr)
+{
+    int i;
+    for (i = 0; i < c->nbp; i++) {
+        if (c->bp[i] == addr) {
+            return 1;
+        }
+    }
+    if (c->nbp >= ARM_MAX_BP) {
+        return 0;
+    }
+    c->bp[c->nbp++] = addr;
+    c->dbg = 1;
+    return 1;
+}
+
+int arm_bp_remove(ArmCpu *c, u32 addr)
+{
+    int i;
+    for (i = 0; i < c->nbp; i++) {
+        if (c->bp[i] == addr) {
+            c->bp[i] = c->bp[--c->nbp];
+            c->dbg = c->nbp != 0;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void arm_set_irq(ArmCpu *c, int level) { c->irq_line = level; }
@@ -583,6 +618,27 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
             c->insn_cycles = 0;
             c->branched = 0;
             c->abort = 0;
+        }
+
+        if (c->dbg | c->dbg_step) {
+            int hit = 0, i;
+            if (c->dbg_step == 2) {
+                c->dbg_step = 0;
+                hit = 1;
+            } else if (c->dbg_step == 1) {
+                c->dbg_step = 2;
+            } else if (c->dbg_skip) {
+                c->dbg_skip = 0;
+            } else {
+                for (i = 0; i < c->nbp; i++) {
+                    hit |= c->bp[i] == c->pc;
+                }
+            }
+            if (hit) {
+                c->next_pc = c->pc;
+                c->stop = ARM_STOP_BREAK;
+                break;
+            }
         }
 
         /* The two PCs with something to do before their instruction. */

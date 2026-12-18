@@ -127,6 +127,8 @@ typedef enum
     ARM_STOP_RESET        /* the phone's software asked for a reset */
 } ArmStop;
 
+#define ARM_MAX_BP 32
+
 typedef struct ArmCpu
 {
     u32 r[16];
@@ -186,6 +188,13 @@ typedef struct ArmCpu
      * from the last one are counted instead of run. */
     u32 idle_pc;
     ArmIdleMark idle;
+    /* Debugger (the frontend's GDB server): breakpoints and single-step.
+     * dbg is nonzero while any is set, so the run loop tests one flag.
+     * dbg_step: 1 = run one instruction, 2 = it ran, stop before the
+     * next. dbg_skip: the instruction at the stop does not hit its own
+     * breakpoint again. A stop leaves next_pc at the instruction. */
+    u32 bp[ARM_MAX_BP];
+    int nbp, dbg, dbg_step, dbg_skip;
     /* Accesses that missed the fast paths (for --profile; counted on the
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;
@@ -220,6 +229,13 @@ u32 arm_read(ArmCpu *cpu, u32 va, int size, int user);
  * cost, no fault. Returns 0 if va is not mapped or not readable. */
 int arm_peek(ArmCpu *cpu, u32 va, int size, u32 *out);
 void arm_write(ArmCpu *cpu, u32 va, u32 value, int size, int user);
+/* A debugger's write: to RAM only, no permission check, no abort. Returns
+ * 0 if va is not mapped to writable RAM. */
+int arm_poke(ArmCpu *cpu, u32 va, u32 value, int size);
+/* Breakpoints by address (arm_run stops with ARM_STOP_BREAK before the
+ * instruction). Both return 0 when there is no room or no such one. */
+int arm_bp_add(ArmCpu *cpu, u32 addr);
+int arm_bp_remove(ArmCpu *cpu, u32 addr);
 
 /* Interlock helpers (timing.h) */
 static inline void arm_use_reg(ArmCpu *c, int reg)

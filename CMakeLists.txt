@@ -26,6 +26,25 @@ FetchContent_Declare(SDL3
   GIT_PROGRESS   TRUE)
 FetchContent_MakeAvailable(SDL3)
 
+# SDL3_net serves the GDB remote protocol (ngage-emu run --gdb), fetched the
+# same way, pinned to a release and linked statically.
+set(NGEMU_SDLNET_TAG "release-3.2.0" CACHE STRING "SDL3_net git tag to fetch")
+set(SDLNET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(SDLNET_INSTALL OFF CACHE BOOL "" FORCE)
+set(SDLNET_SHARED OFF CACHE BOOL "" FORCE)
+set(SDLNET_STATIC ON CACHE BOOL "" FORCE)
+set(SDLNET_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF)
+if(NOT TARGET SDL3::SDL3)
+  add_library(SDL3::SDL3 ALIAS SDL3-static)
+endif()
+FetchContent_Declare(SDL3_net
+  GIT_REPOSITORY https://github.com/libsdl-org/SDL_net.git
+  GIT_TAG        ${NGEMU_SDLNET_TAG}
+  GIT_SHALLOW    TRUE
+  GIT_PROGRESS   TRUE)
+FetchContent_MakeAvailable(SDL3_net)
+
 # Memory cards from AaruFormat images (a real card's blocks with its CID,
 # CSD and OCR), read with libaaruformat (LGPL 2.1), fetched the same way,
 # pinned to a release and linked statically. NGEMU_AARUFORMAT=OFF builds
@@ -106,8 +125,8 @@ target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
 # Command-line frontend with the SDL3 backend.
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/aaruimg.c
-  src/frontend/crash.c)
-target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static)
+  src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c)
+target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(NGEMU_AARUFORMAT)
   target_link_libraries(ngage-emu PRIVATE aaruformat)
   target_compile_definitions(ngage-emu PRIVATE NGEMU_AARUFORMAT)
@@ -205,14 +224,15 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gdb.c src/frontend/gdbstub.c)
+target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
 add_test(NAME ngcore-tests COMMAND ngcore-tests)
 
 # Input mapping tests (keyboard/gamepad to N-Gage keys; needs SDL, no window).
 add_executable(ngfront-tests tests/test_input.c src/frontend/input.c
-  tests/test_card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c)
+  tests/test_card.c src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c)
 target_include_directories(ngfront-tests PRIVATE src/frontend)
 target_link_libraries(ngfront-tests PRIVATE ngcore SDL3::SDL3-static)
 target_compile_options(ngfront-tests PRIVATE ${NGEMU_WARN})

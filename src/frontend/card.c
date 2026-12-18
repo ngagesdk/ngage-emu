@@ -272,6 +272,14 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
 {
     SDL_PathInfo pi;
     memset(c, 0, sizeof *c);
+    if (!path) {
+        c->source = dup("empty temporary card", strlen("empty temporary card"));
+        if (!c->source) {
+            snprintf(err, (size_t)errlen, "out of memory creating an empty card");
+            return 0;
+        }
+        return 1;
+    }
     if (!SDL_GetPathInfo(path, &pi)) {
         snprintf(err, (size_t)errlen, "%s does not exist", path);
         return 0;
@@ -291,6 +299,194 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
 }
 
 /* --- the card ---------------------------------------------------------- */
+
+static int stage_file(NgCard *c, const char *host, const char *path, char *err, int errlen)
+{
+    size_t size = 0;
+    void *data = SDL_LoadFile(host, &size);
+    u8 *copy;
+    if (!data || size > 0x7FFFFFFFu) {
+        snprintf(err, (size_t)errlen, "cannot read %s", host);
+        SDL_free(data);
+        return 0;
+    }
+    copy = (u8 *)malloc(size ? size : 1u);
+    if (!copy) {
+        snprintf(err, (size_t)errlen, "out of memory staging %s", host);
+        SDL_free(data);
+        return 0;
+    }
+    memcpy(copy, data, size);
+    SDL_free(data);
+    if (!add(c, path, strlen(path), copy, (u32)size, 0)) {
+        snprintf(err, (size_t)errlen, "out of memory staging %s", path);
+        return 0;
+    }
+    return 1;
+}
+
+typedef struct AppCompanions
+{
+    NgCard *card;
+    const char *stem;
+    const char *directory;
+    char *err;
+    int errlen;
+    int failed;
+} AppCompanions;
+
+static SDL_EnumerationResult SDLCALL stage_companion(void *ctx, const char *dirname, const char *name)
+{
+    AppCompanions *s = (AppCompanions *)ctx;
+    const char *ext = strrchr(name, '.');
+    size_t stemlen = strlen(s->stem), headlen;
+    char head[256], dest[512];
+    char *host = NULL;
+    SDL_PathInfo info;
+    int i, n;
+    if (!ext || (!ieq(ext, ".rsc") && !ieq(ext, ".aif") && !ieq(ext, ".mbm"))) {
+        return SDL_ENUM_CONTINUE;
+    }
+    headlen = (size_t)(ext - name);
+    if (headlen >= sizeof head) {
+        return SDL_ENUM_CONTINUE;
+    }
+    memcpy(head, name, headlen);
+    head[headlen] = 0;
+    if (!ieq(head, s->stem)) {
+        if (headlen != stemlen + 8 || !ieq(head + stemlen, "_caption")) {
+            return SDL_ENUM_CONTINUE;
+        }
+        head[stemlen] = 0;
+        if (!ieq(head, s->stem)) {
+            return SDL_ENUM_CONTINUE;
+        }
+    }
+    n = snprintf(dest, sizeof dest, "%s%s", s->directory, name);
+    if (n < 0 || (size_t)n >= sizeof dest || SDL_asprintf(&host, "%s%s", dirname, name) < 0) {
+        snprintf(s->err, (size_t)s->errlen, "cannot stage application resource %s", name);
+        s->failed = 1;
+        return SDL_ENUM_FAILURE;
+    }
+    for (i = 0; i < s->card->n; i++) {
+        if (ieq(dest, s->card->files[i].path)) {
+            if (s->card->files[i].is_dir) {
+                snprintf(s->err, (size_t)s->errlen, "--app: card contains a directory at %s", dest);
+                s->failed = 1;
+            }
+            SDL_free(host);
+            return s->failed ? SDL_ENUM_FAILURE : SDL_ENUM_CONTINUE;
+        }
+    }
+    if (!SDL_GetPathInfo(host, &info)) {
+        snprintf(s->err, (size_t)s->errlen, "cannot read %s", host);
+        s->failed = 1;
+    } else if (info.type == SDL_PATHTYPE_FILE && !stage_file(s->card, host, dest, s->err, s->errlen)) {
+        s->failed = 1;
+    }
+    SDL_free(host);
+    return s->failed ? SDL_ENUM_FAILURE : SDL_ENUM_CONTINUE;
+}
+
+int ng_card_stage_app(NgCard *c, const char *app, const char *recognizer, char *err, int errlen)
+{
+    const char *name = app, *p, *ext;
+    char path[256], request[256];
+    const char *paths[3];
+    u8 *data;
+    int i, j, n;
+    if (c->is_image) {
+        snprintf(err, (size_t)errlen, "--app cannot modify a real card image");
+        return 0;
+    }
+    for (p = app; *p; p++) {
+        if (*p == '/' || *p == '\\') {
+            name = p + 1;
+        }
+    }
+    ext = strrchr(name, '.');
+    if (!ext || ext == name || (!ieq(ext, ".exe") && !ieq(ext, ".app"))) {
+        snprintf(err, (size_t)errlen, "--app requires an .exe or .app file");
+        return 0;
+    }
+    for (p = name; *p; p++) {
+        if ((unsigned char)*p < 32 || (unsigned char)*p > 126 || strchr("<>:\"|?*", *p)) {
+            snprintf(err, (size_t)errlen, "--app requires an ASCII filename valid on the card");
+            return 0;
+        }
+    }
+    if (ieq(ext, ".app")) {
+        n = snprintf(path, sizeof path, "system/apps/%.*s/%s", (int)(ext - name), name, name);
+    } else {
+        n = snprintf(path, sizeof path, "system/programs/%s", name);
+    }
+    if (n < 0 || (size_t)n >= sizeof path || (size_t)n + 4u >= sizeof request) {
+        snprintf(err, (size_t)errlen, "--app filename is too long");
+        return 0;
+    }
+    snprintf(request, sizeof request, "E:\\%s", path);
+    for (p = request; *p; p++) {
+        if (*p == '/') {
+            request[p - request] = '\\';
+        }
+    }
+    paths[0] = path;
+    paths[1] = "system/recogs/ngagelink.mdl";
+    paths[2] = "ngage-emu/launch.txt";
+    for (i = 0; i < 3; i++) {
+        for (j = 0; j < c->n; j++) {
+            if (ieq(paths[i], c->files[j].path)) {
+                snprintf(err, (size_t)errlen, "--app: card already contains %s", paths[i]);
+                return 0;
+            }
+        }
+    }
+    if (!stage_file(c, app, paths[0], err, errlen) ||
+        !stage_file(c, recognizer, paths[1], err, errlen)) {
+        return 0;
+    }
+    n = (int)strlen(request);
+    data = (u8 *)malloc((size_t)n);
+    if (!data) {
+        snprintf(err, (size_t)errlen, "out of memory staging launch request");
+        return 0;
+    }
+    memcpy(data, request, (size_t)n);
+    if (!add(c, paths[2], strlen(paths[2]), data, (u32)n, 0)) {
+        snprintf(err, (size_t)errlen, "out of memory staging launch request");
+        return 0;
+    }
+    if (ieq(ext, ".app")) {
+        AppCompanions companions;
+        char stem[256], directory[256];
+        char *hostdir;
+        size_t namelen = (size_t)(ext - name), dirlen = strlen(path) - strlen(name);
+        memcpy(stem, name, namelen);
+        stem[namelen] = 0;
+        memcpy(directory, path, dirlen);
+        directory[dirlen] = 0;
+        hostdir = name == app ? dup("./", 2) : dup(app, (size_t)(name - app));
+        if (!hostdir) {
+            snprintf(err, (size_t)errlen, "out of memory finding application resources");
+            return 0;
+        }
+        companions.card = c;
+        companions.stem = stem;
+        companions.directory = directory;
+        companions.err = err;
+        companions.errlen = errlen;
+        companions.failed = 0;
+        if (!SDL_EnumerateDirectory(hostdir, stage_companion, &companions)) {
+            if (!companions.failed) {
+                snprintf(err, (size_t)errlen, "cannot read application directory %s", hostdir);
+            }
+            free(hostdir);
+            return 0;
+        }
+        free(hostdir);
+    }
+    return 1;
+}
 
 int ng_card_build(NgCard *c, char *err, int errlen)
 {

@@ -1,4 +1,5 @@
 #include "host.h"
+#include "gdbnet.h"
 #include "input.h"
 #include "layout.h"
 #include "log.h"
@@ -461,13 +462,25 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
     u64 left = opt->max_cycles ? opt->max_cycles : (u64)NG_CPU_MAX_HZ * 10u;
     Sound snd;
     Uint64 t;
+    GdbNet *gdb = NULL;
+    if (opt->gdb_port && !(gdb = gdbnet_open(&m->cpu, opt->gdb_port, opt->gdb_wait))) {
+        return 1;
+    }
     sound_open(&snd, opt, 0);
     prof_start(m, opt->profile);
     t = prof.start;
     while (left) {
         u64 slice = left < 1000000u ? left : 1000000u;
         u64 before = m->cpu.cycles, next;
-        u32 keys = pressed_keys(opt, before, &next);
+        u32 keys;
+        if (gdb) {
+            gdbnet_poll(gdb);
+            if (!gdbnet_runnable(gdb)) {
+                SDL_Delay(1);
+                continue;
+            }
+        }
+        keys = pressed_keys(opt, before, &next);
         if (keys != m->keys) {
             ng_log(NG_LOG_INFO, "keys %08X at cycle %llu", (unsigned)keys,
                    (unsigned long long)before);
@@ -489,15 +502,19 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         if (prof.on) {
             prof_time(&prof.sound, &t);
         }
-        if (s != ARM_STOP_BUDGET) {
+        if (s != ARM_STOP_BUDGET && gdb && gdbnet_stopped(gdb, s)) {
+            ng_log(NG_LOG_INFO, "gdb: stopped at %08X (%s)", m->cpu.next_pc, stop_name(s));
+        } else if (s != ARM_STOP_BUDGET) {
             sound_close(&snd, m);
             prof_report(m);
+            gdbnet_close(gdb);
             return report_stop(m, s);
         }
         left = done >= left ? 0 : left - done;
     }
     sound_close(&snd, m);
     prof_report(m);
+    gdbnet_close(gdb);
     ng_log(NG_LOG_INFO, "ran %llu cycles", (unsigned long long)m->cpu.cycles);
     arm_dump(&m->cpu);
     return 0;
@@ -509,6 +526,7 @@ typedef struct Shared
     NgMachine *m;
     const NgHostOptions *opt;
     Sound *snd;
+    struct GdbNet *gdb; /* or NULL */
     SDL_AtomicInt quit;
     SDL_AtomicU32 keys;
     SDL_Mutex *lock; /* the rest */
@@ -537,11 +555,17 @@ static int SDLCALL emu_thread(void *data)
     while (!SDL_GetAtomicInt(&sh->quit)) {
         Uint64 now = SDL_GetTicksNS();
         u32 keys = SDL_GetAtomicU32(&sh->keys);
+        /* A debugger that has the phone stopped stops its time too. */
+        int paused = 0;
+        if (sh->gdb) {
+            gdbnet_poll(sh->gdb);
+            paused = !gdbnet_runnable(sh->gdb);
+        }
         if (keys != m->keys) {
             ng_machine_set_keys(m, keys);
         }
         double owed = (double)(now - start_ns) - emu_ns;
-        if (!halted && owed >= (double)SLICE_NS) {
+        if (!halted && !paused && owed >= (double)SLICE_NS) {
             double hz = (double)m->cpu_hz;
             u64 want = (u64)(hz * SLICE_NS / 1e9), before = m->cpu.cycles;
             ArmStop s;
@@ -553,7 +577,9 @@ static int SDLCALL emu_thread(void *data)
                 prof_time(&prof.emu, &t);
             }
             /* On a stop the machine freezes; the window stays open. */
-            if (s != ARM_STOP_BUDGET) {
+            if (s != ARM_STOP_BUDGET && sh->gdb && gdbnet_stopped(sh->gdb, s)) {
+                ng_log(NG_LOG_INFO, "gdb: stopped at %08X (%s)", m->cpu.next_pc, stop_name(s));
+            } else if (s != ARM_STOP_BUDGET) {
                 code = report_stop(m, s);
                 halted = 1;
             }
@@ -566,10 +592,10 @@ static int SDLCALL emu_thread(void *data)
             }
         } else {
             /* Less than a slice owed, or stopped. */
-            if (halted) {
+            if (halted || paused) {
                 emu_ns = (double)(now - start_ns);
             }
-            SDL_DelayNS(halted ? SLICE_NS : SLICE_NS - (Uint64)(owed > 0.0 ? owed : 0.0));
+            SDL_DelayNS(halted || paused ? SLICE_NS : SLICE_NS - (Uint64)(owed > 0.0 ? owed : 0.0));
             if (prof.on) {
                 prof_time(&prof.wait, &t);
             }
@@ -623,7 +649,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         return 1;
     }
     if (!SDL_CreateWindowAndRenderer("ngage-emu", FRAME_W * scale, FRAME_H * scale,
-                                     SDL_WINDOW_RESIZABLE | (opt->fullscreen ? SDL_WINDOW_FULLSCREEN : 0), &win, &ren)) {
+                                     SDL_WINDOW_ALWAYS_ON_TOP | SDL_WINDOW_RESIZABLE | (opt->fullscreen ? SDL_WINDOW_FULLSCREEN : 0), &win, &ren)) {
         ng_log(NG_LOG_ERROR, "SDL window: %s", SDL_GetError());
         SDL_Quit();
         return 1;
@@ -663,6 +689,14 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     sh->m = m;
     sh->opt = opt;
     sh->snd = &snd;
+    if (opt->gdb_port && !(sh->gdb = gdbnet_open(&m->cpu, opt->gdb_port, opt->gdb_wait))) {
+        ng_log(NG_LOG_ERROR, "cannot start the GDB server");
+        SDL_DestroyMutex(sh->lock);
+        SDL_free(sh);
+        sound_close(&snd, m);
+        SDL_Quit();
+        return 1;
+    }
     SDL_SetAtomicU32(&sh->keys, m->keys);
     prof_start(m, opt->profile);
     start_ns = prof.start;
@@ -762,6 +796,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         SDL_WaitThread(emu, NULL);
     }
     code = render_error ? 1 : sh->code;
+    gdbnet_close(sh->gdb);
     sound_close(&snd, m);
     prof.emu_ns = sh->emu_ns;
     prof_report(m);
