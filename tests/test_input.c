@@ -1,5 +1,6 @@
-/* Keyboard and gamepad mapping tests: no window, no devices. */
+/* Keyboard, gamepad and fullscreen layout tests: no window, no devices. */
 #include "input.h"
+#include "layout.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -76,6 +77,24 @@ int main(int argc, char **argv)
     ev.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     ng_input_event(&in, &ev);
     CHECK("focus lost", ng_input_keys(&in), 0);
+
+    {
+        SDL_FRect opening = { 232, 136, 176, 208 }, frame, screen;
+        ng_fullscreen_layout(1920, 1080, &opening, &frame, &screen);
+        CHECK("fullscreen screen position", screen.x == 520.0f && screen.y == 20.0f, 1);
+        CHECK("fullscreen screen size", screen.w == 880.0f && screen.h == 1040.0f, 1);
+        CHECK("fullscreen frame position", frame.x == -640.0f && frame.y == -660.0f, 1);
+        CHECK("fullscreen frame size", frame.w == 3200.0f && frame.h == 2400.0f, 1);
+
+        ng_fullscreen_layout(600, 1600, &opening, &frame, &screen);
+        CHECK("portrait screen position", screen.x == 36.0f && screen.y == 488.0f, 1);
+        CHECK("portrait screen size", screen.w == 528.0f && screen.h == 624.0f, 1);
+        CHECK("portrait frame position", frame.x == -660.0f && frame.y == 80.0f, 1);
+
+        ng_fullscreen_layout(88, 104, &opening, &frame, &screen);
+        CHECK("small screen size", screen.w == 88.0f && screen.h == 104.0f, 1);
+        CHECK("small screen centered", screen.x == 0.0f && screen.y == 0.0f, 1);
+    }
 
     /* Stick hysteresis: on at 50%, off below 37.5%. */
     CHECK("axis rest", ng_input_axis_on(0, 1, 0), 0);

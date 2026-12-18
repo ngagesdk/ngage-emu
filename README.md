@@ -140,8 +140,11 @@ only reported. An ECP game's card is write-protected, as a retail game
 card is (the game checks): the phone cannot write to it and
 `--mmc-writable` is ignored.
 
-F11 toggles fullscreen. The window can be resized; the picture always uses
-the largest whole-number scale that fits, centred, with sharp pixels.
+F11 toggles fullscreen. The window can be resized; the picture uses the
+largest whole-number scale that fits, centred, with sharp pixels. In a window
+the whole frame fits; in fullscreen the game screen fits and the surrounding
+frame may be clipped. If the display is smaller than the game screen,
+fullscreen scales it down.
 
 ## Controls
 

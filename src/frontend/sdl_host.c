@@ -1,14 +1,12 @@
 #include "host.h"
 #include "input.h"
+#include "layout.h"
 #include "log.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
 
 #include "frame_png.h"
-
-#define FRAME_W 640
-#define FRAME_H 480
 
 /* Host frame period: events, keys and the screen are handled this often,
  * on the window's thread, whatever the emulation does on its own. */
@@ -605,13 +603,14 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     SDL_Window *win;
     SDL_Renderer *ren;
     SDL_Texture *tex, *frame;
-    SDL_FRect screen;
+    SDL_FRect screen = { (FRAME_W - NG_LCD_W) / 2.0f, (FRAME_H - NG_LCD_H) / 2.0f,
+                         NG_LCD_W, NG_LCD_H };
     SDL_Thread *emu;
     Shared *sh;
     Uint64 next_frame_ns, title_ns, start_ns, t;
     double title_emu_ns = 0.0;
     int scale = opt->scale > 0 ? opt->scale : 1;
-    int code = 0, running = 1;
+    int code = 0, running = 1, fullscreen = 0, render_error = 0;
     NgInput input;
     Sound snd;
 
@@ -631,9 +630,14 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     }
     /* No vsync: the window's thread paces itself below. */
     SDL_SetRenderVSync(ren, 0);
-    /* Whatever the window or screen size: the largest whole-number scale of
-     * the 640x480 frame, centred, black around it, nearest-neighbour. */
-    SDL_SetRenderLogicalPresentation(ren, FRAME_W, FRAME_H, SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+    /* In a window, fit the whole frame at an integer scale. */
+    if (!SDL_SetRenderLogicalPresentation(ren, FRAME_W, FRAME_H, SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
+        ng_log(NG_LOG_ERROR, "render presentation: %s", SDL_GetError());
+        SDL_DestroyRenderer(ren);
+        SDL_DestroyWindow(win);
+        SDL_Quit();
+        return 1;
+    }
     SDL_SetDefaultTextureScaleMode(ren, SDL_SCALEMODE_NEAREST);
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB4444, SDL_TEXTUREACCESS_STREAMING, NG_LCD_W, NG_LCD_H);
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
@@ -681,9 +685,20 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
                 running = 0;
             }
             if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == SDL_SCANCODE_F11 && !ev.key.repeat) {
-                SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
+                if (!SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN))) {
+                    ng_log(NG_LOG_WARN, "fullscreen: %s", SDL_GetError());
+                }
             }
             ng_input_event(&input, &ev);
+        }
+        if (fullscreen != !!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) {
+            fullscreen = !fullscreen;
+            if (!SDL_SetRenderLogicalPresentation(ren, FRAME_W, FRAME_H,
+                    fullscreen ? SDL_LOGICAL_PRESENTATION_DISABLED : SDL_LOGICAL_PRESENTATION_INTEGER_SCALE)) {
+                ng_log(NG_LOG_ERROR, "render presentation: %s", SDL_GetError());
+                render_error = 1;
+                break;
+            }
         }
         /* Keys are sampled once per host frame (~16 ms), far finer than
          * the phone's own keypad scan. */
@@ -708,10 +723,27 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         }
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
-        if (frame) {
-            SDL_RenderTexture(ren, frame, NULL, NULL);
+        if (fullscreen) {
+            int width, height;
+            SDL_FRect frame_dst, screen_dst;
+            if (!SDL_GetCurrentRenderOutputSize(ren, &width, &height)) {
+                ng_log(NG_LOG_ERROR, "render output size: %s", SDL_GetError());
+                render_error = 1;
+                break;
+            }
+            if (width > 0 && height > 0) {
+                ng_fullscreen_layout(width, height, &screen, &frame_dst, &screen_dst);
+                if (frame) {
+                    SDL_RenderTexture(ren, frame, NULL, &frame_dst);
+                }
+                SDL_RenderTexture(ren, tex, NULL, &screen_dst);
+            }
+        } else {
+            if (frame) {
+                SDL_RenderTexture(ren, frame, NULL, NULL);
+            }
+            SDL_RenderTexture(ren, tex, NULL, &screen);
         }
-        SDL_RenderTexture(ren, tex, NULL, &screen);
         SDL_RenderPresent(ren);
         now = SDL_GetTicksNS();
         if (prof.on) {
@@ -729,7 +761,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         SDL_SetAtomicInt(&sh->quit, 1);
         SDL_WaitThread(emu, NULL);
     }
-    code = sh->code;
+    code = render_error ? 1 : sh->code;
     sound_close(&snd, m);
     prof.emu_ns = sh->emu_ns;
     prof_report(m);
