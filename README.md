@@ -22,6 +22,18 @@ ctest --test-dir build
 With Visual Studio's own generator, build with `--config Release`:
 without it the build is a debug build, many times slower.
 
+On Windows, build with clang-cl rather than MSVC's own `cl`: the emulator
+runs about a third faster. Visual Studio installs it with its "C++ Clang
+tools for Windows" component. From a developer prompt:
+
+```
+cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+cmake --build build
+```
+
+or, with Visual Studio's own generator, add `-T ClangCL` (and build with
+`--config Release`).
+
 ### A faster build
 
 A profile-guided build is some 10% faster. The compiler arranges the
@@ -36,9 +48,11 @@ cmake -DNGEMU_PGO=use build
 cmake --build build
 ```
 
-With MSVC, run these from a Visual Studio developer prompt: the training
-build needs the compiler's `pgort140.dll`. Configure with `-DNGEMU_PGO=`
-to go back to a plain build.
+With clang or clang-cl, each run of the training build leaves a profile
+in `build/pgo/`, and configuring with `use` merges them (delete the folder
+to start a new profile). With MSVC's `cl`, run these from a Visual Studio
+developer prompt: the training build needs the compiler's `pgort140.dll`.
+Configure with `-DNGEMU_PGO=` to go back to a plain build.
 
 ## Use
 

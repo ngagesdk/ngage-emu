@@ -26,7 +26,13 @@ FetchContent_Declare(SDL3
   GIT_PROGRESS   TRUE)
 FetchContent_MakeAvailable(SDL3)
 
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
+  message(STATUS "Note: built with clang-cl instead of cl, the emulator runs about a third faster (README, Build)")
+endif()
+if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+  # clang-cl: MSVC's options (its -Wall would mean every warning there is).
+  set(NGEMU_WARN /W4 -Wno-unused-parameter)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   set(NGEMU_WARN -Wall -Wextra -pedantic -Wno-unused-parameter)
 elseif(MSVC)
   set(NGEMU_WARN /W4 /wd4100)
@@ -99,6 +105,52 @@ if(NGEMU_PGO)
     else()
       # Code changed since the run keeps its profile only where it still fits.
       set(NGEMU_PGO_FLAGS -fprofile-use -fprofile-partial-training -Wno-coverage-mismatch "-fprofile-dir=${NGEMU_PGO_DIR}")
+    endif()
+    target_compile_options(ngcore PRIVATE ${NGEMU_PGO_FLAGS})
+    target_compile_options(ngage-emu PRIVATE ${NGEMU_PGO_FLAGS})
+  elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # clang and clang-cl: each run writes a .profraw file into pgo/; the
+    # use step merges them with llvm-profdata when it is configured.
+    get_filename_component(NGEMU_CLANG_BIN "${CMAKE_C_COMPILER}" DIRECTORY)
+    file(MAKE_DIRECTORY "${NGEMU_PGO_DIR}")
+    if(NGEMU_PGO STREQUAL "generate")
+      set(NGEMU_PGO_FLAGS "-fprofile-instr-generate=${NGEMU_PGO_DIR}/ngage-emu-%p.profraw")
+      if(MSVC)
+        # clang-cl links through lld-link, which does not add the
+        # profiling runtime by itself.
+        file(GLOB NGEMU_CLANG_PROFILE_RT
+             "${NGEMU_CLANG_BIN}/../lib/clang/*/lib/windows/clang_rt.profile-x86_64.lib")
+        if(NOT NGEMU_CLANG_PROFILE_RT)
+          message(FATAL_ERROR "NGEMU_PGO: clang_rt.profile-x86_64.lib not found next to ${CMAKE_C_COMPILER}")
+        endif()
+        list(GET NGEMU_CLANG_PROFILE_RT 0 NGEMU_CLANG_PROFILE_RT)
+        target_link_libraries(ngcore INTERFACE "${NGEMU_CLANG_PROFILE_RT}")
+      else()
+        target_link_options(ngcore INTERFACE -fprofile-instr-generate)
+      endif()
+    else()
+      # The one of the compiler's own version: next to the compiler (where
+      # a link such as /usr/bin/clang leads), or with its version number.
+      get_filename_component(NGEMU_CLANG_REAL "${CMAKE_C_COMPILER}" REALPATH)
+      get_filename_component(NGEMU_CLANG_REAL "${NGEMU_CLANG_REAL}" DIRECTORY)
+      string(REGEX MATCH "^[0-9]+" NGEMU_CLANG_MAJOR "${CMAKE_C_COMPILER_VERSION}")
+      find_program(NGEMU_LLVM_PROFDATA NAMES llvm-profdata llvm-profdata-${NGEMU_CLANG_MAJOR}
+                   HINTS "${NGEMU_CLANG_REAL}" "${NGEMU_CLANG_BIN}")
+      file(GLOB NGEMU_PROFRAW "${NGEMU_PGO_DIR}/*.profraw")
+      if(NOT NGEMU_LLVM_PROFDATA)
+        message(FATAL_ERROR "NGEMU_PGO=use: llvm-profdata not found next to ${CMAKE_C_COMPILER}")
+      endif()
+      if(NOT NGEMU_PROFRAW)
+        message(FATAL_ERROR "NGEMU_PGO=use: no profile in ${NGEMU_PGO_DIR}: build with NGEMU_PGO=generate and run the emulator first")
+      endif()
+      execute_process(COMMAND "${NGEMU_LLVM_PROFDATA}" merge -o "${NGEMU_PGO_DIR}/ngage-emu.profdata" ${NGEMU_PROFRAW}
+                      RESULT_VARIABLE NGEMU_MERGE_RESULT)
+      if(NOT NGEMU_MERGE_RESULT EQUAL 0)
+        message(FATAL_ERROR "NGEMU_PGO=use: llvm-profdata could not merge the profile")
+      endif()
+      # Code changed since the run keeps its profile only where it still fits.
+      set(NGEMU_PGO_FLAGS "-fprofile-instr-use=${NGEMU_PGO_DIR}/ngage-emu.profdata"
+          -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
     endif()
     target_compile_options(ngcore PRIVATE ${NGEMU_PGO_FLAGS})
     target_compile_options(ngage-emu PRIVATE ${NGEMU_PGO_FLAGS})
