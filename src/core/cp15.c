@@ -254,6 +254,52 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
     return 0;
 }
 
+int arm_peek(ArmCpu *c, u32 va, int size, u32 *out)
+{
+    u32 mva = cp15_mva(c, va), pa, l1, l2;
+    ArmTlbEntry *e;
+    if (!(c->cp15.control & CR_M)) {
+        pa = mva;
+    } else if ((e = tlb_lookup(&c->cp15.dtlb, mva)) != NULL) {
+        pa = e->pa | (mva & ~e->mask);
+    } else {
+        /* The tables walked by peeking: no TLB fill, no cost. */
+        if (!ng_bus_peek(c->bus, (c->cp15.ttb & 0xFFFFC000u) | ((mva >> 18) & 0x3FFCu), 4, &l1)) {
+            return 0;
+        }
+        switch (l1 & 3u) {
+        case 2:
+            pa = (l1 & 0xFFF00000u) | (mva & 0x000FFFFFu);
+            break;
+        case 1:
+        case 3:
+            if (!ng_bus_peek(c->bus,
+                             (l1 & 3u) == 1u ? (l1 & 0xFFFFFC00u) | ((mva >> 10) & 0x3FCu)
+                                             : (l1 & 0xFFFFF000u) | ((mva >> 8) & 0xFFCu),
+                             4, &l2)) {
+                return 0;
+            }
+            switch (l2 & 3u) {
+            case 1:
+                pa = (l2 & 0xFFFF0000u) | (mva & 0xFFFFu);
+                break;
+            case 2:
+                pa = (l2 & 0xFFFFF000u) | (mva & 0xFFFu);
+                break;
+            case 3:
+                pa = (l2 & 0xFFFFFC00u) | (mva & 0x3FFu);
+                break;
+            default:
+                return 0;
+            }
+            break;
+        default:
+            return 0;
+        }
+    }
+    return ng_bus_peek(c->bus, pa, size, out);
+}
+
 /* ---- register access ---- */
 
 int cp15_mrc(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 *out)

@@ -95,6 +95,34 @@ static void fast_after_domain_change(void)
     CHECK_EQ("fast page: domain fault in FSR", c->cp15.dfsr, 0x19u);
 }
 
+/* A debugger's read: through sections and small pages as the CPU reads,
+ * but no TLB entry, no cycles, no fault for an unmapped address. */
+static void peek(void)
+{
+    ArmCpu *c = &rig.cpu;
+    u32 v = 0;
+    memset(&rig, 0, sizeof rig);
+    ng_bus_init(&rig.bus);
+    ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
+    arm_init(c, &rig.bus);
+    put_word(rig.ram + 0x1234, 0x11223344u);
+    CHECK_EQ("peek: MMU off", arm_peek(c, 0x1234, 4, &v) && v == 0x11223344u, 1);
+    put_word(rig.ram + 0x4000 + 4 * 0x200, 0x00000C02u); /* 1 MB at 0x20000000 onto 0 */
+    put_word(rig.ram + 0x4000 + 4 * 0x201, 0x00008011u); /* 0x20100000: coarse table at 0x8000 */
+    put_word(rig.ram + 0x8000 + 4 * 3, 0x00001FF2u);     /* its page 3 onto 0x1000 */
+    c->cp15.ttb = 0x4000;
+    c->cp15.dacr = 3;
+    c->cp15.control |= 1u;
+    ng_bus_changed(&rig.bus);
+    c->insn_cycles = 0;
+    CHECK_EQ("peek: section", arm_peek(c, 0x20001234, 4, &v) && v == 0x11223344u, 1);
+    CHECK_EQ("peek: small page", arm_peek(c, 0x20103234, 1, &v) && v == 0x44u, 1);
+    CHECK_EQ("peek: unmapped", arm_peek(c, 0x30000000, 4, &v), 0);
+    CHECK_EQ("peek: no TLB entry", dtlb_holds(c, 0x20000000) || dtlb_holds(c, 0x20103000), 0);
+    CHECK_EQ("peek: no cost", c->insn_cycles, 0);
+    CHECK_EQ("peek: no abort", c->abort, 0);
+}
+
 void test_mmu(void)
 {
     rig_run(&rig, prog_mmu, sizeof prog_mmu);
@@ -105,4 +133,5 @@ void test_mmu(void)
     CHECK_EQ("stale TLB entry still used", rig.cpu.r[13], 0x5A5A5A5Au);
     fast_after_eviction();
     fast_after_domain_change();
+    peek();
 }

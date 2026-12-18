@@ -131,6 +131,10 @@ image without a CSD gets one made from its size. The image is never
 written: what the phone writes is gone when the run ends. It is used as
 the card it is: the ECP handling below does not apply to it.
 
+`--trace-mmcif` logs what games ask the phone's memory card driver
+(GD1DRV.ldd, the "MmcIf" device an ECP game checks its card through) and
+what it answers, as `[info] MmcIf: ...` lines; it costs nothing when off.
+
 If the emulator itself crashes, it says so on stderr with what the phone
 was doing: its CPU's instruction address, mode and cycle count, and the
 memory card's last command and state. Every log line is written out at

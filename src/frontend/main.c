@@ -73,6 +73,8 @@ static void usage(void)
             "  --verbose        also log each message and setting between the chips\n"
             "  --trace          log every instruction (and what --verbose logs)\n"
             "  --trace-from N   log every instruction from CPU cycle N on\n"
+            "  --trace-mmcif    log what games ask the memory card driver (an ECP\n"
+            "                   game's check) and its answers\n"
             "  --no-idle-skip   run every pass of the phone's idle loop (the run is the\n"
             "                   same, only slower; for checking)\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
@@ -899,7 +901,7 @@ static int cmd_run(int argc, char **argv)
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
     int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp,
-           from_name = 0, idle_skip = 1;
+           from_name = 0, idle_skip = 1, trace_mmcif = 0;
     u8 token[NG_ECP_TOKEN];
     NgCard card;
     u64 trace_from = 0;
@@ -915,6 +917,8 @@ static int cmd_run(int argc, char **argv)
         } else if (!strcmp(argv[i], "--trace-from") && i + 1 < argc) {
             trace = 1;
             trace_from = strtoull(argv[++i], NULL, 0);
+        } else if (!strcmp(argv[i], "--trace-mmcif")) {
+            trace_mmcif = 1;
         } else if (!strcmp(argv[i], "--lenient")) {
             lenient = 1;
         } else if (!strcmp(argv[i], "--no-idle-skip")) {
@@ -1114,6 +1118,9 @@ static int cmd_run(int argc, char **argv)
     ng_cid_format(m->mmc_cid, cid_hex, cid_desc, (int)sizeof cid_desc);
     ng_log(NG_LOG_INFO, "memory card CID %s (%s)", cid_hex, cid_desc);
 
+    if (trace_mmcif && !ng_machine_trace_mmcif(m, err, (int)sizeof err)) {
+        ng_log(NG_LOG_WARN, "--trace-mmcif: %s", err);
+    }
     ng_crash_watch(m);
     code = ng_host_run(m, &opt);
     ng_crash_watch(NULL);

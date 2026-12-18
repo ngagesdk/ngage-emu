@@ -222,9 +222,21 @@ information (DoControl 6), 20 bytes with the CID in reverse order, and
 takes its token from bytes 14 down to 7, CID bytes 1-8. The CID reaches
 the driver as the card sends it, through the response path the CSD takes
 too (the phone gets the card's size right from it), and a boot leaves
-the CID in memory in the card's own order. If an ECP game still refuses
-its card, compare it with the real card's MMC-ID in the name, then trace
-the game's DoControl 6 and the bytes it takes.
+the CID in memory in the card's own order.
+
+The driver is GD1DRV.ldd, logical device "MmcIf" (the name Glimmerati's
+program opens). Read from its code: DoControl 4 picks a card of the
+socket, 5 answers which are present, and 6 copies the picked card's CID
+reversed into bytes 0-15 and the CSD's CCC field (command classes, bits
+95-84) as a 32-bit word into bytes 16-19; 6 fails (-2) unless 4 picked a
+card first. DoControl 3 starts something through the card socket and
+completes later. So the game can see the whole CID and the CCC, not only
+the token.
+
+Glimmerati still closes on its ECP check, from a folder and from an image
+of the real card alike, so the CID's bytes are not the cause. To see what
+it asks and gets: `--trace-mmcif` logs every DoControl of the driver
+(function, arguments, result) and, for 6, the 20 bytes returned.
 
 The card is write-protected (CSD TMP_WRITE_PROTECT, writes refused with
 WP_VIOLATION), which ECP games check.

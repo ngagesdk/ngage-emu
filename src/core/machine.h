@@ -56,6 +56,12 @@ typedef struct NgMachine
     /* Current ARM920T clock: NG_SYSCLK_HZ after reset, then whatever the
      * guest programs into the MCU DPLL. */
     u32 cpu_hz;
+    /* ng_machine_trace_mmcif: the driver's DoControl, its exit, and the
+     * call being traced (function, its two arguments). */
+    struct
+    {
+        u32 entry, exit_, fn, a1, a2;
+    } mmcif;
 } NgMachine;
 
 /* Takes a copy of a flash image (NG_FLASH_IMAGE_SIZE bytes, see
@@ -63,6 +69,13 @@ typedef struct NgMachine
 int ng_machine_init(NgMachine *m, const u8 *flash);
 void ng_machine_free(NgMachine *m);
 void ng_machine_reset(NgMachine *m);
+
+/* Logs each call into the memory card driver that games ask about their
+ * card (GD1DRV.ldd, device "MmcIf": an ECP game's check): its function,
+ * arguments and result, and the card information returned. Found by its
+ * code in the firmware. Uses the CPU's one hook, so not on a boot that
+ * formats C:. Returns 1 if installed, 0 with a reason. */
+int ng_machine_trace_mmcif(NgMachine *m, char *err, int errlen);
 ArmStop ng_machine_run(NgMachine *m, u64 cycles);
 /* The host reports the held keys whenever they change. */
 void ng_machine_set_keys(NgMachine *m, u32 keys);

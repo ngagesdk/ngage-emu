@@ -216,6 +216,9 @@ void arm_exc_data_abort(ArmCpu *cpu);
  * return 0; the instruction must then leave its registers unchanged
  * (ARM920T base-restored abort model) and call arm_exc_data_abort. */
 u32 arm_read(ArmCpu *cpu, u32 va, int size, int user);
+/* A debugger's read through the MMU: no permission check, no TLB fill, no
+ * cost, no fault. Returns 0 if va is not mapped or not readable. */
+int arm_peek(ArmCpu *cpu, u32 va, int size, u32 *out);
 void arm_write(ArmCpu *cpu, u32 va, u32 value, int size, int user);
 
 /* Interlock helpers (timing.h) */

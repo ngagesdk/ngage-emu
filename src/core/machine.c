@@ -10,6 +10,7 @@
 #include "machine.h"
 #include "log.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -85,6 +86,75 @@ static void cdrive_first_boot(NgMachine *m)
 #define SDRAM_SIZE   0x01000000u
 #define SDRAM_COST_N 4
 #define SDRAM_COST_S 1
+
+/* GD1DRV.ldd's DoControl(channel, function, a1, a2): its start, up to the
+ * bounds check of its jump table (functions 0-6), and its one exit. */
+static const u32 mmcif_entry_code[8] = { 0xE92D4070u, 0xE24DD004u, 0xE1A04000u, 0xE1A05002u,
+                                         0xE1A06003u, 0xE3E00004u, 0xE3510006u, 0x979FF101u };
+#define MMCIF_EXIT_OFF 0x1E8u /* add sp, sp, #4; ldmfd sp!, {r4-r6, pc} */
+#define MMCIF_ROM_VA   0x50000000u
+#define MMCIF_ROM_SPAN 0x00700000u /* where flash offset + 0x50000000 is the address */
+
+static int mmcif_hook(ArmCpu *c, void *ctx)
+{
+    NgMachine *m = (NgMachine *)ctx;
+    if (c->pc == m->mmcif.entry) {
+        m->mmcif.fn = c->r[1];
+        m->mmcif.a1 = c->r[2];
+        m->mmcif.a2 = c->r[3];
+        c->fw_hook_pc = m->mmcif.exit_;
+        return 0;
+    }
+    /* At the exit: r0 the result, r5/r6 still a1/a2. */
+    c->fw_hook_pc = m->mmcif.entry;
+    {
+        char line[200];
+        int n = snprintf(line, sizeof line, "MmcIf: DoControl(%u, a1 %08X, a2 %08X) = %d at cycle %llu",
+                         (unsigned)m->mmcif.fn, (unsigned)m->mmcif.a1, (unsigned)m->mmcif.a2, (int)c->r[0],
+                         (unsigned long long)c->cycles);
+        u32 v;
+        int i;
+        if (m->mmcif.fn == 6u && c->r[0] == 0u) {
+            /* The card information: the CID reversed, then the CSD's
+             * command classes. */
+            n += snprintf(line + n, sizeof line - (size_t)n, ": ");
+            for (i = 0; i < 20 && n < (int)sizeof line - 3; i++) {
+                n += arm_peek(c, m->mmcif.a1 + (u32)i, 1, &v)
+                         ? snprintf(line + n, sizeof line - (size_t)n, "%02X", (unsigned)v)
+                         : snprintf(line + n, sizeof line - (size_t)n, "??");
+            }
+        } else if (m->mmcif.fn == 5u && c->r[0] == 0u && arm_peek(c, m->mmcif.a1, 4, &v)) {
+            snprintf(line + n, sizeof line - (size_t)n, ": cards present %X", (unsigned)v);
+        }
+        ng_log(NG_LOG_INFO, "%s", line);
+    }
+    return 0;
+}
+
+int ng_machine_trace_mmcif(NgMachine *m, char *err, int errlen)
+{
+    u32 off, k, exit_code[2] = { 0xE28DD004u, 0xE8BD8070u };
+    if (m->cpu.fw_hook) {
+        snprintf(err, (size_t)errlen, "the CPU's hook is in use (C: is being formatted on this boot)");
+        return 0;
+    }
+    for (off = 0; off + 32u <= MMCIF_ROM_SPAN; off += 4u) {
+        for (k = 0; k < 8u && ng_rd32le(m->rom + off + 4u * k) == mmcif_entry_code[k]; k++) {
+        }
+        if (k == 8u && ng_rd32le(m->rom + off + MMCIF_EXIT_OFF) == exit_code[0] &&
+            ng_rd32le(m->rom + off + MMCIF_EXIT_OFF + 4u) == exit_code[1]) {
+            m->mmcif.entry = MMCIF_ROM_VA + off;
+            m->mmcif.exit_ = m->mmcif.entry + MMCIF_EXIT_OFF;
+            m->cpu.fw_hook_pc = m->mmcif.entry;
+            m->cpu.fw_hook = mmcif_hook;
+            m->cpu.fw_hook_ctx = m;
+            ng_log(NG_LOG_INFO, "MmcIf: tracing the card driver's DoControl at %08X", (unsigned)m->mmcif.entry);
+            return 1;
+        }
+    }
+    snprintf(err, (size_t)errlen, "this firmware's card driver (GD1DRV.ldd) is not the one known");
+    return 0;
+}
 
 int ng_machine_init(NgMachine *m, const u8 *flash)
 {
