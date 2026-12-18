@@ -11,19 +11,19 @@
 #define FRAME_H 480
 
 /* Host frame period: events, keys and the screen are handled this often,
- * however slow the emulation. */
+ * on the window's thread, whatever the emulation does on its own. */
 #define HOST_FRAME_NS (1000000000ull / 60u)
 /* Most emulated time the host owes the guest. When the emulation runs
  * slower than the phone, older debt is dropped: the guest's time runs
- * slower than wall-clock time instead of the window stalling to catch up
- * (each host frame gives the emulation one frame of wall-clock time at
- * most). Up to 100 ms is kept, so after a short dip in speed the
- * emulation catches up and the sound it owes reaches the device. */
+ * slower than wall-clock time instead of the emulation racing to catch
+ * up. Up to 100 ms is kept, so after a short dip in speed the emulation
+ * catches up and the sound it owes reaches the device. */
 #define MAX_LAG_NS (HOST_FRAME_NS * 6u)
 
 /* ---- --profile ----
  *
- * Where the host's time went (emulation, sound, screen, waiting), what
+ * Where the host's time went (the emulation's thread: emulating, sound,
+ * waiting; the window's thread: events and screen), what
  * the emulated CPU did (the code it was in, by 256 bytes; ARM or Thumb),
  * how much of the run the idle skip counted instead of running, and what
  * took the core's full paths (fast-path misses, device registers).
@@ -175,7 +175,7 @@ static void prof_print(const NgMachine *m)
 {
     Uint64 wall = SDL_GetTicksNS() - prof.start;
     u64 cycles = m->cpu.cycles - prof.cycles0;
-    double mc = (double)cycles / 1e6, host = (double)(prof.emu + prof.sound + prof.window + prof.wait);
+    double mc = (double)cycles / 1e6, host = (double)(prof.emu + prof.sound + prof.wait);
     int i, j, top[PROF_TOP];
     if (!prof.on || !cycles || !wall) {
         return;
@@ -196,10 +196,13 @@ static void prof_print(const NgMachine *m)
                prof.emu ? (mc - idle) * 1e9 / (double)prof.emu : 0.0);
     }
     if (host > 0.0) {
-        printf("  host time: emulation %.1f%%, sound %.1f%%, window (events, screen) %.1f%%,"
-               " waiting %.1f%%\n",
+        printf("  emulation thread: emulating %.1f%%, sound %.1f%%, waiting (ahead of the phone) %.1f%%\n",
                (double)prof.emu * 100.0 / host, (double)prof.sound * 100.0 / host,
-               (double)prof.window * 100.0 / host, (double)prof.wait * 100.0 / host);
+               (double)prof.wait * 100.0 / host);
+    }
+    if (prof.window) {
+        printf("  window thread (events, screen): busy %.1f%% of the run\n",
+               (double)prof.window * 100.0 / (double)wall);
     }
     printf("  full-path accesses per million cycles: fetch %.0f, read %.0f, write %.0f;"
            " all remembered pages forgotten %llu times\n",
@@ -308,11 +311,12 @@ typedef struct Sound
 
 /* Most sound queued for the device before it is dropped, in bytes. */
 #define SOUND_MAX_QUEUED ((int)(NG_AUDIO_HZ / 4u) * 2)
-/* Sound arrives once per host frame (~16 ms). Below SOUND_LOW the device
- * would run dry before the next frame, a crackle: the queue is padded
- * with silence up to SOUND_LEAD, which then absorbs late frames and short
- * dips in speed (a busy moment after a key press) at the cost of that
- * much delay. In bytes: 20 ms and 100 ms. */
+/* Sound arrives after each slice of emulation (1 ms at most) or, in the
+ * headless run, each million cycles. Below SOUND_LOW the device would
+ * soon run dry, a crackle: the queue is padded with silence up to
+ * SOUND_LEAD, which then absorbs short dips in speed (a busy moment after
+ * a key press) at the cost of that much delay. In bytes: 20 ms and
+ * 100 ms. */
 #define SOUND_LOW  ((int)(NG_AUDIO_HZ / 50u) * 2)
 #define SOUND_LEAD ((int)(NG_AUDIO_HZ / 10u) * 2)
 
@@ -501,17 +505,113 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
     return 0;
 }
 
+/* What the window's thread and the emulation's thread share. */
+typedef struct Shared
+{
+    NgMachine *m;
+    const NgHostOptions *opt;
+    Sound *snd;
+    SDL_AtomicInt quit;
+    SDL_AtomicU32 keys;
+    SDL_Mutex *lock; /* the rest */
+    u16 fb[NG_LCD_W * NG_LCD_H];
+    int fb_new;
+    double emu_ns;
+    int halted, code;
+} Shared;
+
+/* The emulation's thread: emulated time follows wall-clock time at the
+ * CPU clock the guest has programmed; the guest never runs faster than
+ * the hardware. It runs in slices of 1 ms, once that much is owed: a
+ * clock change takes effect promptly, and the idle skip, which needs two
+ * passes of the idle loop in one slice, has room to work (tiny slices
+ * would run every pass). Keys are applied between slices. The screen goes
+ * to the window's thread once a host frame. Only this thread touches the
+ * machine while it runs. */
+#define SLICE_NS 1000000u
+static int SDLCALL emu_thread(void *data)
+{
+    Shared *sh = (Shared *)data;
+    NgMachine *m = sh->m;
+    Uint64 start_ns = SDL_GetTicksNS(), next_fb = start_ns, t = start_ns;
+    double emu_ns = 0.0; /* emulated time so far, against start_ns */
+    int halted = 0, code = 0;
+    while (!SDL_GetAtomicInt(&sh->quit)) {
+        Uint64 now = SDL_GetTicksNS();
+        u32 keys = SDL_GetAtomicU32(&sh->keys);
+        if (keys != m->keys) {
+            ng_machine_set_keys(m, keys);
+        }
+        double owed = (double)(now - start_ns) - emu_ns;
+        if (!halted && owed >= (double)SLICE_NS) {
+            double hz = (double)m->cpu_hz;
+            u64 want = (u64)(hz * SLICE_NS / 1e9), before = m->cpu.cycles;
+            ArmStop s;
+            prof_busy(1);
+            s = ng_machine_run(m, want);
+            prof_busy(0);
+            emu_ns += (double)(m->cpu.cycles - before) * 1e9 / hz;
+            if (prof.on) {
+                prof_time(&prof.emu, &t);
+            }
+            /* On a stop the machine freezes; the window stays open. */
+            if (s != ARM_STOP_BUDGET) {
+                code = report_stop(m, s);
+                halted = 1;
+            }
+            if (sh->opt->max_cycles && m->cpu.cycles >= sh->opt->max_cycles) {
+                halted = 1;
+            }
+            now = SDL_GetTicksNS();
+            if ((double)(now - start_ns) - emu_ns > (double)MAX_LAG_NS) {
+                start_ns = now - (Uint64)emu_ns - MAX_LAG_NS;
+            }
+        } else {
+            /* Less than a slice owed, or stopped. */
+            if (halted) {
+                emu_ns = (double)(now - start_ns);
+            }
+            SDL_DelayNS(halted ? SLICE_NS : SLICE_NS - (Uint64)(owed > 0.0 ? owed : 0.0));
+            if (prof.on) {
+                prof_time(&prof.wait, &t);
+            }
+        }
+        sound_pump(sh->snd, m);
+        if (prof.on) {
+            prof_time(&prof.sound, &t);
+        }
+        now = SDL_GetTicksNS();
+        if (now >= next_fb) {
+            SDL_LockMutex(sh->lock);
+            SDL_memcpy(sh->fb, m->framebuffer, sizeof sh->fb);
+            sh->fb_new = 1;
+            sh->emu_ns = emu_ns;
+            sh->halted = halted;
+            sh->code = code;
+            SDL_UnlockMutex(sh->lock);
+            next_fb = now + HOST_FRAME_NS;
+        }
+    }
+    SDL_LockMutex(sh->lock);
+    sh->emu_ns = emu_ns;
+    sh->halted = halted;
+    sh->code = code;
+    SDL_UnlockMutex(sh->lock);
+    return 0;
+}
+
 int ng_host_run(NgMachine *m, const NgHostOptions *opt)
 {
     SDL_Window *win;
     SDL_Renderer *ren;
     SDL_Texture *tex, *frame;
     SDL_FRect screen;
-    Uint64 start_ns, next_frame_ns, title_ns, t;
-    double emu_ns = 0.0; /* emulated time so far, against start_ns */
+    SDL_Thread *emu;
+    Shared *sh;
+    Uint64 next_frame_ns, title_ns, start_ns, t;
     double title_emu_ns = 0.0;
     int scale = opt->scale > 0 ? opt->scale : 1;
-    int code = 0, running = 1, halted = 0;
+    int code = 0, running = 1;
     NgInput input;
     Sound snd;
 
@@ -529,8 +629,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         SDL_Quit();
         return 1;
     }
-    /* No vsync: Present must not block the emulation, which paces itself
-     * below. */
+    /* No vsync: the window's thread paces itself below. */
     SDL_SetRenderVSync(ren, 0);
     /* Whatever the window or screen size: the largest whole-number scale of
      * the 640x480 frame, centred, black around it, nearest-neighbour. */
@@ -543,15 +642,40 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     ng_input_init(&input);
     ng_log(NG_LOG_INFO, "controls: run \"ngage-emu keys\" for the layout");
     sound_open(&snd, opt, 1);
-    prof_start(m, opt->profile);
-    t = prof.start;
 
-    start_ns = SDL_GetTicksNS();
+    /* The emulation runs on a thread of its own, so the window's work
+     * (events, the screen) never takes time from it. */
+    sh = (Shared *)SDL_calloc(1, sizeof *sh);
+    if (sh) {
+        sh->lock = SDL_CreateMutex();
+    }
+    if (!sh || !sh->lock) {
+        ng_log(NG_LOG_ERROR, "out of memory");
+        SDL_free(sh);
+        sound_close(&snd, m);
+        SDL_Quit();
+        return 1;
+    }
+    sh->m = m;
+    sh->opt = opt;
+    sh->snd = &snd;
+    SDL_SetAtomicU32(&sh->keys, m->keys);
+    prof_start(m, opt->profile);
+    start_ns = prof.start;
+    emu = SDL_CreateThread(emu_thread, "emulation", sh);
+    if (!emu) {
+        ng_log(NG_LOG_ERROR, "emulation thread: %s", SDL_GetError());
+        running = 0;
+    }
+
     next_frame_ns = start_ns;
     title_ns = start_ns;
     while (running) {
         SDL_Event ev;
-        Uint64 now, elapsed, deadline;
+        Uint64 now;
+        double emu_ns;
+        int halted;
+        t = SDL_GetTicksNS();
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT) {
                 running = 0;
@@ -561,61 +685,18 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             }
             ng_input_event(&input, &ev);
         }
-        {
-            /* Keys are sampled once per host frame (~16 ms), far finer
-             * than the phone's own keypad scan. */
-            u32 keys = ng_input_keys(&input);
-            if (keys != m->keys) {
-                ng_machine_set_keys(m, keys);
-            }
+        /* Keys are sampled once per host frame (~16 ms), far finer than
+         * the phone's own keypad scan. */
+        SDL_SetAtomicU32(&sh->keys, ng_input_keys(&input));
+        SDL_LockMutex(sh->lock);
+        if (sh->fb_new) {
+            SDL_UpdateTexture(tex, NULL, sh->fb, NG_LCD_W * 2);
+            sh->fb_new = 0;
         }
-        /* Emulated time follows wall-clock time at the CPU clock the guest
-         * has programmed; the guest never runs faster than the hardware.
-         * Run in slices of at most 1 ms so a clock change takes effect
-         * promptly, and for one host frame of wall-clock time at most, so
-         * the window keeps answering however slow the emulation is. */
+        emu_ns = sh->emu_ns;
+        halted = sh->halted;
+        SDL_UnlockMutex(sh->lock);
         now = SDL_GetTicksNS();
-        elapsed = now - start_ns;
-        deadline = now + HOST_FRAME_NS;
-        while (!halted && emu_ns < (double)elapsed && SDL_GetTicksNS() < deadline) {
-            double hz = (double)m->cpu_hz;
-            u64 want = (u64)(((double)elapsed - emu_ns) * hz / 1e9) + 1, before = m->cpu.cycles;
-            ArmStop s;
-            if (want > (u64)(hz / 1000.0)) {
-                want = (u64)(hz / 1000.0);
-            }
-            if (prof.on) {
-                prof_time(&prof.window, &t);
-            }
-            prof_busy(1);
-            s = ng_machine_run(m, want);
-            prof_busy(0);
-            emu_ns += (double)(m->cpu.cycles - before) * 1e9 / hz;
-            if (prof.on) {
-                prof_time(&prof.emu, &t);
-            }
-            /* On a stop the machine freezes; the window stays open. */
-            if (s != ARM_STOP_BUDGET) {
-                code = report_stop(m, s);
-                halted = 1;
-            }
-            if (opt->max_cycles && m->cpu.cycles >= opt->max_cycles) {
-                halted = 1;
-            }
-        }
-        if (opt->max_cycles && m->cpu.cycles >= opt->max_cycles) {
-            halted = 1;
-        }
-        sound_pump(&snd, m);
-        if (prof.on) {
-            prof_time(&prof.sound, &t);
-        }
-        now = SDL_GetTicksNS();
-        if (halted) {
-            emu_ns = (double)(now - start_ns);
-        } else if ((double)(now - start_ns) - emu_ns > (double)MAX_LAG_NS) {
-            start_ns = now - (Uint64)emu_ns - MAX_LAG_NS;
-        }
         if (now - title_ns >= 1000000000ull) {
             /* Speed against the phone, once a second. */
             char title[64];
@@ -625,7 +706,6 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             title_ns = now;
             title_emu_ns = emu_ns;
         }
-        SDL_UpdateTexture(tex, NULL, m->framebuffer, NG_LCD_W * 2);
         SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
         SDL_RenderClear(ren);
         if (frame) {
@@ -633,24 +713,28 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         }
         SDL_RenderTexture(ren, tex, NULL, &screen);
         SDL_RenderPresent(ren);
-        /* Caught up (or stopped): wait for the next host frame. */
-        next_frame_ns += HOST_FRAME_NS;
         now = SDL_GetTicksNS();
         if (prof.on) {
-            prof_time(&prof.window, &t);
+            prof.window += now - t;
         }
+        /* Wait for the next host frame. */
+        next_frame_ns += HOST_FRAME_NS;
         if (next_frame_ns > now) {
             SDL_DelayNS(next_frame_ns - now);
         } else {
             next_frame_ns = now;
         }
-        if (prof.on) {
-            prof_time(&prof.wait, &t);
-        }
     }
+    if (emu) {
+        SDL_SetAtomicInt(&sh->quit, 1);
+        SDL_WaitThread(emu, NULL);
+    }
+    code = sh->code;
     sound_close(&snd, m);
-    prof.emu_ns = emu_ns;
+    prof.emu_ns = sh->emu_ns;
     prof_report(m);
+    SDL_DestroyMutex(sh->lock);
+    SDL_free(sh);
     ng_input_quit(&input);
     SDL_DestroyTexture(tex);
     if (frame) {

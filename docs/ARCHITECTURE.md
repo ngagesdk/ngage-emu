@@ -66,6 +66,10 @@ Devices will be stepped in lock-step at their next event, each in its own
 clock domain (the 13 MHz system clock, the 32 kHz sleep clock). The host
 only paces emulated time to wall-clock time; it never changes what the
 guest sees, so a run is deterministic for the same inputs.
+In the window, the emulation runs on a thread of its own in 1 ms slices
+once that much is owed, and the window's thread handles events and the
+screen (a copy of the LCD each host frame) and passes keys over, so the
+window's work never takes time from the emulation.
 
 The CPU clock is **not** a constant. On the N-Gage it is produced by a DPLL
 from the 13 MHz reference that software can reprogram (this is what Pulse
