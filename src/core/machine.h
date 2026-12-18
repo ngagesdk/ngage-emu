@@ -47,6 +47,7 @@ typedef struct NgMachine
      * blocks, kept by the host), or NULL for an empty slot. */
     u8 *card;
     u32 card_blocks;
+    int card_read_only; /* write-protected (as a retail game card is) */
     /* Current ARM920T clock: NG_SYSCLK_HZ after reset, then whatever the
      * guest programs into the MCU DPLL. */
     u32 cpu_hz;

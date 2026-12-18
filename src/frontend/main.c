@@ -59,10 +59,12 @@ static void usage(void)
             "  --fullscreen     start fullscreen (F11 toggles while running)\n"
             "  --imei IMEI      use this IMEI for this run only\n"
             "  --cid CID        use this memory card CID for this run only (otherwise an\n"
-            "                   \"(MMC-ID ...)\" in the card's name, or the kept one)\n"
+            "                   \"(MMC-ID ...)\" in the card's name, or the kept one; an\n"
+            "                   ECP-protected game's own card token goes into it)\n"
             "  --mmc-writable   write the phone's changes to the card back to its folder\n"
             "                   when the run ends (default: they are dropped; a zip file\n"
-            "                   is never written)\n"
+            "                   is never written, and an ECP-protected game's card is\n"
+            "                   write-protected)\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -890,7 +892,9 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[96], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, from_name, idle_skip = 1;
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp,
+           from_name = 0, idle_skip = 1;
+    u8 token[NG_ECP_TOKEN];
     NgCard card;
     u64 trace_from = 0;
     u8 *flash, *image;
@@ -992,6 +996,38 @@ static int cmd_run(int argc, char **argv)
         ng_card_free(&card);
         return 1;
     }
+    /* An ECP-protected game: its card token, from the game's own files,
+     * belongs in CID bytes 1-8; a CID given or named keeps its other
+     * fields, the physical card's own. Its card is write-protected, as a
+     * retail game card is: the game checks. */
+    ecp = ng_card_ecp(&card, token, err, (int)sizeof err);
+    if (ecp) {
+        ng_log(NG_LOG_INFO, "ECP-protected game: the card is write-protected");
+        if (writable) {
+            ng_log(NG_LOG_WARN, "--mmc-writable: an ECP-protected game's card is write-protected, so nothing "
+                                "is written back");
+            writable = 0;
+        }
+    }
+    if (ecp < 0) {
+        ng_log(NG_LOG_WARN, "ECP-protected game, but its card token cannot be found: %s", err);
+    } else if (ecp) {
+        ng_log(NG_LOG_INFO, "ECP-protected game: card token %02X%02X%02X%02X%02X%02X%02X%02X from nc.dat", token[0],
+               token[1], token[2], token[3], token[4], token[5], token[6], token[7]);
+        if (ng_ecp_matches(cid, token)) {
+            ng_log(NG_LOG_INFO, "ECP-protected game: the CID carries its card token");
+        } else if (cid_arg) {
+            ng_log(NG_LOG_WARN, "ECP-protected game: --cid does not carry its card token (CID bytes 1-8)");
+        } else {
+            if (from_name > 0) {
+                ng_log(NG_LOG_WARN, "ECP-protected game: the MMC-ID in the card's name does not carry its "
+                                    "card token (a card of another build?): the token goes into CID bytes 1-8");
+            } else {
+                ng_log(NG_LOG_INFO, "ECP-protected game: its card token goes into CID bytes 1-8, revision 0.1");
+            }
+            ng_ecp_apply(cid, token, from_name > 0);
+        }
+    }
     flash = load_installed_flash(&from_rom);
     if (!flash) {
         return 1;
@@ -1027,7 +1063,8 @@ static int cmd_run(int argc, char **argv)
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
     m->card = card.image;
     m->card_blocks = card.blocks;
-    ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, 0);
+    m->card_read_only = ecp != 0;
+    ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, m->card_read_only);
     m->asic.rtc_start = host_local_seconds();
     m->cpu.trace = trace;
     m->cpu.trace_from = trace_from;

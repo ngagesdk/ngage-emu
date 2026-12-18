@@ -1,5 +1,6 @@
 /* MMC host controller and card: command timing, responses, time-outs. */
 #include "mmc.h"
+#include "mmccid.h"
 #include "test.h"
 
 #include <string.h>
@@ -185,6 +186,14 @@ static void test_mmc_data(void)
     /* Out of range, and a write-protected card. */
     data_command(&m, 17, 1024 * 512, 512, 0x20, t += 5000);
     CHECK_EQ("mmc read out of range", ng_mmc_read(&m, 0x20), 0x80000900u);
+    {
+        NgMmc p;
+        ng_mmc_reset(&p);
+        ng_mmc_insert(&p, card, 1024, cid, 1);
+        CHECK_EQ("mmc csd write-protected", bits(p.csd, 12, 12), 1);
+        CHECK_EQ("mmc csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
+        CHECK_EQ("mmc protected flag", p.read_only, 1);
+    }
     m.read_only = 1;
     data_command(&m, 24, 0, 512, 0x14, t += 5000);
     CHECK_EQ("mmc write protected", ng_mmc_read(&m, 0x20), 0x04000900u);

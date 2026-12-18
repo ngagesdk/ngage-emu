@@ -1,4 +1,5 @@
-/* Memory card tests: the FAT16 image, zip reading. */
+/* Memory card tests: the FAT16 image, zip reading, the ECP card token. */
+#include "ecp.h"
 #include "fatimg.h"
 #include "mmccid.h"
 #include "zipread.h"
@@ -1128,10 +1129,151 @@ static void test_zip(void)
     CHECK("zip not a zip", ng_zip_open(&z, k_dyn, sizeof k_dyn), 0);
 }
 
+/* --- ECP ----------------------------------------------------------------- */
+
+/* The research note's fixtures: family (0 xor2, 1 linear), a, b, delta,
+   token. */
+static void affine_case(const char *name, int fam, int a, int b, int delta, const u8 *token)
+{
+    u8 l[16], t[NG_ECP_TOKEN];
+    char err[96];
+    int i;
+    for (i = 0; i < 8; i++) {
+        l[i] = (u8)(a * token[i] + b + (fam ? i : i ^ 2));
+        l[i + 8] = (u8)(l[i] + delta);
+    }
+    CHECK(name, ng_ecp_affine(l, t, err, sizeof err) && !memcmp(t, token, NG_ECP_TOKEN), 1);
+}
+
+static void put32(u8 *p, u32 v)
+{
+    p[0] = (u8)(v >> 24);
+    p[1] = (u8)(v >> 16);
+    p[2] = (u8)(v >> 8);
+    p[3] = (u8)v;
+}
+
+static void test_ecp(void)
+{
+    /* the note's worked example, Glimmerati */
+    static const u8 glim[16] = { 0xB2, 0x1F, 0xB0, 0x5A, 0x03, 0x7F, 0xA1, 0x7D,
+                                 0xBA, 0x27, 0xB8, 0x62, 0x0B, 0x87, 0xA9, 0x85 };
+    static const u8 t_glim[8] = { 0x00, 0x04, 0x00, 0x0B, 0x37, 0xD8, 0x17, 0xD8 };
+    static const u8 t_one[8] = { 0x00, 0x04, 0x00, 0x0B, 0x2B, 0x18, 0x79, 0x7D };
+    static const u8 t_civ[8] = { 0x00, 0x04, 0x00, 0x0B, 0x7B, 0xD9, 0x6B, 0x8C };
+    static const u8 perm[16] = { 0, 13, 10, 7, 4, 1, 14, 11, 8, 5, 2, 15, 12, 9, 6, 3 };
+    u8 t[NG_ECP_TOKEN], bad[16], cid[16], nc[16], want[16], plain[16], st[16];
+    char err[96];
+    u8 *wb;
+    u32 sum, i, r, p, v;
+    CHECK("ecp glimmerati", ng_ecp_affine(glim, t, err, sizeof err) && !memcmp(t, t_glim, 8), 1);
+    affine_case("ecp one", 0, 243, 0xE8, 0xF8, t_one);
+    affine_case("ecp civilization", 1, 177, 0x90, 0x08, t_civ);
+    memcpy(bad, glim, 16);
+    bad[15] ^= 1;
+    CHECK("ecp halves differ", ng_ecp_affine(bad, t, err, sizeof err), 0);
+    /* The token is CID bytes 1-8: an archive's MMC-ID with it matches. */
+    CHECK("ecp name cid", ng_cid_from_name("x (MMC-ID 4a60966f-d80118a9-b37d817-6000400)", cid), 1);
+    CHECK("ecp matches", ng_ecp_matches(cid, t_glim), 1);
+    memcpy(cid, ng_cid_default, 16);
+    CHECK("ecp default differs", ng_ecp_matches(cid, t_one), 0);
+    ng_ecp_apply(cid, t_one, 0);
+    CHECK("ecp applied", ng_ecp_matches(cid, t_one), 1);
+    CHECK("ecp crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
+    CHECK("ecp mid kept", cid[0], ng_cid_default[0]);
+    CHECK("ecp revision", cid[9], 0x01);
+    CHECK("ecp serial kept", memcmp(cid + 10, ng_cid_default + 10, 4), 0);
+    /* A real card's CID keeps its revision. */
+    memcpy(cid, ng_cid_default, 16);
+    cid[9] = 0x23;
+    ng_ecp_apply(cid, t_one, 1);
+    CHECK("ecp genuine revision kept", cid[9], 0x23);
+    CHECK("ecp genuine crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
+
+    /* Glimmerati: nc.dat decrypted with its cwivenc.dat gives these bytes,
+       whose token is bytes 1-8 of a real Glimmerati card's CID. */
+    {
+        static const u8 glim_real[16] = { 0xB2, 0x1F, 0xB0, 0x5A, 0x82, 0x3F, 0x82, 0x19,
+                                          0xBA, 0x27, 0xB8, 0x62, 0x8A, 0x47, 0x8A, 0x21 };
+        static const u8 t_card[8] = { 0x00, 0x04, 0x00, 0x0B, 0x24, 0x18, 0x4A, 0x6C };
+        CHECK("ecp glimmerati retail", ng_ecp_affine(glim_real, t, err, sizeof err) && !memcmp(t, t_card, 8), 1);
+        CHECK("ecp glimmerati card", ng_cid_from_name("x (MMC-ID 5075817-6c0100c6-b24184a-7000400)", cid), 1);
+        CHECK("ecp glimmerati card carries it", ng_ecp_matches(cid, t_card), 1);
+    }
+    /* The game's view: the driver's card information holds the CID in
+       reverse order and the game takes its token from bytes 14 down to 7.
+       For the research token 0004000B37D817D8, SecurityLab CFG18's
+       answer has D8 17 D8 37 0B 00 04 00 at bytes 7-14. */
+    {
+        static const u8 cfg18[8] = { 0xD8, 0x17, 0xD8, 0x37, 0x0B, 0x00, 0x04, 0x00 };
+        u8 info[20];
+        memcpy(cid, ng_cid_default, 16);
+        ng_ecp_apply(cid, t_glim, 0);
+        memset(info, 0, sizeof info);
+        for (i = 0; i < 16; i++) {
+            info[i] = cid[15 - i];
+        }
+        for (i = 0; i < 8; i++) {
+            t[i] = info[14 - i];
+        }
+        CHECK("ecp game takes the token", memcmp(t, t_glim, 8), 0);
+        CHECK("ecp cfg18 layout", memcmp(info + 7, cfg18, 8), 0);
+    }
+
+    /* The white-box walk, with tables that only move bytes: each round
+       puts byte S[P[p]] at p, and so does the final table. */
+    wb = (u8 *)calloc(0x2807C, 1);
+    put32(wb, 0x11223344u);
+    put32(wb + 4, 2);
+    put32(wb + 12, 12);
+    memcpy(wb + 16, "WBAESDecrypt", 12);
+    memcpy(wb + 0x30, "Standard_Beta", 13);
+    for (sum = 0, r = 0; r < 9; r++) {
+        for (p = 0; p < 16; p++) {
+            for (v = 0; v < 256; v++) {
+                u32 w = v << (24 - 8 * (p % 4));
+                put32(wb + 0x74 + 4 * ((r * 16 + p) * 256 + v), w);
+                sum += w;
+            }
+        }
+    }
+    put32(wb + 0x24074, sum);
+    for (sum = 0, p = 0; p < 16; p++) {
+        for (v = 0; v < 256; v++) {
+            put32(wb + 0x24078 + 4 * (p * 256 + v), v);
+            sum += v;
+        }
+    }
+    put32(wb + 0x28078, sum);
+    for (i = 0; i < 16; i++) {
+        nc[i] = (u8)(0x30 + i);
+    }
+    memcpy(want, nc, 16);
+    for (r = 0; r < 10; r++) {
+        for (p = 0; p < 16; p++) {
+            st[p] = want[perm[p]];
+        }
+        memcpy(want, st, 16);
+    }
+    CHECK("ecp decrypt", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 1);
+    CHECK("ecp decrypt bytes", memcmp(plain, want, 16), 0);
+    CHECK("ecp nc size", ng_ecp_decrypt(nc, 15, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x1000] ^= 1;
+    CHECK("ecp round checksum", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x1000] ^= 1;
+    wb[0x25000] ^= 1;
+    CHECK("ecp final checksum", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    wb[0x25000] ^= 1;
+    wb[0x30] = 'X';
+    CHECK("ecp family", ng_ecp_decrypt(nc, 16, wb, 0x2807C, plain, err, sizeof err), 0);
+    free(wb);
+}
+
 void test_card(int *checks, int *failures)
 {
     g_checks = checks;
     g_failures = failures;
     test_fat();
     test_zip();
+    test_ecp();
 }

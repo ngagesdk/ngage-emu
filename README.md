@@ -128,9 +128,17 @@ For a run the CID is, in this order: `--cid`; an `(MMC-ID w0-w1-w2-w3)` in
 the folder's or zip file's name, as game archives carry the card they were
 taken from (four hex words, the CID's last word first); the kept one. An
 MMC-ID whose last byte (its CRC) is wrong is used with the CRC corrected.
-ECP-protected games check their card's CID, so they need the card's MMC-ID
-in the name: working out the CID from such a game's own files is planned
-for later (see docs/KNOWN-ISSUES.md).
+Then, if the card holds an ECP-protected game (a folder with `nc.dat`,
+`cwivenc.dat`, `cis.dat`, `cwp.dat` and one `.app`), the game's own card
+token is decrypted from its files (method from RazvanG's FeatureLab
+research note on ECP MMC ID token recovery) and the log shows it. It
+belongs in CID bytes 1-8, the part the game checks. A CID that carries it
+is used as it is; otherwise the token goes into bytes 1-8, a real card's
+other fields (from its MMC-ID) kept, and the kept CID's with revision 0.1,
+as on the real ECP cards known; with `--cid` a CID without the token is
+only reported. An ECP game's card is write-protected, as a retail game
+card is (the game checks): the phone cannot write to it and
+`--mmc-writable` is ignored.
 
 F11 toggles fullscreen. The window can be resized; the picture always uses
 the largest whole-number scale that fits, centred, with sharp pixels.
