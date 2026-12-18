@@ -48,6 +48,18 @@ cmake -DNGEMU_PGO=use build
 cmake --build build
 ```
 
+On Windows, CMakePresets.json has both steps as presets (clang-cl, one
+build folder, `out/build/x64-release-pgo`), also for Visual Studio's
+configuration list:
+
+```
+cmake --preset x64-release-pgo-generate
+cmake --build out/build/x64-release-pgo
+out\build\x64-release-pgo\ngage-emu.exe run game.zip
+cmake --preset x64-release-pgo-use
+cmake --build out/build/x64-release-pgo
+```
+
 With clang or clang-cl, each run of the training build leaves a profile
 in `build/pgo/`, and configuring with `use` merges them (delete the folder
 to start a new profile). With MSVC's `cl`, run these from a Visual Studio
