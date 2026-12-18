@@ -78,10 +78,12 @@ same run, only slower; for checking).
 With `--headless`, `--press C KEY` (up to 32 times) holds a key, named as
 `ngage-emu keys` lists it, for 100 ms from CPU cycle C. `--wav FILE.wav`
 also writes the phone's sound (16-bit mono, 48 kHz) to a file.
-`--profile` reports, when the run ends, where the time went: the speed
-reached and the phone's clock, the host's time split between emulation,
-sound, the window and waiting, how often the emulation took its slower
-paths, which device registers were busy, and the code the phone ran most.
+`--profile` reports, when the run ends, where the time went: the build,
+the speed reached and the phone's clock, how much of the run was idle,
+the host's time split between emulation, sound, the window and waiting,
+how often the emulation took its slower paths, which device registers
+were busy, and the code that took the emulation's time (sampled once a
+millisecond).
 When a game runs slower than the phone, run it with `--profile` for a
 minute and send the report.
 

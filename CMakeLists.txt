@@ -170,6 +170,7 @@ if(NGEMU_PGO)
   else()
     message(WARNING "NGEMU_PGO: not supported for ${CMAKE_C_COMPILER_ID}; building without it")
   endif()
+  target_compile_definitions(ngage-emu PRIVATE NGEMU_PGO_MODE="${NGEMU_PGO}") # for --profile
   message(STATUS "Profile-guided optimisation: ${NGEMU_PGO}")
 endif()
 

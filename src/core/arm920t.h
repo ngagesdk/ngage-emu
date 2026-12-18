@@ -189,6 +189,7 @@ typedef struct ArmCpu
     /* Accesses that missed the fast paths (for --profile; counted on the
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;
+    u64 idle_skipped; /* cycles the idle skip counted instead of running */
 } ArmCpu;
 
 void arm_init(ArmCpu *cpu, NgBus *bus);

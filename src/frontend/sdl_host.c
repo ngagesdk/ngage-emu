@@ -24,11 +24,16 @@
 /* ---- --profile ----
  *
  * Where the host's time went (emulation, sound, screen, waiting), what
- * the emulated CPU did (the code it was in when each slice ended, by 256
- * bytes; ARM or Thumb), and what took the core's full paths (fast-path
- * misses, device registers). Nothing here is on the emulation's own path:
- * the core counts only on its slow paths, and samples are taken between
- * slices. */
+ * the emulated CPU did (the code it was in, by 256 bytes; ARM or Thumb),
+ * how much of the run the idle skip counted instead of running, and what
+ * took the core's full paths (fast-path misses, device registers).
+ *
+ * The code is sampled by a thread of its own once a millisecond while the
+ * emulation runs, so the samples follow host time: code that is slow to
+ * emulate shows as often as it costs. It reads the CPU's PC and CPSR as
+ * the emulation writes them; a sample may be an instruction off, which
+ * does not matter at 256 bytes. Nothing here is on the emulation's own
+ * path: the core counts only on its slow paths and in the idle skip. */
 #define PROF_SLOTS 8192u
 #define PROF_TOP   16
 
@@ -36,14 +41,19 @@ typedef struct Profile
 {
     int on;
     Uint64 start, emu, sound, window, wait; /* ns */
-    u64 cycles0;
+    u64 cycles0, idle0;
     double emu_ns;
     u64 samples, thumb, lost;
     u32 *key; /* PROF_SLOTS: 256-byte block | 2, | 1 for Thumb; 0 = free */
     u64 *n;
+    const NgMachine *m;
+    SDL_Thread *thread;
+    SDL_AtomicInt stop, busy; /* busy: the emulation is running */
 } Profile;
 
 static Profile prof;
+
+static int SDLCALL prof_thread(void *data);
 
 static void prof_start(const NgMachine *m, int on)
 {
@@ -57,13 +67,22 @@ static void prof_start(const NgMachine *m, int on)
     }
     prof.start = SDL_GetTicksNS();
     prof.cycles0 = m->cpu.cycles;
+    prof.idle0 = m->cpu.idle_skipped;
+    prof.m = m;
+    if (prof.on) {
+        prof.thread = SDL_CreateThread(prof_thread, "profile", NULL);
+        if (!prof.thread) {
+            ng_log(NG_LOG_WARN, "--profile: no sampling thread: %s", SDL_GetError());
+        }
+    }
 }
 
-/* One sample: where the CPU is now. */
+/* One sample: where the CPU is now (the sampling thread). */
 static void prof_sample(const NgMachine *m)
 {
-    int thumb = (m->cpu.cpsr & PSR_T) != 0;
-    u32 key = (m->cpu.next_pc & ~0xFFu) | (thumb ? 1u : 0u) | 2u, h, k;
+    const volatile ArmCpu *c = &m->cpu;
+    int thumb = (c->cpsr & PSR_T) != 0;
+    u32 key = (c->pc & ~0xFFu) | (thumb ? 1u : 0u) | 2u, h, k;
     prof.samples++;
     prof.thumb += (u64)thumb;
     h = (key >> 8) * 2654435761u >> 19; /* 13 bits */
@@ -78,6 +97,26 @@ static void prof_sample(const NgMachine *m)
     prof.lost++;
 }
 
+static int SDLCALL prof_thread(void *data)
+{
+    (void)data;
+    while (!SDL_GetAtomicInt(&prof.stop)) {
+        if (SDL_GetAtomicInt(&prof.busy)) {
+            prof_sample(prof.m);
+        }
+        SDL_DelayNS(1000000);
+    }
+    return 0;
+}
+
+/* Marks the emulation as running (1) or not (0) for the sampler. */
+static void prof_busy(int on)
+{
+    if (prof.on) {
+        SDL_SetAtomicInt(&prof.busy, on);
+    }
+}
+
 /* Time since *t, added to *sum; *t moves to now. */
 static void prof_time(Uint64 *sum, Uint64 *t)
 {
@@ -88,8 +127,44 @@ static void prof_time(Uint64 *sum, Uint64 *t)
 
 static void prof_print(const NgMachine *m);
 
+#define PROF_STR2(x) #x
+#define PROF_STR(x)  PROF_STR2(x)
+
+/* The compiler and the kind of build, which decide much of the speed. */
+static void prof_build(void)
+{
+    const char *opt;
+#if defined(__clang__) && defined(_MSC_VER)
+    const char *cc = "clang-cl " __clang_version__;
+#elif defined(__clang__)
+    const char *cc = "clang " __clang_version__;
+#elif defined(__GNUC__)
+    const char *cc = "GCC " __VERSION__;
+#elif defined(_MSC_VER)
+    const char *cc = "MSVC cl " PROF_STR(_MSC_FULL_VER) " (clang-cl builds run about a third faster)";
+#else
+    const char *cc = "unknown compiler";
+#endif
+#ifdef NDEBUG
+    opt = "optimised";
+#else
+    opt = "a DEBUG build, many times slower: build the Release configuration";
+#endif
+#if defined(NGEMU_PGO_MODE)
+    printf("  build: %s, %s, profile-guided: %s%s\n", cc, opt, NGEMU_PGO_MODE,
+           SDL_strcmp(NGEMU_PGO_MODE, "generate") ? "" : " (the instrumented training build, slower)");
+#else
+    printf("  build: %s, %s\n", cc, opt);
+#endif
+}
+
 static void prof_report(const NgMachine *m)
 {
+    if (prof.thread) {
+        SDL_SetAtomicInt(&prof.stop, 1);
+        SDL_WaitThread(prof.thread, NULL);
+        prof.thread = NULL;
+    }
     prof_print(m);
     SDL_free(prof.key);
     SDL_free(prof.n);
@@ -111,8 +186,15 @@ static void prof_print(const NgMachine *m)
     if (prof.emu_ns > 0.0) {
         printf("  speed: %.0f%% of the phone over the run\n", prof.emu_ns * 100.0 / (double)wall);
     }
-    printf("  emulation ran at %.1fM cycles per second of its own time\n",
-           prof.emu ? mc * 1e9 / (double)prof.emu : 0.0);
+    prof_build();
+    {
+        /* Cycles the idle skip counted instead of running cost next to
+         * nothing: the rest is what the emulation really ran. */
+        double idle = (double)(m->cpu.idle_skipped - prof.idle0) / 1e6;
+        printf("  idle loop: %.0f%% of the cycles counted instead of run\n", idle * 100.0 / mc);
+        printf("  emulation ran the other cycles at %.1fM per second of its own time\n",
+               prof.emu ? (mc - idle) * 1e9 / (double)prof.emu : 0.0);
+    }
     if (host > 0.0) {
         printf("  host time: emulation %.1f%%, sound %.1f%%, window (events, screen) %.1f%%,"
                " waiting %.1f%%\n",
@@ -134,7 +216,8 @@ static void prof_print(const NgMachine *m)
     if (!prof.samples) {
         return;
     }
-    printf("  CPU in Thumb in %.0f%% of %llu samples; code sampled most (256-byte blocks):\n",
+    printf("  CPU in Thumb in %.0f%% of %llu samples (one a millisecond of emulation);"
+           " code sampled most (256-byte blocks):\n",
            (double)prof.thumb * 100.0 / (double)prof.samples, (unsigned long long)prof.samples);
     for (i = 0; i < PROF_TOP; i++) {
         top[i] = -1;
@@ -391,10 +474,13 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         if (next - before < slice) {
             slice = next - before;
         }
-        ArmStop s = ng_machine_run(m, slice);
-        u64 done = m->cpu.cycles - before;
+        ArmStop s;
+        u64 done;
+        prof_busy(1);
+        s = ng_machine_run(m, slice);
+        prof_busy(0);
+        done = m->cpu.cycles - before;
         if (prof.on) {
-            prof_sample(m);
             prof_time(&prof.emu, &t);
         }
         sound_pump(&snd, m);
@@ -501,10 +587,11 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
             if (prof.on) {
                 prof_time(&prof.window, &t);
             }
+            prof_busy(1);
             s = ng_machine_run(m, want);
+            prof_busy(0);
             emu_ns += (double)(m->cpu.cycles - before) * 1e9 / hz;
             if (prof.on) {
-                prof_sample(m);
                 prof_time(&prof.emu, &t);
             }
             /* On a stop the machine freezes; the window stays open. */

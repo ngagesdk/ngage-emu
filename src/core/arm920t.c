@@ -534,6 +534,7 @@ static void idle_check(ArmCpu *c, u64 end)
             c->ready_max += skip;
         }
         c->cycles += skip;
+        c->idle_skipped += skip;
         c->idle.cycles = c->cycles;
         return;
     }
