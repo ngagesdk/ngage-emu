@@ -54,10 +54,12 @@ public consumer of this callback list and its live hardware rate remain unknown
 
 Static tracing of the RTimer SWI handlers identifies separate queue-head globals:
 `RTimer::Inactivity` uses `0x80006C1C`, `RTimer::At` uses `0x80006C20`, and
-`RTimer::After` uses `0x80006C24` [ROM]. The Inactivity handler at `0x50336824`
-dispatches through `0x50343CF8` to the delta-queue scheduler at `0x503436B0`
-[ROM]. The live Inactivity head pointer resolved to `0x80404824`; its baseline
-queue held two nodes. A pending 86,400-second request added node `0x80456274`
+`RTimer::After` uses `0x80006C24` [ROM]. `RTimer::Lock` also routes through
+`0x50343C74` to `0x50343020`, which schedules on `0x80006C24` [ROM]; this API
+has not been live-probed. The Inactivity handler at `0x50336824` dispatches
+through `0x50343CF8` to the delta-queue scheduler at `0x503436B0` [ROM]. The
+live Inactivity head pointer resolved to `0x80404824`; its baseline queue held
+two nodes. A pending 86,400-second request added node `0x80456274`
 with delta `0x00546000` (86,400 x 64 ticks), directly corroborating the 64 Hz
 queue base [DEV]. The request remained `KRequestPending`; timer 1 remained mode
 0 with served and prescaler 0, and the separate `0x80006628` callback-list words
