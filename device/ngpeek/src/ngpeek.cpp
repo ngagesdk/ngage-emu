@@ -61,11 +61,12 @@ _LIT(KDumpChunk, "NGPEEKDUMP");
 static RFs gFs;
 static RFile gLog;
 
-// dump and wait lines of ranges.txt
+// Settings parsed from ranges.txt.
 static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
 static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
 static TUint32 gTimerHoldMs;
+static TBool gTimerHoldAt;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
 
@@ -110,16 +111,22 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TBool dump = EFalse;
             TBool wait = EFalse;
             TBool hold = EFalse;
+            TBool holdAt = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
             if (lex.Peek() == 'd' || lex.Peek() == 'w' || lex.Peek() == 'h') {
-                wait = lex.Peek() == 'w';
-                hold = lex.Peek() == 'h';
-                dump = !wait && !hold;
+                TBuf8<8> directive;
                 while (!lex.Eos() && lex.Peek() != ' ' && lex.Peek() != '\t' && lex.Peek() != '\n') {
+                    if (directive.Length() < directive.MaxLength()) {
+                        directive.Append((TUint8)lex.Peek());
+                    }
                     lex.Inc();
                 }
+                dump = directive.Compare(_L8("dump")) == 0;
+                wait = directive.Compare(_L8("wait")) == 0;
+                hold = directive.Compare(_L8("hold")) == 0 || directive.Compare(_L8("holdat")) == 0;
+                holdAt = directive.Compare(_L8("holdat")) == 0;
             }
             // one line: up to three hex numbers
             while (k < 3) {
@@ -151,6 +158,7 @@ static TInt ReadRanges(NgPeekBlock *aB)
             if (hold) {
                 if (k == 1 && gDumps > 0 && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
                     gTimerHoldMs = v[0];
+                    gTimerHoldAt = holdAt;
                 } else {
                     Log(_L8("hold needs a preceding dump and duration 1..0x20C49B ms"));
                 }
@@ -342,9 +350,18 @@ static TInt Dump()
             c.Close();
             return r;
         }
-        holdTimer.After(holdStatus, TTimeIntervalMicroSeconds32((TInt32)(gTimerHoldMs * 1000u)));
+        TInt32 interval = (TInt32)(gTimerHoldMs * 1000u);
+        if (gTimerHoldAt) {
+            TTime deadline;
+            deadline.UniversalTime();
+            deadline += TTimeIntervalMicroSeconds32(interval);
+            holdTimer.At(holdStatus, deadline);
+            Log(_L8("scheduled absolute kernel timer for %d ms"), (TInt)gTimerHoldMs);
+        } else {
+            holdTimer.After(holdStatus, TTimeIntervalMicroSeconds32(interval));
+            Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldMs);
+        }
         holdTimerOpen = ETrue;
-        Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldMs);
     }
     for (TInt i = 0; i < gDumps && r == KErrNone; i++) {
         Log(_L8("dump %08x +%x (%d-byte reads) from dump%02d.bin on (if the phone restarts now, this is the culprit)"),

@@ -30,20 +30,29 @@ observations; the timing channel can leave an uncertain nibble.
 A read-only baseline with three timer-block dumps showed timer 1 mode 0 and
 prescaler 0. To test its active state without writing hardware registers,
 `ngpeek` gained a `hold MILLISECONDS` directive that schedules an ordinary
-kernel `RTimer` request. With a 5-second request pending, five snapshots
+kernel `RTimer::After` request. With a 5-second request pending, five snapshots
 completed within 0.71 s; timer 1 remained in mode 0, and its counter values
 were `0x0017C658`, `0x0017C651`, `0x0017C794`, `0x0017C65C`, `0x0017C67D`
 [DEV]. The non-monotonic values do not yield a timer rate.
+
+A second read-only probe scheduled a 5-second absolute `RTimer::At` request
+with `holdat`. Five timer-1 snapshots completed from 0.109375 s to 1.140625 s
+after the run began. All showed mode 0, served 0, and prescaler 0; the counter
+values were `0x0017C663`, `0x0017C642`, `0x0017C7A0`, `0x0017C661`, and
+`0x0017C66B` [DEV]. These non-monotonic values also do not yield a timer rate.
+Neither tested request exposed mode 1; whether another public timer API reaches
+the queue below remains unknown [HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
 0. The scheduler at `0x50322B2C` adds requested ticks to the current counter,
 clamps the deadline to 256..`0x7FFFFFFF`, and programs it through
 `0x50322B10`. The millisecond converter at `0x50322B74` multiplies by 26,000.
-The wrapper at `0x50322BBC` is directly called from `0x5032EBE0`; nearby
-`0x5032EA0C` code maintains a delta-ordered deadline list. This points to a
-kernel event queue distinct from the ordinary `RTimer` request, but the queue's
-consumer/API and hardware rate remain unknown [HYP].
+The direct call at `0x5032EBE0` branches to the wrapper at `0x50322BBC`.
+Nearby code inserts requests into a delta-ordered list at `0x5032EA0C`; the
+handler at `0x5032EC0C` removes due entries, invokes their callback, and
+reprograms or disables timer 1 for the next deadline. The queue's public
+consumer/API and live hardware rate remain unknown [HYP].
 
 The direct dumps confirm that full-page register reads can cross unsafe or
 unmapped areas and may restart the phone. Narrow, known-mapped ranges are
