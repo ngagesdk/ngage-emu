@@ -96,8 +96,12 @@ The direct call at `0x5032EBE0` branches to the wrapper at `0x50322BBC`.
 Nearby code inserts requests into a delta-ordered list at `0x5032EA0C`; the
 handler at `0x5032EC0C` removes due entries, invokes their callback, and
 reprograms or disables timer 1 for the next deadline. This callback list is
-separate from the three RTimer queues above; its public consumer and live
-hardware rate remain unknown [HYP].
+separate from the three RTimer queues above. A concrete kernel client at
+`0x5032E684` builds a timed event on its stack, initializes it at `0x50331D08`,
+and submits it through `0x50331D34` to the timer-list scheduler at
+`0x5032EB1C`. Its callback at `0x5032E674` sets the stack completion flag while
+the caller spins until it changes [ROM]. The public API or kernel entry point
+that reaches this path, and the live timer-1 rate, remain unknown [HYP].
 
 The direct dumps confirm that full-page register reads can cross unsafe or
 unmapped areas and may restart the phone. Narrow, known-mapped ranges are

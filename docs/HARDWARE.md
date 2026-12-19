@@ -172,6 +172,12 @@ ROM tracing of synchronous `User::After` (SWI `0xC000005E`) leads through
 This is the same kernel queue used by `RTimer::After`; it is static ROM
 analysis, not a separate live phone probe [ROM].
 
+A different ROM path uses the timer-1 callback list: `0x5032E684` constructs a
+stack timer event, submits it through `0x50331D34` / `0x5032EB1C`, then spins
+until its callback sets a completion flag. The API or kernel entry point that
+reaches this path is not yet identified, and this is not a live phone result
+[ROM].
+
 A pending 86,400-second `RTimer::Inactivity` request added node `0x80456274`
 with delta `0x00546000` (86,400 x 64) to queue head `0x80006C1C` (object
 `0x80404824`). Timer 1 remained mode 0 and callback head `0x80006628` remained
