@@ -65,10 +65,11 @@ static RFile gLog;
 static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
 static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
-static TUint32 gTimerHoldMs;
+static TUint32 gTimerHoldValue;
 static TUint32 gWalkHead;
 static TUint32 gWalkMaxNodes;
 static TBool gTimerHoldAt;
+static TBool gTimerHoldInactivity;
 static TBool gWalkError;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
@@ -115,12 +116,13 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TBool wait = EFalse;
             TBool hold = EFalse;
             TBool holdAt = EFalse;
+            TBool holdInactivity = EFalse;
             TBool walk = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
             if (lex.Peek() == 'd' || lex.Peek() == 'w' || lex.Peek() == 'h') {
-                TBuf8<8> directive;
+                TBuf8<16> directive;
                 while (!lex.Eos() && lex.Peek() != ' ' && lex.Peek() != '\t' && lex.Peek() != '\n') {
                     if (directive.Length() < directive.MaxLength()) {
                         directive.Append((TUint8)lex.Peek());
@@ -129,8 +131,10 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 }
                 dump = directive.Compare(_L8("dump")) == 0;
                 wait = directive.Compare(_L8("wait")) == 0;
-                hold = directive.Compare(_L8("hold")) == 0 || directive.Compare(_L8("holdat")) == 0;
+                hold = directive.Compare(_L8("hold")) == 0 || directive.Compare(_L8("holdat")) == 0 ||
+                    directive.Compare(_L8("holdinactivity")) == 0;
                 holdAt = directive.Compare(_L8("holdat")) == 0;
+                holdInactivity = directive.Compare(_L8("holdinactivity")) == 0;
                 walk = directive.Compare(_L8("walk")) == 0;
             }
             // one line: up to three hex numbers
@@ -173,10 +177,13 @@ static TInt ReadRanges(NgPeekBlock *aB)
             }
             if (hold) {
                 if (k == 1 && (gDumps > 0 || gWalkMaxNodes > 0) && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
-                    gTimerHoldMs = v[0];
+                    gTimerHoldValue = v[0];
                     gTimerHoldAt = holdAt;
+                    gTimerHoldInactivity = holdInactivity;
+                } else if (holdInactivity) {
+                    Log(_L8("holdinactivity needs a preceding dump or walk and seconds 1..0x20C49B"));
                 } else {
-                    Log(_L8("hold needs a preceding dump or walk and duration 1..0x20C49B ms"));
+                    Log(_L8("hold/holdat need a preceding dump or walk and milliseconds 1..0x20C49B"));
                 }
                 continue;
             }
@@ -424,23 +431,28 @@ static TInt Dump()
     RTimer holdTimer;
     TRequestStatus holdStatus;
     TBool holdTimerOpen = EFalse;
-    if (gTimerHoldMs) {
+    if (gTimerHoldValue) {
         r = holdTimer.CreateLocal();
         if (r != KErrNone) {
             Log(_L8("timer hold open: %d"), r);
             c.Close();
             return r;
         }
-        TInt32 interval = (TInt32)(gTimerHoldMs * 1000u);
-        if (gTimerHoldAt) {
-            TTime deadline;
-            deadline.UniversalTime();
-            deadline += TTimeIntervalMicroSeconds32(interval);
-            holdTimer.At(holdStatus, deadline);
-            Log(_L8("scheduled absolute kernel timer for %d ms"), (TInt)gTimerHoldMs);
+        if (gTimerHoldInactivity) {
+            holdTimer.Inactivity(holdStatus, TTimeIntervalSeconds((TInt)gTimerHoldValue));
+            Log(_L8("scheduled kernel inactivity request for %d s"), (TInt)gTimerHoldValue);
         } else {
-            holdTimer.After(holdStatus, TTimeIntervalMicroSeconds32(interval));
-            Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldMs);
+            TInt32 interval = (TInt32)(gTimerHoldValue * 1000u);
+            if (gTimerHoldAt) {
+                TTime deadline;
+                deadline.UniversalTime();
+                deadline += TTimeIntervalMicroSeconds32(interval);
+                holdTimer.At(holdStatus, deadline);
+                Log(_L8("scheduled absolute kernel timer for %d ms"), (TInt)gTimerHoldValue);
+            } else {
+                holdTimer.After(holdStatus, TTimeIntervalMicroSeconds32(interval));
+                Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldValue);
+            }
         }
         holdTimerOpen = ETrue;
         Log(_L8("timer request status after scheduling: %d"), holdStatus.Int());

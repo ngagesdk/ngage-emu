@@ -80,10 +80,11 @@ only for a known, mapped queue head; the operation reads RAM and does not write
 to the queue. A line `hold MILLISECONDS` (hex, maximum `20C49B`) after a dump or
 walk line schedules an ordinary kernel `RTimer::After` request before the
 capture runs. `holdat MILLISECONDS` instead schedules an absolute `RTimer::At`
-request that far after current UTC time. Neither writes timer registers; they
-can test which kernel timer API activates a hardware timer. The log records the
-request status after scheduling and after the capture; for these APIs,
-`-2147483647` means `KRequestPending`.
+request that far after current UTC time. `holdinactivity SECONDS` schedules a
+kernel `RTimer::Inactivity` request (seconds, maximum `20C49B`). The directives
+do not write timer registers directly; they submit requests through the public
+API so its kernel path can be observed. The log records the request status after
+scheduling and after the capture; `-2147483647` means `KRequestPending`.
 
 Up to 32 ranges and 32 KB in total; at about 3 seconds a word, keep them short. Reading device registers can have side
 effects (some clear on read), so new ranges are added only after the page

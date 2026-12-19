@@ -48,12 +48,21 @@ zero. Both requests reported `KRequestPending` (`-2147483647`) after scheduling
 and after their roughly 1.8-second sample sequences [DEV]. ROM insertion code
 at `0x5032EA0C` uses `0x80006628` as the list head [ROM]. The sampled callback
 list therefore remained empty during the snapshots; brief changes between
-samples cannot be excluded. These requests did not expose timer-1 mode 1, and
-the callback queue's other public consumer and live hardware rate remain unknown
+samples cannot be excluded. These requests did not expose timer-1 mode 1; the
+public consumer of this callback list and its live hardware rate remain unknown
 [HYP].
 
 Static tracing of the RTimer SWI handlers identifies separate queue-head globals:
-`RTimer::At` uses `0x80006C20`, and `RTimer::After` uses `0x80006C24` [ROM].
+`RTimer::Inactivity` uses `0x80006C1C`, `RTimer::At` uses `0x80006C20`, and
+`RTimer::After` uses `0x80006C24` [ROM]. The Inactivity handler at `0x50336824`
+dispatches through `0x50343CF8` to the delta-queue scheduler at `0x503436B0`
+[ROM]. The live Inactivity head pointer resolved to `0x80404824`; its baseline
+queue held two nodes. A pending 86,400-second request added node `0x80456274`
+with delta `0x00546000` (86,400 x 64 ticks), directly corroborating the 64 Hz
+queue base [DEV]. The request remained `KRequestPending`; timer 1 remained mode
+0 with served and prescaler 0, and the separate `0x80006628` callback-list words
+remained zero [DEV].
+
 The `At` head object at `0x8040464C` was self-linked at baseline and linked to
 one node (`0x80456258`) during pending 5-second and 30-second requests; its node
 delta was respectively 5 and 30 [DEV]. The sampled global head pointer did not
@@ -70,9 +79,9 @@ below those scheduled totals, consistent with elapsed time before the snapshot
 [DEV/ROM]. This confirms middle insertion despite unchanged head endpoints. The
 shared EUser import resolves to `TDeltaQueBase::DoAddDelta` (ordinal 337,
 implementation `0x503BBBC0`), whose ROM code inserts into a delta-ordered queue
-[ROM]. The empty `0x80006628` callback list is distinct from both RTimer queues.
-These requests still left timer 1 in mode 0; whether either RTimer queue
-activates timer 1 remains unknown [DEV/HYP].
+[ROM]. The `0x80006628` callback list is distinct from all three RTimer queues.
+All tested RTimer APIs left timer 1 in mode 0; none identifies the public
+consumer of the timer-1 mode-1 callback list [DEV/HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
@@ -82,8 +91,9 @@ clamps the deadline to 256..`0x7FFFFFFF`, and programs it through
 The direct call at `0x5032EBE0` branches to the wrapper at `0x50322BBC`.
 Nearby code inserts requests into a delta-ordered list at `0x5032EA0C`; the
 handler at `0x5032EC0C` removes due entries, invokes their callback, and
-reprograms or disables timer 1 for the next deadline. The queue's public
-consumer/API and live hardware rate remain unknown [HYP].
+reprograms or disables timer 1 for the next deadline. This callback list is
+separate from the three RTimer queues above; its public consumer and live
+hardware rate remain unknown [HYP].
 
 The direct dumps confirm that full-page register reads can cross unsafe or
 unmapped areas and may restart the phone. Narrow, known-mapped ranges are

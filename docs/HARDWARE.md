@@ -167,6 +167,11 @@ values are exact):
 | 0x5814B000 | 0x0082 | chip revision (the kernel compares it with 0x107F) |
 | 0x58148000, 0x58149000, 0x5814A000 | 0x2492, 0x2213, 0x2C02 | the three DPLL controls; 0x2213 = locked, x4 = 104 MHz |
 
+A pending 86,400-second `RTimer::Inactivity` request added node `0x80456274`
+with delta `0x00546000` (86,400 x 64) to queue head `0x80006C1C` (object
+`0x80404824`). Timer 1 remained mode 0 and callback head `0x80006628` remained
+zero [DEV].
+
 ## Audio DSP flash image
 
 E403A400H450.USB (1,506,378 bytes), named by NEM_4.ini's `AdspFile`; not
