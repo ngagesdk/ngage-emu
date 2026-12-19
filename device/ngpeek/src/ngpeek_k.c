@@ -126,12 +126,67 @@ static u32 read_word(const volatile NgPeekRequest *req, u32 index)
     return 0;
 }
 
+static int queue_ram_address(u32 aAddress)
+{
+    return !(aAddress & 3u) && aAddress >= NGPEEK_WALK_RAM_START &&
+           aAddress <= NGPEEK_WALK_RAM_END - 16u;
+}
+
+static void copy_queue(u32 aHeadAddress, u32 aMaxNodes, volatile u32 *aOut)
+{
+    const volatile u32 *head;
+    const volatile u32 *node;
+    u32 current, count = 0, status = NGPEEK_WALK_OK, i, j;
+
+    for (i = 0; i < 6; i++) {
+        aOut[i] = 0;
+    }
+    if (!queue_ram_address(aHeadAddress) || !aMaxNodes || aMaxNodes > NGPEEK_WALK_MAX_NODES) {
+        aOut[1] = NGPEEK_WALK_BAD_ADDRESS;
+        return;
+    }
+    head = (const volatile u32 *)aHeadAddress;
+    for (i = 0; i < 4; i++) {
+        aOut[2 + i] = head[i];
+    }
+    current = head[0];
+    while (current != aHeadAddress && count < aMaxNodes) {
+        if (!queue_ram_address(current)) {
+            status = NGPEEK_WALK_BAD_ADDRESS;
+            break;
+        }
+        for (j = 0; j < count; j++) {
+            if (aOut[6 + j * 4] == current) {
+                status = NGPEEK_WALK_CYCLE;
+                break;
+            }
+        }
+        if (status != NGPEEK_WALK_OK) {
+            break;
+        }
+        node = (const volatile u32 *)current;
+        aOut[6 + count * 4] = current;
+        aOut[7 + count * 4] = node[0];
+        aOut[8 + count * 4] = node[1];
+        aOut[9 + count * 4] = node[2];
+        current = node[0];
+        count++;
+    }
+    if (status == NGPEEK_WALK_OK && current != aHeadAddress) {
+        status = NGPEEK_WALK_TRUNCATED;
+    }
+    aOut[0] = count;
+    aOut[1] = status;
+}
+
 static void copy_out(const volatile NgPeekRange *r)
 {
     u32 i, n = r->length, w = r->width, cpsr = read_cpsr(), dacr = MRC(c3, c0, 0);
     __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr | 0xC0));
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(0xFFFFFFFFu));
-    if (w == 1) {
+    if (w == NGPEEK_WALK) {
+        copy_queue(r->addr, n, (volatile u32 *)r->offset);
+    } else if (w == 1) {
         const volatile unsigned char *src = (const volatile unsigned char *)r->addr;
         volatile unsigned char *dst = (volatile unsigned char *)r->offset;
         for (i = 0; i < n; i++) {

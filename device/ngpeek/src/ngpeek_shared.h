@@ -11,6 +11,14 @@
 #define NGPEEK_SLOT_MAGIC 0x544F4C53u /* "SLOT": marks the patch slot in the driver */
 #define NGPEEK_MAX_RANGES 32
 #define NGPEEK_DATA_SIZE  0x8000u /* bytes of dump data */
+#define NGPEEK_WALK       0xFFFFFFFCu
+#define NGPEEK_WALK_MAX_NODES 32u
+#define NGPEEK_WALK_RAM_START 0x80000000u
+#define NGPEEK_WALK_RAM_END   0x81000000u
+#define NGPEEK_WALK_OK             0u
+#define NGPEEK_WALK_TRUNCATED      1u
+#define NGPEEK_WALK_BAD_ADDRESS    2u
+#define NGPEEK_WALK_CYCLE           3u
 
 /* status values written by the driver */
 #define NGPEEK_STATUS_IDLE    0u

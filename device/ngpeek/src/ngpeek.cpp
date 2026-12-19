@@ -66,7 +66,10 @@ static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
 static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
 static TUint32 gTimerHoldMs;
+static TUint32 gWalkHead;
+static TUint32 gWalkMaxNodes;
 static TBool gTimerHoldAt;
+static TBool gWalkError;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
 
@@ -112,6 +115,7 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TBool wait = EFalse;
             TBool hold = EFalse;
             TBool holdAt = EFalse;
+            TBool walk = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
@@ -127,6 +131,7 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 wait = directive.Compare(_L8("wait")) == 0;
                 hold = directive.Compare(_L8("hold")) == 0 || directive.Compare(_L8("holdat")) == 0;
                 holdAt = directive.Compare(_L8("holdat")) == 0;
+                walk = directive.Compare(_L8("walk")) == 0;
             }
             // one line: up to three hex numbers
             while (k < 3) {
@@ -155,12 +160,23 @@ static TInt ReadRanges(NgPeekBlock *aB)
             if (!lex.Eos()) {
                 lex.Inc();
             }
+            if (walk) {
+                if (k == 2 && !(v[0] & 3u) && v[0] >= NGPEEK_WALK_RAM_START &&
+                    v[0] <= NGPEEK_WALK_RAM_END - 16u && v[1] > 0 && v[1] <= NGPEEK_WALK_MAX_NODES) {
+                    gWalkHead = v[0];
+                    gWalkMaxNodes = v[1];
+                } else {
+                    gWalkError = ETrue;
+                    Log(_L8("walk needs aligned kernel-RAM head and node limit 1..20"));
+                }
+                continue;
+            }
             if (hold) {
-                if (k == 1 && gDumps > 0 && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
+                if (k == 1 && (gDumps > 0 || gWalkMaxNodes > 0) && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
                     gTimerHoldMs = v[0];
                     gTimerHoldAt = holdAt;
                 } else {
-                    Log(_L8("hold needs a preceding dump and duration 1..0x20C49B ms"));
+                    Log(_L8("hold needs a preceding dump or walk and duration 1..0x20C49B ms"));
                 }
                 continue;
             }
@@ -207,8 +223,8 @@ static TInt ReadRanges(NgPeekBlock *aB)
             off += (bytes + 3) & ~3u;
             n++;
         }
-        Log(_L8("ranges from E:\\ngpeek\\ranges.txt: %d, dumps: %d"), n, gDumps);
-        if (n || gDumps) {
+        Log(_L8("ranges from E:\\ngpeek\\ranges.txt: %d, dumps: %d, walk: %d"), n, gDumps, gWalkMaxNodes);
+        if (n || gDumps || gWalkMaxNodes || gWalkError) {
             return n;
         }
     }
@@ -323,6 +339,71 @@ static TInt LoadOnce(TUint32 aWord, TUint32 aShift)
     return t1.MicroSecondsFrom(t0).Int64().GetTInt();
 }
 
+static TInt WalkQueue(TUint8 *aBase)
+{
+    NgPeekBlock *one;
+    TUint32 count, status;
+    TInt r, elapsed;
+
+    if (!gWalkMaxNodes || gWalkMaxNodes > NGPEEK_WALK_MAX_NODES ||
+        (gWalkHead & 3u) || gWalkHead < NGPEEK_WALK_RAM_START || gWalkHead > NGPEEK_WALK_RAM_END - 16u) {
+        return KErrArgument;
+    }
+    Mem::Fill(aBase, (6 + 4 * gWalkMaxNodes) * 4, 0xA5);
+    one = (NgPeekBlock *)User::Alloc(sizeof(NgPeekBlock));
+    if (!one) {
+        return KErrNoMemory;
+    }
+    Mem::FillZ(one, sizeof(NgPeekBlock));
+    one->nranges = 1;
+    one->range[0].addr = gWalkHead;
+    one->range[0].length = gWalkMaxNodes;
+    one->range[0].width = NGPEEK_WALK;
+    one->range[0].offset = (TUint32)aBase;
+    r = PrepareDriver(one);
+    User::Free(one);
+    if (r != KErrNone) {
+        Log(_L8("queue walk driver: %d"), r);
+        return r;
+    }
+    elapsed = LoadOnce(NGPEEK_WORD_COPY, 0);
+    if (elapsed < 0) {
+        Log(_L8("queue walk load: %d"), elapsed);
+        return elapsed;
+    }
+
+    count = Rd32(aBase);
+    status = Rd32(aBase + 4);
+    if (count > gWalkMaxNodes) {
+        Log(_L8("queue walk returned invalid count %d"), count);
+        return KErrCorrupt;
+    }
+    Log(_L8("queue head %08x: next %08x prev %08x offset %08x delta %08x"), gWalkHead,
+        Rd32(aBase + 8), Rd32(aBase + 12), Rd32(aBase + 16), Rd32(aBase + 20));
+    for (TUint32 i = 0; i < count; i++) {
+        TUint32 off = (6 + 4 * i) * 4;
+        Log(_L8("queue node %d %08x: next %08x prev %08x delta %08x"), (TInt)i,
+            Rd32(aBase + off), Rd32(aBase + off + 4), Rd32(aBase + off + 8), Rd32(aBase + off + 12));
+    }
+    Log(_L8("queue walk captured %d/%d nodes, status %d, copy took %d us"),
+        count, gWalkMaxNodes, status, elapsed);
+    if (status == NGPEEK_WALK_OK) {
+        return KErrNone;
+    }
+    if (status == NGPEEK_WALK_TRUNCATED) {
+        Log(_L8("queue walk truncated at the node limit"));
+        return KErrOverflow;
+    }
+    if (status == NGPEEK_WALK_BAD_ADDRESS) {
+        Log(_L8("queue walk stopped at an invalid link address"));
+    } else if (status == NGPEEK_WALK_CYCLE) {
+        Log(_L8("queue walk found a cycle not returning to its head"));
+    } else {
+        Log(_L8("queue walk returned unknown status %d"), status);
+    }
+    return KErrCorrupt;
+}
+
 // Dumps: the kernel side copies each piece into a global chunk, which the
 // file server's context can reach with its domains opened (ngpeek_k.c), and
 // this side writes it to E:\ngpeek\dumpNN.bin, NN counting the pieces. The chunk is filled with a
@@ -416,6 +497,9 @@ static TInt Dump()
             User::After(TTimeIntervalMicroSeconds32((TInt32)(gDumpWaitMs[i] * 1000u)));
         }
     }
+    if (r == KErrNone && gWalkMaxNodes) {
+        r = WalkQueue(base);
+    }
     TUint32 k;
     for (k = 0; k < 64 && k < total && base[k] == 0xA5; k++) {
     }
@@ -456,13 +540,18 @@ static TInt Run()
     }
     Mem::FillZ(plan, sizeof(NgPeekBlock));
     plan->nranges = ReadRanges(plan);
+    if (gWalkError) {
+        Log(_L8("invalid queue walk directive"));
+        User::Free(plan);
+        return KErrArgument;
+    }
     TUint32 words = NGPEEK_CPU_WORDS;
     for (TUint i = 0; i < plan->nranges; i++) {
         Log(_L8("plan %d: %08x +%x width %d"), i, plan->range[i].addr, plan->range[i].length, plan->range[i].width);
         words += NGPEEK_RANGE_WORDS(&plan->range[i]);
     }
     TInt r = WriteImage(KDllFile, TPtrC8(ngpeek_dll, sizeof ngpeek_dll));
-    if (r == KErrNone && gDumps) {
+    if (r == KErrNone && (gDumps || gWalkMaxNodes)) {
         r = Dump();
         if (r != KErrNone || !plan->nranges) {
             User::Free(plan);

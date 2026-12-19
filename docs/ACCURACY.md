@@ -54,16 +54,25 @@ the callback queue's other public consumer and live hardware rate remain unknown
 
 Static tracing of the RTimer SWI handlers identifies separate queue-head globals:
 `RTimer::At` uses `0x80006C20`, and `RTimer::After` uses `0x80006C24` [ROM].
-The `At` head object at `0x8040464C` was self-linked at baseline, linked to one
-node (`0x80456258`) during a pending 5-second request, and self-linked again
-once the request completed [DEV]. Its global pointer did not change. The `After`
-head object at `0x80404804` was already populated at baseline; its sampled
-first/last links stayed unchanged while the request was pending, which cannot
-exclude insertion elsewhere in the list [DEV]. The shared EUser import resolves
-to `TDeltaQueBase::DoAddDelta` (ordinal 337, implementation `0x503BBBC0`), whose
-ROM code inserts into a delta-ordered queue [ROM]. Thus the empty `0x80006628`
-callback list is distinct from these RTimer queues; whether either RTimer queue
-activates timer 1 remains unknown [HYP].
+The `At` head object at `0x8040464C` was self-linked at baseline and linked to
+one node (`0x80456258`) during pending 5-second and 30-second requests; its node
+delta was respectively 5 and 30 [DEV]. The sampled global head pointer did not
+change; fractional-second behavior remains untested. The `After` head object at
+`0x80404804` was already populated at baseline. Bounded queue walks found the
+pending request node at `0x80456238` for both 5-second and 30-second `After`
+requests [DEV]. Summing relative deltas from the head through that node gave
+311 and 1911 ticks; another 5-second capture gave 307 ticks [DEV]. ROM converts
+positive `After` intervals using a fixed-point division by 15,625 microseconds
+at `0x50323EF0`, then adds one tick at `0x50342F84` [ROM], yielding 321 and 1921
+ticks for 5 and 30 seconds. Captured remaining deltas were 10 or 14 ticks
+below those scheduled totals, consistent with elapsed time before the snapshot
+[DEV/HYP]. The 25-second span is exactly 1600 ticks, corroborating 64 ticks/s
+[DEV/ROM]. This confirms middle insertion despite unchanged head endpoints. The
+shared EUser import resolves to `TDeltaQueBase::DoAddDelta` (ordinal 337,
+implementation `0x503BBBC0`), whose ROM code inserts into a delta-ordered queue
+[ROM]. The empty `0x80006628` callback list is distinct from both RTimer queues.
+These requests still left timer 1 in mode 0; whether either RTimer queue
+activates timer 1 remains unknown [DEV/HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
