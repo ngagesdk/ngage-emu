@@ -27,7 +27,23 @@ observations; the timing channel can leave an uncertain nibble.
 
 ### Timer 1 activation probe
 
-A read-only baseline with three timer-block dumps showed timer 1 mode 0 and prescaler 0. To test its active state without writing hardware registers, `ngpeek` gained a `hold MILLISECONDS` directive that schedules an ordinary kernel `RTimer` request. With a 5-second request pending, five snapshots completed within 0.71 s; timer 1 remained in mode 0, and its counter values were `0x0017C658`, `0x0017C651`, `0x0017C794`, `0x0017C65C`, `0x0017C67D` [DEV]. The non-monotonic values do not yield a timer rate. This ordinary RTimer probe did not expose the ROM's selector-0x20 mode-1 state; which kernel path activates that configuration remains unknown.
+A read-only baseline with three timer-block dumps showed timer 1 mode 0 and
+prescaler 0. To test its active state without writing hardware registers,
+`ngpeek` gained a `hold MILLISECONDS` directive that schedules an ordinary
+kernel `RTimer` request. With a 5-second request pending, five snapshots
+completed within 0.71 s; timer 1 remained in mode 0, and its counter values
+were `0x0017C658`, `0x0017C651`, `0x0017C794`, `0x0017C65C`, `0x0017C67D`
+[DEV]. The non-monotonic values do not yield a timer rate.
+
+[ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
+sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
+0. The scheduler at `0x50322B2C` adds requested ticks to the current counter,
+clamps the deadline to 256..`0x7FFFFFFF`, and programs it through
+`0x50322B10`. The millisecond converter at `0x50322B74` multiplies by 26,000.
+The wrapper at `0x50322BBC` is directly called from `0x5032EBE0`; nearby
+`0x5032EA0C` code maintains a delta-ordered deadline list. This points to a
+kernel event queue distinct from the ordinary `RTimer` request, but the queue's
+consumer/API and hardware rate remain unknown [HYP].
 
 The direct dumps confirm that full-page register reads can cross unsafe or
 unmapped areas and may restart the phone. Narrow, known-mapped ranges are
