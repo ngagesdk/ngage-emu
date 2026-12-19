@@ -167,6 +167,11 @@ values are exact):
 | 0x5814B000 | 0x0082 | chip revision (the kernel compares it with 0x107F) |
 | 0x58148000, 0x58149000, 0x5814A000 | 0x2492, 0x2213, 0x2C02 | the three DPLL controls; 0x2213 = locked, x4 = 104 MHz |
 
+ROM tracing of synchronous `User::After` (SWI `0xC000005E`) leads through
+`0x5034217C` and `0x50343BC0` to the `0x80006C24` queue via `0x50342FB8`.
+This is the same kernel queue used by `RTimer::After`; it is static ROM
+analysis, not a separate live phone probe [ROM].
+
 A pending 86,400-second `RTimer::Inactivity` request added node `0x80456274`
 with delta `0x00546000` (86,400 x 64) to queue head `0x80006C1C` (object
 `0x80404824`). Timer 1 remained mode 0 and callback head `0x80006628` remained

@@ -79,9 +79,13 @@ below those scheduled totals, consistent with elapsed time before the snapshot
 [DEV/ROM]. This confirms middle insertion despite unchanged head endpoints. The
 shared EUser import resolves to `TDeltaQueBase::DoAddDelta` (ordinal 337,
 implementation `0x503BBBC0`), whose ROM code inserts into a delta-ordered queue
-[ROM]. The `0x80006628` callback list is distinct from all three RTimer queues.
-All tested RTimer APIs left timer 1 in mode 0; none identifies the public
-consumer of the timer-1 mode-1 callback list [DEV/HYP].
+[ROM]. ROM tracing of synchronous `User::After` (SWI `0xC000005E`, handler
+`0x503376F0`) follows `0x5034217C` to `0x50343BC0`, then the `0x80006C24`
+queue through `0x50342FB8` [ROM]. It uses the same queue as `RTimer::After`;
+this is a ROM-path finding, not a separate live probe. The `0x80006628`
+callback list is distinct from all three RTimer queues. All tested RTimer APIs
+left timer 1 in mode 0; whether `User::After` changes timer 1 has not been
+independently measured [DEV/HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
