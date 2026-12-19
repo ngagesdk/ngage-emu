@@ -147,7 +147,7 @@ contents decode to sensible ARM code, which supports the readings).
 | CP15 TTB | 0x09064000 | first run; two nibbles read one level low: a second run reads 0x0A074000 |
 | CP15 DACR | 0x45555517 | in the file server's context |
 | CP15 PID | 0 | no fast context switching |
-| CP15 TLB lockdown | D 0x01D00000, I 0x03C00000 | |
+| CP15 TLB lockdown | D 0x01E00000, I 0x03C00000 | live exact D-TLB result from ngpeek; the earlier D value was a timing-channel uncertainty |
 | CPSR in a driver's factory function | 0x8000001B | undefined-instruction mode, interrupts enabled |
 | Vectors at virtual 0 | `ldr pc, [pc, #0x28]` for the first seven, `ldr r8, [pc, #0x2C]` for FIQ | |
 | 0x58120014, 0x58120018 | 0x2A118480 both | the clock pair, at stock speed |
@@ -160,9 +160,10 @@ values are exact):
 | --- | --- | --- |
 | 0x58000000-0x58003FFF, 0x58008000-0x5800BFFF | all ones | not readable as data; the kernel runs Thumb code at 0x58000CF4-0x58000F38: an on-chip ROM |
 | 0x58004000-0x58007FFF | one 2 KB block, repeated | the on-chip RAM; 0x5800C000-0x5800FFFF repeats it again |
-| Timer n at 0x58120A00 + 0x20n | timer0 mode 2, counter falling, reload 0x632EA; timer5 mode 1, free-running | about 812.5 kHz and 32 kHz |
+| Timer n at 0x58120A00 + 0x20n | live exact dumps: timer0 mode 2, counter 0x00062A0F, reload 0x000632EA; timer1 counter 0x0017C665; timer5 mode 1; timer5 counter 0xFFFA829E | timer0 and timer5 are live modes 2 and 1; the dump also measured timer1 while it was running |
 | 0x58120104, 0x58120144, 0x58120184 | 0x02000001, 0x00114000, 0x00000800 | the interrupt sources the kernel enabled |
-| 0x58120020 | 0x3E103FF4 | clock status: bits 25-29 set |
+| 0x58120014, 0x58120018 | 0x2A118480, 0x2A118480 | live exact 32-bit dump of the clock-control pair |
+| 0x58120020, 0x58120024 | 0x3E103FF4, 0x00000001 | live exact 32-bit clock-status dump |
 | 0x58150112, 0x58150114, 0x58150116 | falling 0x9F..0, 0x9F, rising ~202 per second | a frame counter on a 32 kHz clock (160 ticks a frame) |
 | 0x5814B000 | 0x0082 | chip revision (the kernel compares it with 0x107F) |
 | 0x58148000, 0x58149000, 0x5814A000 | 0x2492, 0x2213, 0x2C02 | the three DPLL controls; 0x2213 = locked, x4 = 104 MHz |

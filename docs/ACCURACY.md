@@ -4,6 +4,31 @@ Every behaviour that is not yet exact, or that rests on an assumption, is
 listed here. An item leaves the list only when it is implemented from a
 primary source or measured on a real N-Gage.
 
+## Live hardware findings (ngpeek)
+
+Read-only dumps and timing-channel reads made with `device/ngpeek` on the
+paired N-Gage (NEM-4). The 32-bit dumps and 16-bit ranges below are direct
+observations; the timing channel can leave an uncertain nibble.
+
+| Address | Observed value(s) | Meaning |
+| --- | --- | --- |
+| virtual 0x58000000 | exception vectors `E59FF028` through `E59F802C` | CP15 V is clear; vectors are at virtual zero |
+| virtual 0x58120014 / 0x58120018 | `2A118480` / `2A118480` | clock control pair, exact dump and timing read |
+| virtual 0x58120020 / 0x58120024 | `3E103FF4` / `00000001` | clock status and trailing status word |
+| virtual 0x58148000 | low 16 bits `2492` | DPLL 0 control; repeated reads at +0 and +0C |
+| virtual 0x58149000 | low 16 bits `2213` | MCU DPLL control, locked and x4 = 104 MHz |
+| virtual 0x5814A000 | low 16 bits `2C02` | accessory DPLL control |
+| virtual 0x5814B000 | `0082` at offset 0 | chip revision (16-bit register) |
+| virtual 0x58115000-0x5811501C | low 16 bits `0006` | 32-bit-dump pattern at this window; not a 16-bit interpretation |
+| virtual 0x58120A00-0x58120AA0 | timers 0-5 | exact 32-byte blocks; timer0 mode 2, counter `0x00062A0F`, reload `0x000632EA`; timer5 mode 1 |
+| CP15 D-TLB lockdown | `01E00000` | live timing read; earlier `01D00000` was the timing uncertainty |
+| CP15 I-TLB lockdown | `03C00000` | confirmed by the live timing read |
+
+The direct dumps confirm that full-page register reads can cross unsafe or
+unmapped areas and may restart the phone. Narrow, known-mapped ranges are
+therefore the preferred ngpeek path for undocumented registers. Values from
+failed or restarted probes are not recorded as measurements.
+
 ## CPU (ARM920T)
 
 | Item | Current behaviour | Source / plan |
@@ -18,7 +43,7 @@ primary source or measured on a real N-Gage.
 | Unaligned LDRH | aligned read, logged | verify |
 | Registers at reset | zero (UNPREDICTABLE on hardware) | deterministic by choice |
 | CP14 debug channel | reads 0 (no debugger) | correct without JTAG |
-| CPU ID | 0x54029152 (TI ARM915T r2), cache type 0x05109149 [DEV] | the ARM915T matches TI's ARM925T (ARM9TDMI core, 16 KB I / 8 KB D caches, 2-way) [EXT]: its cache maintenance operations are still to model from the ARM925T reference |
+| CPU ID | 0x54029152 (TI ARM915T r2), cache type 0x05109149 [DEV] | live `ngpeek` confirms both values; the ARM915T matches TI's ARM925T (ARM9TDMI core, 16 KB I / 8 KB D caches, 2-way) [EXT]: cache maintenance operations are still to model from the ARM925T reference |
 
 ## Memory system
 
@@ -60,10 +85,10 @@ primary source or measured on a real N-Gage.
 | Keypad | [ROM] ekeyb.dll (0x50418DD0): a matrix between pin ports D (0x0C150400) and E (0x0C15040C), with GPIO 19 as a fifth column; the rocker on GENIO 1, 2, 10, 11, 13 (active low); power on UEM 0x1F bit 1. Port registers: +0 data (read: pin levels), +2/+4/+8/+A set (low byte) / clear (high byte): +2 drives a pin, +4 enables its interrupt. A pressed key joins its two lines; a line reads low when driven low or joined to a low line, so ghosting follows. Interrupt 25 (IrqCTSI_IRQ): group 2 bit 2 for the matrix, group 3 bits 1, 2, 3, 5, 7 for the rocker. [HYP] Interrupts on a line going low; pins not driven read high (pull-ups); the set/clear registers read back their state. Checked on the V4.03 ROM: the start-up questions, the home screen and menus answer the keys | the music key (GENIO 28) and the key at E1/D1 (code 0xB6) have no host key; the power key raises no interrupt; key bounce |
 | Set / clear latch 0x0C150034 | [ROM] only written: the bootstrap writes 0x20, then 4 to +34; ENOS writes bit 4 or 10 to +34 or +36 by its argument, its audio driver (Hw_audio.c) bit 4 to +36 before writing 0x3C00 to 0x0C15043A, and bit 7 to both around the 0x0C150B00 block. [HYP] one latch like 0x0C150030: +34 sets, +36 clears, both read it back; 0x0C15043A is storage | what the bits switch (clocks or resets of the audio interface and the 0x0C150B00 block?) |
 | GPIO | [ROM] 0x0C120C14 is the direction register, 1 = input (sit.dll makes pin 0 an input and drives pins 1 and 18). Output pins read back their own level [HYP]. Inputs read 0, except pin 0, which follows pin 1 while pin 1 is driven (the audio DSP's start handshake in adspctrl.ldd) [HYP], and pin 9, the USB cable, low: no cable is modelled [ROM: adspctrl.ldd samples it every millisecond and reports a cable while it is high; adspserver.exe then sets the System Agent state 0x101F5CE1, which shows the USB icon and keeps the memory card unmounted] [SCH: VBUS drives "WD2 USB detect" high, pulled down without a cable] | the other chips on the pins (keypad lines, Bluetooth, MMC detect) |
-| Timers | [ROM] 6 timers at 0x0C120A00 + 0x20·n: mode +04, served +08, prescaler +0C, counter +10, postscaler +18. Mode 2 counts at the 26 MHz system clock [ROM-derived]: the kernel loads timer 0 with 406250 for its 1/64 s tick (handler ekern 0x503225B0, 15625 µs a tick). Timer 1 in mode 1 is the kernel's millisecond timer, loaded with ms × 26000 (ekern 0x50322B74), so it also counts at 26 MHz [HYP]. Other timers in mode 1 count at 32768 Hz [DEV: timer 5 at about 32 kHz] | measure timer 1 and the mode-1 timers on a phone |
+| Timers | [ROM] 6 timers at 0x0C120A00 + 0x20·n: mode +04, served +08, prescaler +0C, counter +10, postscaler +18. Live ngpeek dumps show timer0 mode 2 (`0x00000002`) with counter `0x00062A0F` and reload/postscaler `0x000632EA`; timer5 mode 1 (`0x00000001`) [DEV]. Mode 2 counts at the 26 MHz system clock [ROM-derived]: the kernel loads timer 0 with 406250 for its 1/64 s tick (handler ekern 0x503225B0, 15625 µs a tick). Timer 1 in mode 1 is the kernel's millisecond timer, loaded with ms × 26000 (ekern 0x50322B74), so it also counts at 26 MHz [HYP]. Other timers in mode 1 count at 32768 Hz [DEV: timer 5 at about 32 kHz] | measure the remaining timer transitions and prescaler behaviour on a phone |
 | UEM ADC | [ROM] channel in bits 11-15 of UEM register 0x19, result in 0x1A. Channel 13 (battery BSI resistor) reads 0x1E0, a normal Nokia battery: 5-93 is the factory test jig and puts ENOS in LOCAL mode with no user interface [ROM]. Channel 25 (battery voltage) reads 0x28A, 3.9 V at the 6.0 mV a step ENOS uses [ROM]. Other channels read 0 [HYP] | real readings from a phone; temperature and charger channels |
 | Power key | [HYP] UEM register 0x1F bit 1 reads 1 (key held) for the first 1.5 s after reset, the bootstrap's check that the user is still holding the key; then released | wire to a host key so the phone can be switched off and on |
 | UEM loop-backs | [ROM] for ENOS's power-on self-tests: with a loop bit set, a GENIO output comes back on an input. AUX_DA A0 to A1 (UEM 0x0A bit 3), EAR_DATA A2 to A3 (UEM 0x1B bit 10), TX_IQ_DP and SIM_CLK B0 to B1 (UEM 0x0C bit 5, only while B2 is high). Any failure makes ENOS stop with SELFTEST_FAIL:FATAL | none needed |
-| Clock register pair | [ROM] 0x0C120014 / 0x0C120018, written together by the kernel; the registers Pulse changes | decode (see PULSE.md) |
+| Clock register pair | [ROM] 0x0C120014 / 0x0C120018, written together by the kernel; the registers Pulse changes. Live ngpeek reads `0x58120014` / `0x58120018` as `2A118480` / `2A118480` [DEV]; status at `0x58120020` / `0x58120024` is `3E103FF4` / `00000001` [DEV] | decode the remaining DPLL fields (see PULSE.md) |
 | CPU clock | 26 MHz from reset (system clock, per the service manual); host pacing follows `cpu_hz` | set `cpu_hz` from the MCU DPLL registers once decoded (see PULSE.md) |
 | Everything else in the ASIC | strict mode stops on the first access to an unmodelled register | discovered from the ROM |
