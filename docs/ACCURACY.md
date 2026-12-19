@@ -46,11 +46,24 @@ ROM callback list head and adjacent queue state. Five baseline samples and five
 samples during each 5-second `RTimer::After` and `RTimer::At` request were all
 zero. Both requests reported `KRequestPending` (`-2147483647`) after scheduling
 and after their roughly 1.8-second sample sequences [DEV]. ROM insertion code
-at `0x5032EA0C` uses `0x80006628` as the list head [ROM]. The sampled head
-therefore remained empty while both requests were pending; brief changes between
+at `0x5032EA0C` uses `0x80006628` as the list head [ROM]. The sampled callback
+list therefore remained empty during the snapshots; brief changes between
 samples cannot be excluded. These requests did not expose timer-1 mode 1, and
 the callback queue's other public consumer and live hardware rate remain unknown
 [HYP].
+
+Static tracing of the RTimer SWI handlers identifies separate queue-head globals:
+`RTimer::At` uses `0x80006C20`, and `RTimer::After` uses `0x80006C24` [ROM].
+The `At` head object at `0x8040464C` was self-linked at baseline, linked to one
+node (`0x80456258`) during a pending 5-second request, and self-linked again
+once the request completed [DEV]. Its global pointer did not change. The `After`
+head object at `0x80404804` was already populated at baseline; its sampled
+first/last links stayed unchanged while the request was pending, which cannot
+exclude insertion elsewhere in the list [DEV]. The shared EUser import resolves
+to `TDeltaQueBase::DoAddDelta` (ordinal 337, implementation `0x503BBBC0`), whose
+ROM code inserts into a delta-ordered queue [ROM]. Thus the empty `0x80006628`
+callback list is distinct from these RTimer queues; whether either RTimer queue
+activates timer 1 remains unknown [HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode
