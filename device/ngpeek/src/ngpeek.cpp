@@ -66,12 +66,14 @@ static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
 static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
 static TUint32 gTimerHoldValue;
+static TUint32 gUserAfterMs;
 static TUint32 gWalkHead;
 static TUint32 gWalkMaxNodes;
 static TBool gTimerHoldAt;
 static TBool gTimerHoldInactivity;
 static TBool gTimerHoldLock;
 static TBool gWalkError;
+static TBool gUserAfterError;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
 
@@ -120,10 +122,11 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TBool holdInactivity = EFalse;
             TBool holdLock = EFalse;
             TBool walk = EFalse;
+            TBool userAfter = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
-            if (lex.Peek() == 'd' || lex.Peek() == 'w' || lex.Peek() == 'h') {
+            if (lex.Peek() == 'd' || lex.Peek() == 'w' || lex.Peek() == 'h' || lex.Peek() == 'u') {
                 TBuf8<16> directive;
                 while (!lex.Eos() && lex.Peek() != ' ' && lex.Peek() != '\t' && lex.Peek() != '\n') {
                     if (directive.Length() < directive.MaxLength()) {
@@ -139,6 +142,7 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 holdInactivity = directive.Compare(_L8("holdinactivity")) == 0;
                 holdLock = directive.Compare(_L8("holdlock")) == 0;
                 walk = directive.Compare(_L8("walk")) == 0;
+                userAfter = directive.Compare(_L8("userafter")) == 0;
             }
             // one line: up to three hex numbers
             while (k < 3) {
@@ -175,6 +179,16 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 } else {
                     gWalkError = ETrue;
                     Log(_L8("walk needs aligned kernel-RAM head and node limit 1..20"));
+                }
+                continue;
+            }
+            if (userAfter) {
+                if (k == 1 && (gDumps > 0 || gWalkMaxNodes > 0) && v[0] > 0 &&
+                    v[0] <= 0x7FFFFFFFu / 1000u && !gUserAfterMs) {
+                    gUserAfterMs = v[0];
+                } else {
+                    gUserAfterError = ETrue;
+                    Log(_L8("userafter needs a preceding dump or walk and duration 1..0x20C49B ms"));
                 }
                 continue;
             }
@@ -419,6 +433,13 @@ static TInt WalkQueue(TUint8 *aBase)
     return KErrCorrupt;
 }
 
+static TInt UserAfterWorker(TAny *aReady)
+{
+    ((RSemaphore *)aReady)->Signal();
+    User::After(TTimeIntervalMicroSeconds32((TInt32)(gUserAfterMs * 1000u)));
+    return KErrNone;
+}
+
 // Dumps: the kernel side copies each piece into a global chunk, which the
 // file server's context can reach with its domains opened (ngpeek_k.c), and
 // this side writes it to E:\ngpeek\dumpNN.bin, NN counting the pieces. The chunk is filled with a
@@ -439,6 +460,10 @@ static TInt Dump()
     RTimer holdTimer;
     TRequestStatus holdStatus;
     TBool holdTimerOpen = EFalse;
+    RThread userAfterThread;
+    RSemaphore userAfterReady;
+    TRequestStatus userAfterStatus;
+    TBool userAfterStarted = EFalse;
     if (gTimerHoldValue) {
         r = holdTimer.CreateLocal();
         if (r != KErrNone) {
@@ -467,6 +492,36 @@ static TInt Dump()
         }
         holdTimerOpen = ETrue;
         Log(_L8("timer request status after scheduling: %d"), holdStatus.Int());
+    }
+    if (gUserAfterMs) {
+        r = userAfterReady.CreateLocal(0);
+        if (r != KErrNone) {
+            Log(_L8("User::After worker semaphore: %d"), r);
+            if (holdTimerOpen) {
+                holdTimer.Cancel();
+                holdTimer.Close();
+            }
+            c.Close();
+            return r;
+        }
+        r = userAfterThread.Create(_L("NGPEEKUserAfter"), UserAfterWorker, 0x1000, 0x1000, 0x10000, &userAfterReady);
+        if (r != KErrNone) {
+            Log(_L8("User::After worker create: %d"), r);
+            userAfterReady.Close();
+            if (holdTimerOpen) {
+                holdTimer.Cancel();
+                holdTimer.Close();
+            }
+            c.Close();
+            return r;
+        }
+        userAfterThread.SetPriority(EPriorityMore);
+        userAfterThread.Logon(userAfterStatus);
+        userAfterThread.Resume();
+        userAfterReady.Wait();
+        userAfterReady.Close();
+        userAfterStarted = ETrue;
+        Log(_L8("User::After worker entered for %d ms"), (TInt)gUserAfterMs);
     }
     for (TInt i = 0; i < gDumps && r == KErrNone; i++) {
         Log(_L8("dump %08x +%x (%d-byte reads) from dump%02d.bin on (if the phone restarts now, this is the culprit)"),
@@ -535,6 +590,17 @@ static TInt Dump()
         holdTimer.Cancel();
         holdTimer.Close();
     }
+    if (userAfterStarted) {
+        User::WaitForRequest(userAfterStatus);
+        TInt exitType = (TInt)userAfterThread.ExitType();
+        TInt exitReason = userAfterThread.ExitReason();
+        Log(_L8("User::After worker complete: logon %d, exit type %d, reason %d"),
+            userAfterStatus.Int(), exitType, exitReason);
+        if (r == KErrNone && (exitType != EExitKill || exitReason != KErrNone)) {
+            r = KErrGeneral;
+        }
+        userAfterThread.Close();
+    }
     c.Close();
     delete gLdd;
     gLdd = 0;
@@ -565,6 +631,11 @@ static TInt Run()
     plan->nranges = ReadRanges(plan);
     if (gWalkError) {
         Log(_L8("invalid queue walk directive"));
+        User::Free(plan);
+        return KErrArgument;
+    }
+    if (gUserAfterError) {
+        Log(_L8("invalid userafter directive"));
         User::Free(plan);
         return KErrArgument;
     }

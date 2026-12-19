@@ -71,10 +71,14 @@ piece to `E:\ngpeek\dumpNN.bin` (NN counts the pieces). A file with only
 dump lines reads no words. Fetch the pieces with `ngage-link get`, then
 join them in order. A line `wait MILLISECONDS` (hex, maximum `20C49B`) pauses
 after the preceding dump; the log timestamps can then measure changes between
-repeated reads in one run. A line `walk HEAD MAX_NODES` takes a bounded snapshot
-of a circular kernel queue in one supervisor-mode copy. It records the head's
-four words and each node's address, next link, previous link, and delta. `HEAD`
-must be the aligned sentinel object in `0x80000000..0x80FFFFFF`, not a global
+repeated reads in one run. A line `userafter MILLISECONDS` after a dump or walk
+runs synchronous `User::After` on a worker thread while the main thread captures
+memory, then waits for that call to finish. Its duration is 1..`20C49B` ms; use
+a duration long enough to keep the request pending through the capture. A line
+`walk HEAD MAX_NODES` takes a bounded snapshot of a circular kernel queue in one
+supervisor-mode copy. It records the head's four words and each node's address,
+next link, previous link, and delta. `HEAD` must be the aligned sentinel object
+in `0x80000000..0x80FFFFFF`, not a global
 variable containing its address. At most `20` nodes (hex, 32 decimal) are
 followed, and invalid links or truncation are reported. Use this only for a
 known, mapped queue head; the operation reads RAM and does not write to the

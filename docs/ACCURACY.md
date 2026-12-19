@@ -93,11 +93,18 @@ shared EUser import resolves to `TDeltaQueBase::DoAddDelta` (ordinal 337,
 implementation `0x503BBBC0`), whose ROM code inserts into a delta-ordered queue
 [ROM]. ROM tracing of synchronous `User::After` (SWI `0xC000005E`, handler
 `0x503376F0`) follows `0x5034217C` to `0x50343BC0`, then the `0x80006C24`
-queue through `0x50342FB8` [ROM]. It uses the same queue as `RTimer::After`;
-this is a ROM-path finding, not a separate live probe. The `0x80006628`
-callback list is distinct from all three RTimer queues. All tested RTimer APIs
-left timer 1 in mode 0; whether `User::After` changes timer 1 has not been
-independently measured [DEV/HYP].
+queue through `0x50342FB8` [ROM]. It uses the same queue as `RTimer::After`.
+Live `ngpeek` worker-thread probes held `User::After` pending for 5 and 30 s.
+Queue snapshots about 0.5 s after launch contained nodes `0x80452FA0` and
+`0x80456520`; cumulative relative-delta totals through them were 278 and 1,874
+ticks, consistent with the requested intervals in the same 64-Hz domain after
+elapsed time [DEV/HYP]. A no-worker snapshot had 9 nodes; the pending captures
+had 10 and 11, while unrelated node deltas also changed, so counts alone are
+not diagnostic. In both pending snapshots timer-1 mode, served, and prescaler
+were 0; the counter was `0x0017C70E` and `0x0017C716`, and all four words at
+`0x80006628` were 0 [DEV]. This confirms `User::After` did not activate timer 1
+at the sampled instants; brief transitions between samples remain unexcluded.
+The callback list is distinct from all three RTimer queues.
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode

@@ -176,6 +176,19 @@ through `0x50343C74` and `0x50343020` to this queue [ROM]. In a live
 head words were zero, and the request status was `KErrCancel` (-2) by about
 0.55 s [DEV].
 
+A separate live probe ran synchronous `User::After` on a worker while the main
+thread captured state. At 5 and 30 s, queue walks of `0x80404804` found nodes
+`0x80452FA0` and `0x80456520`; cumulative relative-delta totals through those
+nodes were 278 and 1,874 ticks, respectively, about 0.5 s after launch. A
+no-worker snapshot had 9 nodes and neither address; pending snapshots had 10
+and 11 nodes, although other queue entries varied. The captured deadlines are
+consistent with the requested intervals in the 64-Hz queue [DEV/HYP]. In both
+pending captures timer-1 mode, served, and prescaler at `0x58120A24`..`0x58120A2C`
+were 0; the counter was `0x0017C70E` and `0x0017C716`, and the four callback
+head words at `0x80006628` were zero [DEV]. `User::After` did not activate
+timer 1 at the sample instants; transient changes between snapshots are not
+excluded.
+
 A different ROM path uses the timer-1 callback list: `0x5032E684` constructs a
 stack timer event, submits it through `0x50331D34` / `0x5032EB1C`, then spins
 until its callback sets a completion flag. The API or kernel entry point that
