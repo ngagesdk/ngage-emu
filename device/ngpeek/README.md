@@ -73,18 +73,22 @@ join them in order. A line `wait MILLISECONDS` (hex, maximum `20C49B`) pauses
 after the preceding dump; the log timestamps can then measure changes between
 repeated reads in one run. A line `walk HEAD MAX_NODES` takes a bounded snapshot
 of a circular kernel queue in one supervisor-mode copy. It records the head's
-four words and each node's address, next link, previous link, and delta. The head
-must be aligned and in `0x80000000..0x80FFFFFF`; at most `20` nodes (hex, 32
-decimal) are followed, and invalid links or truncation are reported. Use this
-only for a known, mapped queue head; the operation reads RAM and does not write
-to the queue. A line `hold MILLISECONDS` (hex, maximum `20C49B`) after a dump or
+four words and each node's address, next link, previous link, and delta. `HEAD`
+must be the aligned sentinel object in `0x80000000..0x80FFFFFF`, not a global
+variable containing its address. At most `20` nodes (hex, 32 decimal) are
+followed, and invalid links or truncation are reported. Use this only for a
+known, mapped queue head; the operation reads RAM and does not write to the
+queue. A line `hold MILLISECONDS` (hex, maximum `20C49B`) after a dump or
 walk line schedules an ordinary kernel `RTimer::After` request before the
 capture runs. `holdat MILLISECONDS` instead schedules an absolute `RTimer::At`
 request that far after current UTC time. `holdinactivity SECONDS` schedules a
-kernel `RTimer::Inactivity` request (seconds, maximum `20C49B`). The directives
-do not write timer registers directly; they submit requests through the public
-API so its kernel path can be observed. The log records the request status after
-scheduling and after the capture; `-2147483647` means `KRequestPending`.
+kernel `RTimer::Inactivity` request (seconds, maximum `20C49B`). `holdlock SPEC`
+schedules `RTimer::Lock` with the enum selector `1..C` (hex), corresponding to
+`EOneOClock` through `ETwelveOClock`; these names are not wall-clock hours. The
+directives do not write timer registers directly; they submit requests through
+the public API so its kernel path can be observed. The log records the request
+status after scheduling and after the capture; `-2147483647` means
+`KRequestPending`.
 
 Up to 32 ranges and 32 KB in total; at about 3 seconds a word, keep them short. Reading device registers can have side
 effects (some clear on read), so new ranges are added only after the page

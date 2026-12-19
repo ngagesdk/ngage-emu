@@ -171,8 +171,10 @@ ROM tracing of synchronous `User::After` (SWI `0xC000005E`) leads through
 `0x5034217C` and `0x50343BC0` to the `0x80006C24` queue via `0x50342FB8`.
 This is the same kernel queue used by `RTimer::After`; it is static ROM
 analysis, not a separate live phone probe [ROM]. `RTimer::Lock` also routes
-through `0x50343C74` and `0x50343020` to this queue, but has not been live-probed
-[ROM].
+through `0x50343C74` and `0x50343020` to this queue [ROM]. In a live
+`EOneOClock` probe, timer-1 mode, served, and prescaler were zero, the callback
+head words were zero, and the request status was `KErrCancel` (-2) by about
+0.55 s [DEV].
 
 A different ROM path uses the timer-1 callback list: `0x5032E684` constructs a
 stack timer event, submits it through `0x50331D34` / `0x5032EB1C`, then spins

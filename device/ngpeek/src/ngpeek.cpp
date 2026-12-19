@@ -70,6 +70,7 @@ static TUint32 gWalkHead;
 static TUint32 gWalkMaxNodes;
 static TBool gTimerHoldAt;
 static TBool gTimerHoldInactivity;
+static TBool gTimerHoldLock;
 static TBool gWalkError;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
@@ -117,6 +118,7 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TBool hold = EFalse;
             TBool holdAt = EFalse;
             TBool holdInactivity = EFalse;
+            TBool holdLock = EFalse;
             TBool walk = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
@@ -132,9 +134,10 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 dump = directive.Compare(_L8("dump")) == 0;
                 wait = directive.Compare(_L8("wait")) == 0;
                 hold = directive.Compare(_L8("hold")) == 0 || directive.Compare(_L8("holdat")) == 0 ||
-                    directive.Compare(_L8("holdinactivity")) == 0;
+                    directive.Compare(_L8("holdinactivity")) == 0 || directive.Compare(_L8("holdlock")) == 0;
                 holdAt = directive.Compare(_L8("holdat")) == 0;
                 holdInactivity = directive.Compare(_L8("holdinactivity")) == 0;
+                holdLock = directive.Compare(_L8("holdlock")) == 0;
                 walk = directive.Compare(_L8("walk")) == 0;
             }
             // one line: up to three hex numbers
@@ -176,12 +179,17 @@ static TInt ReadRanges(NgPeekBlock *aB)
                 continue;
             }
             if (hold) {
-                if (k == 1 && (gDumps > 0 || gWalkMaxNodes > 0) && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
+                TBool validValue = holdLock ? (v[0] >= 1 && v[0] <= 12) :
+                    (v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u);
+                if (k == 1 && (gDumps > 0 || gWalkMaxNodes > 0) && validValue) {
                     gTimerHoldValue = v[0];
                     gTimerHoldAt = holdAt;
                     gTimerHoldInactivity = holdInactivity;
+                    gTimerHoldLock = holdLock;
                 } else if (holdInactivity) {
                     Log(_L8("holdinactivity needs a preceding dump or walk and seconds 1..0x20C49B"));
+                } else if (holdLock) {
+                    Log(_L8("holdlock needs a preceding dump or walk and spec 1..C (hex)"));
                 } else {
                     Log(_L8("hold/holdat need a preceding dump or walk and milliseconds 1..0x20C49B"));
                 }
@@ -441,6 +449,9 @@ static TInt Dump()
         if (gTimerHoldInactivity) {
             holdTimer.Inactivity(holdStatus, TTimeIntervalSeconds((TInt)gTimerHoldValue));
             Log(_L8("scheduled kernel inactivity request for %d s"), (TInt)gTimerHoldValue);
+        } else if (gTimerHoldLock) {
+            holdTimer.Lock(holdStatus, (TTimerLockSpec)(gTimerHoldValue - 1));
+            Log(_L8("scheduled kernel timer lock spec %d"), (TInt)gTimerHoldValue);
         } else {
             TInt32 interval = (TInt32)(gTimerHoldValue * 1000u);
             if (gTimerHoldAt) {

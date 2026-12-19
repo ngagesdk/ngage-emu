@@ -41,6 +41,15 @@ after the run began. All showed mode 0, served 0, and prescaler 0; the counter
 values were `0x0017C663`, `0x0017C642`, `0x0017C7A0`, `0x0017C661`, and
 `0x0017C66B` [DEV]. These non-monotonic values also do not yield a timer rate.
 
+A `holdlock 1` probe selected `EOneOClock`; its request was pending after
+scheduling. By the end of the roughly 0.55-second capture, timer-1 mode
+(`0x58120A24`), served (`0x58120A28`), and prescaler (`0x58120A2C`) were all 0;
+the counter at `0x58120A30` was `0x0017C73C`, and the four words at
+`0x80006628`..`0x80006634` were all 0. A valid walk of queue object
+`0x80404804` captured 10 nodes (status 0). Before the tool's explicit cancel,
+the request status was `KErrCancel` (-2) [DEV]; no queue node was attributed to
+this request.
+
 A follow-up read-only probe sampled four words beginning at `0x80006628`, the
 ROM callback list head and adjacent queue state. Five baseline samples and five
 samples during each 5-second `RTimer::After` and `RTimer::At` request were all
@@ -55,13 +64,14 @@ public consumer of this callback list and its live hardware rate remain unknown
 Static tracing of the RTimer SWI handlers identifies separate queue-head globals:
 `RTimer::Inactivity` uses `0x80006C1C`, `RTimer::At` uses `0x80006C20`, and
 `RTimer::After` uses `0x80006C24` [ROM]. `RTimer::Lock` also routes through
-`0x50343C74` to `0x50343020`, which schedules on `0x80006C24` [ROM]; this API
-has not been live-probed. The Inactivity handler at `0x50336824` dispatches
-through `0x50343CF8` to the delta-queue scheduler at `0x503436B0` [ROM]. The
-live Inactivity head pointer resolved to `0x80404824`; its baseline queue held
-two nodes. A pending 86,400-second request added node `0x80456274`
-with delta `0x00546000` (86,400 x 64 ticks), directly corroborating the 64 Hz
-queue base [DEV]. The request remained `KRequestPending`; timer 1 remained mode
+`0x50343C74` to `0x50343020`, which schedules on `0x80006C24` [ROM]. The
+`TTimerLockSpec` lookup at `0x50346CF0` maps the 12 enum values to offsets
+5, 11, 16, 21, 27, 32, 37, 43, 48, 53, 59, and 64 in the 64-Hz tick domain
+[ROM]; these are not wall-clock hours. The live Inactivity head pointer
+resolved to `0x80404824`; its baseline queue held two nodes. A pending
+86,400-second request added node `0x80456274` with delta `0x00546000`
+(86,400 x 64 ticks), directly corroborating the 64 Hz queue base [DEV]. The
+request remained `KRequestPending`; timer 1 remained mode
 0 with served and prescaler 0, and the separate `0x80006628` callback-list words
 remained zero [DEV].
 
