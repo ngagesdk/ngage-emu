@@ -48,17 +48,23 @@ data `0x80400000-0x8041FFF8` for a timing structure (period 15625 µs, 8, 16).
    variant functions. Because the emulator runs the real ROM, those calls
    execute unchanged. The emulator only has to implement the clock-control
    and memory-controller registers they write.
-2. The CPU clock must come from the guest-programmed DPLL register, not a
-   constant, and timers must stay on their own fixed clocks, so overclocked
-   code runs faster relative to the system tick exactly as on hardware.
+2. The CPU clock comes from the guest-programmed MCU DPLL register, not a
+   constant. The emulator derives its rate from the 26 MHz reference and the
+   documented multiplier/divider fields. At a DPLL transition it accounts for
+   elapsed cycles using the old rate and preserves fractional timer/frame
+   phase. Timer input rates remain fixed in the current model; whether the
+   timer hardware itself changes rate under Pulse overclocking still needs a
+   controlled measurement on a real phone.
 3. Memory wait states must come from the memory-controller registers, so a
    preset that changes them changes memory timing.
 4. Pulse's path into supervisor mode (loading `pld01.ldd`, which jumps
    through a pointer it patched) must behave as on the device, which it will
    when the real loader and kernel run.
 
-Next step: resolve the EKERN ordinals above against the ROM's export table
-to find the exact registers, once the kernel boots.
+Next step: run Pulse on a real phone at stock and overclocked settings, then
+measure the timer 0 and timer 1 periods before and after each transition.
+This will establish whether their input clocks track the MCU DPLL or whether
+Pulse rescales timer counts to preserve their wall-clock periods.
 
 ## Kernel functions Pulse calls
 

@@ -69,7 +69,9 @@ A line `dump ADDRESS LENGTH [WIDTH]` (WIDTH 1, 2 or 4 bytes per read, 4 if left 
 copies 256 KB at a time into a global chunk, and the program writes each
 piece to `E:\ngpeek\dumpNN.bin` (NN counts the pieces). A file with only
 dump lines reads no words. Fetch the pieces with `ngage-link get`, then
-join them in order.
+join them in order. A line `wait MILLISECONDS` (hex, maximum `20C49B`) pauses
+after the preceding dump; the log timestamps can then measure changes between
+repeated reads in one run.
 
 Up to 32 ranges and 32 KB in total; at about 3 seconds a word, keep them short. Reading device registers can have side
 effects (some clear on read), so new ranges are added only after the page

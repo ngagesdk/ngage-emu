@@ -14,11 +14,42 @@ static NgAsic a_asic;
 #define PIN_USB   0x00000200u /* pin 9 */
 #define UEM_ADSP  0x30u       /* UEM register 0x10 on the SBUS */
 #define ADSP_RUNS 0x0020u
+#define TIMER0    0x0C120A00u
+#define DPLL_CPU  0x0C149000u
 
 /* adspctrl.ldd takes GPIO pin 9 high for a USB cable: adspserver.exe then
  * tells the system one is attached, which shows the USB icon and keeps the
  * memory card unmounted. With no cable it stays low, also while the audio
  * DSP runs and after it has said it started. */
+static void test_dpll_clock_transition(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    CHECK_EQ("dpll reset clock", a_asic.cpu_hz, 26000000u);
+
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+    CHECK_EQ("dpll stock clock", a_asic.cpu_hz, 104000000u);
+    CHECK_EQ("dpll reports locked", ng_bus_read(&a_bus, DPLL_CPU, 2, NULL) & 1u, 1u);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2970u, 2, NULL);
+    CHECK_EQ("dpll Pulse 117 MHz", a_asic.cpu_hz, 117000000u);
+
+    ng_asic_reset(&a_asic);
+    ng_bus_write(&a_bus, TIMER0 + 0x04, 2, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 0x18, 26000, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 0x10, 26000, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 5 * 0x20 + 0x04, 1, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 5 * 0x20 + 0x10, 100000, 4, NULL);
+    a_cpu.cycles = 13000;
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2A70u, 2, NULL);
+
+    CHECK_EQ("dpll Pulse 130 MHz", a_asic.cpu_hz, 130000000u);
+    CHECK_EQ("dpll transition accounted at old rate", a_asic.timer[0].counter, 13000u);
+    CHECK_EQ("slow timer phase rebased", (u32)a_asic.timer[5].frac, 49920000u);
+    CHECK_EQ("frame phase rebased", (u32)a_asic.frame_frac, 49920000u);
+    CHECK_EQ("timer event retains wall-clock phase", ng_asic_next_event(&a_asic), 78000u);
+}
+
 static void test_usb_pin(void)
 {
     ng_bus_init(&a_bus);
@@ -39,5 +70,6 @@ static void test_usb_pin(void)
 
 void test_asic(void)
 {
+    test_dpll_clock_transition();
     test_usb_pin();
 }

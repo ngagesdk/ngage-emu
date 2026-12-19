@@ -61,9 +61,10 @@ _LIT(KDumpChunk, "NGPEEKDUMP");
 static RFs gFs;
 static RFile gLog;
 
-// dump lines of ranges.txt
+// dump and wait lines of ranges.txt
 static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
+static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
 
@@ -106,14 +107,16 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TUint32 v[3] = { 0, 0, 4 };
             TInt k = 0;
             TBool dump = EFalse;
+            TBool wait = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
-            if (lex.Peek() == 'd') { // "dump"
+            if (lex.Peek() == 'd' || lex.Peek() == 'w') {
+                wait = lex.Peek() == 'w';
+                dump = !wait;
                 while (!lex.Eos() && lex.Peek() != ' ' && lex.Peek() != '\t' && lex.Peek() != '\n') {
                     lex.Inc();
                 }
-                dump = ETrue;
             }
             // one line: up to three hex numbers
             while (k < 3) {
@@ -141,6 +144,14 @@ static TInt ReadRanges(NgPeekBlock *aB)
             }
             if (!lex.Eos()) {
                 lex.Inc();
+            }
+            if (wait) {
+                if (k == 1 && gDumps > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
+                    gDumpWaitMs[gDumps - 1] = v[0];
+                } else {
+                    Log(_L8("wait needs a preceding dump and duration <= 0x20C49B ms"));
+                }
+                continue;
             }
             if (k < 2 || v[1] == 0) {
                 continue;
@@ -356,6 +367,10 @@ static TInt Dump()
                 break;
             }
             total += n;
+        }
+        if (r == KErrNone && gDumpWaitMs[i]) {
+            Log(_L8("waiting %d ms after dump %d"), (TInt)gDumpWaitMs[i], i);
+            User::After(TTimeIntervalMicroSeconds32((TInt32)(gDumpWaitMs[i] * 1000u)));
         }
     }
     TUint32 k;

@@ -160,8 +160,9 @@ values are exact):
 | --- | --- | --- |
 | 0x58000000-0x58003FFF, 0x58008000-0x5800BFFF | all ones | not readable as data; the kernel runs Thumb code at 0x58000CF4-0x58000F38: an on-chip ROM |
 | 0x58004000-0x58007FFF | one 2 KB block, repeated | the on-chip RAM; 0x5800C000-0x5800FFFF repeats it again |
-| Timer n at 0x58120A00 + 0x20n | live exact dumps: timer0 mode 2, counter 0x00062A0F, reload 0x000632EA; timer1 counter 0x0017C665; timer5 mode 1; timer5 counter 0xFFFA829E | timer0 and timer5 are live modes 2 and 1; the dump also measured timer1 while it was running |
+| Timer n at 0x58120A00 + 0x20n | live exact dumps: timer0 mode 2, counter 0x00062A0F, reload 0x000632EA; timer1 counter 0x0017C665; timer5 mode 1; timer5 counter 0xFFFA829E. Repeated in-run timer5 reads: 0xFFFE5226 → 0xFFFBC477 → 0xFFF926D8 over 5.109375 s and 5.218750 s (32,752 and 32,848 Hz). All-timer pass: modes 2,0,0,0,2,1, prescalers all 0; timer0 counter 0x1CD24 → 0x0F7CD → 0x239CC over 5.093750 s and 5.218750 s | timer5 fits 32768 Hz; timer0 phase behavior needs its counter/reload semantics verified before using it as a rate measurement |
 | 0x58120104, 0x58120144, 0x58120184 | 0x02000001, 0x00114000, 0x00000800 | the interrupt sources the kernel enabled |
+| 0x581500B8, 0x581500BA; 0x58150100-0x58150108 | 1002, 0800, 0220, 0001, 0002, 2011, 0400 | live 16-bit pending snapshots for second-level groups 0-6; asserted bits are not yet source-decoded |
 | 0x58120014, 0x58120018 | 0x2A118480, 0x2A118480 | live exact 32-bit dump of the clock-control pair |
 | 0x58120020, 0x58120024 | 0x3E103FF4, 0x00000001 | live exact 32-bit clock-status dump |
 | 0x58150112, 0x58150114, 0x58150116 | falling 0x9F..0, 0x9F, rising ~202 per second | a frame counter on a 32 kHz clock (160 ticks a frame) |

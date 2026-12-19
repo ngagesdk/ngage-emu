@@ -783,8 +783,8 @@ static void sbus_write_data(NgAsic *a, u16 lo)
     a->sbus_cmd |= SBUS_DONE;
 }
 #define SYSCLK_HZ     26000000u
-#define TIMER_SLOW_HZ 32768u    /* [HYP] mode 1 */
-#define TIMER_FAST_HZ SYSCLK_HZ /* mode 2, see timer_hz() */
+#define TIMER_SLOW_HZ 32768u    /* timer 5 [DEV]; other mode 1 timers [HYP] */
+#define TIMER_FAST_HZ SYSCLK_HZ /* [HYP] mode 2 input, see timer_hz() */
 
 /* Registers the ROM only writes or read-modify-writes, so far: modelled as
  * storage that reads back what was written (reset value 0 [HYP]) until
@@ -865,6 +865,11 @@ static int dpll_index(u32 off)
     return (int)((off - DPLL_BASE) >> 12);
 }
 
+static u64 rescale_phase(u64 phase, u32 old_hz, u32 new_hz)
+{
+    return (phase * new_hz + old_hz / 2u) / old_hz;
+}
+
 static void dpll_write(NgAsic *a, int n, u32 v)
 {
     u32 mult = (v >> 7) & 0x1F, div = ((v >> 5) & 3) + 1, hz = SYSCLK_HZ;
@@ -875,8 +880,15 @@ static void dpll_write(NgAsic *a, int n, u32 v)
     } else {
         a->dpll[n] = v & ~1u; /* bypass */
     }
-    if (n == DPLL_CPU) {
-        ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
+    if (n == DPLL_CPU && hz != a->cpu_hz) {
+        u32 old_hz = a->cpu_hz;
+        int i;
+        ng_asic_advance(a, a->cpu->cycles);
+        ng_tone_run(&a->tone, a->cpu->cycles, old_hz);
+        a->frame_frac = rescale_phase(a->frame_frac, old_hz, hz);
+        for (i = 0; i < NG_TIMERS; i++) {
+            a->timer[i].frac = rescale_phase(a->timer[i].frac, old_hz, hz);
+        }
         a->cpu_hz = hz;
     }
 }
@@ -2166,13 +2178,15 @@ static int sim_write(NgAsic *a, u32 r, u16 v)
 
 /* Timer rates. [ROM] Symbian's tick is timer 0's interrupt: its handler
  * (ekern 0x503225B0) acknowledges timer 0 and counts one tick, and the
- * kernel counts time as ticks * 15625 us (0x50323CC4). A phone runs
- * timer 0 in mode 2 with reload 406250 [DEV], which is 1/64 s at the
- * 26 MHz system clock, so mode 2 counts at 26 MHz. Timer 1 (mode 1) is
- * the kernel's millisecond timer: it is loaded with ms * 26000 (ekern
- * 0x50322B74, the MMC driver's 60 is a 60 ms wait), so [HYP] it too
- * counts at 26 MHz. Timer 5 in mode 1 counts at about 32 kHz on a phone
- * [DEV]; [HYP] the other mode 1 timers do the same. */
+ * kernel counts time as ticks * 15625 us (0x50323CC4). The kernel loads
+ * timer 0 with 406250 for that tick [ROM], implying a 26 MHz input only if
+ * this is its effective reload. It runs in mode 2 [DEV], but in-run counter
+ * phases did not align with the nominal 64 Hz period, so the input rate and
+ * reload semantics remain unverified. Timer 1 (mode 1) is the kernel's
+ * millisecond timer: it is loaded with ms * 26000 (ekern 0x50322B74, the
+ * MMC driver's 60 is a 60 ms wait), so [HYP] it too counts at 26 MHz.
+ * Timer 5 in mode 1 was measured near 32768 Hz [DEV]; [HYP] the other mode 1
+ * timers use the same rate. */
 #define TIMER_MS_HZ SYSCLK_HZ
 
 static u32 timer_hz(const NgAsic *a, const NgTimer *t)
