@@ -226,22 +226,22 @@
  *         +0C  prescaler (0 in all six on a running phone)
  *         +10  counter, counting down
  *         +18  reload
- *              [DEV] on a running phone (ngpeek, three dumps 0.2-0.4 s
- *              apart): timer 0 in mode 2 counts down at about 0.8 MHz
- *              and reloads 0x632EA (406250: 0.5 s at 812.5 kHz, 13 MHz
- *              / 16); timer 5 in mode 1 counts down through 0xFFFDxxxx
- *              at about 32 kHz. So [HYP] mode 1: free-running at
- *              32768 Hz, wrapping; mode 2: 812.5 kHz,
- *              on reaching 0 raises interrupt source n (bank 0 bit n:
- *              the bootstrap enables bit 0 for timer 0) and reloads.
- *              Writing a counter of 0 leaves it idle.
- *              [ROM] Symbian's tick timer is timer 1 in mode 1 (kernel
- *              flash 0x322A64-0x322B70): it writes the ticks to the next
- *              event to the counter (at least 256; 0x7FFFFFFF when
- *              idle), reads the counter to see how far it got, and its
- *              interrupt handler acknowledges through +08 and runs the
- *              timer queue. So [HYP] mode 1 raises interrupt source n
- *              when the counter passes below 0, and keeps counting.
+ *              [DEV] Timer 0 is mode 2 with reload 406250. Five paired
+ *              Timer0/Timer5 intervals, using timer 5's nominal 32768 Hz
+ *              rate, strongly support a 26 MHz timer-0 input: predictions
+ *              match within 689 cycles (less than one timer-5 tick, about
+ *              793 timer-0 cycles). This supersedes the earlier ~0.8 MHz
+ *              estimate based on coarse wall-clock intervals. Timer 5's
+ *              rate is consistent with 32768 Hz [DEV].
+ *              [HYP] Other mode-1 timers use that rate; other mode-2 timers
+ *              use 26 MHz. Reaching zero raises interrupt source n and
+ *              reloads; writing a counter of 0 leaves it idle.
+ *              [ROM] Timer 1 is the kernel's mode-1 event timer (flash
+ *              0x50322A64-0x50322B74): it schedules the next deadline in
+ *              the counter (at least 256; 0x7FFFFFFF when idle), reads the
+ *              counter for elapsed time, and runs its timer queue on IRQ.
+ *              A ROM helper scales milliseconds by 26000, suggesting a
+ *              26 MHz input [HYP]; the live timer-1 rate is not measured.
  *     +120C00                general-purpose pins [ROM]:
  *         +04  read: pin levels
  *         +0C  write: set output bits (1 = set)
@@ -783,8 +783,8 @@ static void sbus_write_data(NgAsic *a, u16 lo)
     a->sbus_cmd |= SBUS_DONE;
 }
 #define SYSCLK_HZ     26000000u
-#define TIMER_SLOW_HZ 32768u    /* timer 5 [DEV]; other mode 1 timers [HYP] */
-#define TIMER_FAST_HZ SYSCLK_HZ /* [HYP] mode 2 input, see timer_hz() */
+#define TIMER_SLOW_HZ 32768u    /* timer 5 nominal rate [DEV]; other mode 1 timers [HYP] */
+#define TIMER_FAST_HZ SYSCLK_HZ /* timer 0 [DEV]; other mode 2 timers [HYP] */
 
 /* Registers the ROM only writes or read-modify-writes, so far: modelled as
  * storage that reads back what was written (reset value 0 [HYP]) until
@@ -2176,17 +2176,16 @@ static int sim_write(NgAsic *a, u32 r, u16 v)
 
 /* --- timers ----------------------------------------------------------- */
 
-/* Timer rates. [ROM] Symbian's tick is timer 0's interrupt: its handler
- * (ekern 0x503225B0) acknowledges timer 0 and counts one tick, and the
- * kernel counts time as ticks * 15625 us (0x50323CC4). The kernel loads
- * timer 0 with 406250 for that tick [ROM], implying a 26 MHz input only if
- * this is its effective reload. It runs in mode 2 [DEV], but in-run counter
- * phases did not align with the nominal 64 Hz period, so the input rate and
- * reload semantics remain unverified. Timer 1 (mode 1) is the kernel's
- * millisecond timer: it is loaded with ms * 26000 (ekern 0x50322B74, the
- * MMC driver's 60 is a 60 ms wait), so [HYP] it too counts at 26 MHz.
- * Timer 5 in mode 1 was measured near 32768 Hz [DEV]; [HYP] the other mode 1
- * timers use the same rate. */
+/* Timer rates. [ROM] The timer-0 interrupt handler (ekern 0x503225B0)
+ * acknowledges the timer and increments the kernel tick count; the kernel
+ * converts ticks to 15625 us (0x50323CC4). Timer 0 runs in mode 2 with reload
+ * 406250 [DEV]. Five in-run phase intervals, timed against timer 5 at its
+ * nominal 32768 Hz rate, support a 26 MHz timer-0 input within 689 cycles
+ * (less than one timer-5 tick), giving a 64 Hz period at nominal rates.
+ * Timer 1 is the kernel's mode-1 event timer: the ROM schedules deadlines and
+ * scales milliseconds by 26000 (ekern 0x50322A64-0x50322B74), so [HYP] its input is
+ * also 26 MHz; its live rate has not yet been measured. Timer 5 in mode 1 was
+ * measured at 32768 Hz [DEV]; [HYP] other mode-1 timers use the same rate. */
 #define TIMER_MS_HZ SYSCLK_HZ
 
 static u32 timer_hz(const NgAsic *a, const NgTimer *t)
