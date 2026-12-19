@@ -362,6 +362,7 @@ static TInt Dump()
             Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldMs);
         }
         holdTimerOpen = ETrue;
+        Log(_L8("timer request status after scheduling: %d"), holdStatus.Int());
     }
     for (TInt i = 0; i < gDumps && r == KErrNone; i++) {
         Log(_L8("dump %08x +%x (%d-byte reads) from dump%02d.bin on (if the phone restarts now, this is the culprit)"),
@@ -423,6 +424,7 @@ static TInt Dump()
     }
     Log(_L8("dump: %x bytes in %d files"), total, piece);
     if (holdTimerOpen) {
+        Log(_L8("timer request status after dumps: %d"), holdStatus.Int());
         holdTimer.Cancel();
         holdTimer.Close();
     }

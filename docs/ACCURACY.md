@@ -40,8 +40,17 @@ with `holdat`. Five timer-1 snapshots completed from 0.109375 s to 1.140625 s
 after the run began. All showed mode 0, served 0, and prescaler 0; the counter
 values were `0x0017C663`, `0x0017C642`, `0x0017C7A0`, `0x0017C661`, and
 `0x0017C66B` [DEV]. These non-monotonic values also do not yield a timer rate.
-Neither tested request exposed mode 1; whether another public timer API reaches
-the queue below remains unknown [HYP].
+
+A follow-up read-only probe sampled four words beginning at `0x80006628`, the
+ROM callback list head and adjacent queue state. Five baseline samples and five
+samples during each 5-second `RTimer::After` and `RTimer::At` request were all
+zero. Both requests reported `KRequestPending` (`-2147483647`) after scheduling
+and after their roughly 1.8-second sample sequences [DEV]. ROM insertion code
+at `0x5032EA0C` uses `0x80006628` as the list head [ROM]. The sampled head
+therefore remained empty while both requests were pending; brief changes between
+samples cannot be excluded. These requests did not expose timer-1 mode 1, and
+the callback queue's other public consumer and live hardware rate remain unknown
+[HYP].
 
 [ROM] Disassembly shows the selector-`0x20` timer routine at `0x50322A64`
 sets mode 1, loads `0x7FFFFFFF`, and clears served; `0x50322AA0` selects mode

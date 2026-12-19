@@ -75,7 +75,9 @@ repeated reads in one run. A line `hold MILLISECONDS` (hex, maximum `20C49B`)
 after a dump line schedules an ordinary kernel `RTimer::After` request before
 the dump sequence runs. `holdat MILLISECONDS` instead schedules an absolute
 `RTimer::At` request that far after current UTC time. Neither writes timer
-registers; they can test which kernel timer API activates a hardware timer.
+registers; they can test which kernel timer API activates a hardware timer. The
+log records the request status after scheduling and after the dumps; for these
+APIs, `-2147483647` means `KRequestPending`.
 
 Up to 32 ranges and 32 KB in total; at about 3 seconds a word, keep them short. Reading device registers can have side
 effects (some clear on read), so new ranges are added only after the page
