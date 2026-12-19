@@ -71,7 +71,10 @@ piece to `E:\ngpeek\dumpNN.bin` (NN counts the pieces). A file with only
 dump lines reads no words. Fetch the pieces with `ngage-link get`, then
 join them in order. A line `wait MILLISECONDS` (hex, maximum `20C49B`) pauses
 after the preceding dump; the log timestamps can then measure changes between
-repeated reads in one run.
+repeated reads in one run. A line `hold MILLISECONDS` (hex, maximum `20C49B`)
+after a dump line schedules an ordinary kernel `RTimer` request before the dump
+sequence runs. It does not write timer registers and can test whether that API
+activates a hardware timer.
 
 Up to 32 ranges and 32 KB in total; at about 3 seconds a word, keep them short. Reading device registers can have side
 effects (some clear on read), so new ranges are added only after the page

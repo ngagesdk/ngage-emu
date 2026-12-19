@@ -236,12 +236,13 @@
  *              [HYP] Other mode-1 timers use that rate; other mode-2 timers
  *              use 26 MHz. Reaching zero raises interrupt source n and
  *              reloads; writing a counter of 0 leaves it idle.
- *              [ROM] Timer 1 is the kernel's mode-1 event timer (flash
- *              0x50322A64-0x50322B74): it schedules the next deadline in
- *              the counter (at least 256; 0x7FFFFFFF when idle), reads the
- *              counter for elapsed time, and runs its timer queue on IRQ.
- *              A ROM helper scales milliseconds by 26000, suggesting a
- *              26 MHz input [HYP]; the live timer-1 rate is not measured.
+ *              [ROM] The timer-event code (flash 0x50322A64-0x50322B74)
+ *              configures timer selector 0x20 in mode 1, schedules deadlines
+ *              in its counter, and scales milliseconds by 26000. [DEV] Five
+ *              snapshots during a pending 5-second RTimer request still showed
+ *              timer 1 mode 0; its counter was non-monotonic, so no rate was
+ *              derived. [HYP] The ROM scale suggests 26 MHz, but the live
+ *              mode-1 rate and the path that activates it remain unverified.
  *     +120C00                general-purpose pins [ROM]:
  *         +04  read: pin levels
  *         +0C  write: set output bits (1 = set)
@@ -2182,10 +2183,12 @@ static int sim_write(NgAsic *a, u32 r, u16 v)
  * 406250 [DEV]. Five in-run phase intervals, timed against timer 5 at its
  * nominal 32768 Hz rate, support a 26 MHz timer-0 input within 689 cycles
  * (less than one timer-5 tick), giving a 64 Hz period at nominal rates.
- * Timer 1 is the kernel's mode-1 event timer: the ROM schedules deadlines and
- * scales milliseconds by 26000 (ekern 0x50322A64-0x50322B74), so [HYP] its input is
- * also 26 MHz; its live rate has not yet been measured. Timer 5 in mode 1 was
- * measured at 32768 Hz [DEV]; [HYP] other mode-1 timers use the same rate. */
+ * [ROM] Timer-event code configures selector 0x20 in mode 1 and scales
+ * milliseconds by 26000 (ekern 0x50322A64-0x50322B74). A pending 5-second
+ * RTimer request left the live timer-1 mode at 0 in five snapshots [DEV], so
+ * [HYP] its mode-1 input is 26 MHz; the activation path and rate are unverified.
+ * Timer 5's rate is consistent with nominal 32768 Hz [DEV]; [HYP] other
+ * mode-1 timers use the same rate. */
 #define TIMER_MS_HZ SYSCLK_HZ
 
 static u32 timer_hz(const NgAsic *a, const NgTimer *t)

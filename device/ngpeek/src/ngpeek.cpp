@@ -65,6 +65,7 @@ static RFile gLog;
 static const TUint32 KDumpPiece = 0x40000; // bytes per copy
 static TUint32 gDumpAddr[NGPEEK_MAX_RANGES], gDumpLen[NGPEEK_MAX_RANGES], gDumpWidth[NGPEEK_MAX_RANGES];
 static TUint32 gDumpWaitMs[NGPEEK_MAX_RANGES];
+static TUint32 gTimerHoldMs;
 static TInt gDumps;
 static TTime gStart; // for the dump log's times
 
@@ -108,12 +109,14 @@ static TInt ReadRanges(NgPeekBlock *aB)
             TInt k = 0;
             TBool dump = EFalse;
             TBool wait = EFalse;
+            TBool hold = EFalse;
             while (!lex.Eos() && (lex.Peek() == ' ' || lex.Peek() == '\t')) {
                 lex.Inc();
             }
-            if (lex.Peek() == 'd' || lex.Peek() == 'w') {
+            if (lex.Peek() == 'd' || lex.Peek() == 'w' || lex.Peek() == 'h') {
                 wait = lex.Peek() == 'w';
-                dump = !wait;
+                hold = lex.Peek() == 'h';
+                dump = !wait && !hold;
                 while (!lex.Eos() && lex.Peek() != ' ' && lex.Peek() != '\t' && lex.Peek() != '\n') {
                     lex.Inc();
                 }
@@ -144,6 +147,14 @@ static TInt ReadRanges(NgPeekBlock *aB)
             }
             if (!lex.Eos()) {
                 lex.Inc();
+            }
+            if (hold) {
+                if (k == 1 && gDumps > 0 && v[0] > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
+                    gTimerHoldMs = v[0];
+                } else {
+                    Log(_L8("hold needs a preceding dump and duration 1..0x20C49B ms"));
+                }
+                continue;
             }
             if (wait) {
                 if (k == 1 && gDumps > 0 && v[0] <= 0x7FFFFFFFu / 1000u) {
@@ -321,6 +332,20 @@ static TInt Dump()
     TUint32 total = 0;
     TInt piece = 0;
     gStart.UniversalTime();
+    RTimer holdTimer;
+    TRequestStatus holdStatus;
+    TBool holdTimerOpen = EFalse;
+    if (gTimerHoldMs) {
+        r = holdTimer.CreateLocal();
+        if (r != KErrNone) {
+            Log(_L8("timer hold open: %d"), r);
+            c.Close();
+            return r;
+        }
+        holdTimer.After(holdStatus, TTimeIntervalMicroSeconds32((TInt32)(gTimerHoldMs * 1000u)));
+        holdTimerOpen = ETrue;
+        Log(_L8("scheduled kernel timer for %d ms"), (TInt)gTimerHoldMs);
+    }
     for (TInt i = 0; i < gDumps && r == KErrNone; i++) {
         Log(_L8("dump %08x +%x (%d-byte reads) from dump%02d.bin on (if the phone restarts now, this is the culprit)"),
             gDumpAddr[i], gDumpLen[i], gDumpWidth[i], piece);
@@ -380,6 +405,10 @@ static TInt Dump()
         Log(_L8("dump: the last piece still holds the fill pattern, so the copy did not happen"));
     }
     Log(_L8("dump: %x bytes in %d files"), total, piece);
+    if (holdTimerOpen) {
+        holdTimer.Cancel();
+        holdTimer.Close();
+    }
     c.Close();
     delete gLdd;
     gLdd = 0;
