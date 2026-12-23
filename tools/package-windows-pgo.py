@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the Windows PGO executable and its corresponding source."""
+"""Package the Windows PGO executable, the front-end and their corresponding source."""
 
 import argparse
 import os
@@ -29,11 +29,13 @@ def main():
         binary = temp / "ngage-emu-windows-x64-pgo.zip"
         source = temp / "ngage-emu-windows-x64-pgo-source.zip"
         with zipfile.ZipFile(binary, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.write(build / "ngage-emu.exe", "ngage-emu.exe")
+            for name in ("ngage-emu.exe", "ngage-emu-gui.exe"):
+                archive.write(build / name, name)
             for name in ("README.md", "LICENSE.md"):
                 archive.write(root / name, name)
             for name, path in NOTICES.items():
                 archive.write(deps / path, "licenses/" + name)
+            archive.write(deps / "nuklear-src/LICENSE", "licenses/Nuklear.txt")  # the front-end
 
         subprocess.run(["git", "-C", str(root), "archive", "--format=zip", "--output=" + str(source), "HEAD"], check=True)
         aaru = deps / "aaruformat-src"

@@ -263,7 +263,7 @@ static void test_uem_adc(void)
     CHECK_EQ("adc: VBAT 3.9 V", adc_read(25u), 0x28Au);
     CHECK_EQ("adc: UEM 1 as a phone read it", adc_read(3u), 288u);
     CHECK_EQ("adc: an even field reads 0", adc_read(20u), 0u);
-    a_asic.bsi = 14u;
+    a_asic.sense.adc[NG_ADC_BSI] = 14u;
     CHECK_EQ("adc: BSI of a service jig", adc_read(13u), 14u);
 }
 

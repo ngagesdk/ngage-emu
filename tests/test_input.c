@@ -11,6 +11,7 @@ void test_card(int *checks, int *failures);
 void test_modem(int *checks, int *failures);
 void test_bthost(int *checks, int *failures);
 void test_netgw(int *checks, int *failures);
+void test_gui(int *checks, int *failures);
 
 #define CHECK(name, got, want)                                               \
     do {                                                                     \
@@ -112,6 +113,7 @@ int main(int argc, char **argv)
     test_modem(&checks, &failures);
     test_bthost(&checks, &failures);
     test_netgw(&checks, &failures);
+    test_gui(&checks, &failures);
     printf("%d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

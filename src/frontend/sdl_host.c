@@ -4,6 +4,7 @@
 #include "input.h"
 #include "layout.h"
 #include "log.h"
+#include "monnet.h"
 #include "netgw.h"
 
 #include <SDL3/SDL.h>
@@ -472,10 +473,16 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
     Uint64 t;
     GdbNet *gdb = NULL;
     NgFbusNet *fbus = NULL;
+    NgMonNet *mon = NULL;
     if (opt->gdb_port && !(gdb = gdbnet_open(&m->cpu, opt->gdb_port, opt->gdb_wait))) {
         return 1;
     }
     if (opt->fbus_port && !(fbus = ng_fbusnet_open(&m->asic, opt->fbus_port))) {
+        gdbnet_close(gdb);
+        return 1;
+    }
+    if (opt->mon_port && !(mon = ng_monnet_open(m, opt->mon_port))) {
+        ng_fbusnet_close(fbus);
         gdbnet_close(gdb);
         return 1;
     }
@@ -486,12 +493,21 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         u64 slice = left < 1000000u ? left : 1000000u;
         u64 before = m->cpu.cycles, next;
         u32 keys;
+        int held = 0; /* a debugger or the monitor has the phone stopped */
         if (gdb) {
             gdbnet_poll(gdb);
-            if (!gdbnet_runnable(gdb)) {
-                SDL_Delay(1);
-                continue;
+            held = !gdbnet_runnable(gdb);
+        }
+        if (mon) {
+            ng_monnet_poll(mon, held, 0);
+            if (ng_monnet_quit(mon)) {
+                break;
             }
+            held |= !ng_monnet_runnable(mon);
+        }
+        if (held) {
+            SDL_Delay(1);
+            continue;
         }
         keys = pressed_keys(opt, before, &next);
         if (keys != m->keys) {
@@ -526,6 +542,7 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
         } else if (s != ARM_STOP_BUDGET) {
             sound_close(&snd, m);
             prof_report(m);
+            ng_monnet_close(mon);
             ng_fbusnet_close(fbus);
             gdbnet_close(gdb);
             return report_stop(m, s);
@@ -534,6 +551,7 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
     }
     sound_close(&snd, m);
     prof_report(m);
+    ng_monnet_close(mon);
     ng_fbusnet_close(fbus);
     gdbnet_close(gdb);
     ng_log(NG_LOG_INFO, "ran %llu cycles", (unsigned long long)m->cpu.cycles);
@@ -549,7 +567,9 @@ typedef struct Shared
     Sound *snd;
     struct GdbNet *gdb; /* or NULL */
     NgFbusNet *fbus;    /* or NULL */
+    NgMonNet *mon;      /* or NULL */
     SDL_AtomicInt quit;
+    SDL_AtomicInt end; /* the monitor asked for the run to end */
     SDL_AtomicU32 keys;
     SDL_Mutex *lock; /* the rest */
     u16 fb[NG_LCD_W * NG_LCD_H];
@@ -582,6 +602,13 @@ static int SDLCALL emu_thread(void *data)
         if (sh->gdb) {
             gdbnet_poll(sh->gdb);
             paused = !gdbnet_runnable(sh->gdb);
+        }
+        if (sh->mon) {
+            ng_monnet_poll(sh->mon, paused, halted);
+            paused |= !ng_monnet_runnable(sh->mon);
+            if (ng_monnet_quit(sh->mon)) {
+                SDL_SetAtomicInt(&sh->end, 1);
+            }
         }
         if (keys != m->keys) {
             ng_machine_set_keys(m, keys);
@@ -742,6 +769,9 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     if (opt->fbus_port) {
         sh->fbus = ng_fbusnet_open(&m->asic, opt->fbus_port); /* the reason is logged; the phone runs without */
     }
+    if (opt->mon_port) {
+        sh->mon = ng_monnet_open(m, opt->mon_port); /* likewise */
+    }
     SDL_SetAtomicU32(&sh->keys, m->keys);
     prof_start(m, opt->profile);
     start_ns = prof.start;
@@ -753,7 +783,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
 
     next_frame_ns = start_ns;
     title_ns = start_ns;
-    while (running) {
+    while (running && !SDL_GetAtomicInt(&sh->end)) {
         SDL_Event ev;
         Uint64 now;
         double emu_ns;
@@ -841,6 +871,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         SDL_WaitThread(emu, NULL);
     }
     code = render_error ? 1 : sh->code;
+    ng_monnet_close(sh->mon);
     ng_fbusnet_close(sh->fbus);
     gdbnet_close(sh->gdb);
     sound_close(&snd, m);

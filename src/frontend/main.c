@@ -24,6 +24,7 @@
 #include "log.h"
 #include "machine.h"
 #include "modem.h"
+#include "monnet.h"
 #include "netgw.h"
 #include "nokiadat.h"
 
@@ -131,6 +132,9 @@ static void usage(void)
             "                   480 a Nokia battery (default); 5-49 as on a flasher\n"
             "                   box's service jig starts ENOS in local mode, with no\n"
             "                   user interface\n"
+            "  --adc CH N       what the phone's analogue input CH, 0-13, reads, 0-1023, for\n"
+            "                   this run only: 12 is the battery's voltage, 6 the BSI (see\n"
+            "                   docs/HARDWARE.md, UEM ADC channels); may be repeated\n"
             "  --imei IMEI      use this IMEI for this run only (otherwise a GSM modem's,\n"
             "                   if one is found, or the kept one)\n"
             "  --modem WHERE    look for a GSM modem auto, off or on one port, for this\n"
@@ -170,6 +174,8 @@ static void usage(void)
             "  --gdb-app [PORT]  wait for a debug-built --app and relocate its symbols\n"
             "  --fbus [PORT]    serve the phone's FBUS service port, the bytes on the line,\n"
             "                   on 127.0.0.1:PORT (default 2346)\n"
+            "  --monitor [PORT]  let ngage-emu-gui or a script watch and change the phone's\n"
+            "                   memory and sensor readings, on 127.0.0.1:PORT (default 2347)\n"
             "  --profile        when the run ends, report where the time went (host and\n"
             "                   emulated code) and the phone clock, for finding what is\n"
             "                   slow\n");
@@ -1746,8 +1752,8 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL;
     const char *bt_arg = NULL;
     NgBtHostLink *bt_link = NULL;
-    int net_on = -1; /* -1: as kept */
-    int bsi = -1;    /* -1: a Nokia battery */
+    int net_on = -1;          /* -1: as kept */
+    int adc[NG_ADC_CHANNELS]; /* -1: as a phone on its battery */
     NgBtCpu *bt_module = NULL;
     const char *app = NULL, *recognizer = NULL;
     char *default_recognizer = NULL;
@@ -1763,6 +1769,9 @@ static int cmd_run(int argc, char **argv)
     NgMachine *m;
 
     memset(&opt, 0, sizeof opt);
+    for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
+        adc[i] = -1;
+    }
     for (i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--headless")) {
             opt.headless = 1;
@@ -1796,6 +1805,15 @@ static int cmd_run(int argc, char **argv)
                 opt.fbus_port = atoi(argv[++i]);
                 if (opt.fbus_port < 1 || opt.fbus_port > 65535) {
                     fprintf(stderr, "--fbus: the port must be 1 to 65535\n");
+                    return 1;
+                }
+            }
+        } else if (!strcmp(argv[i], "--monitor")) {
+            opt.mon_port = NG_MON_DEFAULT_PORT;
+            if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') {
+                opt.mon_port = atoi(argv[++i]);
+                if (opt.mon_port < 1 || opt.mon_port > 65535) {
+                    fprintf(stderr, "--monitor: the port must be 1 to 65535\n");
                     return 1;
                 }
             }
@@ -1841,7 +1859,15 @@ static int cmd_run(int argc, char **argv)
                 fprintf(stderr, "--bsi takes a 10-bit reading, 0-1023\n");
                 return 1;
             }
-            bsi = (int)v;
+            adc[NG_ADC_BSI] = (int)v;
+        } else if (!strcmp(argv[i], "--adc") && i + 2 < argc) {
+            char *end, *end2;
+            long ch = strtol(argv[++i], &end, 0), v = strtol(argv[++i], &end2, 0);
+            if (*end || *end2 || ch < 0 || ch >= (long)NG_ADC_CHANNELS || v < 0 || v > (long)NG_ADC_MAX) {
+                fprintf(stderr, "--adc takes a channel, 0-13, and a 10-bit reading, 0-1023\n");
+                return 1;
+            }
+            adc[ch] = (int)v;
         } else if (!strcmp(argv[i], "--modem") && i + 1 < argc) {
             modem_arg = argv[++i];
         } else if (!strcmp(argv[i], "--bluetooth") && i + 1 < argc) {
@@ -2072,9 +2098,15 @@ static int cmd_run(int argc, char **argv)
     }
     memcpy(m->imei, imei, sizeof m->imei);
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
-    if (bsi >= 0) {
-        m->asic.bsi = (u16)bsi;
-        ng_log(NG_LOG_INFO, "BSI reads %d%s", bsi, bsi >= 5 && bsi <= 49 ? ": local mode, no user interface" : "");
+    for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
+        if (adc[i] >= 0) {
+            m->asic.sense.adc[i] = (u16)adc[i];
+            if (i == (int)NG_ADC_BSI) {
+                ng_log(NG_LOG_INFO, "BSI reads %d%s", adc[i], adc[i] >= 5 && adc[i] <= 49 ? ": local mode, no user interface" : "");
+            } else {
+                ng_log(NG_LOG_INFO, "UEM ADC channel %d reads %d", i, adc[i]);
+            }
+        }
     }
     m->card = card.image;
     m->card_blocks = card.blocks;

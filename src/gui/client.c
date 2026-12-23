@@ -1,0 +1,356 @@
+#include "client.h"
+#include "monnet.h"
+
+#define RETRY_MS 200u
+
+enum
+{
+    ASK_HELLO,
+    ASK_STATUS,
+    ASK_REGS,
+    ASK_SENSE,
+    ASK_SET, /* changes readings: answered as ASK_SENSE */
+    ASK_MEM,
+    ASK_POKE,
+    ASK_QUIT
+};
+
+static void drop(GuiClient *c)
+{
+    if (c->sock) {
+        NET_DestroyStreamSocket(c->sock);
+        c->sock = NULL;
+    }
+    c->asked_n = 0;
+    c->setting = 0;
+    c->len = 0;
+    c->have_status = c->have_regs = c->have_sense = 0;
+    c->mem_len = 0;
+}
+
+void gui_client_open(GuiClient *c, int port)
+{
+    gui_client_close(c);
+    c->port = (Uint16)port;
+    c->state = GUI_CLIENT_CONNECTING;
+    c->retry_at = 0;
+    c->error[0] = 0;
+    c->poked = -1;
+}
+
+void gui_client_close(GuiClient *c)
+{
+    drop(c);
+    if (c->addr) {
+        NET_UnrefAddress(c->addr);
+        c->addr = NULL;
+    }
+    c->state = GUI_CLIENT_OFF;
+}
+
+static int ask(GuiClient *c, int kind, const char *line)
+{
+    if (!c->sock || c->asked_n == GUI_CLIENT_QUEUE ||
+        (kind != ASK_HELLO && c->state != GUI_CLIENT_ON) ||
+        !NET_WriteToStreamSocket(c->sock, line, (int)SDL_strlen(line))) {
+        return 0;
+    }
+    c->asked[(c->asked_first + c->asked_n++) % GUI_CLIENT_QUEUE] = (Uint8)kind;
+    c->setting += kind == ASK_SET;
+    return 1;
+}
+
+int gui_client_status(GuiClient *c) { return ask(c, ASK_STATUS, "status\n"); }
+int gui_client_regs(GuiClient *c) { return ask(c, ASK_REGS, "regs\n"); }
+int gui_client_sense(GuiClient *c) { return ask(c, ASK_SENSE, "sense\n"); }
+int gui_client_sense_default(GuiClient *c) { return ask(c, ASK_SET, "sense default\n"); }
+int gui_client_pause(GuiClient *c, int pause) { return ask(c, ASK_STATUS, pause ? "pause\n" : "run\n"); }
+int gui_client_quit(GuiClient *c) { return ask(c, ASK_QUIT, "quit\n"); }
+
+int gui_client_mem(GuiClient *c, int virt, Uint32 addr, int len)
+{
+    char s[48];
+    SDL_snprintf(s, sizeof s, "mem %c %08X %d\n", virt ? 'v' : 'p', (unsigned)addr, len);
+    return ask(c, ASK_MEM, s);
+}
+
+int gui_client_poke(GuiClient *c, int virt, Uint32 addr, const Uint8 *data, int len)
+{
+    char s[2 * 256 + 32];
+    int n = SDL_snprintf(s, sizeof s, "poke %c %08X ", virt ? 'v' : 'p', (unsigned)addr), i;
+    if (len < 1 || len > 256) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        n += SDL_snprintf(s + n, sizeof s - (size_t)n, "%02X", (unsigned)data[i]);
+    }
+    SDL_strlcat(s, "\n", sizeof s);
+    if (!ask(c, ASK_POKE, s)) {
+        return 0;
+    }
+    c->poked = -1;
+    c->poke_want = len;
+    return 1;
+}
+
+/* The new reading shows at once; the answers to requests sent before it
+ * do not put the old one back (see setting). */
+int gui_client_set_adc(GuiClient *c, int channel, int value)
+{
+    char s[32];
+    SDL_snprintf(s, sizeof s, "adc %d %d\n", channel, value);
+    if (!ask(c, ASK_SET, s)) {
+        return 0;
+    }
+    c->sense.adc[channel] = (u16)value;
+    return 1;
+}
+
+int gui_client_set_zocus(GuiClient *c, int ref, int sample)
+{
+    char s[32];
+    SDL_snprintf(s, sizeof s, "zocus %d %d\n", ref, sample);
+    if (!ask(c, ASK_SET, s)) {
+        return 0;
+    }
+    c->sense.zocus_ref = (u16)ref;
+    c->sense.zocus_sample = (u16)sample;
+    return 1;
+}
+
+/* ---- answers ---- */
+
+static int hex_digit(char ch)
+{
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    return ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+}
+
+/* n numbers with commas between them; the text after them, or NULL. */
+static const char *numbers(const char *s, unsigned long *v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        char *end;
+        if (i && *s++ != ',') {
+            return NULL;
+        }
+        v[i] = SDL_strtoul(s, &end, 10);
+        if (end == s) {
+            return NULL;
+        }
+        s = end;
+    }
+    return s;
+}
+
+static int take_sense(GuiClient *c, const char *s)
+{
+    unsigned long adc[NG_ADC_CHANNELS], reads[NG_ADC_CHANNELS], z[3];
+    unsigned i;
+    if (SDL_strncmp(s, "ok sense adc=", 13) || !(s = numbers(s + 13, adc, (int)NG_ADC_CHANNELS)) ||
+        SDL_strncmp(s, " reads=", 7) || !(s = numbers(s + 7, reads, (int)NG_ADC_CHANNELS)) ||
+        SDL_strncmp(s, " zocus=", 7) || !numbers(s + 7, z, 3)) {
+        return 0;
+    }
+    for (i = 0; i < NG_ADC_CHANNELS; i++) {
+        c->sense.adc_reads[i] = (u32)reads[i];
+        if (!c->setting) {
+            c->sense.adc[i] = (u16)adc[i];
+        }
+    }
+    c->sense.zocus_reads = (u32)z[2];
+    if (!c->setting) {
+        c->sense.zocus_ref = (u16)z[0];
+        c->sense.zocus_sample = (u16)z[1];
+    }
+    c->have_sense = 1;
+    return 1;
+}
+
+static int take_status(GuiClient *c, const char *s)
+{
+    char run[16];
+    unsigned long long cycles, ticks;
+    unsigned long hz;
+    if (SDL_sscanf(s, "ok status state=%15s cycles=%llu hz=%lu ticks=%llu", run, &cycles, &hz, &ticks) != 4) {
+        return 0;
+    }
+    SDL_strlcpy(c->run, run, sizeof c->run);
+    c->cycles = cycles;
+    c->hz = hz;
+    c->ticks = ticks;
+    c->have_status = 1;
+    return 1;
+}
+
+static int take_regs(GuiClient *c, const char *s)
+{
+    int i;
+    if (SDL_strncmp(s, "ok regs", 7)) {
+        return 0;
+    }
+    s += 7;
+    for (i = 0; i < 18; i++) {
+        char *end;
+        unsigned long v = SDL_strtoul(s, &end, 16);
+        if (end == s) {
+            return 0;
+        }
+        c->reg[i] = (Uint32)v;
+        s = end;
+    }
+    c->have_regs = 1;
+    return 1;
+}
+
+static int take_mem(GuiClient *c, const char *s)
+{
+    char *end;
+    int n = 0;
+    if (SDL_strncmp(s, "ok mem ", 7)) {
+        return 0;
+    }
+    c->mem_addr = (Uint32)SDL_strtoul(s + 7, &end, 16);
+    s = end + (*end == ' ');
+    for (; s[0] && s[1] && n < (int)NG_MON_MAX_MEM; s += 2) {
+        int hi = hex_digit(s[0]), lo = hex_digit(s[1]);
+        c->mem[n++] = (Sint16)(hi < 0 || lo < 0 ? -1 : hi << 4 | lo);
+    }
+    c->mem_len = n;
+    c->mem_serial++;
+    return 1;
+}
+
+/* One answer; 0 when it is not what was asked for. */
+static int answer(GuiClient *c, const char *s)
+{
+    int kind;
+    if (!c->asked_n) {
+        return 0;
+    }
+    kind = c->asked[c->asked_first];
+    c->asked_first = (c->asked_first + 1) % GUI_CLIENT_QUEUE;
+    c->asked_n--;
+    c->setting -= kind == ASK_SET;
+    if (!SDL_strncmp(s, "err ", 4) && kind != ASK_HELLO) {
+        SDL_strlcpy(c->error, s + 4, sizeof c->error);
+        return 1;
+    }
+    switch (kind) {
+    case ASK_HELLO:
+        if (SDL_strcmp(s, "ok ngage-emu") != 0) {
+            return 0;
+        }
+        c->state = GUI_CLIENT_ON;
+        return 1;
+    case ASK_STATUS:
+        return take_status(c, s);
+    case ASK_REGS:
+        return take_regs(c, s);
+    case ASK_SENSE:
+    case ASK_SET:
+        return take_sense(c, s);
+    case ASK_MEM:
+        return take_mem(c, s);
+    case ASK_POKE:
+        return SDL_sscanf(s, "ok poke %d", &c->poked) == 1;
+    default:
+        return 1;
+    }
+}
+
+/* The next try a moment later, unless there was a connection. */
+static int lost(GuiClient *c)
+{
+    int was_on = c->state == GUI_CLIENT_ON;
+    drop(c);
+    if (was_on) {
+        gui_client_close(c);
+        return 0;
+    }
+    c->retry_at = SDL_GetTicks() + RETRY_MS;
+    return 1;
+}
+
+static int connecting(GuiClient *c)
+{
+    NET_Status st;
+    if (!c->addr) {
+        c->addr = NET_ResolveHostname("127.0.0.1");
+    }
+    if (!c->addr || NET_GetAddressStatus(c->addr) != NET_SUCCESS) {
+        return 1;
+    }
+    if (!c->sock) {
+        if (SDL_GetTicks() < c->retry_at) {
+            return 1;
+        }
+        c->sock = NET_CreateClient(c->addr, c->port, 0);
+        c->retry_at = SDL_GetTicks() + RETRY_MS;
+        return 1;
+    }
+    st = NET_GetConnectionStatus(c->sock);
+    if (st == NET_FAILURE) {
+        return lost(c);
+    }
+    if (st == NET_SUCCESS && !c->asked_n && !ask(c, ASK_HELLO, NG_MON_GREETING "\n")) {
+        return lost(c);
+    }
+    return 1;
+}
+
+int gui_client_poll(GuiClient *c)
+{
+    char buf[4096];
+    int got = 0, i;
+    if (c->state == GUI_CLIENT_OFF) {
+        return 1;
+    }
+    if (c->state == GUI_CLIENT_CONNECTING) {
+        if (!connecting(c)) {
+            return 0;
+        }
+        if (!c->sock || !c->asked_n) {
+            return 1;
+        }
+    }
+    while ((got = NET_ReadFromStreamSocket(c->sock, buf, (int)sizeof buf)) > 0) {
+        for (i = 0; i < got; i++) {
+            if (buf[i] != '\n') {
+                if (c->len + 1 >= sizeof c->line) {
+                    return lost(c);
+                }
+                c->line[c->len++] = buf[i];
+                continue;
+            }
+            c->line[c->len] = 0;
+            c->len = 0;
+            if (!answer(c, c->line)) {
+                return lost(c);
+            }
+        }
+    }
+    return got < 0 ? lost(c) : 1;
+}
+
+int gui_port_free(int port)
+{
+    NET_Address *addr = NET_ResolveHostname("127.0.0.1");
+    NET_Server *s = NULL;
+    SDL_PropertiesID props = ng_mon_server_props();
+    if (addr && NET_WaitUntilResolved(addr, 2000) == NET_SUCCESS) {
+        s = NET_CreateServer(addr, (Uint16)port, props);
+    }
+    SDL_DestroyProperties(props);
+    if (addr) {
+        NET_UnrefAddress(addr);
+    }
+    if (!s) {
+        return 0;
+    }
+    NET_DestroyServer(s);
+    return 1;
+}

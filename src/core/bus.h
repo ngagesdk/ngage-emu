@@ -123,7 +123,8 @@ static inline void ng_bus_charge(NgBus *bus, u32 addr, int cost_n, int cost_s, i
     bus->last_addr = addr;
 }
 
-/* Debugger access: no side effects, no cost, no fault logging. */
+/* Debugger access: no side effects, no cost, no fault logging. Reads RAM,
+ * and flash while it reads as memory; not device registers. */
 int ng_bus_peek(NgBus *bus, u32 addr, int size, u32 *out);
 
 #endif

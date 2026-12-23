@@ -212,21 +212,21 @@ void ng_bus_write(NgBus *bus, u32 addr, u32 value, int size, int *cycles)
 
 int ng_bus_peek(NgBus *bus, u32 addr, int size, u32 *out)
 {
-    NgRegion *r = find(bus, addr);
-    u32 off;
-    if (!r || !r->mem || addr - r->base + (u32)size > r->size) {
+    const NgRegion *r;
+    u32 avail = 0;
+    const u8 *p = ng_bus_direct(bus, addr, 0, &avail, &r);
+    if (!p || avail < (u32)size) {
         return 0;
     }
-    off = addr - r->base;
     switch (size) {
     case 1:
-        *out = r->mem[off];
+        *out = p[0];
         break;
     case 2:
-        *out = (u32)r->mem[off] | ((u32)r->mem[off + 1] << 8);
+        *out = (u32)p[0] | ((u32)p[1] << 8);
         break;
     default:
-        *out = ng_rd32le(r->mem + off);
+        *out = ng_rd32le(p);
         break;
     }
     return 1;

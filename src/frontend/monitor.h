@@ -1,0 +1,66 @@
+/* ngage-emu: the monitor, a line protocol to watch and change the running
+ * phone from another program (ngage-emu-gui, or a script).
+ *
+ * This file is the protocol only (bytes in, bytes out through a callback);
+ * monnet.c carries it over a socket. Everything runs on the emulation's
+ * thread between slices, so no instruction is ever cut in two.
+ *
+ * Text lines, each ended by \n, both ways. The first line must be
+ * "NGMON 1"; anything else ends the connection, so that a web page cannot
+ * talk to the port with an HTTP request. After it every line gets one
+ * answer line, in order, "ok ..." or "err <reason>". Numbers are decimal,
+ * addresses, registers and bytes hexadecimal.
+ *
+ *   status                 ok status state=S cycles=N hz=N ticks=N
+ *   regs                   ok regs R0 ... R15 CPSR SPSR
+ *   mem v|p ADDR LEN       ok mem ADDR BYTES
+ *   poke v|p ADDR BYTES    ok poke N
+ *   sense                  ok sense adc=V,... reads=N,... zocus=REF,SAMPLE,READS
+ *   adc CHANNEL VALUE      as sense
+ *   zocus REF SAMPLE       as sense
+ *   sense default          as sense
+ *   pause, run             as status
+ *   quit                   ok quit
+ *
+ * S is running, paused (by "pause"), debugger (a GDB client holds the
+ * phone) or stopped (it switched off or the emulation cannot go on).
+ * ticks counts the phone's 32768 Hz clock since its last reset. v takes
+ * virtual addresses as the MMU maps them at that moment, for whichever
+ * process runs; p physical ones. mem gives "--" for a byte that is not
+ * RAM or flash: device registers are left out, since reading one can
+ * change it. poke changes RAM only and says how many bytes it changed;
+ * it stops at the first it cannot. */
+#ifndef NG_MONITOR_H
+#define NG_MONITOR_H
+
+#include "machine.h"
+
+#define NG_MON_GREETING "NGMON 1"
+#define NG_MON_MAX_MEM  4096u /* bytes a mem or poke line can carry */
+#define NG_MON_LINE     (2u * NG_MON_MAX_MEM + 64u)
+
+typedef void (*NgMonSend)(void *ctx, const char *data, size_t len);
+
+typedef struct NgMonitor
+{
+    NgMachine *m;
+    NgMonSend send;
+    void *ctx;
+    char line[NG_MON_LINE];
+    size_t len;
+    int greeted;
+    int refused; /* the client does not speak the protocol: drop it */
+    int paused;  /* "pause" was sent */
+    int quit;    /* "quit" was sent: end the run */
+    /* Set by the host. */
+    int debugger, stopped;
+} NgMonitor;
+
+void ng_mon_init(NgMonitor *mon, NgMachine *m, NgMonSend send, void *ctx);
+/* A client connected, or went away: the phone runs on. */
+void ng_mon_attach(NgMonitor *mon);
+void ng_mon_detach(NgMonitor *mon);
+/* Bytes from the client. */
+void ng_mon_input(NgMonitor *mon, const char *data, size_t len);
+
+#endif

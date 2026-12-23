@@ -9,6 +9,8 @@
 
 SDL3 and libaaruformat are fetched and linked statically by CMake. Use `-DNGEMU_AARUFORMAT=OFF` to build without libaaruformat.
 
+The front-end `ngage-emu-gui` draws its window with [Nuklear](https://github.com/Immediate-Mode-UI/Nuklear) and its SDL3 backend, fetched the same way. Use `-DNGEMU_GUI=OFF` to build without it.
+
 ## Standard build
 
 ```sh
@@ -110,4 +112,4 @@ cmake -S . -B build -G Ninja -DFETCHCONTENT_SOURCE_DIR_AARUFORMAT=<source-direct
 cmake --build build
 ```
 
-SDL3 and SDL3_net are fetched separately at pinned versions.
+SDL3, SDL3_net and Nuklear are fetched separately at pinned versions.

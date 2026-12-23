@@ -417,18 +417,16 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
  * check reads 6.0 mV a step); [DEV] the rest as a NEM-4 read them
  * through ENOS's energy management server (ngflash diag, phone on the
  * Twister, no charger), raw. Names after the slash are [HYP]. */
-#define UEM_ADC_CTRL  0x39u
-#define ADC_UEM_COUNT 14u
-#define ADC_UEM_BSI   6u
+#define UEM_ADC_CTRL 0x39u
 
-static const u16 adc_uem_value[ADC_UEM_COUNT] = {
+static const u16 adc_uem_value[NG_ADC_CHANNELS] = {
     0,                  /* 0: not read by ENOS */
     288,                /* 1: logical 5 / battery temperature, 301 K */
     1007,               /* 2: logical 9 */
     1010,               /* 3: logical 10, read by the radio code / a temperature */
     682,                /* 4: logical 8 */
     5,                  /* 5: logical 6, read by the accessory code */
-    NG_UEM_ADC_BATTERY, /* 6: logical 4, BSI (NgAsic.bsi) */
+    NG_UEM_ADC_BATTERY, /* 6: logical 4, BSI */
     505,                /* 7: logical 11 */
     328,                /* 8: logical 12 */
     1,                  /* 9: logical 2 / charger voltage, none */
@@ -438,16 +436,14 @@ static const u16 adc_uem_value[ADC_UEM_COUNT] = {
     1002,               /* 13: logical 7 / VBACK? */
 };
 
-static u32 uem_adc(const NgAsic *a)
+static u32 uem_adc(NgAsic *a)
 {
     unsigned field = (unsigned)(a->adc_sel >> 11);
-    if (!(field & 1u) || (field >> 1) >= ADC_UEM_COUNT) {
+    if (!(field & 1u) || (field >> 1) >= NG_ADC_CHANNELS) {
         return 0;
     }
-    if ((field >> 1) == ADC_UEM_BSI) {
-        return a->bsi;
-    }
-    return adc_uem_value[field >> 1];
+    a->sense.adc_reads[field >> 1]++;
+    return a->sense.adc[field >> 1];
 }
 
 /* UEM loop-backs for ENOS's power-on self-tests [ROM: St_func.c, flash
@@ -823,10 +819,11 @@ static void sbus_command(NgAsic *a, u16 cmd)
             v = lprf_read(a, sbus_index(cmd) & 0x1Fu);
         }
         if (sbus_index(cmd) == ZOCUS_REF) {
-            v = ZOCUS_REF_VALUE;
+            v = a->sense.zocus_ref;
         }
         if (sbus_index(cmd) == ZOCUS_SAMPLE) {
-            v = ZOCUS_SAMPLE_VAL;
+            v = a->sense.zocus_sample;
+            a->sense.zocus_reads++;
         }
         switch (sbus_index(cmd)) {
         case UEM_REG(0x0B):
@@ -3729,7 +3726,8 @@ void ng_asic_reset(NgAsic *a)
     u16 *fb = a->lcd_fb;
     u32 pixels = a->lcd_pixels;
     const char *imei = a->imei;
-    u16 bsi = a->bsi, cause = a->reset_cause;
+    NgSense sense = a->sense; /* the battery stays in */
+    u16 cause = a->reset_cause;
     void (*fbus_out)(void *, u8) = a->fbus_out; /* so does what is on the FBUS port */
     void *fbus_out_ctx = a->fbus_out_ctx;
     const NgBtHost *bt_host = a->bt.host; /* the host's controller stays attached */
@@ -3753,7 +3751,7 @@ void ng_asic_reset(NgAsic *a)
     a->lcd_fb = fb;
     a->lcd_pixels = pixels;
     a->imei = imei;
-    a->bsi = bsi;
+    a->sense = sense;
     a->fbus_out = fbus_out;
     a->fbus_out_ctx = fbus_out_ctx;
     a->bt.host = bt_host;
@@ -3824,6 +3822,14 @@ static void map_ticks(NgRegion *r, int rd, int wr, NgIoTicks fn)
     }
 }
 
+void ng_asic_sense_defaults(NgSense *s)
+{
+    memset(s, 0, sizeof *s);
+    memcpy(s->adc, adc_uem_value, sizeof s->adc);
+    s->zocus_ref = ZOCUS_REF_VALUE;
+    s->zocus_sample = ZOCUS_SAMPLE_VAL;
+}
+
 void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)
 {
     a->bus = bus;
@@ -3831,7 +3837,7 @@ void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)
     cpu->rom_hle = rom_hle;
     cpu->rom_hle_ctx = a;
     a->sbus_regs[UEM_RTC_SET] = UEM_RTC_SET_VALUE; /* power-on, see UEM_RTC_SET */
-    a->bsi = NG_UEM_ADC_BATTERY;
+    ng_asic_sense_defaults(&a->sense);
     map_ticks(ng_bus_map_io(bus, "onchip", NG_ISRAM_PA, NG_ISRAM_SIZE, onchip_read, onchip_write, a, 0, 0),
               TICKS_ISRAM_R, TICKS_ISRAM_W, NULL);
     ng_bus_map_io(bus, "memctl", NG_MEMCTL_PA, NG_MEMCTL_SIZE, memctl_read, memctl_write, a,

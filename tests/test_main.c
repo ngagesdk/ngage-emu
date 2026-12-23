@@ -64,6 +64,7 @@ int main(void)
     test_gprs();
     test_btmod();
     test_gdb();
+    test_monitor();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

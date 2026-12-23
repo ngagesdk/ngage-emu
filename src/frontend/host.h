@@ -25,6 +25,7 @@ typedef struct NgHostOptions
     int gdb_port;        /* serve the GDB remote protocol on this port; 0 = no */
     int gdb_wait;        /* 0 = run, 1 = wait at boot, 2 = wait for the application */
     int fbus_port;       /* serve the phone's FBUS port on this TCP port; 0 = no */
+    int mon_port;        /* serve the monitor on this port (monnet.h); 0 = no */
     struct NgNetGw *net; /* the phone's way to the host's network; NULL: none */
 } NgHostOptions;
 

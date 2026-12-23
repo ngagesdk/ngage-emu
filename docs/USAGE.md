@@ -59,6 +59,36 @@ ngage-emu modem [auto|off|PORT]
 ngage-emu keys
 ```
 
+## Front-end
+
+`ngage-emu-gui` starts the emulator and works on the phone while it runs. It
+looks for `ngage-emu` next to itself; another one can be chosen under Launch,
+Files. The emulator is a program of its own with its own window, so the
+front-end does not slow it down.
+
+| Tab | What it does |
+|---|---|
+| Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
+| Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
+| Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. While no phone runs, the next one starts with what is set here |
+| Log | What the emulator prints |
+
+Stop ends the run the way closing the emulator's window does: the phone's
+state is kept. Force end is for an emulator that no longer answers, and loses
+what the phone saved in that run.
+
+Virtual addresses are those of the process that runs at that moment. Pause
+the phone first to look at or change a program's memory reliably. Device
+registers cannot be shown, since reading one can change it, and flash cannot
+be written.
+
+The phone's battery meter follows the battery's voltage. Started at 3.48 V
+the phone still works; at 3.22 V it switches itself off after a few seconds.
+When the voltage of a running phone drops to 3.35 V or less, it closes its
+programs and switches off within a minute.
+
+Connect reaches an emulator that was started elsewhere with `--monitor`.
+
 ## Run options
 
 Common options include:
@@ -70,6 +100,7 @@ Common options include:
 --fullscreen
 --imei IMEI
 --bsi N
+--adc CH N
 --modem auto|off|PORT
 --network on|off
 --cid CID
@@ -83,6 +114,7 @@ Common options include:
 --no-idle-skip
 --profile
 --trace-mmcif
+--monitor [PORT]
 ```
 
 Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 100 ms. Repeat `--press` up to 32 times. Run `ngage-emu keys` to list key names.
@@ -90,6 +122,8 @@ Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 1
 Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 
 Use `--bsi N` to set the battery's BSI reading (0-1023) for a run. The default, 480, is a Nokia battery. A reading of 5-49, such as the 14 a flasher box's service jig gives, starts the firmware in local mode: no user interface, as on a phone on the box.
+
+Use `--adc CH N` to set what one channel, 0-13, of the phone's analogue inputs reads (0-1023); it can be repeated. `--adc 12 420` is a battery at 3.67 V, and `--bsi N` is the same as `--adc 6 N`. See [UEM ADC channels](HARDWARE.md#uem-adc-channels-and-how-service-software-reads-them).
 
 ## Memory cards
 
@@ -304,6 +338,31 @@ ngage-emu run --fbus [PORT]
 ```
 
 The bytes on the line are carried as they are over TCP on 127.0.0.1. The default port is 2346.
+
+## Monitor
+
+`--monitor [PORT]` lets a program watch and change the running phone, on
+127.0.0.1 (port 2347 by default), one program at a time. `ngage-emu-gui` uses
+it; a script can as well. It is a line protocol: every line gets one answer
+line, `ok ...` or `err <reason>`. The first line has to be `NGMON 1`.
+
+```text
+status                 ok status state=running cycles=N hz=N ticks=N
+regs                   ok regs R0 ... R15 CPSR SPSR
+mem v|p ADDR LEN       ok mem ADDR BYTES          virtual or physical, up to 4096 bytes
+poke v|p ADDR BYTES    ok poke N                  RAM only; N bytes were changed
+sense                  ok sense adc=... reads=... zocus=REF,SAMPLE,READS
+adc CHANNEL VALUE      as sense
+zocus REF SAMPLE       as sense
+sense default          as sense
+pause, run             as status
+quit                   ok quit                    ends the run; the state is kept
+```
+
+Addresses and bytes are hexadecimal, other numbers decimal. `mem` gives `--`
+for a byte that is neither RAM nor flash. `src/frontend/monitor.h` has the
+details. Anyone who can open a connection on this computer can use the port
+while the emulator runs with it.
 
 ## Controls
 

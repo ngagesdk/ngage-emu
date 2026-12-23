@@ -97,6 +97,19 @@ elseif(MSVC)
   set(NGEMU_WARN /W4 /wd4100)
 endif()
 
+# The front-end, ngage-emu-gui, draws its window with Nuklear and its SDL3
+# backend: headers only, fetched the same way and pinned to a release.
+option(NGEMU_GUI "Build the front-end ngage-emu-gui" ON)
+set(NGEMU_NUKLEAR_TAG "v4.13.4" CACHE STRING "Nuklear git tag to fetch")
+if(NGEMU_GUI)
+  FetchContent_Declare(nuklear
+    GIT_REPOSITORY https://github.com/Immediate-Mode-UI/Nuklear.git
+    GIT_TAG        ${NGEMU_NUKLEAR_TAG}
+    GIT_SHALLOW    TRUE
+    GIT_PROGRESS   TRUE)
+  FetchContent_MakeAvailable(nuklear)
+endif()
+
 # Whole-program optimisation where the toolchain has it: the interpreter's
 # small helpers sit in several files and need inlining across them.
 include(CheckIPOSupported)
@@ -153,7 +166,7 @@ set_source_files_properties(src/frontend/btwsl.c PROPERTIES INCLUDE_DIRECTORIES
 # Command-line frontend with the SDL3 backend.
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c src/frontend/aaruimg.c
-  src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c
+  src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c src/frontend/monitor.c src/frontend/monnet.c
   src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c)
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(WIN32)
@@ -175,6 +188,21 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
     MACOSX_BUNDLE_COPYRIGHT "Copyright 2026 Michael Fitzmayer")
+endif()
+
+# The front-end: a window that starts ngage-emu and talks to it.
+if(NGEMU_GUI)
+  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/memview.c
+    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/nk.c)
+  target_include_directories(ngage-emu-gui PRIVATE src/frontend)
+  target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer)
+  target_link_libraries(ngage-emu-gui PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
+  target_compile_options(ngage-emu-gui PRIVATE ${NGEMU_WARN})
+  if(MSVC)
+    set_source_files_properties(src/gui/nk.c PROPERTIES COMPILE_OPTIONS "/W0")
+  else()
+    set_source_files_properties(src/gui/nk.c PROPERTIES COMPILE_OPTIONS "-w")
+  endif()
 endif()
 
 # Profile-guided optimisation (README, "A faster build"): configure with
@@ -286,7 +314,7 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
@@ -295,8 +323,9 @@ add_test(NAME ngcore-tests COMMAND ngcore-tests)
 # Input mapping tests (keyboard/gamepad to N-Gage keys; needs SDL, no window).
 add_executable(ngfront-tests tests/test_input.c src/frontend/input.c
   tests/test_card.c src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c
-  tests/test_modem.c tests/test_bthost.c tests/test_netgw.c src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c)
-target_include_directories(ngfront-tests PRIVATE src/frontend)
+  tests/test_modem.c tests/test_bthost.c tests/test_netgw.c src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c
+  tests/test_gui.c src/gui/options.c src/gui/client.c src/gui/readings.c src/frontend/monitor.c src/frontend/monnet.c)
+target_include_directories(ngfront-tests PRIVATE src/frontend src/gui)
 target_link_libraries(ngfront-tests PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(WIN32)
   target_link_libraries(ngfront-tests PRIVATE setupapi winusb)
@@ -307,7 +336,7 @@ add_test(NAME ngfront-tests COMMAND ngfront-tests)
 # First-run and replacement tests use a private data directory and mock dialogs.
 add_executable(ngsetup-tests tests/test_setup.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c src/frontend/aaruimg.c
-  src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c
+  src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c src/frontend/monitor.c src/frontend/monnet.c
   src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c)
 target_include_directories(ngsetup-tests PRIVATE src/frontend)
 target_link_libraries(ngsetup-tests PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)

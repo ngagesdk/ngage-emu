@@ -22,7 +22,7 @@ It boots to the home screen and runs games from a memory card.
 | SIM card | A made-up test card |
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; no calls or SMS |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
-| Battery, charger, power sensors | Fixed values |
+| Battery, charger, power sensors | Fixed values, which can be changed while it runs; no charging |
 
 Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KNOWN-ISSUES.md).
 
@@ -30,7 +30,7 @@ Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KN
 
 Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) for the latest build:
 
-- Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`. The Visual C++ Redistributable may be required.
+- Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
 - macOS 11 or newer, Apple silicon and Intel: extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. The application is not notarized by Apple, so macOS refuses the first start: go to System Settings, Privacy & Security, and choose Open Anyway.
 
 The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngrescue.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
@@ -85,6 +85,8 @@ ngage-emu run                         # empty temporary memory card
 ngage-emu run <folder-or-zip>         # memory card made from a folder or zip
 ngage-emu run <card.aaruf>            # AaruFormat memory card image
 ```
+
+`ngage-emu-gui` is a front-end with a window: it starts the emulator with the options chosen there, and shows and changes the running phone's memory, voltages and other sensor readings. See [Front-end](docs/USAGE.md#front-end).
 
 See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on macOS, the command is `ngage-emu.app/Contents/MacOS/ngage-emu`), controls, applications, memory cards, sound, GDB, and troubleshooting.
 

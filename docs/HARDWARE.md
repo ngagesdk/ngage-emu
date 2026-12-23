@@ -842,6 +842,36 @@ same, converted). 0x515B7F40 maps logical to UEM channels and
 emulator returns these raw values (the smaller of a range), with a
 Nokia battery's BSI and 3.9 V for VBAT instead of the box's.
 
+What ENOS makes of a raw reading [run]: set with `run --adc`, asked over
+FBUS (message 0x11, below) on the emulated phone, which has no real phone's
+calibration:
+
+| UEM | Converted value |
+|---|---|
+| 12 | battery voltage, 2562 + 2.6278 x raw, mV |
+| 9 | 15.6396 x raw, [HYP] charger voltage in mV |
+| 10 | 1.41736 x raw, [HYP] charger current in mA |
+| 6 | 1000 x raw / (1023 - raw): the BSI resistor in 0.1 kOhm against the 100k pull-up; 32767 from 1008 on |
+| 4, 5, 7, 8, 13 | 1.31958 x raw |
+| 1, 3 | a temperature in K, not linear: 0 gives 0, 1 551, 64 348, 128 326, 256 305, 512 282, 768 261, 896 247, 960 236, 1008 217, 1023 0 |
+| 2 | about 935 - 0.99 x raw, 0 from 946 on; unit not known |
+
+Against the NEM-4 on the Twister, the table above: channel 12 gives 4493 for
+its raw 735 where the phone said 4601, channels 1, 3, 6, 9 and 10 differ by
+at most 7, channels 4, 5 and 13 are lower by a factor of about 2.1, and 7 and
+8 higher by one of 1.34. [HYP] The
+phone's own calibration values make the difference. The emulator's battery
+raw 650, chosen as 3.9 V at the 6.0 mV a step of ENOS's battery check, is
+4270 mV in this conversion.
+
+Battery voltage at the start [run], through that conversion: at 4270, 3899,
+3665 and 3481 mV the phone starts, with fewer bars in its battery meter the
+lower it is; at 3218 and 2824 mV ENOS stops feeding the UEM's watchdog and
+the phone switches off 3.5 s after power-on. Lowered on a phone that is at
+the home screen to 3350 or 3200 mV, ENOS has Symbian end its programs and
+stops feeding the watchdog; the phone is off about 41 s later. The levels
+between were not tried.
+
 [ROM] Over FBUS, ENOS's energy management server is resource 0x17 (its
 dispatcher at 0x515937E0 keys on resource << 8 | message id). Message
 0x0F (payload: utid 0F channel n) answers 0x10 with the average of n raw
