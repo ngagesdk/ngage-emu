@@ -227,6 +227,25 @@ static int may_leave(GuiApp *a)
     return 0;
 }
 
+/* Nuklear takes one character at a time; an input method may bring more. */
+static void type_text(GuiApp *a, const SDL_Event *e)
+{
+    const char *s = e->text.text;
+    while (s && *s) {
+        SDL_Event one = *e;
+        char ch[5];
+        const char *next = s;
+        size_t n;
+        SDL_StepUTF8(&next, NULL);
+        n = SDL_min((size_t)(next - s), sizeof ch - 1);
+        SDL_memcpy(ch, s, n);
+        ch[n] = 0;
+        one.text.text = ch;
+        nk_sdl_handle_event(a->ctx, &one);
+        s = next;
+    }
+}
+
 /* One event; 0 to leave. */
 static int handle_event(GuiApp *a, SDL_Event *e, int *rescale)
 {
@@ -240,6 +259,10 @@ static int handle_event(GuiApp *a, SDL_Event *e, int *rescale)
     }
     if (e->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
         *rescale = 1;
+        return 1;
+    }
+    if (e->type == SDL_EVENT_TEXT_INPUT) {
+        type_text(a, e);
         return 1;
     }
     SDL_ConvertEventToRenderCoordinates(a->renderer, e);
@@ -304,6 +327,7 @@ int main(int argc, char **argv)
     a->speed_mhz = a->speed_percent = -1.0;
     a->channel = (int)NG_ADC_VBAT;
     a->log_follow = 1;
+    a->msg_view.follow = 1;
     a->mem.addr = 0x0A000000u;
     SDL_strlcpy(a->mem.addr_text, "0A000000", sizeof a->mem.addr_text);
     /* The rate and the kind of bit are those measured (fault.h). */
@@ -324,6 +348,7 @@ int main(int argc, char **argv)
     }
     save_options(a);
     gui_conn_close(a);
+    gui_modem_close(a);
     gui_client_close(&a->client);
     nk_sdl_shutdown(a->ctx);
     SDL_DestroyRenderer(a->renderer);

@@ -228,6 +228,7 @@ typedef struct NgAsic
     NgTone tone;             /* the tones it is asked to play */
     NgCell cell;             /* the GSM cell it receives (cell.h) */
     u32 cell_dropped;        /* cell messages the full ring had no room for */
+    struct NgPnLog *pn_log;  /* where the messages with the DSP are recorded, or NULL */
     u8 rom_seen[128];        /* on-chip ROM entries already reported, one bit a word */
     const char *imei;        /* the phone's IMEI, 15 digits (set by the machine; NULL: none) */
     NgMmc mmc;               /* MMC host controller 0x120600, see mmc.h */
@@ -249,6 +250,10 @@ typedef struct NgAsic
 
 void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu);
 /* The SIM card's contacts close or open. */
+/* Puts a PhoNet frame of n bytes, header first, in the mailbox as if the
+ * cellular DSP had sent it. Returns 0, with the reason in err, if the phone
+ * cannot take it. */
+int ng_asic_dsp_inject(NgAsic *a, const u8 *frame, u32 n, char *err, int errlen);
 void ng_asic_sim_contact(NgAsic *a, int closed);
 /* The battery was gone and is back: what a restart keeps in the chips is
  * lost, except the clock and what else the backup battery holds. */

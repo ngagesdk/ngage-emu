@@ -2,10 +2,12 @@
  * client against the emulator's own monitor server on 127.0.0.1. */
 #include "client.h"
 #include "monnet.h"
+#include "msgname.h"
 #include "options.h"
 #include "readings.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void test_gui(int *checks, int *failures);
@@ -212,6 +214,9 @@ static void test_readings(void)
 static void test_client(void)
 {
     static GuiClient client;
+    static GuiMsgs msgs;
+    static const Uint8 message[10] = { 0x12, 0x00, 0x7C, 0xF0, 0xFF, 0xFF, 0x03, 0x01, 0x00, 0xA0 }, big[NG_PN_BYTES] = { 0x12 };
+    int i;
     static u8 ram[MEM_LEN];
     static const Uint8 data[3] = { 0xDE, 0xAD, 0x42 };
     NgMachine *m = (NgMachine *)SDL_calloc(1, sizeof *m);
@@ -307,6 +312,40 @@ static void test_client(void)
     UNTIL(client.asked_n == 0);
     CHECK("gui: no faults", client.fault_n, 0);
 
+    /* messages with the radio side */
+    client.msgs = &msgs;
+    gui_client_msgs(&client);
+    gui_client_ask_level(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: no messages", msgs.n, 0);
+    CHECK("gui: level", client.have_level && client.level == -60, 1);
+    CHECK("gui: too short", gui_client_send(&client, message, 5), 0);
+    gui_client_send(&client, message, (int)sizeof message);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: nobody listens", client.error[0] != 0, 1);
+    client.error[0] = 0;
+    m->asic.dsp_m2d_msgs = 1;
+    gui_client_send(&client, message, (int)sizeof message);
+    gui_client_level(&client, -99);
+    CHECK("gui: level at once", client.level, -99);
+    gui_client_msgs(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: level set", ng_cell_level(&m->asic.cell), -99);
+    CHECK("gui: message", msgs.n == 1 && msgs.msg[0].way == NG_PN_PUT_IN && msgs.msg[0].n == sizeof message, 1);
+    CHECK("gui: its length made right", msgs.msg[0].data[5], sizeof message - NG_PN_HEAD);
+    for (i = 0; i < 200; i++) {
+        ng_pnlog_add(m->asic.pn_log, NG_PN_FROM_PHONE, 1, 1, big, sizeof big);
+    }
+    gui_client_msgs(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: more than fit in a line", msgs.n == 201 && msgs.lost == 0 && client.msg_next == 201, 1);
+    for (i = 0; i < 300; i++) {
+        ng_pnlog_add(m->asic.pn_log, NG_PN_FROM_PHONE, 1, 1, big, sizeof big);
+    }
+    gui_client_msgs(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: missed ones", msgs.lost, 300 - NG_PN_MSGS);
+
     /* memory */
     gui_client_poke(&client, 0, RAM_PA + 1, data, 3);
     serial = client.mem_serial;
@@ -340,12 +379,75 @@ static void test_client(void)
     SDL_free(m);
 }
 
+static void named(const char *hex, int from_phone, const char *want, int routine)
+{
+    u8 b[64];
+    char name[128];
+    int n = 0;
+    for (; hex[0]; hex += 2) {
+        char two[3] = { hex[0], hex[1], 0 };
+        b[n++] = (u8)strtoul(two, NULL, 16);
+    }
+    gui_msg_name(b, n, from_phone, name, sizeof name);
+    if (strcmp(name, want) != 0) {
+        printf("name: \"%s\", want \"%s\"\n", name, want);
+    }
+    CHECK(want, strcmp(name, want), 0);
+    CHECK(want, gui_msg_routine(b, n, from_phone), routine);
+}
+
+/* Messages of a run of the phone, and what they are. */
+static void test_names(void)
+{
+    char name[128];
+    u8 b[64] = { 0x12, 0x00, 0x7C, 0xF0 };
+    int id, way, n, empty = 0;
+    named("00007CD000020400", 0, "Registers with the phone", 0);
+    named("127C00D000020500", 1, "Registration accepted", 0);
+    named("12007CF000050301008680", 0, "Asks for a block to send", 0);
+    named("127C00F000A80103005601000000FFFFFFFF", 1, "Synchronise to carrier 0", 0);
+    named("12007CF00012030100804000000014E1000000004C023E00", 0, "Synchronised to carrier 0", 0);
+    named("127C00F0003801030002041303000000005050000000", 1, "Cell set-up: broadcast channel", 0);
+    named("12007CF00025030100806013000014E2000000001506210001F02B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "Paging channel: paging request 1", 1);
+    named("12007CF00025030100806013000014E2000000001506210109F02B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "Paging channel: paging request 1", 0);
+    named("12007CF00025030100805013000014ED0000000059061A0000000000000000000000000000000000000000", 0, "Broadcast: system information 2", 1);
+    named("12007CF00025030100805013000015860000000001060080005858EF802B2B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "Broadcast: system information 13", 1);
+    named("12007CF0000C030100A00000C4C400000000", 0, "Signal level -60 dBm", 1);
+    named("127C00F0000C0103000C0000006A00000000", 1, "Send an access burst, value 00", 0);
+    named("12007CF00008030100840000165A", 0, "Access burst sent, value 00", 0);
+    named("12007CF000250301008060130000165C000000002D063F004160000921632B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "Paging channel: immediate assignment", 0);
+    named("127C00F000200103001B00800000013F4905087000F110FFFE330809101010325476982B2B00", 1, "To the network: link set-up (SABM), location updating request", 0);
+    named("12007CF00025030100808013000016B60000000001734905087000F110FFFE330809101010325476982B2B", 0, "From the network: acknowledged (UA), location updating request", 0);
+    named("12007CF00025030100808013000016E90000000003001D050200F11000012B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "From the network: location updating accept", 0);
+    named("12007CF000250301008080130000171C0000000003020D060D002B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B", 0, "From the network: channel release", 0);
+    named("127C00F000200103001B008000000103012B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B2B00", 1, "To the network: nothing to send", 0);
+    named("127C00F3001A0129000000E15FFF1B800000", 1, "Tone on, 1760 Hz", 0);
+    named("127C00F3001A0129000100000507002200", 1, "Volume 5, 7", 0);
+    named("127C00F20006013600035555", 1, "(not known)", 0);
+    /* nothing reads past a message cut short */
+    for (id = 0; id < 256; id++) {
+        for (way = 0; way < 2; way++) {
+            for (n = 0; n < 64; n++) {
+                u8 *cut = (u8 *)malloc((size_t)n + 1);
+                b[9] = (u8)id;
+                b[10] = (u8)(n * 16);
+                memcpy(cut, b, (size_t)n);
+                gui_msg_name(cut, n, way, name, sizeof name);
+                empty += !name[0];
+                free(cut);
+            }
+        }
+    }
+    CHECK("gui: always a name", empty, 0);
+}
+
 void test_gui(int *checks, int *failures)
 {
     g_checks = checks;
     g_failures = failures;
     test_options();
     test_readings();
+    test_names();
     if (!NET_Init()) {
         printf("FAIL gui: %s\n", SDL_GetError());
         (*failures)++;

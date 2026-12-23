@@ -142,6 +142,7 @@ add_library(ngcore STATIC
   src/core/btcpu.c
   src/core/tone.c
   src/core/cell.c
+  src/core/pnlog.c
   src/core/gprs.c
   src/core/battery.c
   src/core/fault.c
@@ -194,8 +195,8 @@ endif()
 
 # The front-end: a window that starts ngage-emu and talks to it.
 if(NGEMU_GUI)
-  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c
-    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c)
+  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/modemview.c src/gui/msgname.c
+    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c src/frontend/atcmd.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
   target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer)
   target_link_libraries(ngage-emu-gui PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
@@ -326,7 +327,7 @@ add_test(NAME ngcore-tests COMMAND ngcore-tests)
 add_executable(ngfront-tests tests/test_input.c src/frontend/input.c
   tests/test_card.c src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c
   tests/test_modem.c tests/test_bthost.c tests/test_netgw.c src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c
-  tests/test_gui.c src/gui/options.c src/gui/client.c src/gui/readings.c src/frontend/monitor.c src/frontend/monnet.c)
+  tests/test_gui.c src/gui/options.c src/gui/client.c src/gui/msgname.c src/gui/readings.c src/frontend/monitor.c src/frontend/monnet.c)
 target_include_directories(ngfront-tests PRIVATE src/frontend src/gui)
 target_link_libraries(ngfront-tests PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(WIN32)

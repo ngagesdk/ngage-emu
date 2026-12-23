@@ -34,6 +34,16 @@ typedef struct NgAtLink
 #define NG_AT_TIMEOUT -1 /* the modem fell silent before a final result */
 #define NG_AT_IO      -2 /* the link failed */
 
+/* Told of every line sent (sent 1) and received, by whoever wants to show
+ * them; NULL: nobody. */
+typedef void NgAtTrace(void *ctx, int sent, const char *line);
+void ng_at_set_trace(NgAtTrace *trace, void *ctx);
+
+/* Is cmd known only to ask, or to change no more than how answers look?
+ * Anything else may cost money (a call, a message, data), use up tries of
+ * a PIN, or change what the modem keeps. */
+int ng_at_harmless(const char *cmd);
+
 /* Sends cmd (without its CR) and collects the information lines of the
  * answer in text (lines joined by '\n', the echo left out; text may be
  * NULL). timeout_ms is how long the modem may stay silent. Returns one of
@@ -48,6 +58,24 @@ int ng_at_sync(const NgAtLink *l, int tries, int timeout_ms);
  * valid check digit, possibly after "+CGSN:" or "+GSN:" and in quotes.
  * Returns 1 and the IMEI in out; 0 if there is none. */
 int ng_at_parse_imei(const char *text, char out[NG_IMEI_DIGITS + 1]);
+
+/* A console: lines typed go to the modem as they are, and what comes back
+ * goes to the trace a line at a time, also what the modem says unasked. */
+typedef struct NgAtConsole
+{
+    const NgAtLink *link;
+    char line[256];
+    int len;
+    char sent[256]; /* the last command, whose echo is left out */
+} NgAtConsole;
+
+void ng_at_console_init(NgAtConsole *c, const NgAtLink *l);
+/* Sends a line and its CR. One that ends in ^Z, those two characters or the
+ * code 1Ah, ends an SMS's text: it goes without a CR; ^[ gives up. 0 when
+ * the link failed. */
+int ng_at_console_send(NgAtConsole *c, const char *line);
+/* Takes what comes within timeout_ms; 0 when the link failed. */
+int ng_at_console_poll(NgAtConsole *c, int timeout_ms);
 
 #define NG_AT_ID_LEN 64
 

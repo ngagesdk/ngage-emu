@@ -14,17 +14,20 @@
 #include "gprs.h"
 #include "ng_types.h"
 
-#define NG_CELL_ARFCN 0u       /* the carrier: the one ENOS tries first with no stored list */
-#define NG_CELL_BSIC  0x13u    /* NCC 2, BCC 3 */
-#define NG_CELL_LEVEL (-60)    /* received level in dBm: a strong signal, full bars */
-#define NG_CELL_HYPER 2715648u /* frame numbers wrap here */
-#define NG_CELL_DLQ   4u       /* downlink frames that can wait */
+#define NG_CELL_ARFCN     0u     /* the carrier: the one ENOS tries first with no stored list */
+#define NG_CELL_BSIC      0x13u  /* NCC 2, BCC 3 */
+#define NG_CELL_LEVEL     (-60)  /* received level in dBm: a strong signal, full bars */
+#define NG_CELL_LEVEL_MIN (-110) /* RXLEV 0 and 63 (45.008 8.1.4) */
+#define NG_CELL_LEVEL_MAX (-47)
+#define NG_CELL_HYPER     2715648u /* frame numbers wrap here */
+#define NG_CELL_DLQ       4u       /* downlink frames that can wait */
 
 /* Sends a DSP-to-MCU F0 message: the PhoNet object it is for, id, payload. */
 typedef void NgCellSend(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n);
 
 typedef struct NgCell
 {
+    s8 level;    /* received level in dBm, 0: NG_CELL_LEVEL; stays through ng_cell_start */
     u8 on;       /* frame clock running */
     u32 hz;      /* CPU clock the clock was set up with */
     u64 base_at; /* cycle frame base_frame started */
@@ -62,6 +65,9 @@ void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
 /* A message on the packet data resource (0xFD) from ENOS. */
 void ng_cell_data(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n, NgCellSend *send,
                   void *ctx);
+
+/* The received level, dBm. */
+int ng_cell_level(const NgCell *c);
 
 /* Runs the frame clock to cycle now. */
 void ng_cell_run(NgCell *c, u64 now, u32 cpu_hz, NgCellSend *send, void *ctx);

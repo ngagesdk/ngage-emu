@@ -123,6 +123,45 @@ void test_monitor(void)
     check_line("battery off\n", "ok battery on=0 ");
     check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 ");
 
+    /* messages with the DSP */
+    check_line("msgs 0\n", "ok msgs first=0 next=0\n");
+    check_line("msgs 7\n", "ok msgs first=0 next=0\n");
+    check_line("msgs\n", "err ");
+    check_line("msg 12007CF00004030100A0\n", "err the phone does not listen");
+    m->asic.dsp_m2d_msgs = 1;
+    check_line("msg 12007CF00003030100A0\n", "err the length");
+    check_line("msg 12007CF000\n", "err ");
+    check_line("msg 12007CF0000\n", "err ");
+    check_line("msg xx007CF00004030100A0\n", "err ");
+    m->cpu.cycles = 77;
+    check_line("msg 12007CF00004030100a0\n", "ok msg\n");
+    check_line("msg 12007CF00005030100A0FF\n", "ok msg\n");
+    check_line("msgs 0\n", "ok msgs first=0 next=2 77,0,2,12007CF00004030100A0 77,0,2,12007CF00005030100A0FF\n");
+    check_line("msgs 1\n", "ok msgs first=1 next=2 77,0,2,12007CF00005030100A0FF\n");
+    {
+        int i;
+        for (i = 0; i < 400 && !strncmp(say("msg 12007CF00004030100A0\n"), "ok", 2); i++) {
+        }
+        CHECK_EQ("monitor: the mailbox fills up", i > 30 && i < 50 && strstr(out, "has not taken") != NULL, 1);
+        for (i = 0; i < 300; i++) {
+            u8 b[NG_PN_BYTES + 20] = { 0 };
+            ng_pnlog_add(&mon.pn, NG_PN_TO_PHONE, 1, 1, b, sizeof b);
+        }
+        check_line("msgs 5\n", "ok msgs first=");
+        CHECK_EQ("monitor: old ones are gone", atoi(out + 14), (int)mon.pn.next - (int)NG_PN_MSGS);
+        CHECK_EQ("monitor: as many as fit", atoi(strstr(out, "next=") + 5) - atoi(out + 14) > 10 && out_len < NG_MON_LINE, 1);
+    }
+
+    /* the signal */
+    check_line("level\n", "ok level -60\n");
+    check_line("level -101\n", "ok level -101\n");
+    ng_asic_reset(&m->asic);
+    check_line("level\n", "ok level -101\n");
+    check_line("level 60\n", "err ");
+    check_line("level -46\n", "err ");
+    check_line("level -111\n", "err ");
+    CHECK_EQ("monitor: still recorded after a reset", m->asic.pn_log == &mon.pn, 1);
+
     /* running and not */
     check_line("pause\n", "ok status state=paused ");
     CHECK_EQ("monitor: paused", mon.paused, 1);

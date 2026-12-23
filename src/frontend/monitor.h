@@ -27,8 +27,17 @@
  *   fault SPEC             as faults; adds one, see fault.h
  *   fault remove N         as faults; the N-th of the list, from 0
  *   fault clear            as faults
+ *   msgs N                 ok msgs first=N next=N [CYCLE,TICKS,WAY,BYTES ...]
+ *   msg BYTES              ok msg
+ *   level [DBM]            ok level DBM
  *   pause, run             as status
  *   quit                   ok quit
+ *
+ * msgs gives the messages between the phone's operating system and its
+ * cellular DSP (pnlog.h) from number N on, as many as fit in a line: first
+ * is the first one's number, next what to ask for then. WAY is 0 from the
+ * phone, 1 to it, 2 to it by msg, which puts one in the phone's mailbox.
+ * level is the signal's strength at the phone, -110 to -47.
  *
  * With the battery model on, "adc 9, 10, 12" and "zocus" are refused: they
  * are its to set. on=0: the readings are fixed ones.
@@ -46,6 +55,7 @@
 #define NG_MONITOR_H
 
 #include "machine.h"
+#include "pnlog.h"
 
 #define NG_MON_GREETING "NGMON 1"
 #define NG_MON_MAX_MEM  4096u /* bytes a mem or poke line can carry */
@@ -66,6 +76,7 @@ typedef struct NgMonitor
     int quit;    /* "quit" was sent: end the run */
     /* Set by the host. */
     int debugger, stopped;
+    NgPnLog pn; /* filled in while the monitor is there */
 } NgMonitor;
 
 void ng_mon_init(NgMonitor *mon, NgMachine *m, NgMonSend send, void *ctx);

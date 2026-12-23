@@ -8,6 +8,7 @@
  *   ngage-emu imei [IMEI]           show or set the virtual phone's IMEI
  *   ngage-emu cid [CID]             show or set the memory card's CID
  *   ngage-emu modem [auto|off|PORT] find a GSM modem, or set where to look
+ *   ngage-emu modem console [PORT]  type AT commands to it
  *   ngage-emu network [on|off]      show or set whether the phone's data
  *                                   connection reaches the host's network
  *   ngage-emu bluetooth [off|WHERE] list Bluetooth controllers, or set which
@@ -94,6 +95,7 @@ static void usage(void)
             "                                  and show it; with an argument, set where to look:\n"
             "                                  USB serial ports (auto, the default), nowhere, or\n"
             "                                  one port such as COM5 or /dev/ttyUSB0 (kept)\n"
+            "  ngage-emu modem console [PORT]  type AT commands to it and see its answers\n"
             "  ngage-emu bluetooth [off|WHERE] list the host's Bluetooth controllers; with an\n"
             "                                  argument, set which one the phone's Bluetooth\n"
             "                                  uses: off (a stand-in, the default), wsl\n"
@@ -435,6 +437,155 @@ static int cmd_modem(const char *value)
     describe_modem(&info, port, baud, desc, sizeof desc);
     printf("GSM modem: %s\nIMEI %s (the phone uses it while the modem is attached)\n", desc, info.imei);
     return 0;
+}
+
+/* ---- the modem console ---- */
+
+static void show_at(void *ctx, int sent, const char *line)
+{
+    (void)ctx;
+    printf("%c %s\n", sent ? '>' : '<', line);
+    fflush(stdout);
+}
+
+/* The lines typed, read on a thread of their own: reading them waits. */
+typedef struct Typed
+{
+    SDL_Mutex *lock;
+    char line[16][256];
+    int first, n, end;
+} Typed;
+
+static int SDLCALL read_typed(void *ctx)
+{
+    Typed *t = (Typed *)ctx;
+    char s[256];
+    while (fgets(s, (int)sizeof s, stdin)) {
+        int kept = 0;
+        s[strcspn(s, "\r\n")] = 0;
+        while (!kept) {
+            SDL_LockMutex(t->lock);
+            if (t->n < 16) {
+                SDL_strlcpy(t->line[(t->first + t->n++) % 16], s, sizeof t->line[0]);
+                kept = 1;
+            }
+            SDL_UnlockMutex(t->lock);
+            if (!kept) {
+                SDL_Delay(20);
+            }
+        }
+    }
+    SDL_LockMutex(t->lock);
+    t->end = 1;
+    SDL_UnlockMutex(t->lock);
+    return 0;
+}
+
+/* 1 with a line, 0 when there is none yet, -1 at the end. */
+static int next_typed(Typed *t, char *out, size_t cap)
+{
+    int r = 0;
+    SDL_LockMutex(t->lock);
+    if (t->n) {
+        SDL_strlcpy(out, t->line[t->first], cap);
+        t->first = (t->first + 1) % 16;
+        t->n--;
+        r = 1;
+    } else if (t->end) {
+        r = -1;
+    }
+    SDL_UnlockMutex(t->lock);
+    return r;
+}
+
+/* Commands and answers until the input ends; 0 when the link failed. */
+static int run_console(const NgAtLink *link, Typed *t)
+{
+    static NgAtConsole c;
+    char s[256];
+    int r;
+    ng_at_console_init(&c, link);
+    for (;;) {
+        r = next_typed(t, s, sizeof s);
+        if (r < 0) {
+            /* what the last command still answers */
+            for (r = 0; r < 10; r++) {
+                if (!ng_at_console_poll(&c, 100)) {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        if (r && s[0] == '!') {
+            r = ng_at_console_send(&c, s + 1);
+        } else if (r && s[0] && !ng_at_harmless(s)) {
+            printf("not sent: this may cost money or change the modem or its SIM card. With ! before it, it is sent: !%s\n", s);
+            fflush(stdout);
+        } else if (r && s[0]) {
+            r = ng_at_console_send(&c, s);
+        } else {
+            r = 1;
+        }
+        if (!r || !ng_at_console_poll(&c, 50)) {
+            return 0;
+        }
+    }
+}
+
+static int cmd_modem_console(const char *where)
+{
+    static Typed typed; /* the thread may outlive this function */
+    NgModemInfo info;
+    NgAtLink link;
+    NgSerial *s;
+    SDL_Thread *thread;
+    char kept[64], port[64], desc[256], err[160];
+    int baud, ok;
+    load_modem_setting(kept, sizeof kept);
+    if (!where) {
+        where = kept;
+    }
+    if (!SDL_strcasecmp(where, "off")) {
+        fprintf(stderr, "ngage-emu modem: it is off; name the serial port\n");
+        return 1;
+    }
+    if (strlen(where) >= sizeof port) {
+        fprintf(stderr, "ngage-emu modem: there is no such serial port\n");
+        return 1;
+    }
+    ng_at_set_trace(show_at, NULL);
+    if (!find_modem(where, &info, port, (int)sizeof port, &baud)) {
+        printf("GSM modem: none found\n");
+        return 1;
+    }
+    describe_modem(&info, port, baud, desc, sizeof desc);
+    s = ng_serial_open(port, baud, err, (int)sizeof err);
+    if (!s) {
+        fprintf(stderr, "GSM modem: %s: %s\n", port, err);
+        return 1;
+    }
+    printf("GSM modem: %s\nType AT commands; the end of the input ends this\n", desc);
+    fflush(stdout);
+    link.ctx = s;
+    link.write = ng_serial_write;
+    link.read = ng_serial_read;
+    typed.lock = SDL_CreateMutex();
+    thread = typed.lock ? SDL_CreateThread(read_typed, "typed", &typed) : NULL;
+    if (!thread) {
+        fprintf(stderr, "ngage-emu modem: %s\n", SDL_GetError());
+        ng_serial_close(s);
+        return 1;
+    }
+    ok = run_console(&link, &typed);
+    ng_serial_close(s);
+    if (ok) {
+        SDL_WaitThread(thread, NULL);
+        return 0;
+    }
+    printf("GSM modem: the serial port failed\n");
+    fflush(stdout);
+    fflush(stderr);
+    _Exit(1); /* the thread holds stdin, which exit() would wait for */
 }
 
 /* Which host Bluetooth controller to use: the kept setting, "off" if none. */
@@ -2312,6 +2463,9 @@ int main(int argc, char **argv)
     }
     if (!strcmp(argv[1], "cid") && argc <= 3) {
         return cmd_cid(argc == 3 ? argv[2] : NULL);
+    }
+    if (!strcmp(argv[1], "modem") && argc >= 3 && argc <= 4 && !strcmp(argv[2], "console")) {
+        return cmd_modem_console(argc == 4 ? argv[3] : NULL);
     }
     if (!strcmp(argv[1], "modem") && argc <= 3) {
         return cmd_modem(argc == 3 ? argv[2] : NULL);

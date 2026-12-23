@@ -19,6 +19,8 @@ enum
     GUI_TAB_MEMORY,
     GUI_TAB_VOLTAGES,
     GUI_TAB_FAULTS,
+    GUI_TAB_MESSAGES,
+    GUI_TAB_MODEM,
     GUI_TAB_LOG
 };
 
@@ -80,6 +82,29 @@ typedef struct GuiConn
     char out[8192];
 } GuiConn;
 
+/* The messages tab. */
+typedef struct GuiMsgView
+{
+    int follow;
+    char filter[48];
+    char send[3 * NG_PN_BYTES + 4]; /* bytes to put in, as typed */
+    int index[GUI_MSGS], n;         /* the messages shown, as picked for */
+    int picked, picked_all;         /* these settings */
+    char picked_filter[48];
+    unsigned serial;
+    int scroll; /* to the end, once */
+} GuiMsgView;
+
+/* The modem tab. */
+typedef struct GuiModem
+{
+    SDL_Process *tool; /* the console, or NULL */
+    char port[64], cmd[240];
+    char ask[240]; /* a command that waits for a yes */
+    GuiLog log;
+    unsigned shown;
+} GuiModem;
+
 typedef struct GuiApp
 {
     SDL_Window *window;
@@ -108,6 +133,9 @@ typedef struct GuiApp
     GuiMemory mem;
     GuiFaults faults;
     GuiConn conn;
+    GuiMsgs msgs;
+    GuiMsgView msg_view;
+    GuiModem modem;
     GuiLog log;
     int log_follow;
     unsigned log_shown; /* the serial scrolled to */
@@ -126,8 +154,8 @@ void gui_browse(GuiApp *a, char *field, int kind);
 
 /* run.c */
 /* Starts args in the background, its output to be read, on the data folder
- * chosen; NULL and SDL's error if it cannot. */
-SDL_Process *gui_spawn(const GuiApp *a, char *const *args);
+ * chosen; NULL and SDL's error if it cannot. talk: it takes input. */
+SDL_Process *gui_spawn(const GuiApp *a, char *const *args, int talk);
 void gui_start(GuiApp *a);
 /* Connects to an emulator started elsewhere. */
 void gui_attach(GuiApp *a);
@@ -137,8 +165,9 @@ void gui_stop(GuiApp *a);
 void gui_kill(GuiApp *a);
 /* Output, connection and readings; call each frame. */
 void gui_run_poll(GuiApp *a);
-void gui_log_clear(GuiApp *a);
-const char *gui_log_line(const GuiApp *a, int i);
+void gui_log_clear(GuiLog *l);
+void gui_log_add(GuiLog *l, const char *data, size_t len);
+const char *gui_log_line(const GuiLog *l, int i);
 /* Is there a phone to look at? */
 int gui_live(const GuiApp *a);
 
@@ -152,6 +181,21 @@ int gui_button(struct nk_context *ctx, const char *label, int enabled);
 void gui_row(struct nk_context *ctx, const char *label, const char *hint);
 /* Ends with nk_tree_pop, if not 0. */
 int gui_section(struct nk_context *ctx, const char *title, enum nk_collapse_states state);
+
+void gui_log_copy(const GuiLog *l);
+/* Has the list "name" show its end; content: all its lines' height. */
+void gui_scroll_end(struct nk_context *ctx, const char *name, int content, float height);
+/* The lines, in a box; shown is the serial last scrolled to. */
+void gui_log_view(GuiApp *a, const char *name, const GuiLog *l, unsigned *shown, int follow, struct nk_color (*color)(const char *line),
+                  float height);
+
+/* msgview.c */
+void gui_messages_tab(GuiApp *a, float height);
+
+/* modemview.c */
+void gui_modem_tab(GuiApp *a, float height);
+void gui_modem_poll(GuiApp *a);
+void gui_modem_close(GuiApp *a);
 
 /* connview.c */
 void gui_conn_tab(GuiApp *a, float height);

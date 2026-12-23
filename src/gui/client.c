@@ -1,5 +1,6 @@
 #include "client.h"
 #include "monnet.h"
+#include "msgname.h"
 
 #include <string.h>
 
@@ -17,6 +18,10 @@ enum
     ASK_FAULTS,
     ASK_BATTERY,
     ASK_BATTERY_SET,
+    ASK_MSGS,
+    ASK_LEVEL,
+    ASK_LEVEL_SET,
+    ASK_OK, /* nothing in the answer */
     ASK_QUIT
 };
 
@@ -27,7 +32,8 @@ static void drop(GuiClient *c)
         c->sock = NULL;
     }
     c->asked_n = 0;
-    c->setting = c->setting_battery = 0;
+    c->setting = c->setting_battery = c->setting_level = 0;
+    c->have_level = 0;
     c->len = 0;
     c->have_status = c->have_regs = c->have_sense = c->have_battery = 0;
     c->mem_len = 0;
@@ -65,6 +71,7 @@ static int ask(GuiClient *c, int kind, const char *line)
     c->asked[(c->asked_first + c->asked_n++) % GUI_CLIENT_QUEUE] = (Uint8)kind;
     c->setting += kind == ASK_SET;
     c->setting_battery += kind == ASK_BATTERY_SET;
+    c->setting_level += kind == ASK_LEVEL_SET;
     return 1;
 }
 
@@ -148,6 +155,51 @@ int gui_client_battery(GuiClient *c, const char *what)
     ng_battery_set(&c->battery, &unused, what, why, (int)sizeof why);
     return 1;
 }
+
+int gui_client_msgs(GuiClient *c)
+{
+    char s[32];
+    SDL_snprintf(s, sizeof s, "msgs %lu\n", (unsigned long)c->msg_next);
+    return ask(c, ASK_MSGS, s);
+}
+
+int gui_client_send(GuiClient *c, const Uint8 *data, int n)
+{
+    char s[2 * NG_PN_BYTES + 8] = "msg ";
+    int i, k = 4;
+    if (n < (int)NG_PN_HEAD || n > (int)NG_PN_BYTES) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        int v = i == 4 ? (n - (int)NG_PN_HEAD) >> 8 : i == 5 ? (n - (int)NG_PN_HEAD) & 255
+                                                             : data[i];
+        k += SDL_snprintf(s + k, sizeof s - (size_t)k, "%02X", (unsigned)v);
+    }
+    SDL_strlcat(s, "\n", sizeof s);
+    return ask(c, ASK_OK, s);
+}
+
+int gui_client_ask_level(GuiClient *c) { return ask(c, ASK_LEVEL, "level\n"); }
+
+int gui_client_level(GuiClient *c, int dbm)
+{
+    char s[24];
+    SDL_snprintf(s, sizeof s, "level %d\n", dbm);
+    if (!ask(c, ASK_LEVEL_SET, s)) {
+        return 0;
+    }
+    c->level = dbm;
+    return 1;
+}
+
+void gui_msgs_clear(GuiMsgs *m)
+{
+    m->first = m->n = 0;
+    m->lost = 0;
+    m->serial++;
+}
+
+const NgPnMsg *gui_msgs_get(const GuiMsgs *m, int i) { return &m->msg[(m->first + i) % GUI_MSGS]; }
 
 /* ---- answers ---- */
 
@@ -297,6 +349,62 @@ static int take_battery(GuiClient *c, const char *s)
     return 1;
 }
 
+static int take_msgs(GuiClient *c, const char *s)
+{
+    unsigned long first, next;
+    int at = 0;
+    if (SDL_sscanf(s, "ok msgs first=%lu next=%lu%n", &first, &next, &at) < 2) {
+        return 0;
+    }
+    s += at;
+    c->msg_more = SDL_strlen(s) > NG_MON_LINE / 2u;
+    if (c->msgs && c->msg_next && first > c->msg_next) {
+        c->msgs->lost += (unsigned)(first - c->msg_next);
+    }
+    c->msg_next = (Uint32)next;
+    while (c->msgs && *s == ' ') {
+        GuiMsgs *l = c->msgs;
+        NgPnMsg m;
+        unsigned long long cycle, ticks;
+        unsigned way;
+        int n = 0;
+        if (SDL_sscanf(s, " %llu,%llu,%u,%n", &cycle, &ticks, &way, &at) < 3) {
+            return 0;
+        }
+        for (s += at; n < (int)NG_PN_BYTES && hex_digit(s[0]) >= 0 && hex_digit(s[1]) >= 0; s += 2) {
+            m.data[n++] = (u8)(hex_digit(s[0]) << 4 | hex_digit(s[1]));
+        }
+        if (!l->routine && gui_msg_routine(m.data, n, way == NG_PN_FROM_PHONE)) {
+            continue;
+        }
+        m.cycle = cycle;
+        m.ticks = ticks;
+        m.way = (u8)way;
+        m.n = (u16)n;
+        if (l->n == GUI_MSGS) {
+            l->first = (l->first + 1) % GUI_MSGS;
+        } else {
+            l->n++;
+        }
+        l->msg[(l->first + l->n - 1) % GUI_MSGS] = m;
+        l->serial++;
+    }
+    return 1;
+}
+
+static int take_level(GuiClient *c, const char *s)
+{
+    int v;
+    if (SDL_sscanf(s, "ok level %d", &v) != 1) {
+        return 0;
+    }
+    if (!c->setting_level) {
+        c->level = v;
+    }
+    c->have_level = 1;
+    return 1;
+}
+
 /* One answer; 0 when it is not what was asked for. */
 static int answer(GuiClient *c, const char *s)
 {
@@ -309,6 +417,7 @@ static int answer(GuiClient *c, const char *s)
     c->asked_n--;
     c->setting -= kind == ASK_SET;
     c->setting_battery -= kind == ASK_BATTERY_SET;
+    c->setting_level -= kind == ASK_LEVEL_SET;
     if (!SDL_strncmp(s, "err ", 4) && kind != ASK_HELLO) {
         SDL_strlcpy(c->error, s + 4, sizeof c->error);
         return 1;
@@ -334,6 +443,11 @@ static int answer(GuiClient *c, const char *s)
         return take_battery(c, s);
     case ASK_FAULTS:
         return take_faults(c, s);
+    case ASK_MSGS:
+        return take_msgs(c, s) && (!c->msg_more || gui_client_msgs(c));
+    case ASK_LEVEL:
+    case ASK_LEVEL_SET:
+        return take_level(c, s);
     case ASK_POKE:
         return SDL_sscanf(s, "ok poke %d", &c->poked) == 1;
     default:

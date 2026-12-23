@@ -6,15 +6,15 @@
 
 /* ---- its output ---- */
 
-void gui_log_clear(GuiApp *a)
+void gui_log_clear(GuiLog *l)
 {
-    a->log.first = a->log.n = a->log.open = 0;
-    a->log.serial++;
+    l->first = l->n = l->open = 0;
+    l->serial++;
 }
 
-const char *gui_log_line(const GuiApp *a, int i) { return a->log.line[(a->log.first + i) % GUI_LOG_LINES]; }
+const char *gui_log_line(const GuiLog *l, int i) { return l->line[(l->first + i) % GUI_LOG_LINES]; }
 
-static void log_add(GuiLog *l, const char *data, size_t len)
+void gui_log_add(GuiLog *l, const char *data, size_t len)
 {
     size_t i, n;
     for (i = 0; i < len; i++) {
@@ -51,10 +51,10 @@ static void log_add(GuiLog *l, const char *data, size_t len)
 static void log_text(GuiApp *a, const char *s)
 {
     if (a->log.open) {
-        log_add(&a->log, "\n", 1);
+        gui_log_add(&a->log, "\n", 1);
     }
-    log_add(&a->log, s, SDL_strlen(s));
-    log_add(&a->log, "\n", 1);
+    gui_log_add(&a->log, s, SDL_strlen(s));
+    gui_log_add(&a->log, "\n", 1);
 }
 
 /* What the emulator has written, for some milliseconds a frame: a trace
@@ -66,7 +66,7 @@ static void read_output(GuiApp *a)
     Uint64 until = SDL_GetTicks() + 20;
     size_t n;
     while (out && SDL_GetTicks() < until && (n = SDL_ReadIO(out, buf, sizeof buf)) > 0) {
-        log_add(&a->log, buf, n);
+        gui_log_add(&a->log, buf, n);
     }
 }
 
@@ -81,6 +81,9 @@ static void fresh_view(GuiApp *a)
     a->speed_mhz = a->speed_percent = -1.0;
     a->next_poll = 0;
     a->stopping = 0;
+    a->client.msgs = &a->msgs;
+    a->client.msg_next = 0;
+    gui_msgs_clear(&a->msgs);
     a->mem.shown_len = 0;
     a->mem.writing = 0;
     a->mem.result[0] = 0;
@@ -92,7 +95,7 @@ static const char *last_error(const GuiApp *a)
 {
     int i;
     for (i = a->log.n - 1; i >= 0 && i > a->log.n - 40; i--) {
-        const char *s = gui_log_line(a, i);
+        const char *s = gui_log_line(&a->log, i);
         if (!SDL_strncmp(s, "[error] ", 8)) {
             return s + 8;
         }
@@ -100,7 +103,7 @@ static const char *last_error(const GuiApp *a)
     return NULL;
 }
 
-SDL_Process *gui_spawn(const GuiApp *a, char *const *args)
+SDL_Process *gui_spawn(const GuiApp *a, char *const *args, int talk)
 {
     SDL_Environment *env = SDL_CreateEnvironment(true);
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -111,6 +114,9 @@ SDL_Process *gui_spawn(const GuiApp *a, char *const *args)
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    if (talk) {
+        SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER, SDL_PROCESS_STDIO_APP);
+    }
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
 #ifdef SDL_PLATFORM_WINDOWS
     /* No console window next to the phone's. */
@@ -148,7 +154,7 @@ void gui_start(GuiApp *a)
     }
     gui_args_show(args, shown, sizeof shown);
     log_text(a, shown);
-    a->process = gui_spawn(a, args);
+    a->process = gui_spawn(a, args, 0);
     if (!a->process) {
         gui_say(a, 1, "Cannot start the emulator: %s", SDL_GetError());
     }
@@ -204,7 +210,7 @@ static void ended(GuiApp *a)
     } else if (a->stopping || !a->log.n) {
         gui_say(a, 0, "The emulator has ended");
     } else {
-        gui_say(a, 0, "The emulator has ended: %s", gui_log_line(a, a->log.n - 1));
+        gui_say(a, 0, "The emulator has ended: %s", gui_log_line(&a->log, a->log.n - 1));
     }
     a->stopping = 0;
 }
@@ -243,6 +249,7 @@ void gui_run_poll(GuiApp *a)
     GuiClient *c = &a->client;
     Uint64 now = SDL_GetTicks();
     gui_conn_poll(a);
+    gui_modem_poll(a);
     read_output(a);
     if (a->process && SDL_WaitProcess(a->process, false, NULL)) {
         ended(a);
@@ -275,6 +282,10 @@ void gui_run_poll(GuiApp *a)
         }
         gui_client_status(c);
         gui_client_sense(c);
+        gui_client_msgs(c); /* on every tab: the emulator keeps only the last ones */
+        if (a->tab == GUI_TAB_MESSAGES) {
+            gui_client_ask_level(c);
+        }
         if (a->tab == GUI_TAB_VOLTAGES) {
             gui_client_ask_battery(c);
         }

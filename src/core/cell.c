@@ -84,7 +84,7 @@
  * a UA to the SABM that carries the location updating request, the
  * location updating accept, the channel release once that is
  * acknowledged, and a UA to the DISC that follows. ENOS then camps again,
- * registered. While camped it reports the received level (NG_CELL_LEVEL)
+ * registered. While camped it reports the received level (ng_cell_level)
  * once per 51-multiframe. There is no SACCH yet. */
 #include "cell.h"
 
@@ -351,6 +351,8 @@ static void packet_block(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
 }
 
 /* Frame fn has ended: report what the DSP received in it. */
+int ng_cell_level(const NgCell *c) { return c->level ? c->level : NG_CELL_LEVEL; }
+
 static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
 {
     u32 t51 = fn % 51u;
@@ -407,7 +409,7 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
             /* [HYP] once per multiframe: a real DSP's measuring period is
                not known. */
             u8 pl[8] = { 0 };
-            pl[2] = pl[3] = (u8)(s8)NG_CELL_LEVEL;
+            pl[2] = pl[3] = (u8)(s8)ng_cell_level(c);
             c->sent++;
             send(ctx, OBJ_PH, 0xA0u, pl, sizeof pl);
         } else if (t51 >= 9u && t51 <= 49u && (t51 % 10u == 9u || t51 % 10u == 5u)) {
@@ -441,7 +443,9 @@ void ng_cell_start(NgCell *c, u64 now, u32 cpu_hz)
 {
     NgGprsIpSend *ip = c->gprs.ip;
     void *ip_ctx = c->gprs.ip_ctx;
+    s8 level = c->level;
     memset(c, 0, sizeof *c);
+    c->level = level;
     c->gprs.ip = ip;
     c->gprs.ip_ctx = ip_ctx;
     c->on = 1;
@@ -536,7 +540,7 @@ void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
     case 0x24:
     {                     /* a poll asks for the channel's quality: answered before the downlink ack */
         u8 q[12] = { 0 }; /* byte 0 bits 4-6 RXQUAL, 1 bits 0-5 SIGN_VAR, 3 no interference levels */
-        q[2] = (u8)(s8)NG_CELL_LEVEL;
+        q[2] = (u8)(s8)ng_cell_level(c);
         c->sent++;
         send(ctx, OBJ_PH, 0x82u, q, sizeof q);
         break;

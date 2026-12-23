@@ -6,6 +6,22 @@
 
 #define LINE_MAX_LEN 256
 
+static NgAtTrace *g_trace;
+static void *g_trace_ctx;
+
+void ng_at_set_trace(NgAtTrace *trace, void *ctx)
+{
+    g_trace = trace;
+    g_trace_ctx = ctx;
+}
+
+static void trace(int sent, const char *line)
+{
+    if (g_trace) {
+        g_trace(g_trace_ctx, sent, line);
+    }
+}
+
 static int same_text(const char *a, const char *b)
 {
     for (; *a && *b; a++, b++) {
@@ -90,6 +106,7 @@ int ng_at_command(const NgAtLink *l, const char *cmd, char *text, int cap, int t
     }
     memcpy(out, cmd, cmd_len);
     out[cmd_len] = '\r';
+    trace(1, cmd);
     if (l->write(l->ctx, out, (int)cmd_len + 1) != (int)cmd_len + 1) {
         return NG_AT_IO;
     }
@@ -117,6 +134,7 @@ int ng_at_command(const NgAtLink *l, const char *cmd, char *text, int cap, int t
             if (same_text(line, cmd)) {
                 continue; /* the echo */
             }
+            trace(0, line);
             r = final_result(line);
             if (r == 1) {
                 return NG_AT_OK;
@@ -251,4 +269,103 @@ int ng_at_identify(const NgAtLink *l, NgModemInfo *info, char *err, int errlen)
                  r == NG_AT_TIMEOUT ? "no answer" : text);
     }
     return 0;
+}
+
+/* ---- what is harmless ---- */
+
+int ng_at_harmless(const char *cmd)
+{
+    /* Commands of V.250 and 27.007, and SIMCom's +CCID, that only answer; those with '=', and
+     * E, V and Q, only set how the modem talks until it is reset. */
+    static const char *const known[] = {
+        "", "I", "E0", "E1", "V1", "Q0", "+CSQ", "+CGMI", "+CGMM", "+CGMR", "+CGSN", "+GSN", "+GMI", "+GMM", "+GMR", "+GCAP",
+        "+CIMI", "+CCID", "+CBC", "+CPAS", "+CEER", "+CNUM", "+CMEE=0", "+CMEE=1", "+CMEE=2", "+CREG=0", "+CREG=1", "+CREG=2"
+    };
+    size_t i, n;
+    while (*cmd == ' ') {
+        cmd++;
+    }
+    if ((cmd[0] != 'A' && cmd[0] != 'a') || (cmd[1] != 'T' && cmd[1] != 't')) {
+        return 0;
+    }
+    cmd += 2;
+    for (i = 0; i < sizeof known / sizeof known[0]; i++) {
+        if (same_text(cmd, known[i])) {
+            return 1;
+        }
+    }
+    /* "+NAME?" and "+NAME=?": what is set, and what can be. */
+    if (*cmd != '+') {
+        return 0;
+    }
+    for (n = 1; (cmd[n] >= 'A' && cmd[n] <= 'Z') || (cmd[n] >= 'a' && cmd[n] <= 'z') || (cmd[n] >= '0' && cmd[n] <= '9'); n++) {
+    }
+    return n > 1 && (!strcmp(cmd + n, "?") || !strcmp(cmd + n, "=?"));
+}
+
+/* ---- the console ---- */
+
+void ng_at_console_init(NgAtConsole *c, const NgAtLink *l)
+{
+    memset(c, 0, sizeof *c);
+    c->link = l;
+}
+
+int ng_at_console_send(NgAtConsole *c, const char *line)
+{
+    char out[LINE_MAX_LEN + 1];
+    size_t n = strlen(line), end = n;
+    char last = '\r';
+    if (n >= LINE_MAX_LEN) {
+        trace(0, "(too long a line, not sent)");
+        return 1;
+    }
+    if (n >= 2 && line[n - 2] == '^' && (line[n - 1] == 'Z' || line[n - 1] == 'z' || line[n - 1] == '[')) {
+        last = line[n - 1] == '[' ? 0x1B : 0x1A;
+        end = n - 2;
+    } else if (n && (line[n - 1] == 0x1A || line[n - 1] == 0x1B)) {
+        last = line[n - 1];
+        end = n - 1;
+    }
+    memcpy(out, line, end);
+    out[end] = last;
+    snprintf(c->sent, sizeof c->sent, "%s", line);
+    trace(1, line);
+    return c->link->write(c->link->ctx, out, (int)end + 1) == (int)end + 1;
+}
+
+static void console_line(NgAtConsole *c)
+{
+    c->line[c->len] = 0;
+    if (c->len && !same_text(c->line, c->sent)) {
+        trace(0, c->line);
+    }
+    c->sent[0] = 0; /* an echo comes first, or not at all */
+    c->len = 0;
+}
+
+int ng_at_console_poll(NgAtConsole *c, int timeout_ms)
+{
+    char buf[64];
+    int i, n = c->link->read(c->link->ctx, buf, (int)sizeof buf, timeout_ms);
+    if (n < 0) {
+        return 0;
+    }
+    if (!n && c->len) {
+        console_line(c); /* the prompt for an SMS's text has no end of line */
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)buf[i];
+        if (ch == '\r' || ch == '\n') {
+            if (c->len) {
+                console_line(c);
+            }
+            continue;
+        }
+        if (c->len + 1 >= (int)sizeof c->line) {
+            console_line(c);
+        }
+        c->line[c->len++] = ch < 0x20 || ch > 0x7E ? '.' : (char)ch;
+    }
+    return 1;
 }

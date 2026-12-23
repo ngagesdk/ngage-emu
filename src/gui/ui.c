@@ -521,23 +521,32 @@ static void voltages_tab(GuiApp *a, float height)
 
 /* ---- the log ---- */
 
-static void copy_log(const GuiApp *a)
+void gui_log_copy(const GuiLog *l)
 {
-    size_t cap = (size_t)a->log.n * (GUI_LOG_LINE + 1) + 1, n = 0;
+    size_t cap = (size_t)l->n * (GUI_LOG_LINE + 1) + 1, n = 0;
     char *all = (char *)SDL_malloc(cap);
     int i;
     if (!all) {
         return;
     }
     all[0] = 0;
-    for (i = 0; i < a->log.n; i++) {
-        n += (size_t)SDL_snprintf(all + n, cap - n, "%s\n", gui_log_line(a, i));
+    for (i = 0; i < l->n; i++) {
+        n += (size_t)SDL_snprintf(all + n, cap - n, "%s\n", gui_log_line(l, i));
     }
     SDL_SetClipboardText(all);
     SDL_free(all);
 }
 
-static void log_tab(GuiApp *a, float height)
+/* Not beyond the end: a list would be empty until it is put right, for good
+ * while lines keep coming. */
+void gui_scroll_end(struct nk_context *ctx, const char *name, int content, float height)
+{
+    /* 40: the bar below, and room to see that it is the end */
+    nk_group_set_scroll(ctx, name, 0, (nk_uint)SDL_max(content - (int)height + 40, 0));
+}
+
+void gui_log_view(GuiApp *a, const char *name, const GuiLog *l, unsigned *shown, int follow, struct nk_color (*color)(const char *line),
+                  float height)
 {
     struct nk_context *ctx = a->ctx;
     struct nk_list_view view;
@@ -545,6 +554,34 @@ static void log_tab(GuiApp *a, float height)
     const int line = (int)f->height + 3;
     const float width = f->width(f->userdata, f->height, "0", 1) * (float)GUI_LOG_LINE;
     int i;
+    nk_layout_row_dynamic(ctx, height, 1);
+    nk_style_push_vec2(ctx, &ctx->style.window.spacing, nk_vec2(4, 0));
+    if (nk_list_view_begin(ctx, &view, name, NK_WINDOW_BORDER, line, l->n)) {
+        nk_style_push_font(ctx, f);
+        nk_layout_row_static(ctx, (float)line, (int)width, 1);
+        for (i = view.begin; i < view.end && i < l->n; i++) {
+            const char *s = gui_log_line(l, i);
+            nk_text_colored(ctx, s, (int)SDL_strlen(s), NK_TEXT_LEFT, color(s));
+        }
+        nk_style_pop_font(ctx);
+        nk_list_view_end(&view);
+    }
+    nk_style_pop_vec2(ctx);
+    if (follow && *shown != l->serial) {
+        gui_scroll_end(ctx, name, l->n * line, height);
+        *shown = l->serial;
+    }
+}
+
+static struct nk_color log_color(const char *s)
+{
+    return gui_color(!SDL_strncmp(s, "[error]", 7) ? GUI_BAD : !SDL_strncmp(s, "[warn]", 6) ? GUI_WARNING
+                                                                                            : GUI_TEXT);
+}
+
+static void log_tab(GuiApp *a, float height)
+{
+    struct nk_context *ctx = a->ctx;
     nk_layout_row_template_begin(ctx, ROW_H);
     nk_layout_row_template_push_dynamic(ctx);
     nk_layout_row_template_push_static(ctx, 100);
@@ -552,34 +589,12 @@ static void log_tab(GuiApp *a, float height)
     nk_layout_row_template_end(ctx);
     check(ctx, "Follow the newest line", &a->log_follow, "Turn this off to read further up while the phone runs.");
     if (gui_button(ctx, "Copy all", a->log.n > 0)) {
-        copy_log(a);
+        gui_log_copy(&a->log);
     }
     if (gui_button(ctx, "Clear", a->log.n > 0)) {
-        gui_log_clear(a);
+        gui_log_clear(&a->log);
     }
-    nk_layout_row_dynamic(ctx, height - ROW_H - ctx->style.window.spacing.y, 1);
-    nk_style_push_vec2(ctx, &ctx->style.window.spacing, nk_vec2(4, 0));
-    if (nk_list_view_begin(ctx, &view, "log", NK_WINDOW_BORDER, line, a->log.n)) {
-        nk_style_push_font(ctx, f);
-        nk_layout_row_static(ctx, (float)line, (int)width, 1);
-        for (i = view.begin; i < view.end && i < a->log.n; i++) {
-            const char *s = gui_log_line(a, i);
-            struct nk_color color = gui_color(GUI_TEXT);
-            if (!SDL_strncmp(s, "[error]", 7)) {
-                color = gui_color(GUI_BAD);
-            } else if (!SDL_strncmp(s, "[warn]", 6)) {
-                color = gui_color(GUI_WARNING);
-            }
-            nk_text_colored(ctx, s, (int)SDL_strlen(s), NK_TEXT_LEFT, color);
-        }
-        nk_style_pop_font(ctx);
-        nk_list_view_end(&view);
-    }
-    nk_style_pop_vec2(ctx);
-    if (a->log_follow && a->log_shown != a->log.serial) {
-        nk_group_set_scroll(ctx, "log", 0, (nk_uint)(a->log.n * line));
-        a->log_shown = a->log.serial;
-    }
+    gui_log_view(a, "log", &a->log, &a->log_shown, a->log_follow, log_color, height - ROW_H - ctx->style.window.spacing.y);
 }
 
 /* ---- the top ---- */
@@ -691,7 +706,7 @@ static void top_bar(GuiApp *a)
 
 void gui_ui(GuiApp *a, int w, int h)
 {
-    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Faults", "Log" };
+    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Faults", "Messages", "Modem", "Log" };
     struct nk_context *ctx = a->ctx;
     float height;
     int i;
@@ -726,6 +741,12 @@ void gui_ui(GuiApp *a, int w, int h)
             break;
         case GUI_TAB_FAULTS:
             gui_faults_tab(a, height);
+            break;
+        case GUI_TAB_MESSAGES:
+            gui_messages_tab(a, height);
+            break;
+        case GUI_TAB_MODEM:
+            gui_modem_tab(a, height);
             break;
         default:
             log_tab(a, height);

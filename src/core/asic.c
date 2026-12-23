@@ -306,7 +306,9 @@
  * LOCAL mode never starts its user interface. [HYP] 0x1E0, inside the
  * battery band, for every channel until the ADC channels are modelled. */
 #include "asic.h"
+#include "pnlog.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "imei.h"
@@ -1631,11 +1633,19 @@ static void mdi_put(NgAsic *a, u32 off, u16 v)
     a->mdi[off + 1] = (u8)(v >> 8);
 }
 
+static void dsp_record(NgAsic *a, int way, const u8 *msg, u32 n)
+{
+    if (a->pn_log) {
+        ng_pnlog_add(a->pn_log, way, a->cpu->cycles, a->clock32k, msg, n);
+    }
+}
+
 /* Puts a PhoNet frame (bytes, even count) in the DSP-to-MCU ring and
  * raises the MCU's interrupt. */
-static void dsp_send(NgAsic *a, const u8 *msg, u32 len)
+static void dsp_put(NgAsic *a, const u8 *msg, u32 len, int way)
 {
     u32 w = mdi_get(a, MDI_D2M_WRITE), i;
+    dsp_record(a, way, msg, NG_PN_HEAD + (u32)(msg[4] << 8 | msg[5]));
     if (w >= MDI_RING_WORDS) {
         w = 0;
     }
@@ -1649,6 +1659,8 @@ static void dsp_send(NgAsic *a, const u8 *msg, u32 len)
     grp_raise(a, 2, MDI_D2M_BIT);
 }
 
+static void dsp_send(NgAsic *a, const u8 *msg, u32 len) { dsp_put(a, msg, len, NG_PN_TO_PHONE); }
+
 /* Free words in the DSP-to-MCU ring (one is kept empty). */
 static u32 dsp_room(const NgAsic *a)
 {
@@ -1657,6 +1669,28 @@ static u32 dsp_room(const NgAsic *a)
         return 0;
     }
     return (r + MDI_RING_WORDS - w - 1u) % MDI_RING_WORDS;
+}
+
+int ng_asic_dsp_inject(NgAsic *a, const u8 *frame, u32 n, char *err, int errlen)
+{
+    u8 m[NG_PN_BYTES] = { 0 };
+    const char *why = NULL;
+    if (n < NG_PN_HEAD || n > sizeof m) {
+        why = "a message has a header of 6 bytes and 256 bytes at most";
+    } else if ((u32)(frame[4] << 8 | frame[5]) != n - NG_PN_HEAD) {
+        why = "the length in bytes 4 and 5 is not that of what follows the header";
+    } else if (!a->dsp_m2d_msgs) { /* its first answers the registration */
+        why = "the phone does not listen to its radio side yet";
+    } else if (dsp_room(a) < (n + 1u) / 2u) {
+        why = "the phone has not taken the messages before this one";
+    }
+    if (why) {
+        snprintf(err, (size_t)errlen, "%s", why);
+        return 0;
+    }
+    memcpy(m, frame, n);
+    dsp_put(a, m, (n + 1u) & ~1u, NG_PN_PUT_IN);
+    return 1;
 }
 
 /* NgCellSend: an F0 message from the DSP, dropped when ENOS has left no
@@ -1823,6 +1857,7 @@ static void dsp_take(NgAsic *a)
             hex[n ? 3 * n - 1 : 0] = 0;
             ng_log(NG_LOG_DEBUG, "dsp: from MCU (%u bytes, frame %u): %s", (unsigned)(len + 6), (unsigned)ng_cell_fn(&a->cell), hex);
         }
+        dsp_record(a, NG_PN_FROM_PHONE, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
         a->dsp_m2d_msgs++;
         r = (r + words) % MDI_RING_WORDS;
         if (n >= 18 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 0) {
@@ -4032,6 +4067,8 @@ void ng_asic_reset(NgAsic *a)
     u32 pixels = a->lcd_pixels;
     const char *imei = a->imei;
     NgSense sense = a->sense; /* the battery stays in */
+    NgPnLog *log = a->pn_log;
+    s8 level = a->cell.level; /* and the phone where it is */
     u16 cause = a->reset_cause;
     void (*fbus_out)(void *, u8) = a->fbus_out; /* so does what is on the FBUS port */
     void *fbus_out_ctx = a->fbus_out_ctx;
@@ -4058,6 +4095,8 @@ void ng_asic_reset(NgAsic *a)
     a->imei = imei;
     a->sense = sense;
     a->charger = sense.charger;
+    a->pn_log = log;
+    a->cell.level = level;
     a->fbus_out = fbus_out;
     a->fbus_out_ctx = fbus_out_ctx;
     a->bt.host = bt_host;

@@ -233,6 +233,63 @@ static void test_identify(void)
     CHECK("bad imei reason", strstr(err, "no valid IMEI") != NULL, 1);
 }
 
+static char traced[1024];
+
+static void keep_trace(void *ctx, int sent, const char *line)
+{
+    size_t n = strlen(traced);
+    (void)ctx;
+    snprintf(traced + n, sizeof traced - n, "%c%s;", sent ? '>' : '<', line);
+}
+
+static const char *console(NgAtConsole *c, const char *line)
+{
+    int i;
+    traced[0] = 0;
+    CHECK(line ? line : "console poll", line ? ng_at_console_send(c, line) : 1, 1);
+    for (i = 0; i < 40; i++) {
+        ng_at_console_poll(c, 0);
+    }
+    return traced;
+}
+
+static void test_console(void)
+{
+    static const char *const harmless[] = { "AT", "at+csq", "ATI", "ATE0", "AT+CPIN?", "AT+COPS=?", "AT+CREG=2", "AT+CMEE=2", " AT+CSQ" };
+    static const char *const asked[] = { "ATD123;", "AT+CMGS=\"1\"", "AT+CPIN=\"1234\"", "ATZ", "AT&F", "AT&W", "AT+CFUN=0", "AT+CSQ;D112;",
+                                         "AT+COPS=0", "AT+CREG?;+CPIN=1", "ATH", "A/", "", "hello^Z", "AT+?", "AT+CLCK=\"SC\",1,\"1\"", "AT+CMGD=1" };
+    FakeModem f;
+    NgAtLink l = fake_link(&f);
+    NgAtConsole c;
+    size_t i;
+    for (i = 0; i < sizeof harmless / sizeof harmless[0]; i++) {
+        CHECK(harmless[i], ng_at_harmless(harmless[i]), 1);
+    }
+    for (i = 0; i < sizeof asked / sizeof asked[0]; i++) {
+        CHECK(asked[i], ng_at_harmless(asked[i]), 0);
+    }
+
+    memset(&f, 0, sizeof f);
+    f.echo = 1;
+    ng_at_set_trace(keep_trace, NULL);
+    ng_at_console_init(&c, &l);
+    CHECK_STR("console: echo left out", console(&c, "AT+CGMM"), ">AT+CGMM;<SIMCOM_SIM800C;<OK;");
+    CHECK_STR("console: an error", console(&c, "AT+FOO"), ">AT+FOO;<+CME ERROR: 3;");
+    say(&f, "\r\nRING\r\n");
+    CHECK_STR("console: unasked", console(&c, NULL), "<RING;");
+    say(&f, "\r\n> ");
+    CHECK_STR("console: a prompt has no end of line", console(&c, NULL), "<> ;");
+    console(&c, "hello^Z");
+    CHECK("console: ^Z ends a text, no CR", f.cmd_n == 6 && !memcmp(f.cmd, "hello\x1A", 6), 1);
+    f.cmd_n = 0;
+
+    /* what is sent on its own shows too */
+    traced[0] = 0;
+    ng_at_command(&l, "AT", NULL, 0, 100);
+    CHECK_STR("console: traced", traced, ">AT;<OK;");
+    ng_at_set_trace(NULL, NULL);
+}
+
 static void test_candidates(void)
 {
     NgSerialPort p;
@@ -257,5 +314,6 @@ void test_modem(int *checks, int *failures)
     test_commands();
     test_imei_parse();
     test_identify();
+    test_console();
     test_candidates();
 }

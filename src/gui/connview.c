@@ -104,7 +104,7 @@ static void command(GuiApp *a, const char *name, const char *value)
     args[2] = value && value[0] ? (char *)value : NULL;
     args[3] = NULL;
     c->out[0] = 0;
-    c->tool = gui_spawn(a, args);
+    c->tool = gui_spawn(a, args, 0);
     if (!c->tool) {
         gui_say(a, 1, "Cannot start ngage-emu: %s", SDL_GetError());
         return;
@@ -204,7 +204,7 @@ static void modem(GuiApp *a, int ready)
         command(a, "modem", c->modem == MODEM_AUTO ? "auto" : c->modem == MODEM_OFF ? "off"
                                                                                     : c->modem_port);
     }
-    if (gui_button(ctx, "Look now", ready)) {
+    if (gui_button(ctx, "Look now", ready && !a->modem.tool)) {
         command(a, "modem", NULL);
     }
     if (c->modem == MODEM_PORT) {

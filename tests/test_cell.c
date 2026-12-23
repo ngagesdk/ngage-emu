@@ -227,6 +227,10 @@ void test_cell(void)
         /* Camped: the received level once a multiframe. */
         CHECK_EQ("level reported", wait_msg(&t, f, h, 0xA0, 0, m), 1);
         CHECK_EQ("level in dBm", (s8)m[3], NG_CELL_LEVEL);
+        g_cell.level = -90;
+        CHECK_EQ("measurements again", wait_msg(&t, frame, hz, 0xA0, 0, m), 1);
+        CHECK_EQ("the level set", (s8)m[2] == -90 && (s8)m[3] == -90, 1);
+        g_cell.level = 0;
         lfn = ng_cell_fn(c);
         CHECK_EQ("next a multiframe later", wait_msg(&t, f, h, 0xA0, 0, m) && ng_cell_fn(c) - lfn == 51u, 1);
 

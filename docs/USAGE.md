@@ -73,6 +73,8 @@ front-end does not slow it down.
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
 | Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. The [battery model](#battery) is switched on and set here. While no phone runs, the next one starts with what is set here |
 | Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
+| Messages | What the phone's operating system and its radio side say to each other, with a way to put messages in and to set the signal's strength, see [Messages](#messages) |
+| Modem | A console for a real GSM modem: commands, answers and what the modem says unasked, see [GSM modem](#gsm-modem) |
 | Log | What the emulator prints |
 
 Stop ends the run the way closing the emulator's window does: the phone's
@@ -93,6 +95,30 @@ Connect reaches an emulator that was started elsewhere with `--monitor`.
 
 The button at the top right changes between the light theme, the default, and
 a dark one. The choice is kept.
+
+### Messages
+
+In the phone, the operating system (ENOS) and the cellular DSP exchange
+PhoNet messages: which carrier to listen to, blocks received from the
+network, frames to send, tones, sound. The Messages tab lists them with the
+phone's time since its start, the direction, a name for those that are
+understood, and all bytes up to the 256th. A stand-in plays the DSP's side,
+so the list shows what the phone really sends, and what the stand-in answers.
+
+- Routine ones, too: also keeps the network's broadcasts, paging blocks that
+  call nobody and signal reports, about 45 a second. The last 4096 messages
+  are kept.
+- Find: shows only messages with this text in the name or the bytes.
+- Signal at the phone: how strongly the simulated network is received, -110
+  to -47 dBm (-60). The phone's signal bars follow within a second or two.
+- Put in for the phone: a message goes into the phone's mailbox as if the DSP
+  had sent it. Click a message in the list to start from it. The phone's
+  firmware does with it what it does with a real one, so a wrong one can
+  confuse or restart the phone.
+
+A message put in does not change the simulated network, which knows nothing
+of it. An incoming call needs a network that goes on with the call after
+paging the phone; the simulated one does not do that yet.
 
 ## Run options
 
@@ -207,9 +233,21 @@ ngage-emu modem auto       # look on USB serial ports again (the default)
 ```
 
 `--modem auto|off|PORT` does the same for one run. Bluetooth serial links
-and other devices' USB ports are never probed unless named. The modem is
-not used for anything else yet: the phone's network is still the
-simulated cell.
+and other devices' USB ports are never probed unless named.
+
+`ngage-emu modem console [PORT]` and the front-end's Modem tab take AT
+commands for the modem and show its answers (`<`), those to the emulator's
+own questions at the start among them. Commands that are known only to ask,
+such as `AT+CSQ` or anything that ends in `?`, are sent at once. For all
+others, which may make a call, send a message, use up tries of a PIN or
+change what the modem keeps, the front-end asks first, and the console
+wants a `!` before them (`!ATD12345;`). `^Z` at the end of a line ends a text
+message's text, `^[` gives it up. This is the modem's own SIM card and a real
+network, and may cost money. The console has not been tried with a real
+modem yet, only with a simulated one.
+
+The phone does not use the modem for anything but its IMEI yet: its network
+is still the simulated cell.
 
 ## Network
 
@@ -411,6 +449,9 @@ faults                 ok faults used=U bits=N n=N FAULT|FAULT...
 fault SPEC             as faults                  adds one, see Fault injection
 fault remove N         as faults                  the N-th of that list, from 0
 fault clear            as faults
+msgs N                 ok msgs first=N next=N CYCLE,TICKS,WAY,BYTES ...   from message number N on
+msg BYTES              ok msg                     puts a message in, see Messages
+level [DBM]            ok level DBM               the signal at the phone
 pause, run             as status
 quit                   ok quit                    ends the run; the state is kept
 ```

@@ -14,6 +14,7 @@ void ng_mon_init(NgMonitor *mon, NgMachine *m, NgMonSend send, void *ctx)
     mon->m = m;
     mon->send = send;
     mon->ctx = ctx;
+    m->asic.pn_log = &mon->pn;
 }
 
 void ng_mon_attach(NgMonitor *mon)
@@ -236,6 +237,80 @@ static void cmd_fault(NgMonitor *mon, const char *arg)
     reply_faults(mon);
 }
 
+static int put_hex(char *out, const u8 *data, u32 n)
+{
+    static const char digit[] = "0123456789ABCDEF";
+    u32 i;
+    for (i = 0; i < n; i++) {
+        *out++ = digit[data[i] >> 4];
+        *out++ = digit[data[i] & 15u];
+    }
+    return (int)(2u * n);
+}
+
+static void cmd_msgs(NgMonitor *mon, u32 from)
+{
+    char list[NG_MON_LINE - 64u];
+    const NgPnLog *l = &mon->pn;
+    u32 first = ng_pnlog_first(l), i;
+    int n = 0;
+    if (from > l->next) {
+        from = l->next; /* a number of an earlier run */
+    }
+    if (from < first) {
+        from = first;
+    }
+    for (i = from; i < l->next; i++) {
+        const NgPnMsg *p = ng_pnlog_get(l, i);
+        if (n + 48 + 2 * (int)p->n >= (int)sizeof list) {
+            break;
+        }
+        n += snprintf(list + n, sizeof list - (size_t)n, " %llu,%llu,%u,", (unsigned long long)p->cycle,
+                      (unsigned long long)p->ticks, (unsigned)p->way);
+        n += put_hex(list + n, p->data, p->n);
+    }
+    {
+        char head[64];
+        int k = snprintf(head, sizeof head, "ok msgs first=%lu next=%lu", (unsigned long)from, (unsigned long)i);
+        list[n++] = '\n';
+        mon->send(mon->ctx, head, (size_t)k);
+        mon->send(mon->ctx, list, (size_t)n);
+    }
+}
+
+static void cmd_msg(NgMonitor *mon, const char *hex)
+{
+    u8 data[NG_PN_BYTES];
+    char err[128];
+    size_t digits = hex ? strlen(hex) : 0, i;
+    if (!digits || digits % 2 || digits > 2u * sizeof data || strspn(hex, "0123456789ABCDEFabcdef") != digits) {
+        reply(mon, "err give a message of up to %u bytes in hex", NG_PN_BYTES);
+        return;
+    }
+    for (i = 0; i < digits / 2; i++) {
+        data[i] = (u8)(hex_digit(hex[2 * i]) << 4 | hex_digit(hex[2 * i + 1]));
+    }
+    if (ng_asic_dsp_inject(&mon->m->asic, data, (u32)(digits / 2), err, (int)sizeof err)) {
+        reply(mon, "ok msg");
+    } else {
+        reply(mon, "err %s", err);
+    }
+}
+
+static void cmd_level(NgMonitor *mon, const char *dbm)
+{
+    NgCell *c = &mon->m->asic.cell;
+    u32 v;
+    if (dbm) {
+        if (dbm[0] != '-' || !number(dbm + 1, 10, -NG_CELL_LEVEL_MIN, &v) || (int)v < -NG_CELL_LEVEL_MAX) {
+            reply(mon, "err give a level in dBm, %d to %d", NG_CELL_LEVEL_MIN, NG_CELL_LEVEL_MAX);
+            return;
+        }
+        c->level = (s8) - (int)v;
+    }
+    reply(mon, "ok level %d", ng_cell_level(c));
+}
+
 static void command(NgMonitor *mon, char *line)
 {
     NgSense *s = &mon->m->asic.sense;
@@ -273,6 +348,16 @@ static void command(NgMonitor *mon, char *line)
         reply_faults(mon);
     } else if (!strcmp(word[0], "battery") && n == 1) {
         reply_battery(mon);
+    } else if (!strcmp(word[0], "msgs")) {
+        if (n != 2 || !number(word[1], 10, 0xFFFFFFFFul, &a)) {
+            reply(mon, "err give the number of the first message");
+            return;
+        }
+        cmd_msgs(mon, a);
+    } else if (!strcmp(word[0], "msg") && n == 2) {
+        cmd_msg(mon, word[1]);
+    } else if (!strcmp(word[0], "level") && n <= 2) {
+        cmd_level(mon, word[1]);
     } else if (!strcmp(word[0], "regs") && n == 1) {
         reply_regs(mon);
     } else if (!strcmp(word[0], "mem")) {

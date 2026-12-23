@@ -11,6 +11,17 @@
 #include <SDL3_net/SDL_net.h>
 
 #define GUI_CLIENT_QUEUE 64
+#define GUI_MSGS         4096 /* messages kept */
+
+/* The messages between the phone and its radio side, the oldest first. */
+typedef struct GuiMsgs
+{
+    NgPnMsg msg[GUI_MSGS];
+    int first, n;
+    unsigned serial; /* moves on with each new one, and with gui_msgs_clear */
+    unsigned lost;   /* they came faster than they were asked for */
+    int routine;     /* keep the routine ones, too (msgname.h) */
+} GuiMsgs;
 
 typedef enum
 {
@@ -49,6 +60,11 @@ typedef struct GuiClient
     char fault[NG_FAULT_MAX][96];
     int fault_n;
     Uint64 lost_bits; /* by an underfed core */
+    int level;        /* the signal's, dBm */
+    int have_level, setting_level;
+    Uint32 msg_next; /* the message to ask for; 0 for another emulator */
+    int msg_more;    /* there may be more than fitted in the last answer */
+    GuiMsgs *msgs;   /* where they go, or NULL */
 } GuiClient;
 
 /* Starts connecting to 127.0.0.1:port, again and again until it works or
@@ -73,6 +89,14 @@ int gui_client_battery(GuiClient *c, const char *what);
 int gui_client_faults(GuiClient *c);
 /* what: a fault (fault.h), "remove N" or "clear". */
 int gui_client_fault(GuiClient *c, const char *what);
+/* The messages that have come since, for msgs. */
+int gui_client_msgs(GuiClient *c);
+void gui_msgs_clear(GuiMsgs *m);
+const NgPnMsg *gui_msgs_get(const GuiMsgs *m, int i);
+/* Puts a message in the phone's mailbox; the length in it is made right. */
+int gui_client_send(GuiClient *c, const Uint8 *data, int n);
+int gui_client_ask_level(GuiClient *c);
+int gui_client_level(GuiClient *c, int dbm);
 int gui_client_pause(GuiClient *c, int pause);
 int gui_client_quit(GuiClient *c);
 
