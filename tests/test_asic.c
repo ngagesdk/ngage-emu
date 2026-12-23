@@ -2,6 +2,7 @@
 #include "arm920t.h"
 #include "asic.h"
 #include "bus.h"
+#include "keys.h"
 #include "test.h"
 
 static NgBus a_bus;
@@ -319,6 +320,32 @@ static void test_charging(void)
     CHECK_EQ("slow pulse: let through", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0x8000u);
 }
 
+/* The power key: 0x1F bit 1 while it is held, and an interrupt (0x15 bit 9)
+ * when it goes down, not when it comes up. */
+static void test_power_key(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    advance_ms(2000); /* past the press that switched the phone on */
+    CHECK_EQ("power key: up", sbus_read16(0x3Fu) & 2u, 0);
+    CHECK_EQ("power key: nothing told", sbus_read16(0x35u), 0);
+    ng_asic_set_keys(&a_asic, NG_KEY_BIT(NG_KEY_POWER));
+    CHECK_EQ("power key: down", sbus_read16(0x3Fu) & 2u, 2u);
+    CHECK_EQ("power key: told", sbus_read16(0x35u), 0x200u);
+    CHECK_EQ("power key: interrupt", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0x8000u);
+    uem_write16(0x36u, 0x200u);
+    CHECK_EQ("power key: masked", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0);
+    uem_write16(0x35u, 0x200u);
+    ng_asic_set_keys(&a_asic, NG_KEY_BIT(NG_KEY_POWER) | NG_KEY_BIT(NG_KEY_1));
+    CHECK_EQ("power key: another key says nothing", sbus_read16(0x35u), 0);
+    ng_asic_set_keys(&a_asic, 0);
+    uem_write16(0x36u, 0);
+    CHECK_EQ("power key: up again", sbus_read16(0x3Fu) & 2u, 0);
+    CHECK_EQ("power key: letting go says nothing", sbus_read16(0x35u), 0);
+    CHECK_EQ("power key: no interrupt", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0);
+}
+
 /* The current sensor: 50 ms a step, and an interrupt with each result. */
 #define INTC_ENABLE1  0x0C120148u
 #define INTC_PENDING1 0x0C120150u
@@ -491,6 +518,7 @@ void test_asic(void)
     test_usb_pin();
     test_uem_imei();
     test_charging();
+    test_power_key();
     test_zocus();
     test_uem_watchdog();
     test_fbus();

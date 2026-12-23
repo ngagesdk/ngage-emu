@@ -1282,6 +1282,7 @@ What the phone does with a charger:
 | Charge switch | UEM 0x0D: bit 3 runs it, bit 1 holds it open, bit 0 makes 1 pulse a second instead of 32 | [ROM], its names for them |
 | Pulse | UEM 0x0E, of 256; at 1 a second the switch is closed for that long, at 32 it is open | [ROM: 0x515C1F78, 0x515C2412]; the 32 a second then read as they have to for the current check to pass [run] |
 | Pulse begins | UEM 0x15 bit 5, once a second | [ROM: 0x515C2E79] |
+| Power key pressed (not charging, the same register) | UEM 0x15 bit 9 | [ROM: ekeyb.dll, 0x50419248; the bootstrap clears it too] |
 | UEM interrupt | group 2 bit 15; 0x15 and 0x05 pending, a 1 clears; 0x16 and 0x06 mask | [ROM: 0x515B6F54, register table 0x516E52D0] |
 | Voltages | up to 4100, 4150 or 4195 mV; 4000 mV when the current is not known or high | [ROM: 0x51681BC0, 0x51681B78, 0x515C2AAC] |
 

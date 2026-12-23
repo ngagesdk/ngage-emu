@@ -474,7 +474,8 @@ static u16 loop_bit(u16 in, unsigned to, unsigned from, u16 latch)
  * [ROM: ekeyb.dll at 0x50418DD0] The keys are switches between pins. The
  * number keys and most others form a matrix between pin port D (0x150400)
  * and pin port E (0x15040C); the rocker pulls GENIO pins to ground; the
- * power key is UEM register 0x1F bit 1 (see UEM_POWER_KEY).
+ * power key is UEM register 0x1F bit 1 (see UEM_POWER_KEY) and raises the
+ * UEM's interrupt (power_key_press).
  *
  * Ports D and E: +0 data (read: the pin levels, bit n = pin n), then four
  * set/clear registers at +2, +4, +8 and +A: writing sets the bits of the
@@ -623,6 +624,8 @@ static void kp_update(NgAsic *a)
     }
 }
 
+static void power_key_press(NgAsic *a);
+
 void ng_asic_set_keys(NgAsic *a, u32 keys)
 {
     u32 pressed = keys & ~a->keys;
@@ -636,6 +639,9 @@ void ng_asic_set_keys(NgAsic *a, u32 keys)
     }
     if (bits) {
         grp_raise(a, ROCKER_GROUP, bits);
+    }
+    if (pressed & NG_KEY_BIT(NG_KEY_POWER)) {
+        power_key_press(a);
     }
     kp_update(a);
 }
@@ -951,7 +957,8 @@ static const u16 uem_wd_keys[] = { 0xAAAAu, 0x0000u, 0xFFFFu };
  *   0x1F bit 3  a charger is there (0x515B7DB4)
  *   0x15        interrupts that are pending, cleared by writing 1 (ENOS's
  *               register table has it as such, 0x516E52D0, and 0x05 too):
- *               bit 4 a charger came or went, bit 5 a pulse began
+ *               bit 4 a charger came or went, bit 5 a pulse began, bit 9
+ *               the power key was pressed
  *   0x16, 0x06  masks of 0x15 and 0x05, a set bit keeps it quiet
  *   0x0D        bit 3 pulses on, bit 0 one a second instead of 32, bit 1
  *               switch off (ENOS's "HW_CHA_PWM_32HZ_SW_OFF"), bit 2 with
@@ -978,6 +985,7 @@ static const u16 uem_wd_keys[] = { 0xAAAAu, 0x0000u, 0xFFFFu };
 #define UEM_MASK         0x16u
 #define UEM_INT_CHARGER  0x0010u
 #define UEM_INT_PULSE    0x0020u
+#define UEM_INT_POWER    0x0200u
 #define CHARGE_SLOW      0x01u
 #define CHARGE_OFF       0x02u
 #define CHARGE_RUN       0x08u
@@ -996,6 +1004,17 @@ static void uem_irq(NgAsic *a)
     if (a->grp_pend[UEM_IRQ_GROUP] != was) {
         grp_update(a, UEM_IRQ_GROUP);
     }
+}
+
+/* The power key goes down [ROM]: ekeyb.dll takes 0x15 bit 9. It masks the
+ * bit (0x50419248), clears it, reads the key from 0x1F bit 1 every 47 ms
+ * until it is up and unmasks the bit again (0x504196E4), without clearing
+ * it a second time: [HYP] so letting go raises nothing. The interrupt was
+ * pointed out by Project ITERUM (RazvanG). */
+static void power_key_press(NgAsic *a)
+{
+    a->sbus_regs[UEM_REG(UEM_INT)] |= UEM_INT_POWER;
+    uem_irq(a);
 }
 
 static int charge_slow(const NgAsic *a)
