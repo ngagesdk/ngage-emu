@@ -19,10 +19,13 @@
 #define NG_CELL_LEVEL     (-60)  /* received level in dBm: a strong signal, full bars */
 #define NG_CELL_LEVEL_MIN (-110) /* RXLEV 0 and 63 (45.008 8.1.4) */
 #define NG_CELL_LEVEL_MAX (-47)
-#define NG_CELL_HYPER     2715648u /* frame numbers wrap here */
-#define NG_CELL_DLQ       4u       /* downlink frames that can wait */
+#define NG_CELL_HYPER     2715648u                     /* frame numbers wrap here */
+#define NG_CELL_DLQ       4u                           /* downlink frames that can wait */
+#define NG_CELL_SCAN_MAX  40u                          /* carriers a band scan reports */
+#define NG_CELL_SEND_MAX  (2u + 4u * NG_CELL_SCAN_MAX) /* the longest payload NgCellSend gets */
 
-/* Sends a DSP-to-MCU F0 message: the PhoNet object it is for, id, payload. */
+/* Sends a DSP-to-MCU F0 message: the PhoNet object it is for, id, payload
+ * (up to NG_CELL_SEND_MAX bytes). */
 typedef void NgCellSend(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n);
 
 typedef struct NgCell
@@ -36,6 +39,9 @@ typedef struct NgCell
     u8 started; /* start-up indication (F0/0x86) sent */
     u8 sync_want;
     u16 sync_arfcn; /* F0/0x56: carrier to synchronise to */
+    u8 scan_want;   /* F0/0x57: a band scan is running */
+    u8 scan_bands;  /* its payload byte 0 */
+    u64 scan_at;    /* the frame it ends with */
     u8 camped;      /* F0/0x02 seen: read the broadcast and paging channels */
     u8 access_want; /* F0/0x0C: burst to confirm */
     u8 ra;          /* the access burst's value */

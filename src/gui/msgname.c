@@ -134,6 +134,11 @@ static void layer1_to_phone(int obj, int id, const u8 *p, int n, char *out, size
         SDL_strlcpy(out, "Asks for a block to send", cap);
     } else if (id == 0x89) {
         SDL_strlcpy(out, "Cell set-up done", cap);
+    } else if (id == 0x8B && n >= 6) {
+        int i;
+        for (i = 0; 2 + 4 * i + 4 <= n && (s8)p[2 + 4 * i + 3] >= -104; i++) {
+        }
+        SDL_snprintf(out, cap, "Band scan done, carriers found: %d", i);
     } else if (id == 0xA0 && n >= 4) {
         SDL_snprintf(out, cap, "Signal level %d dBm", (int)(s8)p[3]);
     }
@@ -148,6 +153,17 @@ static void layer1_from_phone(int id, const u8 *p, int n, char *out, size_t cap)
                                                                                    : p[8] == 0x80   ? "signalling channel"
                                                                                    : p[8] == 0x91   ? "packet data channel"
                                                                                                     : "other channel");
+    } else if (id == 0x57 && n >= 1) {
+        SDL_snprintf(out, cap, "Scan the bands%s%s%s", p[0] & 1 ? " 900" : "", p[0] & 2 ? " 1800" : "", p[0] & 4 ? " 1900" : "");
+    } else if (id == 0x1F && n >= 3) {
+        char ta[24] = "", power[24] = "";
+        if (p[1] & 1) {
+            SDL_snprintf(ta, sizeof ta, ", timing advance %d", p[0]);
+        }
+        if (p[1] & 4) {
+            SDL_snprintf(power, sizeof power, ", power level %d", p[2]);
+        }
+        SDL_snprintf(out, cap, "Transmitter set-up%s%s", ta, power);
     } else if (id == 0x0C && n >= 3) {
         SDL_snprintf(out, cap, "Send an access burst, value %02X%s", p[2], p[1] ? ", again" : "");
     } else if (id == 0x1B && n >= 27) {

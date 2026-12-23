@@ -206,10 +206,12 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
     waits for DSP id 0x84 (0x514C965C). Answering 0x84 makes ENOS send a
     second burst (`00 01 09 02 00 37 ...`) and, with no reply on the access
     grant channel, RR gives up the access (traces 0x8F0090-0x8F009F) and
-    goes back to idle. F0/0x1F gives the random access value's fixed
-    bits and the number of random bits; F0/0x0C's byte 3 is a random
-    slot count, not the value, so the DSP draws the value itself, and RR
-    drops an F0/0x84 whose value does not carry its cause. With that,
+    goes back to idle. F0/0x1F gives the timing advance (byte 0, valid
+    with byte 1 bit 0) and the transmit power levels (bytes 2-9, valid with
+    byte 1 bit 2), not the access value: ENOS draws that itself and sends it
+    as F0/0x0C's byte 2. Byte 3 is a random slot count on top of a fixed
+    0x36 or 0x66. RR drops an F0/0x84 whose value does not carry its
+    cause. With that,
     `cell.c` answers with an Immediate Assignment and carries the location
     update to acceptance (see its header for the dedicated-channel
     messages). The SACCH is still missing.

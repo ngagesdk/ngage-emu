@@ -28,6 +28,25 @@ static void rx(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n)
     r->n++;
 }
 
+/* The last message, whole. */
+typedef struct ScanRx
+{
+    u32 n, len;
+    u8 obj, id, pl[NG_CELL_SEND_MAX];
+} ScanRx;
+
+static ScanRx g_scan;
+
+static void scan_rx(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n)
+{
+    ScanRx *r = (ScanRx *)ctx;
+    r->n++;
+    r->obj = obj;
+    r->id = id;
+    r->len = n;
+    memcpy(r->pl, pl, n < sizeof r->pl ? n : sizeof r->pl);
+}
+
 /* The frame number ENOS decodes from SCH information (0x515E1DEC). */
 static u32 sch_fn(const u8 *s)
 {
@@ -67,6 +86,37 @@ static void uplink(u64 t, u32 hz, const u8 *l2, u32 n)
     memcpy(cmd + 4, l2, n);
     cmd[sizeof cmd - 1] = 0;
     ng_cell_command(&g_cell, t, hz, 0x1B, cmd, sizeof cmd, rx, &g_rx);
+}
+
+/* A band scan: one answer a second later, with this carrier only if its
+ * band was asked for. */
+static void test_scan(void)
+{
+    const u32 hz = 104000000u;
+    const u64 frame = (u64)hz * 3u / 650u;
+    NgCell *c = &g_cell;
+    u32 i;
+    u64 t = 1000;
+    memset(c, 0, sizeof *c);
+    ng_cell_start(c, t, hz);
+    for (i = 0; i < 2u; i++) {
+        u8 bands = i ? 2u : 1u;
+        u64 due;
+        memset(&g_scan, 0, sizeof g_scan);
+        ng_cell_command(c, t, hz, 0x57, &bands, 1, scan_rx, &g_scan);
+        due = ng_cell_next(c);
+        CHECK_EQ("scan: due in a second", due > t + 210u * frame && due < t + 225u * frame, 1);
+        ng_cell_run(c, due - 1u, hz, scan_rx, &g_scan);
+        CHECK_EQ("scan: not before", g_scan.n, 0);
+        t = due + 1000u * frame; /* late: still one answer */
+        ng_cell_run(c, t, hz, scan_rx, &g_scan);
+        CHECK_EQ("scan: answered once", g_scan.n == 1 && g_scan.id == 0x8B && g_scan.obj == 0x03, 1);
+        CHECK_EQ("scan: 40 carriers", g_scan.len, 162);
+        CHECK_EQ("scan: the carrier", (u32)g_scan.pl[2] << 8 | g_scan.pl[3], NG_CELL_ARFCN);
+        CHECK_EQ("scan: its level", (s8)g_scan.pl[5], i ? -128 : NG_CELL_LEVEL);
+        CHECK_EQ("scan: no other", (s8)g_scan.pl[9] == -128 && (s8)g_scan.pl[161] == -128, 1);
+        CHECK_EQ("scan: nothing more due", ng_cell_next(c) == ~(u64)0, 1);
+    }
 }
 
 void test_cell(void)
@@ -254,4 +304,5 @@ void test_cell(void)
         }
         CHECK_EQ("quality reported", i < r->n && r->obj[i] == 0x03 && (s8)r->pl[i][2] == NG_CELL_LEVEL, 1);
     }
+    test_scan();
 }

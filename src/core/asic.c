@@ -1717,7 +1717,7 @@ int ng_asic_dsp_inject(NgAsic *a, const u8 *frame, u32 n, char *err, int errlen)
 static void cell_send(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n)
 {
     NgAsic *a = (NgAsic *)ctx;
-    u8 m[10 + 64] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_CELL, 0, 0, 0, 0x01, 0x00, 0 };
+    u8 m[10 + NG_CELL_SEND_MAX] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_CELL, 0, 0, 0, 0x01, 0x00, 0 };
     u32 len = 4u + n;
     if (n > sizeof m - 10u) {
         return;

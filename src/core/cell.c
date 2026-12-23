@@ -14,6 +14,16 @@
  *       failure, 3-5 the frame number, 6-7 the ARFCN (it must be the one
  *       asked for), 10-13 the SCH information (BSIC, T1, T2, T3'), which
  *       ENOS decodes at 0x515E1DEC. Bytes 1, 8 and 9 are not read.
+ *   F0/0x57 from ENOS: scan whole bands for carriers, when the cell found
+ *       is not of the SIM's home network. Payload byte 0 the bands, bit 0
+ *       GSM 900, 1 GSM 1800, 2 GSM 1900 (0x515D1FB0; the bits' bands
+ *       [HYP] from the most carriers ENOS keeps of each, 30, 40 and 40, as
+ *       45.008 6.2 has them, 0x515E3F24). The DSP answers with F0/0x8B: from
+ *       byte 2 on 40 entries of 4 bytes, strongest first [HYP], the ARFCN
+ *       in 0-1, 2 not read, 3 the signed level in dBm; ENOS stops at one
+ *       below -104 (0x515E3D8C). How long a DSP takes is not known. That
+ *       the scan wants this answer was pointed out by Project ITERUM
+ *       (RazvanG).
  *   F0/0x02 from ENOS: the serving cell's set-up, sent when it starts to
  *       camp and whenever it changes the cell's configuration. Payload
  *       byte 1 is the BSIC it took from the SCH information; byte 12 bit
@@ -25,10 +35,16 @@
  *       ARFCN, 8-9 not read, 10-32 the 23-byte block as sent on the air
  *       (pseudo-length, protocol discriminator, message type, body).
  *       0x515DCC0C passes broadcast blocks to RR's decoder.
- *   F0/0x1F from ENOS, before an access: not understood, not needed.
+ *   F0/0x1F from ENOS, before an access and with each set-up of a channel:
+ *       byte 0 the timing advance, valid with byte 1 bit 0; bytes 2-9 the
+ *       transmit power levels, 0xFF for none, valid with byte 1 bit 2
+ *       ([HYP] one for each timeslot). Before an access byte 2 is the
+ *       cell's limit from its system information. The cell has no use for
+ *       them.
  *   F0/0x0C from ENOS: send an access burst; byte 1 is 0 for the first, 1
  *       for a retry, byte 2 the access value, byte 3 the random number of
- *       slots to wait. ENOS then waits for F0/0x84 (0x514C965C): byte
+ *       slots to wait, on top of a fixed 0x36 or 0x66. ENOS then waits
+ *       for F0/0x84 (0x514C965C): byte
  *       0 the access value sent, 1-3 the burst's frame number. Layer 1
  *       passes them to RR as the request reference (0x515DC5B4), and RR
  *       keeps it only if the value's fixed bits are the cause it asked for.
@@ -96,7 +112,9 @@
 #define FILL        0x2Bu
 #define OBJ_PH      0x03u
 #define OBJ_RLC     0x25u
-#define ACCESS_WAIT 217u /* frames (1 s) an assigned uplink flow may take to start */
+#define SCAN_FRAMES 217u  /* 1 s [HYP] */
+#define SCAN_NONE   0x80u /* -128 dBm: no carrier */
+#define ACCESS_WAIT 217u  /* frames (1 s) an assigned uplink flow may take to start */
 
 /* System information, 44.018 9.1.31-9.1.36, as broadcast. */
 static const u8 si1[BLOCK] = {
@@ -439,6 +457,24 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
     }
 }
 
+/* The band scan has ended: the one cell, if its band was asked for. */
+static void scan_end(NgCell *c, NgCellSend *send, void *ctx)
+{
+    u8 pl[NG_CELL_SEND_MAX] = { 0 };
+    u32 i;
+    for (i = 0; i < NG_CELL_SCAN_MAX; i++) {
+        pl[2u + 4u * i + 3u] = SCAN_NONE;
+    }
+    if (c->scan_bands & 1u) {
+        pl[2] = (u8)(NG_CELL_ARFCN >> 8);
+        pl[3] = (u8)NG_CELL_ARFCN;
+        pl[5] = (u8)(s8)ng_cell_level(c);
+    }
+    c->scan_want = 0;
+    c->sent++;
+    send(ctx, OBJ_PH, 0x8Bu, pl, sizeof pl);
+}
+
 void ng_cell_start(NgCell *c, u64 now, u32 cpu_hz)
 {
     NgGprsIpSend *ip = c->gprs.ip;
@@ -475,12 +511,18 @@ void ng_cell_run(NgCell *c, u64 now, u32 cpu_hz, NgCellSend *send, void *ctx)
     if (idle(c)) {
         /* Nothing to report: move the clock on without visiting frames. */
         u64 k = c->base_frame + (now - c->base_at) * FRAME_DEN / ((u64)FRAME_NUM * c->hz);
+        if (c->scan_want && k > c->scan_at + 1u) {
+            k = c->scan_at + 1u; /* the scan's last frame is one to visit */
+        }
         if (k > c->frame + 1u) {
             c->frame = k - 1u;
         }
     }
     while (frame_at(c, c->frame + 1u) <= now) {
         u32 fn = (u32)(c->frame % NG_CELL_HYPER);
+        if (c->scan_want && c->frame >= c->scan_at) {
+            scan_end(c, send, ctx);
+        }
         if (!idle(c)) {
             frame_end(c, fn, send, ctx);
         }
@@ -507,6 +549,15 @@ void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
             c->sync_arfcn = (u16)(pl[2] << 8 | pl[3]);
             c->sync_want = 1;
             c->camped = 0;
+        }
+        break;
+    case 0x57: /* scan bands */
+        if (n >= 1) {
+            c->scan_want = 1;
+            c->scan_bands = pl[0];
+            c->scan_at = c->frame + SCAN_FRAMES;
+            c->camped = 0;
+            c->sync_want = 0;
         }
         break;
     case 0x02: /* serving cell set-up */
@@ -574,13 +625,20 @@ void ng_cell_data(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n, Ng
 
 u64 ng_cell_next(const NgCell *c)
 {
-    u64 k;
-    if (!c->on || idle(c)) {
-        return ~(u64)0;
+    u64 k, scan = ~(u64)0;
+    if (!c->on) {
+        return scan;
+    }
+    if (c->scan_want) {
+        scan = frame_at(c, c->scan_at + 1u);
+    }
+    if (idle(c)) {
+        return scan;
     }
     for (k = c->frame; k < c->frame + 52u; k++) {
         if (frame_work(c, (u32)(k % NG_CELL_HYPER))) {
-            return frame_at(c, k + 1u);
+            u64 at = frame_at(c, k + 1u);
+            return at < scan ? at : scan;
         }
     }
     return frame_at(c, c->frame + 1u);
