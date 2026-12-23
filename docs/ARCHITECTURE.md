@@ -9,7 +9,7 @@ software compatibility, then speed.
 The N-Gage `SYM.ROM` is not just a file system: it starts with ARM exception
 vectors and a real bootstrap (reset entry at `0x320` on NEM-4, `0x32C` on
 RH-29). The emulator therefore does **not** reimplement Symbian. It powers on
-an emulated ARM920T at the reset vector and lets the genuine Nokia bootstrap,
+an emulated ARM915T at the reset vector and lets the genuine Nokia bootstrap,
 EKA1 kernel, variant, drivers and servers run unmodified. Every system API is
 then the real one, with its real bugs, limits and timing.
 
@@ -17,7 +17,7 @@ What has to be emulated is the hardware the ROM talks to:
 
 | Part | Status |
 | --- | --- |
-| ARM920T core (ARMv4T, ARM + Thumb) | done, unit-tested |
+| ARM915T core (ARMv4T, ARM + Thumb; the files are still named arm920t) | done, unit-tested |
 | CP15: MMU, 64-entry I/D TLBs, lockdown, FCSE, wait-for-interrupt | done, unit-tested |
 | Instruction timing (ARM9TDMI pipeline, load-use interlocks) | first pass, see ACCURACY.md |
 | I/D caches (16 KB, 64-way) and 16-entry write buffer | next |

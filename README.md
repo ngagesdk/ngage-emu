@@ -121,6 +121,7 @@ A phone stuck at a white screen because its drive C: will not mount can be reviv
 ## Credits
 
 - **RazvanG** did the initial research into how the ECP, the copy protection of some N-Gage games, works. The FeatureLab research note, "N-Gage FeatureLab: ECP MMC ID Token Recovery", showed how a game's memory card token is recovered from the game's own files, and RazvanG's review of the integration here explained how a game reads and checks that token. The emulator's support for ECP-protected games is built on this work.
+- **Project ITERUM** ("N-Gage Once More"), RazvanG's own N-Gage emulator, pointed out several things that were missing or wrong here. Each was checked against the firmware before it was added: the power key's interrupt, the cellular DSP's answer to a band scan, which roaming needs, a message that sets the transmitter's timing advance and power (its meaning here differs from ITERUM's), and memory card IDs whose manufacturer, not their checksum, is wrong.
 
 ## Acknowledgements and Community Contributions
 

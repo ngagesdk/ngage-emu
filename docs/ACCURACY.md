@@ -197,7 +197,7 @@ found since: the kernel maps the page directory uncached at virtual
 phone; HARDWARE.md, "CPU and memory timing"). `0x30074000` and `0x0A074000`
 are unmapped and must not be read.
 
-## CPU (ARM920T)
+## CPU (ARM915T)
 
 | Item | Current behaviour | Source / plan |
 | --- | --- | --- |
