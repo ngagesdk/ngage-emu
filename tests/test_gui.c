@@ -105,6 +105,14 @@ static void test_options(void)
     o.battery_load = 350;
     check_command("gui: battery load", &o,
                   "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1\" --monitor 2347");
+    o.adc[9] = 300;
+    o.charger = 1;
+    check_command("gui: charger", &o,
+                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1 charger on\" --monitor 2347");
+    o.charger_mv = 4500;
+    check_command("gui: another charger", &o,
+                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1 volts 4.500 limit 800 charger on\" "
+                  "--monitor 2347");
 
     /* faults */
     gui_options_default(&o);
@@ -271,6 +279,10 @@ static void test_client(void)
     UNTIL(client.asked_n == 0);
     CHECK("gui: battery at the phone", m->battery.on == 1 && m->battery.charge == 0.4, 1);
     CHECK("gui: battery's voltage", client.battery.mv > 3700.0 && client.battery.mv < 3800.0, 1);
+    gui_client_battery(&client, "charger on volts 5.500");
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: charger at the phone", m->battery.charger == 1 && m->battery.charger_mv == 5500.0, 1);
+    CHECK("gui: charger", client.battery.charger == 1 && client.battery.charger_mv == 5500.0, 1);
     gui_client_battery(&client, "off");
     UNTIL(client.asked_n == 0);
     CHECK("gui: battery off", client.battery.on || m->battery.on, 0);

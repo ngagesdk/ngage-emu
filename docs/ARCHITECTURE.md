@@ -47,7 +47,7 @@ src/core/        emulation core: portable C99, no SDL, no OS headers
   romimage.*     Symbian ROM header parsing and validation
   nokiafw.*      Nokia firmware files (MCU file, language pack) to a flash image,
                  decoding the coded area
-  battery.*      the battery model: charge, voltage, current
+  battery.*      the battery model: charge, voltage, current, charger
   fault.*        injected hardware faults
   adsp.*         the audio DSP: its flash image, the boot from its load table
   cell.*         a simulated GSM cell, as the cellular DSP would receive it

@@ -57,6 +57,8 @@
  *                                                               [DEV]
  *         +08  write 1s: enable those sources
  *         +0C  write 1s: disable those sources
+ *         +10  read: the pending enabled sources; ENOS writes 1s there
+ *              to acknowledge some                                [ROM]
  *         +14  read: number of the pending enabled source plus 1, or 0
  *              if none [ROM]: the kernel's IRQ dispatcher (0x50322880)
  *              reads +14 of each bank, runs handler 92 + 32*b + value,
@@ -404,6 +406,7 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
  * phone on. */
 #define UEM_STATUS     0x3Fu
 #define UEM_POWER_KEY  0x0002u
+#define UEM_CHARGER    0x0008u /* see "charging" */
 #define POWER_KEY_HOLD (3u * 32768u / 2u)
 
 /* UEM ADC [ROM]: software writes the channel to bits 11-15 of register
@@ -730,9 +733,33 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v);
  * [DEV] A phone read (device/ngbench/tests/zocus.txt, ngbench running, no
  * charger): 0x80 0x0442, 0x85 4, 0x8D 0x1300, 0x8E 0x8B64, 0x8F 1437 at
  * every read, 0x95 786-796 from read to read, 0x97 0x7F00, the rest 0.
- * That is about +120 mA. [HYP] No sensor is modelled: the reference and
- * the sample read those fixed values, and 0x85, 0x8E and 0x97 start with
- * the phone's values. */
+ * That is about +120 mA. The reference and the sample come from NgSense.
+ *
+ * The measurement [ROM]: ENOS writes a length to the low byte of 0x8D, clears
+ * and sets bit 2 of 0x85 to begin (0x51653FE4), and gets an interrupt when
+ * the result is in 0x8E: bit 6 of 0x81, which writing 1 clears, let through by
+ * a clear bit 6 in 0x82, on interrupt source 46 (ENOS's id 0x474, handler
+ * 0x515B7B70). The current is then 1100 x (0x8E - 0x7FFF) / (0x8F x (length
+ * + 1)) mA, and ENOS counts 50 ms for each of the length + 1 steps
+ * (0x51653F24). So each step adds twice the sample less the reference to a sum
+ * that starts at 0x7FFF. The phone's values fit: 0x8E is 20 steps of a sample
+ * of 791.4, and 0x8D's high byte, 0x13, is the length of those 20.
+ * Without the interrupt ENOS takes the sensor for broken (0x515C6324), and
+ * then ends charging at 4.0 V instead of 4.2 V (0x515C2AAC).
+ * [HYP] The measurements follow one another while bit 2 of 0x85 is set, and
+ * 0x8D's high byte is the length of the result in 0x8E. A sensor that a
+ * fault keeps off the bus (fault.h) is a dead one: it asks for no interrupt.
+ * [OPEN] Why the phone's result stood still while ngbench ran. */
+#define ZOCUS_INT        0x81u
+#define ZOCUS_MASK       0x82u
+#define ZOCUS_CTRL       0x85u
+#define ZOCUS_LENGTH     0x8Du
+#define ZOCUS_RESULT     0x8Eu
+#define ZOCUS_INT_DONE   0x0040u
+#define ZOCUS_RUN        0x0004u
+#define ZOCUS_SOURCE     46
+#define ZOCUS_SUM0       0x7FFF
+#define ZOCUS_STEPS_S    20u /* a second */
 #define ZOCUS_REF        0x8Fu
 #define ZOCUS_SAMPLE     0x95u
 #define ZOCUS_REF_VALUE  1437u /* [DEV] */
@@ -818,6 +845,9 @@ static void sbus_command(NgAsic *a, u16 cmd)
         u32 v = a->sbus_regs[sbus_index(cmd)];
         if (sbus_index(cmd) == UEM_STATUS && (a->clock32k < POWER_KEY_HOLD || (a->keys & NG_KEY_BIT(NG_KEY_POWER)))) {
             v |= UEM_POWER_KEY;
+        }
+        if (sbus_index(cmd) == UEM_STATUS && a->sense.charger) {
+            v |= UEM_CHARGER;
         }
         if (sbus_index(cmd) == NG_UEM_ADC_RESULT) {
             v = uem_adc(a);
@@ -908,6 +938,203 @@ static void adsp_power(NgAsic *a);
 static const u16 uem_wd_keys[] = { 0xAAAAu, 0x0000u, 0xFFFFu };
 #define UEM_WATCHDOG_KEYS (sizeof uem_wd_keys / sizeof uem_wd_keys[0])
 
+/* --- charging ---------------------------------------------------------
+ *
+ * The UEM finds out that a charger is plugged in, and holds the switch
+ * between it and the battery, which the software closes for a part of the
+ * time (pulse width) [DOC: NEM-4 service manual, baseband "Charging"].
+ * [ROM] ENOS's side of it, in UEM registers (Hw_uem.c, Hw_pwm.c at
+ * 0x515B7CEC, Em_chr_info.c at 0x515C374C, the charging states around
+ * 0x515C2484):
+ *   0x1F bit 3  a charger is there (0x515B7DB4)
+ *   0x15        interrupts that are pending, cleared by writing 1 (ENOS's
+ *               register table has it as such, 0x516E52D0, and 0x05 too):
+ *               bit 4 a charger came or went, bit 5 a pulse began
+ *   0x16, 0x06  masks of 0x15 and 0x05, a set bit keeps it quiet
+ *   0x0D        bit 3 pulses on, bit 0 one a second instead of 32, bit 1
+ *               switch off (ENOS's "HW_CHA_PWM_32HZ_SW_OFF"), bit 2 with
+ *               0x24 bit 12 one of three battery voltage limits, bit 4 not
+ *               known
+ *   0x0E        the pulse's length, 256 being all the time. One a second,
+ *               the switch is closed during the pulse; at 32 a second it is
+ *               open: to charge at full current, and to measure it, ENOS
+ *               sets length 1 there (0x515C1F78), and where it charges at 32
+ *               a second it writes the length it wants inverted (0x515C2412)
+ * ENOS takes the UEM's interrupt as id 0x400, group 2 bit 15 (0x515B6F54):
+ * it runs the handlers of what 0x05 and 0x15 show until they show nothing.
+ * After bit 5 it reads the battery's voltage 20 ms on, and again 20 ms
+ * after the pulse's (length + 1) / 256 s: so the pulse comes first.
+ * [HYP] Pulses start anew when bits 3, 1 and 0 change; of 32 a second
+ * only the average matters. Not modelled: the
+ * voltage limits, whose levels are not known, and the UEM's own charging
+ * of an empty battery while the phone is off. */
+#define UEM_INT_A        0x05u
+#define UEM_MASK_A       0x06u
+#define UEM_CHARGE_CTRL  0x0Du
+#define UEM_CHARGE_PULSE 0x0Eu
+#define UEM_INT          0x15u
+#define UEM_MASK         0x16u
+#define UEM_INT_CHARGER  0x0010u
+#define UEM_INT_PULSE    0x0020u
+#define CHARGE_SLOW      0x01u
+#define CHARGE_OFF       0x02u
+#define CHARGE_RUN       0x08u
+#define UEM_IRQ_GROUP    2
+#define UEM_IRQ_BIT      0x8000u
+#define PULSE_TICKS      32768u /* clock32k, one second */
+
+static void grp_update(NgAsic *a, int g);
+
+static void uem_irq(NgAsic *a)
+{
+    u32 on = (a->sbus_regs[UEM_REG(UEM_INT)] & ~a->sbus_regs[UEM_REG(UEM_MASK)]) |
+             (a->sbus_regs[UEM_REG(UEM_INT_A)] & ~a->sbus_regs[UEM_REG(UEM_MASK_A)]);
+    u16 was = a->grp_pend[UEM_IRQ_GROUP];
+    a->grp_pend[UEM_IRQ_GROUP] = (u16)(on ? was | UEM_IRQ_BIT : was & ~UEM_IRQ_BIT);
+    if (a->grp_pend[UEM_IRQ_GROUP] != was) {
+        grp_update(a, UEM_IRQ_GROUP);
+    }
+}
+
+static int charge_slow(const NgAsic *a)
+{
+    return (a->sbus_regs[UEM_REG(UEM_CHARGE_CTRL)] & (CHARGE_RUN | CHARGE_OFF | CHARGE_SLOW)) == (CHARGE_RUN | CHARGE_SLOW);
+}
+
+/* Ticks into the one-second pulse, and how many of them it is closed. */
+static u32 pulse_at(const NgAsic *a) { return (u32)((a->clock32k - a->charge_t0) % PULSE_TICKS); }
+static u32 pulse_len(const NgAsic *a)
+{
+    return (a->sbus_regs[UEM_REG(UEM_CHARGE_PULSE)] & 0xFFu) * (PULSE_TICKS / NG_CHARGE_ON);
+}
+
+static void charge_advance(NgAsic *a)
+{
+    u32 ctrl = a->sbus_regs[UEM_REG(UEM_CHARGE_CTRL)];
+    if (a->sense.charger != a->charger) {
+        a->charger = a->sense.charger;
+        if (a->clock32k) { /* not one that was there at power-on */
+            a->sbus_regs[UEM_REG(UEM_INT)] |= UEM_INT_CHARGER;
+            uem_irq(a);
+        }
+    }
+    if (charge_slow(a)) {
+        u64 n = (a->clock32k - a->charge_t0) / PULSE_TICKS;
+        if (n != a->charge_n) {
+            a->charge_n = n;
+            a->sbus_regs[UEM_REG(UEM_INT)] |= UEM_INT_PULSE;
+            uem_irq(a);
+        }
+        a->sense.charge_switch = pulse_at(a) < pulse_len(a) ? NG_CHARGE_ON : 0;
+    } else if ((ctrl & CHARGE_RUN) && !(ctrl & CHARGE_OFF)) {
+        a->sense.charge_switch = NG_CHARGE_ON - (int)(a->sbus_regs[UEM_REG(UEM_CHARGE_PULSE)] & 0xFFu);
+    } else {
+        a->sense.charge_switch = 0;
+    }
+}
+
+/* Ticks until the slow pulses next do something; 0: they do nothing. */
+static u32 charge_next(const NgAsic *a)
+{
+    u32 at, len;
+    if (!a->sense.charger || !charge_slow(a)) {
+        return 0;
+    }
+    at = pulse_at(a);
+    len = pulse_len(a);
+    return at < len ? len - at : PULSE_TICKS - at;
+}
+
+static void charge_write(NgAsic *a, u32 reg, u32 was)
+{
+    if (reg == UEM_INT || reg == UEM_INT_A) { /* what was written clears */
+        a->sbus_regs[UEM_REG(reg)] = was & ~a->sbus_regs[UEM_REG(reg)];
+    }
+    if (reg == UEM_CHARGE_CTRL &&
+        ((was ^ a->sbus_regs[UEM_REG(reg)]) & (CHARGE_RUN | CHARGE_OFF | CHARGE_SLOW))) {
+        a->charge_t0 = a->clock32k;
+        a->charge_n = 0;
+    }
+    uem_irq(a);
+}
+
+static void update_lines(NgAsic *a);
+
+static void zocus_irq(NgAsic *a)
+{
+    u32 bit = 1u << (ZOCUS_SOURCE & 31), *level = &a->level[ZOCUS_SOURCE >> 5];
+    u32 on = (a->sbus_regs[ZOCUS_INT] & ~a->sbus_regs[ZOCUS_MASK] & ZOCUS_INT_DONE) ? bit : 0;
+    if (a->sbus_fault[ZOCUS_INT >> 5]) {
+        on = 0;
+    }
+    if ((*level & bit) != on) {
+        *level ^= bit;
+        update_lines(a);
+    }
+}
+
+static void zocus_start(NgAsic *a)
+{
+    a->zocus_t0 = a->clock32k;
+    a->zocus_step = 0;
+    a->zocus_steps = 0;
+    a->zocus_sum = ZOCUS_SUM0;
+}
+
+/* The clock32k tick at which the step after the last one ends. */
+static u64 zocus_step_end(const NgAsic *a)
+{
+    return a->zocus_t0 + ((a->zocus_step + 1) * UEM_WATCHDOG_HZ + ZOCUS_STEPS_S - 1) / ZOCUS_STEPS_S;
+}
+
+static void zocus_advance(NgAsic *a)
+{
+    if (!(a->sbus_regs[ZOCUS_CTRL] & ZOCUS_RUN)) {
+        return;
+    }
+    while (a->clock32k >= zocus_step_end(a)) {
+        u32 length = a->sbus_regs[ZOCUS_LENGTH] & 0xFFu;
+        a->zocus_step++;
+        zocus_irq(a); /* a fault can have come or gone */
+        a->zocus_sum += 2 * (int)a->sense.zocus_sample - (int)a->sense.zocus_ref;
+        if (++a->zocus_steps > length) {
+            int sum = a->zocus_sum;
+            a->sbus_regs[ZOCUS_RESULT] = (u32)(sum < 0 ? 0 : sum > 0xFFFF ? 0xFFFF
+                                                                          : sum);
+            a->sbus_regs[ZOCUS_LENGTH] = (a->zocus_steps - 1) << 8 | length;
+            a->sbus_regs[ZOCUS_INT] |= ZOCUS_INT_DONE;
+            a->zocus_steps = 0;
+            a->zocus_sum = ZOCUS_SUM0;
+            zocus_irq(a);
+        }
+    }
+}
+
+/* Ticks until the next step ends; 0: none is under way. */
+static u32 zocus_next(const NgAsic *a)
+{
+    u64 end = zocus_step_end(a);
+    if (!(a->sbus_regs[ZOCUS_CTRL] & ZOCUS_RUN)) {
+        return 0;
+    }
+    return end > a->clock32k ? (u32)(end - a->clock32k) : 1;
+}
+
+static void zocus_write(NgAsic *a, u32 reg, u32 was)
+{
+    u32 v = a->sbus_regs[reg];
+    if (reg == ZOCUS_INT) { /* what was written clears */
+        a->sbus_regs[reg] = was & ~v;
+    }
+    if (reg == ZOCUS_LENGTH) {
+        a->sbus_regs[reg] = (was & 0xFF00u) | (v & 0xFFu);
+    }
+    if (reg == ZOCUS_CTRL && (v & ~was & ZOCUS_RUN)) {
+        zocus_start(a);
+    }
+    zocus_irq(a);
+}
+
 static void uem_watchdog_key(NgAsic *a, u16 v)
 {
     if (a->uem_wd_step >= UEM_WATCHDOG_KEYS) {
@@ -952,6 +1179,7 @@ static void uem_watchdog_check(NgAsic *a)
 
 static void sbus_write_data(NgAsic *a, u16 lo)
 {
+    u32 was;
     a->sbus_data = lo;
     if (a->sbus_cmd & (SBUS_READ | SBUS_DONE)) {
         return;
@@ -961,6 +1189,7 @@ static void sbus_write_data(NgAsic *a, u16 lo)
         a->sbus_cmd |= SBUS_DONE;
         return;
     }
+    was = a->sbus_regs[sbus_index(a->sbus_cmd)];
     a->sbus_regs[sbus_index(a->sbus_cmd)] = (((u32)a->sbus_data_hi << 16) | lo) & sbus_mask(a);
     sbus_start(a);
     if ((sbus_index(a->sbus_cmd) & 0xFFu) == UEM_ADC_CTRL) {
@@ -971,6 +1200,23 @@ static void sbus_write_data(NgAsic *a, u16 lo)
     }
     if (sbus_index(a->sbus_cmd) == UEM_REG(UEM_ADSP)) {
         adsp_power(a);
+    }
+    switch (sbus_index(a->sbus_cmd)) {
+    case UEM_REG(UEM_INT_A):
+    case UEM_REG(UEM_MASK_A):
+    case UEM_REG(UEM_CHARGE_CTRL):
+    case UEM_REG(UEM_INT):
+    case UEM_REG(UEM_MASK):
+        charge_write(a, sbus_index(a->sbus_cmd) - UEM_REG(0), was);
+        break;
+    case ZOCUS_INT:
+    case ZOCUS_MASK:
+    case ZOCUS_CTRL:
+    case ZOCUS_LENGTH:
+        zocus_write(a, sbus_index(a->sbus_cmd), was);
+        break;
+    default:
+        break;
     }
     if (sbus_index(a->sbus_cmd) == UEM_REG(UEM_WATCHDOG_KEY)) {
         uem_watchdog_key(a, lo);
@@ -2415,6 +2661,8 @@ void ng_asic_advance(NgAsic *a, u64 now)
         a->frame_frac %= a->cpu_hz;
         a->clock32k += ticks;
         uem_watchdog_check(a);
+        charge_advance(a);
+        zocus_advance(a);
         while (ticks) {
             if (ticks <= a->frame_count) {
                 a->frame_count -= (u16)ticks;
@@ -2505,6 +2753,18 @@ u64 ng_asic_next_event(const NgAsic *a)
         at = a->now + (need + TIMER_SLOW_HZ - 1) / TIMER_SLOW_HZ;
         if (at < best) {
             best = at;
+        }
+    }
+    {
+        u32 ticks = charge_next(a), sensor = zocus_next(a);
+        ticks = !ticks || (sensor && sensor < ticks) ? sensor : ticks;
+        if (ticks) {
+            u64 need = (u64)ticks * a->cpu_hz, at;
+            need = need > a->frame_frac ? need - a->frame_frac : 0;
+            at = a->now + (need + TIMER_SLOW_HZ - 1) / TIMER_SLOW_HZ;
+            if (at < best) {
+                best = at;
+            }
         }
     }
     if (a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT) && a->dsp_hello_at < best) {
@@ -3512,6 +3772,13 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
                 update_lines(a);
                 return;
             }
+            /* +10: ENOS writes a source's bit when it has cleared what the
+             * device holds it with (0x514C08BC, the current sensor's
+             * handler) [ROM]. [HYP] It ends one an edge set; here a source
+             * follows its device, so there is nothing to end. */
+            if (r == 0x10) {
+                return;
+            }
         }
         if (off >= INTC_FIQ && off < INTC_FIQ + NG_INTC_BANKS * INTC_STEP) {
             int b = (int)((off - INTC_FIQ) / INTC_STEP);
@@ -3623,6 +3890,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         for (g = 0; g < NG_IRQ_GROUPS; g++) {
             if (off == grp_pending[g]) {
                 a->grp_pend[g] = (u16)(a->grp_pend[g] & ~v);
+                uem_irq(a); /* a level: it stays while the UEM holds it */
                 grp_update(a, g);
                 return;
             }
@@ -3789,6 +4057,7 @@ void ng_asic_reset(NgAsic *a)
     a->lcd_pixels = pixels;
     a->imei = imei;
     a->sense = sense;
+    a->charger = sense.charger;
     a->fbus_out = fbus_out;
     a->fbus_out_ctx = fbus_out_ctx;
     a->bt.host = bt_host;
@@ -3804,8 +4073,10 @@ void ng_asic_reset(NgAsic *a)
     arm_set_clock(cpu, SYSCLK_HZ);
     a->now = cpu->cycles;
     a->sbus_regs[NG_SBUS_ID_REG] = NG_SBUS_ID;
-    a->sbus_regs[0x85] = 0x0004u; /* [DEV] Zocus, as a phone reads them */
-    a->sbus_regs[0x8E] = 0x8B64u;
+    a->sbus_regs[ZOCUS_CTRL] = ZOCUS_RUN; /* [DEV] Zocus, as a phone reads them */
+    a->sbus_regs[ZOCUS_LENGTH] = 0x1300u;
+    a->sbus_regs[ZOCUS_RESULT] = 0x8B64u;
+    zocus_start(a);
     a->sbus_regs[0x97] = 0x7F00u;
     a->sbus_cmd = SBUS_DONE;
     a->frame_reload = a->frame_count = FRAME_RELOAD_RESET;

@@ -146,20 +146,30 @@ capacity MAH     100-5000 (1020; the BL-5C sold with the first N-Gage has 850)
 load MA          a fixed current, 0-2000
 load auto        5 to 120 mA, by how busy the main processor is (the default)
 speed N          the battery lives N times as fast as the phone, 1-1000 (1)
+charger on|off   plugs the charger in or out (off)
+volts V          the charger's voltage, 0-20 (5.7, the original charger's)
+limit MA         the most the charger gives, 0-2000 (800, as above)
 off              the fixed voltage again (monitor)
 ```
 
 ```sh
 ngage-emu run --battery "charge 50"
 ngage-emu run --battery "charge 20 load 350 speed 60"
+ngage-emu run --battery "charge 40 charger on speed 5"
 ```
 
 The service manual gives 5 mA for an idle N-Gage, 25 with the FM radio, 80
 with MP3 playback and 350 in a call at full power. `load auto` knows nothing
 of sound, radio or light, so set those yourself. The emulated phone does not
 go into deep sleep, so it idles at more than 5 mA. What is left is not kept
-when the run ends, and there is no charger. A high `speed` can outrun the
-firmware, which checks the battery every few seconds.
+when the run ends. A high `speed` can outrun the firmware, which checks the
+battery every few seconds; 5 or 10 still works for charging.
+
+With the charger plugged in the phone's own firmware charges the battery: it
+measures the charger first, and turns one away that does not give 5.3 to 9.5 V
+and 200 to 900 mA. An empty battery takes about an hour and a half at `speed 1`.
+A phone that is off does not charge, and the charger does not switch it on.
+[Charging](HARDWARE.md#charging) has the details.
 
 The voltage curve is one measured on another lithium-ion cell, since none is
 published for the BL-5C. Do not take run times from it for a real phone.
@@ -395,8 +405,8 @@ sense                  ok sense adc=... reads=... zocus=REF,SAMPLE,READS
 adc CHANNEL VALUE      as sense
 zocus REF SAMPLE       as sense
 sense default          as sense
-battery                ok battery on=1 charge=P capacity=N load=N auto=A speed=N open=MV mv=MV
-battery SPEC           as battery                 see Battery; with it, adc 12 and zocus are refused
+battery                ok battery on=1 charge=P capacity=N load=N auto=A speed=N open=MV mv=MV charger=C volts=V limit=N charging=N
+battery SPEC           as battery                 see Battery; with it, adc 9, 10, 12 and zocus are refused
 faults                 ok faults used=U bits=N n=N FAULT|FAULT...
 fault SPEC             as faults                  adds one, see Fault injection
 fault remove N         as faults                  the N-th of that list, from 0

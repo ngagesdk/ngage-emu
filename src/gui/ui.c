@@ -407,7 +407,7 @@ static void all_readings(GuiApp *a, const NgSense *now)
             a->channel = ch;
         }
         gui_hint(ctx, where, gui_reading(ch)->note);
-        if (ch == (int)NG_ADC_VBAT && gui_battery_on(a)) {
+        if (ng_battery_channel((unsigned)ch) && gui_battery_on(a)) {
             nk_label(ctx, "set by the battery model", NK_TEXT_CENTERED);
             if (live) {
                 nk_labelf(ctx, NK_TEXT_CENTERED, "%d", raw);
@@ -485,8 +485,10 @@ static void voltages_tab(GuiApp *a, float height)
             a->opt.adc[i] = a->client.sense.adc[i] == now.adc[i] ? -1 : a->client.sense.adc[i];
         }
         gui_battery_keep(a);
-        if (a->opt.battery) {
-            a->opt.adc[NG_ADC_VBAT] = -1;
+        for (i = 0; a->opt.battery && i < (int)NG_ADC_CHANNELS; i++) {
+            if (ng_battery_channel((unsigned)i)) {
+                a->opt.adc[i] = -1;
+            }
         }
         gui_say(a, 0, "The next start uses these readings");
         readings_now(a, &now);
@@ -500,6 +502,7 @@ static void voltages_tab(GuiApp *a, float height)
                 a->opt.adc[i] = -1;
             }
             a->opt.battery = 0;
+            a->opt.charger = 0;
         }
     }
     gui_battery_view(a);

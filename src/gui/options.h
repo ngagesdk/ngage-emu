@@ -55,6 +55,7 @@ typedef struct GuiOptions
     int gdb, gdb_port, fbus, fbus_port, mon_port;
     /* The battery model, battery.h; battery_load -1: estimated. */
     int battery, battery_charge, battery_mah, battery_load, battery_speed;
+    int charger, charger_mv, charger_ma;
     int adc[NG_ADC_CHANNELS]; /* readings from the start; -1: the emulator's */
 } GuiOptions;
 

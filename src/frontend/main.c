@@ -136,7 +136,8 @@ static void usage(void)
             "                   this run only: 12 is the battery's voltage, 6 the BSI (see\n"
             "                   docs/HARDWARE.md, UEM ADC channels); may be repeated\n"
             "  --battery SPEC   model the battery instead of a fixed voltage, for example\n"
-            "                   \"charge 50\" or \"charge 20 load 350 speed 60\" (see\n"
+            "                   \"charge 50\" or \"charge 20 load 350 speed 60\";\n"
+            "                   \"charger on\" plugs in the phone's charger (see\n"
             "                   docs/USAGE.md, Battery)\n"
             "  --fault SPEC     inject a hardware fault, for example \"cbus uem low\" or\n"
             "                   \"at 8000000000 power cycle\"; may be repeated (see\n"
@@ -1923,8 +1924,9 @@ static int cmd_run(int argc, char **argv)
             fprintf(stderr, "--battery %s: %s\n", battery, battery_err);
             return 1;
         }
-        if (adc[NG_ADC_VBAT] >= 0) {
-            fprintf(stderr, "--battery sets the battery's voltage: it cannot be combined with --adc 12\n");
+        if (adc[NG_ADC_VBAT] >= 0 || adc[NG_ADC_VCHAR] >= 0 || adc[NG_ADC_ICHAR] >= 0) {
+            fprintf(stderr, "--battery sets the voltages of battery and charger and the charging current:\n"
+                            "it cannot be combined with --adc 12, 9 or 10\n");
             return 1;
         }
     }

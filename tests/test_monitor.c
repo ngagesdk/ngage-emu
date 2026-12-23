@@ -112,6 +112,9 @@ void test_monitor(void)
     check_line("battery charge 50 load 350\n", "ok battery on=1 charge=50.000 capacity=1020 load=350 auto=0 speed=1 open=3");
     check_line("adc 12 500\n", "err ");
     check_line("zocus 1400 700\n", "err ");
+    check_line("adc 9 500\n", "err ");
+    check_line("battery charger on volts 5.25\n", "ok battery on=1 ");
+    CHECK_EQ("monitor: charger", strstr(out, " charger=1 volts=5.25 limit=800 charging=0\n") != NULL, 1);
     check_line("sense default\n", "ok sense ");
     CHECK_EQ("monitor: the battery's reading stays", m->asic.sense.adc[NG_ADC_VBAT] < 520, 1);
     check_line("adc 6 14\n", "ok sense ");

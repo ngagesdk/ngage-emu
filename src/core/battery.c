@@ -30,6 +30,17 @@
 #define ADC_MV_AT_0    2562.0
 #define ADC_MV_STEP    2.6278
 #define ZOCUS_RANGE_MA 2200.0
+#define VCHAR_MV_STEP  15.6396
+#define ICHAR_MA_STEP  1.41736
+
+/* [HYP] What is between charger and battery with the switch closed: its
+ * cable, the switch and the sense resistor. It decides only what a charger
+ * whose voltage is close to the battery's can still give. */
+#define CHARGE_OHM 0.4
+
+/* [HYP] Past full the cell takes this much more; its protection circuit,
+ * not modelled, would cut it off about there. */
+#define OVERFULL 1.05
 
 /* e^-x for x >= 0: no libm in the core, and the same on every host. */
 static double decay(double x)
@@ -56,26 +67,58 @@ static double open_volts(double charge)
     return -1.031 * decay(35.0 * x) + 3.685 + 0.2156 * x - 0.1178 * x * x + 0.3201 * x * x * x;
 }
 
-u16 ng_battery_raw(double mv)
+static u16 raw_of(double value, double step)
 {
-    double raw = (mv - ADC_MV_AT_0) / ADC_MV_STEP + 0.5;
-    return (u16)(raw<0.0 ? 0.0 : raw>(double) NG_ADC_MAX ? (double)NG_ADC_MAX
-                                                         : raw);
+    double raw = value / step + 0.5;
+    if (raw < 0.0) {
+        return 0;
+    }
+    return raw > (double)NG_ADC_MAX ? (u16)NG_ADC_MAX : (u16)raw;
+}
+
+u16 ng_battery_raw(double mv) { return raw_of(mv - ADC_MV_AT_0, ADC_MV_STEP); }
+
+int ng_battery_channel(unsigned channel)
+{
+    return channel == NG_ADC_VBAT || channel == NG_ADC_VCHAR || channel == NG_ADC_ICHAR;
 }
 
 /* The terminals now, and what the phone reads of them. */
 static void settle(NgBattery *b, NgSense *sense)
 {
-    double x = b->charge * CELL_FULL_X, amps = b->load_ma / 1000.0;
+    double x = b->charge * CELL_FULL_X;
     double ohm = PACK_OHM + 0.1562 * decay(24.37 * x) * CELL_MAH / b->capacity_mah;
-    double v = open_volts(b->charge);
+    double v = open_volts(b->charge), rest = (v - b->slow_s - b->slow_l) * 1000.0;
+    double part = b->charger ? (double)b->closed / NG_CHARGE_ON : 0.0, full = 0.0, at_charger, sample;
+    NgSense fixed;
+    if (part > 0.0) {
+        /* mV and Ohm give mA: what the voltages allow, up to its limit */
+        full = (b->charger_mv - rest + b->load_ma * ohm) / (CHARGE_OHM + ohm);
+        full = full < 0.0 ? 0.0 : full > b->charger_ma ? b->charger_ma
+                                                       : full;
+    }
+    b->charging_ma = full * part;
     b->open_mv = v * 1000.0;
-    b->mv = (v - amps * ohm - b->slow_s - b->slow_l) * 1000.0;
+    b->mv = rest - (b->load_ma - b->charging_ma) * ohm;
     if (b->mv < 0.0) {
         b->mv = 0.0;
     }
+    sense->charger = b->charger;
     sense->adc[NG_ADC_VBAT] = ng_battery_raw(b->mv);
-    sense->zocus_sample = (u16)((b->load_ma / ZOCUS_RANGE_MA + 0.5) * sense->zocus_ref + 0.5);
+    ng_asic_sense_defaults(&fixed);
+    sense->adc[NG_ADC_VCHAR] = fixed.adc[NG_ADC_VCHAR];
+    sense->adc[NG_ADC_ICHAR] = fixed.adc[NG_ADC_ICHAR];
+    if (b->charger) {
+        u16 current = raw_of(b->charging_ma, ICHAR_MA_STEP);
+        at_charger = full < b->charger_ma ? b->charger_mv : b->mv + full * CHARGE_OHM;
+        sense->adc[NG_ADC_VCHAR] = raw_of(at_charger * part + b->charger_mv * (1.0 - part), VCHAR_MV_STEP);
+        if (current > fixed.adc[NG_ADC_ICHAR]) { /* [HYP] what it reads without one is its least */
+            sense->adc[NG_ADC_ICHAR] = current;
+        }
+    }
+    /* the sensor's sample is signed; 0 would be an error to ENOS */
+    sample = ((b->load_ma - b->charging_ma) / ZOCUS_RANGE_MA + 0.5) * sense->zocus_ref + 0.5;
+    sense->zocus_sample = (u16)(sample < 1.0 ? 1.0 : sample);
 }
 
 void ng_battery_init(NgBattery *b)
@@ -86,11 +129,13 @@ void ng_battery_init(NgBattery *b)
     b->load_auto = 1;
     b->load_ma = NG_BATTERY_IDLE_MA;
     b->speed = 1;
+    b->charger_mv = NG_CHARGER_MV;
+    b->charger_ma = NG_CHARGER_MA;
 }
 
 void ng_battery_advance(NgBattery *b, NgSense *sense, u64 ticks, u64 cycles, u64 idle)
 {
-    double x, sec, amps, share, ohm_s, ohm_l;
+    double x, sec, ma, amps, share, ohm_s, ohm_l;
     u64 waited;
     if (!b->on) {
         return;
@@ -100,7 +145,8 @@ void ng_battery_advance(NgBattery *b, NgSense *sense, u64 ticks, u64 cycles, u64
         b->cycles = cycles;
         b->idle = idle;
     }
-    if (ticks - b->ticks < STEP_TICKS) {
+    /* the switch's pulses are seen as they come */
+    if (ticks - b->ticks < STEP_TICKS && sense->charge_switch == b->closed) {
         return;
     }
     sec = (double)(ticks - b->ticks) / TICK_HZ * b->speed;
@@ -113,16 +159,20 @@ void ng_battery_advance(NgBattery *b, NgSense *sense, u64 ticks, u64 cycles, u64
     b->ticks = ticks;
     b->cycles = cycles;
     b->idle = idle;
-    amps = b->load_ma / 1000.0;
-    b->charge -= b->load_ma * sec / 3600.0 / b->capacity_mah;
+    ma = b->load_ma - b->charging_ma;
+    amps = ma / 1000.0;
+    b->charge -= ma * sec / 3600.0 / b->capacity_mah;
     if (b->charge < 0.0) {
         b->charge = 0.0;
+    } else if (b->charge > OVERFULL) {
+        b->charge = OVERFULL;
     }
     x = b->charge * CELL_FULL_X;
     ohm_s = (SLOW_S_OHM + 0.3208 * decay(29.14 * x)) * CELL_MAH / b->capacity_mah;
     ohm_l = (SLOW_L_OHM + 6.603 * decay(155.2 * x)) * CELL_MAH / b->capacity_mah;
     b->slow_s += (amps * ohm_s - b->slow_s) * (1.0 - decay(sec / SLOW_S_SEC));
     b->slow_l += (amps * ohm_l - b->slow_l) * (1.0 - decay(sec / SLOW_L_SEC));
+    b->closed = sense->charge_switch;
     settle(b, sense);
 }
 
@@ -185,8 +235,23 @@ static const char *set_pair(NgBattery *b, const char *name, const char *value)
             return "speed: give 1-1000";
         }
         b->speed = (int)v;
+    } else if (!strcmp(name, "charger")) {
+        if (strcmp(value, "on") && strcmp(value, "off")) {
+            return "charger: give on or off";
+        }
+        b->charger = !strcmp(value, "on");
+    } else if (!strcmp(name, "volts")) {
+        if (!number(value, 0, 0.0, 20.0, &v)) {
+            return "volts: give 0-20 V, the charger's";
+        }
+        b->charger_mv = v * 1000.0;
+    } else if (!strcmp(name, "limit")) {
+        if (!number(value, 1, 0.0, 2000.0, &v)) {
+            return "limit: give 0-2000 mA, the charger's";
+        }
+        b->charger_ma = v;
     } else {
-        return "give charge, capacity, load or speed with a value, or off";
+        return "give charge, capacity, load, speed, charger, volts or limit with a value, or off";
     }
     return NULL;
 }
@@ -223,7 +288,7 @@ int ng_battery_set(NgBattery *b, NgSense *sense, const char *text, char *err, in
         }
     }
     if (!why && (n || off + (pairs > 0) != 1)) {
-        why = "give charge, capacity, load or speed with a value, or off";
+        why = "give charge, capacity, load, speed, charger, volts or limit with a value, or off";
     }
     if (why) {
         snprintf(err, (size_t)errlen, "battery: %s", why);
@@ -234,6 +299,9 @@ int ng_battery_set(NgBattery *b, NgSense *sense, const char *text, char *err, in
             NgSense fixed;
             ng_asic_sense_defaults(&fixed);
             sense->adc[NG_ADC_VBAT] = fixed.adc[NG_ADC_VBAT];
+            sense->adc[NG_ADC_VCHAR] = fixed.adc[NG_ADC_VCHAR];
+            sense->adc[NG_ADC_ICHAR] = fixed.adc[NG_ADC_ICHAR];
+            sense->charger = 0;
             sense->zocus_sample = fixed.zocus_sample;
         }
         ng_battery_init(b);

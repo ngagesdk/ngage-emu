@@ -282,12 +282,14 @@ static int take_battery(GuiClient *c, const char *s)
 {
     NgBattery b;
     SDL_zero(b);
-    if (SDL_sscanf(s, "ok battery on=%d charge=%lf capacity=%lf load=%lf auto=%d speed=%d open=%lf mv=%lf", &b.on,
-                   &b.charge, &b.capacity_mah, &b.load_ma, &b.load_auto, &b.speed, &b.open_mv, &b.mv) != 8 ||
+    if (SDL_sscanf(s, "ok battery on=%d charge=%lf capacity=%lf load=%lf auto=%d speed=%d open=%lf mv=%lf charger=%d volts=%lf limit=%lf charging=%lf",
+                   &b.on, &b.charge, &b.capacity_mah, &b.load_ma, &b.load_auto, &b.speed, &b.open_mv, &b.mv, &b.charger,
+                   &b.charger_mv, &b.charger_ma, &b.charging_ma) != 12 ||
         b.speed < 1) {
         return 0;
     }
     b.charge /= 100.0;
+    b.charger_mv *= 1000.0; /* it comes in volts */
     if (!c->setting_battery) {
         c->battery = b;
         c->have_battery = 1;

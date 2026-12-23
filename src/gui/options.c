@@ -63,6 +63,9 @@ static const Field fields[] = {
     NUMBER(battery_mah, 100, 5000),
     NUMBER(battery_load, -1, 2000),
     NUMBER(battery_speed, 1, 1000),
+    NUMBER(charger, 0, 1),
+    NUMBER(charger_mv, 0, 20000),
+    NUMBER(charger_ma, 0, 2000),
 };
 
 /* The start readings are kept as adc0 to adc13. */
@@ -80,6 +83,8 @@ void gui_options_default(GuiOptions *o)
     o->battery_mah = NG_BATTERY_MAH;
     o->battery_load = -1;
     o->battery_speed = 1;
+    o->charger_mv = NG_CHARGER_MV;
+    o->charger_ma = NG_CHARGER_MA;
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         o->adc[i] = -1;
     }
@@ -287,12 +292,16 @@ static int add_faults(Args *a, const char *text, char *err, int errlen)
 
 const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
 {
-    char load[16] = "auto";
+    char load[16] = "auto", charger[48] = "";
+    if (o->charger_mv != NG_CHARGER_MV || o->charger_ma != NG_CHARGER_MA) {
+        SDL_snprintf(charger, sizeof charger, " volts %d.%03d limit %d", o->charger_mv / 1000, o->charger_mv % 1000,
+                     o->charger_ma);
+    }
     if (o->battery_load >= 0) {
         SDL_snprintf(load, sizeof load, "%d", o->battery_load);
     }
-    SDL_snprintf(out, (size_t)cap, "charge %d capacity %d load %s speed %d", o->battery_charge, o->battery_mah, load,
-                 o->battery_speed);
+    SDL_snprintf(out, (size_t)cap, "charge %d capacity %d load %s speed %d%s%s", o->battery_charge, o->battery_mah,
+                 load, o->battery_speed, charger, o->charger ? " charger on" : "");
     return out;
 }
 
@@ -366,7 +375,7 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_flag(&a, "--fresh", o->fresh);
     add_flag(&a, "--adsp-firmware", o->adsp_firmware);
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
-        if (o->adc[i] >= 0 && !(o->battery && i == (int)NG_ADC_VBAT)) { /* the model sets that one */
+        if (o->adc[i] >= 0 && !(o->battery && ng_battery_channel((unsigned)i))) { /* the model sets those */
             char v[16];
             add_number(&a, "--adc", i);
             SDL_snprintf(v, sizeof v, "%d", o->adc[i]);

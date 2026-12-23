@@ -267,6 +267,97 @@ static void test_uem_adc(void)
     CHECK_EQ("adc: BSI of a service jig", adc_read(13u), 14u);
 }
 
+/* The UEM's charge control: 0x0D bit 3 runs it, bit 1 opens the switch, bit 0
+ * makes the pulses one a second, each with an interrupt (0x15 bit 5); 0x0E is
+ * their length, and at 32 a second the time the switch is open. */
+#define GROUP2 0x0C150100u
+
+static void advance_ms(u32 ms)
+{
+    a_cpu.cycles += (u64)(a_asic.cpu_hz / 1000u) * ms;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+}
+
+static void test_charging(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    advance_ms(10);
+    CHECK_EQ("charger: none", sbus_read16(0x3Fu) & 8u, 0);
+    a_asic.sense.charger = 1;
+    advance_ms(1);
+    CHECK_EQ("charger: seen", sbus_read16(0x3Fu) & 8u, 8u);
+    CHECK_EQ("charger: told", sbus_read16(0x35u), 0x10u);
+    CHECK_EQ("charger: interrupt", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0x8000u);
+    uem_write16(0x35u, 0x10u);
+    CHECK_EQ("charger: acknowledged", sbus_read16(0x35u), 0);
+    CHECK_EQ("charger: no interrupt", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0);
+    CHECK_EQ("charge switch: open", a_asic.sense.charge_switch, 0);
+
+    uem_write16(0x2Eu, 1u);
+    uem_write16(0x2Du, 8u);
+    advance_ms(1);
+    CHECK_EQ("charge switch: closed but for 1 of 256", a_asic.sense.charge_switch, NG_CHARGE_ON - 1);
+    uem_write16(0x2Du, 0x0Au);
+    advance_ms(1);
+    CHECK_EQ("charge switch: switched off", a_asic.sense.charge_switch, 0);
+
+    uem_write16(0x2Eu, 64u); /* a quarter of a second */
+    uem_write16(0x2Du, 9u);
+    advance_ms(200);
+    CHECK_EQ("slow pulse: closed", a_asic.sense.charge_switch, NG_CHARGE_ON);
+    CHECK_EQ("slow pulse: the first says nothing", sbus_read16(0x35u), 0);
+    advance_ms(100);
+    CHECK_EQ("slow pulse: open", a_asic.sense.charge_switch, 0);
+    uem_write16(0x36u, 0x20u);
+    advance_ms(800);
+    CHECK_EQ("slow pulse: closed again", a_asic.sense.charge_switch, NG_CHARGE_ON);
+    CHECK_EQ("slow pulse: told", sbus_read16(0x35u), 0x20u);
+    CHECK_EQ("slow pulse: masked", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0);
+    uem_write16(0x36u, 0);
+    CHECK_EQ("slow pulse: let through", ng_bus_read(&a_bus, GROUP2, 2, NULL) & 0x8000u, 0x8000u);
+}
+
+/* The current sensor: 50 ms a step, and an interrupt with each result. */
+#define INTC_ENABLE1  0x0C120148u
+#define INTC_PENDING1 0x0C120150u
+
+static void test_zocus(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    CHECK_EQ("zocus: length as on a phone", sbus_read16(0x8Du), 0x1300u);
+    CHECK_EQ("zocus: result as on a phone", sbus_read16(0x8Eu), 0x8B64u);
+    ng_bus_write(&a_bus, INTC_ENABLE1, 0x4000u, 4, NULL);
+    uem_write16(0x8Du, 19u);
+    uem_write16(0x85u, 0);
+    uem_write16(0x81u, 0xFFFFu);
+    advance_ms(2000);
+    CHECK_EQ("zocus: stopped", sbus_read16(0x81u), 0);
+    uem_write16(0x85u, 4u);
+    advance_ms(990);
+    CHECK_EQ("zocus: under way", sbus_read16(0x81u), 0);
+    advance_ms(20);
+    CHECK_EQ("zocus: done", sbus_read16(0x81u), 0x40u);
+    CHECK_EQ("zocus: 20 steps of 2 x 795 - 1437", sbus_read16(0x8Eu), 0x7FFFu + 20u * 153u);
+    CHECK_EQ("zocus: of this length", sbus_read16(0x8Du), 0x1313u);
+    CHECK_EQ("zocus: interrupt", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0x4000u);
+    uem_write16(0x82u, 0xFFFFu);
+    CHECK_EQ("zocus: masked", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0);
+    uem_write16(0x82u, 0);
+    CHECK_EQ("zocus: let through", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0x4000u);
+    uem_write16(0x81u, 0x40u);
+    ng_bus_write(&a_bus, INTC_PENDING1, 0x4000u, 4, NULL);
+    CHECK_EQ("zocus: acknowledged", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0);
+    advance_ms(1000);
+    CHECK_EQ("zocus: goes on", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0x4000u);
+    a_asic.sbus_fault[4] = 1;
+    advance_ms(100);
+    CHECK_EQ("zocus: a dead one is silent", ng_bus_read(&a_bus, INTC_PENDING1, 4, NULL), 0);
+}
+
 /* The FBUS service port: a half word goes out high byte first and its end
  * raises bit 1 of group 1; a byte from outside raises bit 0. */
 #define FBUS_PORT 0x0C150500u
@@ -399,6 +490,8 @@ void test_asic(void)
     test_timer_modes();
     test_usb_pin();
     test_uem_imei();
+    test_charging();
+    test_zocus();
     test_uem_watchdog();
     test_fbus();
     test_reset_cause();

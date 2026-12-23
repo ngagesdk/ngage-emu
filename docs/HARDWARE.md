@@ -86,7 +86,7 @@ Errors and inconsistencies in the manual itself:
   such key.
 
 Not modelled, from the manual: the power key watchdog (its register is
-unknown), charging (planned, see ACCURACY.md) and the backup battery (the RTC
+unknown), charging (see "Charging") and the backup battery (the RTC
 keeps time about 7 hours without the main battery). Battery removal and the
 2.8 V hardware cut-off are modelled, see "Injected faults".
 
@@ -826,8 +826,8 @@ same, converted). 0x515B7F40 maps logical to UEM channels and
 | Logical | UEM | Read by [ROM] | NEM-4 on the Twister [DEV]: raw, converted |
 |---|---|---|---|
 | 0, 1 | 12 | ENOS's battery check: VBAT | 735, 4601 (mV) |
-| 2 | 9 | | 1, 22: [HYP] charger voltage, mV, no charger |
-| 3 | 10 | the charger code (Em_chr_info.c) | 14, 15: [HYP] charger current, mA |
+| 2 | 9 | | 1, 22: charger voltage, mV [ROM], no charger |
+| 3 | 10 | the charger code (Em_chr_info.c) | 14, 15: charger current, mA [ROM] |
 | 4 | 6 | bootstrap and kernel: BSI | 14, 16: local mode (the box's 68k) |
 | 5 | 1 | | 288, 301: [HYP] battery temperature in K (28 C) |
 | 6 | 5 | the accessory code (Acc_local.c) | 5, 14 |
@@ -849,8 +849,8 @@ calibration:
 | UEM | Converted value |
 |---|---|
 | 12 | battery voltage, 2562 + 2.6278 x raw, mV |
-| 9 | 15.6396 x raw, [HYP] charger voltage in mV |
-| 10 | 1.41736 x raw, [HYP] charger current in mA |
+| 9 | 15.6396 x raw, charger voltage in mV |
+| 10 | 1.41736 x raw, charger current in mA |
 | 6 | 1000 x raw / (1023 - raw): the BSI resistor in 0.1 kOhm against the 100k pull-up; 32767 from 1008 on |
 | 4, 5, 7, 8, 13 | 1.31958 x raw |
 | 1, 3 | a temperature in K, not linear: 0 gives 0, 1 551, 64 348, 128 326, 256 305, 512 282, 768 261, 896 247, 960 236, 1008 217, 1023 0 |
@@ -916,7 +916,8 @@ ngbench running and no charger [DEV]:
 
 With ENOS's formula, (0x95 / 0x8F - 0.5) x 2200 mA, that is about +120 mA.
 The emulator now reads 0x0442, 1437 and 795 there and starts 0x85, 0x8E and
-0x97 with the phone's values; the sensor itself is still not modelled.
+0x97 with the phone's values. What it measures, and why the phone needs it to
+charge, is in [Charging](#charging).
 
 Which start-up self-tests can stop the phone. ENOS's self-test table
 (St_func.c, flash 0x2F7860, 16 bytes an entry: name, a word whose top byte
@@ -1208,8 +1209,8 @@ given [run]:
 One run each: another bit, address or time can end otherwise.
 
 Not modelled, so do not take a run for an answer: the link from a voltage to
-errors, heat and lasting damage, short circuits and a supply that collapses, the
-charger, a failing 32 kHz clock.
+errors, heat and lasting damage, short circuits and a supply that collapses, a
+failing 32 kHz clock.
 
 ## Battery model
 
@@ -1263,8 +1264,70 @@ clock's Time question still open (it is asked at each start without a set
 clock) the firmware did not switch off, and the UEM did, at 2.8 V.
 
 Not modelled: temperature, age, self-discharge, the protection circuit, the
-dip while the regulators start, the UEM's 3.1 V for a battery put in, and
-charging.
+dip while the regulators start, and the UEM's 3.1 V for a battery put in.
+
+## Charging
+
+`--battery "charger on"` plugs a charger into the emulated phone. The emulator
+has the charger, the UEM's charge switch and the current sensor; when to
+charge and how is the phone's own firmware. The charger is the original one,
+5.7 V and 800 mA (owner's figures, from the charger), and can be set to others.
+
+What the phone does with a charger:
+
+| What | Value | From |
+| --- | --- | --- |
+| Accepted | 5.3-9.5 V and 200-900 mA, else NOT CHARGING | [DOC] NEM-4 troubleshooting. The firmware wants 5250-9550 mV, then 170-930 mA with the switch closed for 150 ms, and tries three times [ROM: 0x515C39A0, 0x515C3A3C] |
+| Charger present | UEM 0x1F bit 3; 0x15 bit 4 when one comes or goes | [ROM: 0x515B7DB4, 0x515C42C1] |
+| Charge switch | UEM 0x0D: bit 3 runs it, bit 1 holds it open, bit 0 makes 1 pulse a second instead of 32 | [ROM], its names for them |
+| Pulse | UEM 0x0E, of 256; at 1 a second the switch is closed for that long, at 32 it is open | [ROM: 0x515C1F78, 0x515C2412]; the 32 a second then read as they have to for the current check to pass [run] |
+| Pulse begins | UEM 0x15 bit 5, once a second | [ROM: 0x515C2E79] |
+| UEM interrupt | group 2 bit 15; 0x15 and 0x05 pending, a 1 clears; 0x16 and 0x06 mask | [ROM: 0x515B6F54, register table 0x516E52D0] |
+| Voltages | up to 4100, 4150 or 4195 mV; 4000 mV when the current is not known or high | [ROM: 0x51681BC0, 0x51681B78, 0x515C2AAC] |
+
+The current sensor measures for it. ENOS writes a length L to the low byte
+of 0x8D, clears and sets bit 2 of 0x85, and gets an interrupt (0x81 bit 6,
+masked by 0x82, interrupt controller source 46) when the result is in 0x8E:
+
+```text
+mA = 1100 x (0x8E - 0x7FFF) / (0x8F x (L + 1))
+```
+
+with 50 ms for each of the L + 1 steps [ROM: 0x51653CA4, 0x51653F24]. A step
+adds twice 0x95 less 0x8F, so that both of ENOS's formulas give the same. The
+phone's registers above fit [DEV]: (0x8B64 - 0x7FFF) / 20 steps is a sample of
+791.4, in the middle of the 786 to 796 it read, and the 0x13 in 0x8D's high
+byte is the length for 20. A running phone has source 46 enabled, too (0x00114000,
+see the interrupt controller). [HYP] Measurements follow one another; [OPEN]
+why the phone's result stood still while ngbench ran.
+
+What the stock firmware does [run], with the original charger unless said
+otherwise:
+
+| Battery | Result |
+| --- | --- |
+| 49 %, 5 times as fast | 800 mA without a break to about 85 %; from 4.2 V on ever fewer pulses; the last at 98.8 %, after 59 minutes of the battery's time. Then the charge falls slowly, at the phone's own current |
+| 3 %, plugged in before the start | Charges from the start on |
+| 30 % | The battery bars run up and down |
+| Charger of 4.5 V, or of 1500 mA | Turned away: no current |
+| Unplugged | The current ends |
+| 59 %, the sensor silent (`cbus zocus low` at 60 s) | Charges to 4.0 V, 78 %, and holds it there |
+
+The last line is a finding about real phones [HYP]: ENOS takes a sensor
+that sends no interrupt for broken (0x515C6324) and then keeps to the 4.0 V. So a
+phone that starts, but charges only to about three quarters, can have a
+defective sensor or line to it.
+
+Assumed [HYP]: 0.4 Ohm between charger and battery, which only matters for a
+charger hardly above the battery's voltage; a charger holds its voltage up to
+its current limit; a cell takes 5 % more than full before nothing changes any
+more. The peaks of the pulses, up to 4.27 V, come from the battery model's
+resistance.
+
+Not modelled: the UEM's own limits for the battery's voltage (0x0D bit 2 with
+0x24 bit 12; their levels are not known), its start-up charging of an empty
+battery while the phone is off, starting the phone by plugging in the
+charger, and heat.
 
 ## Audio DSP flash image
 

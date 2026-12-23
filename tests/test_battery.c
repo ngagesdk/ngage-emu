@@ -8,7 +8,7 @@
 
 /* longer than NG_BATTERY_TEXT */
 #define TEN_WORDS "charge 50 charge 50 charge 50 charge 50 charge 50 "
-#define LONG_TEXT TEN_WORDS TEN_WORDS TEN_WORDS
+#define LONG_TEXT TEN_WORDS TEN_WORDS TEN_WORDS TEN_WORDS
 
 static NgBattery b;
 static NgSense s;
@@ -43,7 +43,8 @@ static void texts(void)
 {
     static const char *const bad[] = { "", " ", "charge", "charge x", "charge 101", "charge 5.", "charge .5", "charge -1",
                                        "charge 50 load", "load 2001", "load 1.5", "capacity 99", "speed 0", "speed 1001",
-                                       "off charge 5", "charge 5 off", "off off", "volts 4", "charge 1000000000",
+                                       "off charge 5", "charge 5 off", "off off", "ohms 4", "charge 1000000000",
+                                       "charger", "charger 1", "volts 20.1", "limit 2001", "limit 1.5",
                                        LONG_TEXT };
     size_t i;
     ng_battery_init(&b);
@@ -63,6 +64,34 @@ static void texts(void)
     CHECK_EQ("battery: off", set("off"), 1);
     CHECK_EQ("battery: fixed reading", s.adc[NG_ADC_VBAT], 650);
     CHECK_EQ("battery: fixed current", s.zocus_sample, 795);
+}
+
+static void charger(void)
+{
+    start("charge 50 load 0 charger on");
+    CHECK_EQ("charger: there", s.charger, 1);
+    CHECK_EQ("charger: the switch is open", b.charging_ma == 0.0, 1);
+    CHECK_EQ("charger: 5.7 V", s.adc[NG_ADC_VCHAR], (int)(5700.0 / 15.6396 + 0.5));
+    CHECK_EQ("charger: least current", s.adc[NG_ADC_ICHAR], 14);
+    s.charge_switch = NG_CHARGE_ON;
+    run(900.0, 100);
+    CHECK_EQ("charger: 800 mA", near_to(b.charging_ma, 800.0, 1e-6), 1);
+    CHECK_EQ("charger: current", s.adc[NG_ADC_ICHAR], (int)(800.0 / 1.41736 + 0.5));
+    CHECK_EQ("charger: the sensor's", s.zocus_sample, 196); /* (-800 / 2200 + 0.5) x 1437 */
+    CHECK_EQ("charger: 200 mAh more", near_to(b.charge, 0.5 + 200.0 / 1020.0, 1e-3), 1);
+    CHECK_EQ("charger: above the open voltage", b.mv > b.open_mv + 100.0, 1);
+    s.charge_switch = NG_CHARGE_ON / 4;
+    run(0.25, 100);
+    CHECK_EQ("charger: a quarter of the time", near_to(b.charging_ma, 200.0, 1e-6), 1);
+    CHECK_EQ("charger: weak", set("volts 3.0"), 1);
+    CHECK_EQ("charger: gives nothing", b.charging_ma == 0.0, 1);
+    CHECK_EQ("charger: out", set("charger off"), 1);
+    CHECK_EQ("charger: gone", s.charger, 0);
+    CHECK_EQ("charger: no voltage", s.adc[NG_ADC_VCHAR], 1);
+    CHECK_EQ("charger: in", set("charger on volts 5.7"), 1);
+    CHECK_EQ("charger: model off", set("off"), 1);
+    CHECK_EQ("charger: gone with it", s.charger, 0);
+    s.charge_switch = 0;
 }
 
 void test_battery(void)
@@ -127,4 +156,5 @@ void test_battery(void)
     run(60.0, 0);
     CHECK_EQ("battery: empty", b.charge == 0.0, 1);
     CHECK_EQ("battery: below the UEM's 2.8 V", s.adc[NG_ADC_VBAT] <= 90, 1);
+    charger();
 }

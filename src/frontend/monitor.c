@@ -91,8 +91,9 @@ static void reply_sense(NgMonitor *mon)
 static void reply_battery(NgMonitor *mon)
 {
     const NgBattery *b = &mon->m->battery;
-    reply(mon, "ok battery on=%d charge=%.3f capacity=%.0f load=%.0f auto=%d speed=%d open=%.0f mv=%.0f", b->on,
-          b->charge * 100.0, b->capacity_mah, b->load_ma, b->load_auto, b->speed, b->open_mv, b->mv);
+    reply(mon, "ok battery on=%d charge=%.3f capacity=%.0f load=%.0f auto=%d speed=%d open=%.0f mv=%.0f charger=%d volts=%.2f limit=%.0f charging=%.0f", b->on,
+          b->charge * 100.0, b->capacity_mah, b->load_ma, b->load_auto, b->speed, b->open_mv, b->mv,
+          b->charger, b->charger_mv / 1000.0, b->charger_ma, b->charging_ma);
 }
 
 static void cmd_battery(NgMonitor *mon, const char *arg)
@@ -285,6 +286,8 @@ static void command(NgMonitor *mon, char *line)
         ng_asic_sense_defaults(&d);
         if (mon->m->battery.on) { /* its readings are not to be set */
             d.adc[NG_ADC_VBAT] = s->adc[NG_ADC_VBAT];
+            d.adc[NG_ADC_VCHAR] = s->adc[NG_ADC_VCHAR];
+            d.adc[NG_ADC_ICHAR] = s->adc[NG_ADC_ICHAR];
             d.zocus_ref = s->zocus_ref;
             d.zocus_sample = s->zocus_sample;
         }
@@ -297,7 +300,7 @@ static void command(NgMonitor *mon, char *line)
             reply(mon, "err give a channel, 0-%u, and a reading, 0-%u", NG_ADC_CHANNELS - 1u, NG_ADC_MAX);
             return;
         }
-        if (mon->m->battery.on && a == NG_ADC_VBAT) {
+        if (mon->m->battery.on && ng_battery_channel((unsigned)a)) {
             reply(mon, "err the battery model sets this reading");
             return;
         }

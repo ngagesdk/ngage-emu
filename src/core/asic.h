@@ -80,8 +80,12 @@ typedef struct NgTimer
  * between runs; they and the counts stay through a reset. */
 #define NG_ADC_CHANNELS 14u    /* UEM channels, see asic.c */
 #define NG_ADC_BSI      6u     /* the battery's BSI resistor */
+#define NG_ADC_VCHAR    9u     /* the charger's voltage [HYP] */
+#define NG_ADC_ICHAR    10u    /* the charging current [HYP] */
 #define NG_ADC_VBAT     12u    /* the battery's voltage */
 #define NG_ADC_MAX      0x3FFu /* 10 bits */
+
+#define NG_CHARGE_ON 256
 
 typedef struct NgSense
 {
@@ -89,6 +93,8 @@ typedef struct NgSense
     u32 adc_reads[NG_ADC_CHANNELS]; /* how often the phone took each */
     u16 zocus_ref, zocus_sample;    /* the current sensor's reference and sample */
     u32 zocus_reads;                /* how often the phone took a sample */
+    int charger;                    /* one is plugged in */
+    int charge_switch;              /* set by the UEM: 0 open to NG_CHARGE_ON closed */
 } NgSense;
 
 typedef struct NgAsic
@@ -169,6 +175,14 @@ typedef struct NgAsic
     u64 rtc_start;  /* UEM real-time clock at reset, in seconds; see asic.c */
     u16 adc_sel;    /* UEM ADC control (channel), see asic.c */
     NgSense sense;  /* what the ADC and the current sensor read */
+    int charger;    /* sense.charger as last seen, see asic.c */
+    u64 charge_t0;  /* clock32k tick the charge switch's pulses began at */
+    u64 charge_n;   /* pulses begun since */
+    /* the current sensor's measurement, see "Zocus" */
+    u64 zocus_t0;    /* clock32k tick it was started at */
+    u64 zocus_step;  /* steps done since */
+    u32 zocus_steps; /* of those, in the measurement under way */
+    int zocus_sum;
     /* Faults (fault.h). */
     u8 sbus_fault[8]; /* by device (register / 0x20): the data line held 1 low, 2 high */
     int sim_open;     /* the SIM card's contacts are open */

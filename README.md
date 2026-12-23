@@ -22,7 +22,7 @@ It boots to the home screen and runs games from a memory card.
 | SIM card | A made-up test card |
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; no calls or SMS |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
-| Battery, charger, power sensors | Fixed values, which can be changed while it runs; no charging |
+| Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery with a charger |
 
 Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KNOWN-ISSUES.md).
 
