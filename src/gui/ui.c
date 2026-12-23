@@ -407,6 +407,19 @@ static void all_readings(GuiApp *a, const NgSense *now)
             a->channel = ch;
         }
         gui_hint(ctx, where, gui_reading(ch)->note);
+        if (ch == (int)NG_ADC_VBAT && gui_battery_on(a)) {
+            nk_label(ctx, "set by the battery model", NK_TEXT_CENTERED);
+            if (live) {
+                nk_labelf(ctx, NK_TEXT_CENTERED, "%d", raw);
+                nk_label(ctx, gui_reading_text(ch, raw, s, (int)sizeof s), NK_TEXT_RIGHT);
+                nk_labelf(ctx, NK_TEXT_RIGHT, "%u", (unsigned)now->adc_reads[ch]);
+            } else {
+                blank(ctx);
+                blank(ctx);
+                blank(ctx);
+            }
+            continue;
+        }
         nk_slider_int(ctx, 0, &raw, (int)NG_ADC_MAX, 1);
         SDL_snprintf(id, sizeof id, "#%d:", ch);
         nk_property_int(ctx, id, 0, &raw, (int)NG_ADC_MAX, 1, 1.0f);
@@ -433,8 +446,13 @@ static void current_sensor(GuiApp *a, const NgSense *now)
     where = nk_widget_bounds(ctx);
     nk_label(ctx, "Battery current", NK_TEXT_LEFT);
     gui_hint(ctx, where, "The current sensor (Zocus). The firmware does not read it while it starts.");
-    nk_slider_int(ctx, -1100, &ma, 1100, 10);
-    nk_property_int(ctx, "#mA", -1100, &ma, 1100, 10, 3.0f);
+    if (gui_battery_on(a)) {
+        nk_label(ctx, "set by the battery model", NK_TEXT_CENTERED);
+        nk_labelf(ctx, NK_TEXT_CENTERED, "%d mA", ma);
+    } else {
+        nk_slider_int(ctx, -1100, &ma, 1100, 10);
+        nk_property_int(ctx, "#mA", -1100, &ma, 1100, 10, 3.0f);
+    }
     if (ma != was) {
         gui_client_set_zocus(&a->client, ref, gui_current_sample(ref, ma));
     }
@@ -466,19 +484,28 @@ static void voltages_tab(GuiApp *a, float height)
         for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
             a->opt.adc[i] = a->client.sense.adc[i] == now.adc[i] ? -1 : a->client.sense.adc[i];
         }
+        gui_battery_keep(a);
+        if (a->opt.battery) {
+            a->opt.adc[NG_ADC_VBAT] = -1;
+        }
         gui_say(a, 0, "The next start uses these readings");
         readings_now(a, &now);
     }
     if (nk_button_label(ctx, "Back to normal")) {
         if (live) {
+            gui_client_battery(&a->client, "off");
             gui_client_sense_default(&a->client);
         } else {
             for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
                 a->opt.adc[i] = -1;
             }
+            a->opt.battery = 0;
         }
     }
-    battery(a, &now);
+    gui_battery_view(a);
+    if (!gui_battery_on(a)) {
+        battery(a, &now);
+    }
     if (live) {
         chart(a, &now);
     }

@@ -135,6 +135,9 @@ static void usage(void)
             "  --adc CH N       what the phone's analogue input CH, 0-13, reads, 0-1023, for\n"
             "                   this run only: 12 is the battery's voltage, 6 the BSI (see\n"
             "                   docs/HARDWARE.md, UEM ADC channels); may be repeated\n"
+            "  --battery SPEC   model the battery instead of a fixed voltage, for example\n"
+            "                   \"charge 50\" or \"charge 20 load 350 speed 60\" (see\n"
+            "                   docs/USAGE.md, Battery)\n"
             "  --fault SPEC     inject a hardware fault, for example \"cbus uem low\" or\n"
             "                   \"at 8000000000 power cycle\"; may be repeated (see\n"
             "                   docs/USAGE.md, Fault injection). What such a run changes\n"
@@ -1758,7 +1761,9 @@ static int cmd_run(int argc, char **argv)
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL;
     const char *bt_arg = NULL;
     NgBtHostLink *bt_link = NULL;
-    int net_on = -1;          /* -1: as kept */
+    int net_on = -1; /* -1: as kept */
+    const char *battery = NULL;
+    char battery_err[128];
     int adc[NG_ADC_CHANNELS]; /* -1: as a phone on its battery */
     const char *fault[NG_FAULT_MAX];
     int faults = 0, keep_damage = 0;
@@ -1876,6 +1881,8 @@ static int cmd_run(int argc, char **argv)
                 return 1;
             }
             adc[ch] = (int)v;
+        } else if (!strcmp(argv[i], "--battery") && i + 1 < argc) {
+            battery = argv[++i];
         } else if (!strcmp(argv[i], "--fault") && i + 1 < argc) {
             if (faults == NG_FAULT_MAX) {
                 fprintf(stderr, "--fault: at most %d of them\n", NG_FAULT_MAX);
@@ -1910,6 +1917,16 @@ static int cmd_run(int argc, char **argv)
     if (!app_dir && writable) {
         fprintf(stderr, "--mmc-writable requires a card folder\n");
         return 1;
+    }
+    if (battery) {
+        if (!ng_battery_check(battery, battery_err, (int)sizeof battery_err)) {
+            fprintf(stderr, "--battery %s: %s\n", battery, battery_err);
+            return 1;
+        }
+        if (adc[NG_ADC_VBAT] >= 0) {
+            fprintf(stderr, "--battery sets the battery's voltage: it cannot be combined with --adc 12\n");
+            return 1;
+        }
     }
     if (opt.gdb_wait == 2) {
         static const u8 marker[] = { 0x08, 0x80, 0xA0, 0xE1, 0x09, 0x90, 0xA0, 0xE1,
@@ -2123,6 +2140,11 @@ static int cmd_run(int argc, char **argv)
                 ng_log(NG_LOG_INFO, "UEM ADC channel %d reads %d", i, adc[i]);
             }
         }
+    }
+    if (battery) {
+        ng_battery_set(&m->battery, &m->asic.sense, battery, battery_err, (int)sizeof battery_err);
+        ng_log(NG_LOG_INFO, "battery: %s: %.1f %% of %.0f mAh, %.0f mV", battery, m->battery.charge * 100.0,
+               m->battery.capacity_mah, m->battery.mv);
     }
     m->card = card.image;
     m->card_blocks = card.blocks;

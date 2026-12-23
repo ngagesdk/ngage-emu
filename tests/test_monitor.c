@@ -106,6 +106,20 @@ void test_monitor(void)
     check_line("sense default\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 ");
     CHECK_EQ("monitor: zocus default", strstr(out, " zocus=1437,795,0\n") != NULL, 1);
 
+    /* the battery model */
+    ng_battery_init(&m->battery);
+    check_line("battery\n", "ok battery on=0 ");
+    check_line("battery charge 50 load 350\n", "ok battery on=1 charge=50.000 capacity=1020 load=350 auto=0 speed=1 open=3");
+    check_line("adc 12 500\n", "err ");
+    check_line("zocus 1400 700\n", "err ");
+    check_line("sense default\n", "ok sense ");
+    CHECK_EQ("monitor: the battery's reading stays", m->asic.sense.adc[NG_ADC_VBAT] < 520, 1);
+    check_line("adc 6 14\n", "ok sense ");
+    check_line("sense default\n", "ok sense ");
+    check_line("battery charge\n", "err ");
+    check_line("battery off\n", "ok battery on=0 ");
+    check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 ");
+
     /* running and not */
     check_line("pause\n", "ok status state=paused ");
     CHECK_EQ("monitor: paused", mon.paused, 1);

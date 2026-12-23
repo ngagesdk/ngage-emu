@@ -71,7 +71,7 @@ front-end does not slow it down.
 | Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
-| Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. While no phone runs, the next one starts with what is set here |
+| Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. The [battery model](#battery) is switched on and set here. While no phone runs, the next one starts with what is set here |
 | Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
 | Log | What the emulator prints |
 
@@ -84,7 +84,7 @@ the phone first to look at or change a program's memory reliably. Device
 registers cannot be shown, since reading one can change it, and flash cannot
 be written.
 
-The phone's battery meter follows the battery's voltage. Started at 3.48 V
+With a fixed voltage, the default, the battery never runs down. The phone's battery meter follows the battery's voltage. Started at 3.48 V
 the phone still works; at 3.22 V it switches itself off after a few seconds.
 When the voltage of a running phone drops to 3.35 V or less, it closes its
 programs and switches off within a minute.
@@ -131,6 +131,39 @@ Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 Use `--bsi N` to set the battery's BSI reading (0-1023) for a run. The default, 480, is a Nokia battery. A reading of 5-49, such as the 14 a flasher box's service jig gives, starts the firmware in local mode: no user interface, as on a phone on the box.
 
 Use `--adc CH N` to set what one channel, 0-13, of the phone's analogue inputs reads (0-1023); it can be repeated. `--adc 12 420` is a battery at 3.67 V, and `--bsi N` is the same as `--adc 6 N`. See [UEM ADC channels](HARDWARE.md#uem-adc-channels-and-how-service-software-reads-them).
+
+## Battery
+
+The battery normally reads one fixed voltage. `--battery SPEC` puts in a
+model of a Nokia BL-5C instead (3.7 V, 1020 mAh): it runs down, its voltage
+drops under a load and recovers after it, and the phone's battery and current
+readings follow. The front-end has it on the Voltages tab, the monitor as
+`battery SPEC`. SPEC is one or more of these:
+
+```text
+charge P         what is left at the start, 0-100 % (100)
+capacity MAH     100-5000 (1020; the BL-5C sold with the first N-Gage has 850)
+load MA          a fixed current, 0-2000
+load auto        5 to 120 mA, by how busy the main processor is (the default)
+speed N          the battery lives N times as fast as the phone, 1-1000 (1)
+off              the fixed voltage again (monitor)
+```
+
+```sh
+ngage-emu run --battery "charge 50"
+ngage-emu run --battery "charge 20 load 350 speed 60"
+```
+
+The service manual gives 5 mA for an idle N-Gage, 25 with the FM radio, 80
+with MP3 playback and 350 in a call at full power. `load auto` knows nothing
+of sound, radio or light, so set those yourself. The emulated phone does not
+go into deep sleep, so it idles at more than 5 mA. What is left is not kept
+when the run ends, and there is no charger. A high `speed` can outrun the
+firmware, which checks the battery every few seconds.
+
+The voltage curve is one measured on another lithium-ion cell, since none is
+published for the BL-5C. Do not take run times from it for a real phone.
+[Battery model](HARDWARE.md#battery-model) says what rests on what.
 
 ## Memory cards
 
@@ -362,6 +395,8 @@ sense                  ok sense adc=... reads=... zocus=REF,SAMPLE,READS
 adc CHANNEL VALUE      as sense
 zocus REF SAMPLE       as sense
 sense default          as sense
+battery                ok battery on=1 charge=P capacity=N load=N auto=A speed=N open=MV mv=MV
+battery SPEC           as battery                 see Battery; with it, adc 12 and zocus are refused
 faults                 ok faults used=U bits=N n=N FAULT|FAULT...
 fault SPEC             as faults                  adds one, see Fault injection
 fault remove N         as faults                  the N-th of that list, from 0

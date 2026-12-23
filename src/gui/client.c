@@ -15,6 +15,8 @@ enum
     ASK_MEM,
     ASK_POKE,
     ASK_FAULTS,
+    ASK_BATTERY,
+    ASK_BATTERY_SET,
     ASK_QUIT
 };
 
@@ -25,9 +27,9 @@ static void drop(GuiClient *c)
         c->sock = NULL;
     }
     c->asked_n = 0;
-    c->setting = 0;
+    c->setting = c->setting_battery = 0;
     c->len = 0;
-    c->have_status = c->have_regs = c->have_sense = 0;
+    c->have_status = c->have_regs = c->have_sense = c->have_battery = 0;
     c->mem_len = 0;
     c->fault_n = 0;
     c->lost_bits = 0;
@@ -62,6 +64,7 @@ static int ask(GuiClient *c, int kind, const char *line)
     }
     c->asked[(c->asked_first + c->asked_n++) % GUI_CLIENT_QUEUE] = (Uint8)kind;
     c->setting += kind == ASK_SET;
+    c->setting_battery += kind == ASK_BATTERY_SET;
     return 1;
 }
 
@@ -69,6 +72,7 @@ int gui_client_status(GuiClient *c) { return ask(c, ASK_STATUS, "status\n"); }
 int gui_client_regs(GuiClient *c) { return ask(c, ASK_REGS, "regs\n"); }
 int gui_client_sense(GuiClient *c) { return ask(c, ASK_SENSE, "sense\n"); }
 int gui_client_sense_default(GuiClient *c) { return ask(c, ASK_SET, "sense default\n"); }
+int gui_client_ask_battery(GuiClient *c) { return ask(c, ASK_BATTERY, "battery\n"); }
 int gui_client_faults(GuiClient *c) { return ask(c, ASK_FAULTS, "faults\n"); }
 int gui_client_pause(GuiClient *c, int pause) { return ask(c, ASK_STATUS, pause ? "pause\n" : "run\n"); }
 int gui_client_quit(GuiClient *c) { return ask(c, ASK_QUIT, "quit\n"); }
@@ -128,6 +132,20 @@ int gui_client_set_zocus(GuiClient *c, int ref, int sample)
     }
     c->sense.zocus_ref = (u16)ref;
     c->sense.zocus_sample = (u16)sample;
+    return 1;
+}
+
+/* The change shows at once, as a reading does. */
+int gui_client_battery(GuiClient *c, const char *what)
+{
+    char s[NG_BATTERY_TEXT + 16], why[8];
+    NgSense unused;
+    SDL_snprintf(s, sizeof s, "battery %s\n", what);
+    if (!ask(c, ASK_BATTERY_SET, s)) {
+        return 0;
+    }
+    ng_asic_sense_defaults(&unused);
+    ng_battery_set(&c->battery, &unused, what, why, (int)sizeof why);
     return 1;
 }
 
@@ -260,6 +278,23 @@ static int take_faults(GuiClient *c, const char *s)
     return 1;
 }
 
+static int take_battery(GuiClient *c, const char *s)
+{
+    NgBattery b;
+    SDL_zero(b);
+    if (SDL_sscanf(s, "ok battery on=%d charge=%lf capacity=%lf load=%lf auto=%d speed=%d open=%lf mv=%lf", &b.on,
+                   &b.charge, &b.capacity_mah, &b.load_ma, &b.load_auto, &b.speed, &b.open_mv, &b.mv) != 8 ||
+        b.speed < 1) {
+        return 0;
+    }
+    b.charge /= 100.0;
+    if (!c->setting_battery) {
+        c->battery = b;
+        c->have_battery = 1;
+    }
+    return 1;
+}
+
 /* One answer; 0 when it is not what was asked for. */
 static int answer(GuiClient *c, const char *s)
 {
@@ -271,6 +306,7 @@ static int answer(GuiClient *c, const char *s)
     c->asked_first = (c->asked_first + 1) % GUI_CLIENT_QUEUE;
     c->asked_n--;
     c->setting -= kind == ASK_SET;
+    c->setting_battery -= kind == ASK_BATTERY_SET;
     if (!SDL_strncmp(s, "err ", 4) && kind != ASK_HELLO) {
         SDL_strlcpy(c->error, s + 4, sizeof c->error);
         return 1;
@@ -291,6 +327,9 @@ static int answer(GuiClient *c, const char *s)
         return take_sense(c, s);
     case ASK_MEM:
         return take_mem(c, s);
+    case ASK_BATTERY:
+    case ASK_BATTERY_SET:
+        return take_battery(c, s);
     case ASK_FAULTS:
         return take_faults(c, s);
     case ASK_POKE:

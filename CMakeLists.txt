@@ -143,6 +143,7 @@ add_library(ngcore STATIC
   src/core/tone.c
   src/core/cell.c
   src/core/gprs.c
+  src/core/battery.c
   src/core/fault.c
   src/core/flash.c
   src/core/simcard.c
@@ -193,7 +194,7 @@ endif()
 
 # The front-end: a window that starts ngage-emu and talks to it.
 if(NGEMU_GUI)
-  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c
+  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c
     src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
   target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer)
@@ -315,7 +316,7 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c src/frontend/monitor.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})

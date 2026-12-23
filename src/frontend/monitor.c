@@ -88,6 +88,23 @@ static void reply_sense(NgMonitor *mon)
           (unsigned)s->zocus_sample, (unsigned long)s->zocus_reads);
 }
 
+static void reply_battery(NgMonitor *mon)
+{
+    const NgBattery *b = &mon->m->battery;
+    reply(mon, "ok battery on=%d charge=%.3f capacity=%.0f load=%.0f auto=%d speed=%d open=%.0f mv=%.0f", b->on,
+          b->charge * 100.0, b->capacity_mah, b->load_ma, b->load_auto, b->speed, b->open_mv, b->mv);
+}
+
+static void cmd_battery(NgMonitor *mon, const char *arg)
+{
+    char err[128];
+    if (ng_battery_set(&mon->m->battery, &mon->m->asic.sense, arg, err, (int)sizeof err)) {
+        reply_battery(mon);
+    } else {
+        reply(mon, "err %s", err);
+    }
+}
+
 /* The faults in force and those still to come. */
 static void reply_faults(NgMonitor *mon)
 {
@@ -229,6 +246,10 @@ static void command(NgMonitor *mon, char *line)
         cmd_fault(mon, line + 6);
         return;
     }
+    if (!strncmp(line, "battery ", 8)) {
+        cmd_battery(mon, line + 8);
+        return;
+    }
     while (*p) { /* one space or more between words */
         while (*p == ' ') {
             *p++ = 0;
@@ -249,6 +270,8 @@ static void command(NgMonitor *mon, char *line)
         reply_status(mon);
     } else if (!strcmp(word[0], "faults") && n == 1) {
         reply_faults(mon);
+    } else if (!strcmp(word[0], "battery") && n == 1) {
+        reply_battery(mon);
     } else if (!strcmp(word[0], "regs") && n == 1) {
         reply_regs(mon);
     } else if (!strcmp(word[0], "mem")) {
@@ -260,6 +283,11 @@ static void command(NgMonitor *mon, char *line)
     } else if (!strcmp(word[0], "sense") && n == 2 && !strcmp(word[1], "default")) {
         NgSense d;
         ng_asic_sense_defaults(&d);
+        if (mon->m->battery.on) { /* its readings are not to be set */
+            d.adc[NG_ADC_VBAT] = s->adc[NG_ADC_VBAT];
+            d.zocus_ref = s->zocus_ref;
+            d.zocus_sample = s->zocus_sample;
+        }
         memcpy(s->adc, d.adc, sizeof s->adc); /* the counts go on */
         s->zocus_ref = d.zocus_ref;
         s->zocus_sample = d.zocus_sample;
@@ -269,11 +297,19 @@ static void command(NgMonitor *mon, char *line)
             reply(mon, "err give a channel, 0-%u, and a reading, 0-%u", NG_ADC_CHANNELS - 1u, NG_ADC_MAX);
             return;
         }
+        if (mon->m->battery.on && a == NG_ADC_VBAT) {
+            reply(mon, "err the battery model sets this reading");
+            return;
+        }
         s->adc[a] = (u16)b;
         reply_sense(mon);
     } else if (!strcmp(word[0], "zocus")) {
         if (n != 3 || !number(word[1], 10, ZOCUS_MAX, &a) || !number(word[2], 10, ZOCUS_MAX, &b)) {
             reply(mon, "err give the reference and the sample, 0-%u", ZOCUS_MAX);
+            return;
+        }
+        if (mon->m->battery.on) {
+            reply(mon, "err the battery model sets the current");
             return;
         }
         s->zocus_ref = (u16)a;

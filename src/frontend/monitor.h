@@ -19,12 +19,18 @@
  *   adc CHANNEL VALUE      as sense
  *   zocus REF SAMPLE       as sense
  *   sense default          as sense
+ *   battery                ok battery on=1 charge=P capacity=N load=N auto=A
+ *                              speed=N open=MV mv=MV
+ *   battery SPEC           as battery; changes it, see battery.h
  *   faults                 ok faults used=U bits=N n=N FAULT|FAULT...
  *   fault SPEC             as faults; adds one, see fault.h
  *   fault remove N         as faults; the N-th of the list, from 0
  *   fault clear            as faults
  *   pause, run             as status
  *   quit                   ok quit
+ *
+ * With the battery model on, "adc 12" and "zocus" are refused: they are its
+ * to set. on=0: the readings are fixed ones.
  *
  * U is 1 once a fault has taken effect in this run, bits how many bits an
  * underfed core has lost. S is running, paused (by "pause"), debugger (a GDB client holds the

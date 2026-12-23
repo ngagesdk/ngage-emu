@@ -28,7 +28,8 @@ typedef struct GuiClient
     Uint64 retry_at;               /* SDL_GetTicks() of the next try */
     Uint8 asked[GUI_CLIENT_QUEUE]; /* the requests not yet answered, oldest first */
     int asked_first, asked_n;
-    int setting; /* reading changes among them */
+    int setting;         /* reading changes among them */
+    int setting_battery; /* and changes of the battery model */
     char line[NG_MON_LINE];
     size_t len;
     /* What the emulator said last. */
@@ -37,7 +38,8 @@ typedef struct GuiClient
     unsigned long hz;
     Uint32 reg[18];
     NgSense sense;
-    int have_status, have_regs, have_sense;
+    NgBattery battery;
+    int have_status, have_regs, have_sense, have_battery;
     Uint32 mem_addr;
     int mem_len;                /* bytes, 0: none */
     Sint16 mem[NG_MON_MAX_MEM]; /* a byte, or -1 for one that cannot be read */
@@ -65,6 +67,9 @@ int gui_client_poke(GuiClient *c, int virt, Uint32 addr, const Uint8 *data, int 
 int gui_client_set_adc(GuiClient *c, int channel, int value);
 int gui_client_set_zocus(GuiClient *c, int ref, int sample);
 int gui_client_sense_default(GuiClient *c);
+int gui_client_ask_battery(GuiClient *c);
+/* what: the battery model's text, battery.h. */
+int gui_client_battery(GuiClient *c, const char *what);
 int gui_client_faults(GuiClient *c);
 /* what: a fault (fault.h), "remove N" or "clear". */
 int gui_client_fault(GuiClient *c, const char *what);

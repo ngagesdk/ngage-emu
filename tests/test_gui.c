@@ -94,6 +94,18 @@ static void test_options(void)
     CHECK("gui: not a number", back.gdb, GUI_GDB_OFF);
     CHECK("gui: = in a text", strcmp(back.card, "a=b"), 0);
 
+    /* the battery model, which sets the voltage itself */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    o.battery = 1;
+    o.battery_charge = 30;
+    o.adc[12] = 420;
+    check_command("gui: battery", &o,
+                  "ngage-emu run --battery \"charge 30 capacity 1020 load auto speed 1\" --monitor 2347");
+    o.battery_load = 350;
+    check_command("gui: battery load", &o,
+                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1\" --monitor 2347");
+
     /* faults */
     gui_options_default(&o);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
@@ -205,6 +217,7 @@ static void test_client(void)
     ng_bus_init(&m->bus);
     ng_bus_map(&m->bus, "ram", RAM_PA, MEM_LEN, ram, 1, 1, 1);
     arm_init(&m->cpu, &m->bus);
+    ng_battery_init(&m->battery);
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     for (port = 23470; port < 23500 && !gui_port_free(port); port++) {
     }
@@ -248,6 +261,19 @@ static void test_client(void)
     gui_client_sense_default(&client);
     UNTIL(client.asked_n == 0);
     CHECK("gui: defaults", client.sense.adc[12], 650);
+
+    /* the battery model */
+    gui_client_ask_battery(&client);
+    CHECK("gui: set battery", gui_client_battery(&client, "charge 40 load 350"), 1);
+    CHECK("gui: battery at once", client.battery.on == 1 && client.battery.load_ma == 350.0, 1);
+    UNTIL(client.asked_n == 1);
+    CHECK("gui: battery kept", client.battery.on, 1);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: battery at the phone", m->battery.on == 1 && m->battery.charge == 0.4, 1);
+    CHECK("gui: battery's voltage", client.battery.mv > 3700.0 && client.battery.mv < 3800.0, 1);
+    gui_client_battery(&client, "off");
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: battery off", client.battery.on || m->battery.on, 0);
 
     /* faults */
     gui_client_fault(&client, "key 5 stuck");

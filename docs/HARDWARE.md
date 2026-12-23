@@ -1208,8 +1208,63 @@ given [run]:
 One run each: another bit, address or time can end otherwise.
 
 Not modelled, so do not take a run for an answer: the link from a voltage to
-errors, heat and lasting damage, currents and a supply that collapses, the
+errors, heat and lasting damage, short circuits and a supply that collapses, the
 charger, a failing 32 kHz clock.
+
+## Battery model
+
+`run --battery` (src/core/battery.c, USAGE.md, "Battery") replaces the fixed
+battery reading with a model of a Nokia BL-5C. What it rests on:
+
+| What | Value | From |
+| --- | --- | --- |
+| Capacity | 1020 mAh | [DOC] Nokia's [RM-305 service manual](https://www.manualslib.com/manual/1330550/Nokia-Rm-305.html?page=101); the [RM-291's](https://www.manualslib.com/manual/2476544/Nokia-Rm-291.html?page=186) says 970, and the first N-Gage was [sold with 850](https://www.gsmarena.com/nokia_n_gage-390.php) |
+| Full | 4.2 V | [DOC] NEM-4 and RM-305 service manuals |
+| Resistance | 140 mOhm | [DOC] 130-150 mOhm at 0-45 C, RM-305 and RM-291. [HYP] the part of the drop that follows the current at once |
+| Voltage without a load, by charge | -1.031 e^(-35x) + 3.685 + 0.2156x - 0.1178x^2 + 0.3201x^3 | Measured on another cell, see below |
+| Slow part of the drop | 47 mOhm with 33 s and 50 mOhm with 223 s, more below 10 % | The same cell, times 850 / capacity [HYP] |
+| Current | 5 mA idle, 25 FM radio, 80 MP3, 350 in a 2 W call | [DOC] NEM-4 troubleshooting, page 6-6, at 3.6 V |
+| Current, processor busy | 120 mA | [DEV] the current sensor with ngbench running |
+| Switch-off | below 2.8 V by the UEM, 3.4 V by the software | [DOC] NEM-4 baseband, page 7-8 |
+
+No discharge curve of a BL-5C was found. The curve is that of ten TCL
+PL-383562 cells, 850 mAh, from
+[Chen and Rincon-Mora](https://rincon-mora.gatech.edu/publicat/jrnls/tec05_batt_mdl.pdf)
+(IEEE Trans. Energy Conversion 21, 2006, equations 2 to 7), who give it to
+within 30 mV from 10 to 100 % at room temperature; below 10 % the cells
+differed more. They charged to 4.1 V. Followed on to x = 1.095 the curve
+reaches 4.2 V, so x is 1.095 times the charge here [HYP].
+
+A check that does not use the label's energy: emptied at 0.2 C (204 mA) to
+3.0 V, the model gives 1004 mAh and 3.82 Wh. The label says 3.8 Wh.
+
+`load auto` is 5 mA plus 115 times the share of the time in which the
+processor does not wait [HYP]. ngbench's 120 mA may include the light; the
+radio, the light and sound are not told apart. The emulated phone does not
+sleep deeply, so it is at about 17 mA when it idles.
+
+The phone reads the result as raw = (mV - 2562) / 2.6278 on UEM channel 12
+and, from the current sensor, 0x95 = 0x8F x (mA / 2200 + 0.5), ENOS's own
+conversions turned round, without a real phone's calibration.
+
+What the stock firmware (V4.03) does with it [run]:
+
+| Battery | Result |
+| --- | --- |
+| 100, 60, 30, 15 % at 100 mA (4179, 3847, 3735, 3696 mV) | 7, 7, 3, 2 bars |
+| 8, 5, 4 % at 100 mA (3629, 3505, 3423 mV) | 1 bar |
+| 3 % at 100 mA (3.35 V) at the start | Off 3.5 s after power-on |
+| 5 % at 350 mA, at the home screen | Passes 3.40 V at about 71 s; the firmware stops feeding the watchdog and the phone is off at 103 s, at 3.37 V |
+| 9 % at 350 mA, 6 times as fast | The same: 3.40 V at about 79 s, off at 96.5 s |
+| 50 % at 350 mA, 60 times as fast | Outruns the firmware: the UEM switches off below 2.8 V |
+
+So the firmware's own limit is where the manual puts it, near 3.4 V. With the
+clock's Time question still open (it is asked at each start without a set
+clock) the firmware did not switch off, and the UEM did, at 2.8 V.
+
+Not modelled: temperature, age, self-discharge, the protection circuit, the
+dip while the regulators start, the UEM's 3.1 V for a battery put in, and
+charging.
 
 ## Audio DSP flash image
 

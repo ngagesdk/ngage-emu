@@ -198,6 +198,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     memset(m, 0, sizeof *m);
     memcpy(m->imei, NG_IMEI_DEFAULT, sizeof m->imei);
     memcpy(m->mmc_cid, ng_cid_default, sizeof m->mmc_cid);
+    ng_battery_init(&m->battery);
     if (!ng_rom_parse_header(flash, NG_FLASH_CHIP_SIZE, &m->rom_info, err, sizeof err)) {
         ng_log(NG_LOG_ERROR, "flash: %s", err);
         return 0;
@@ -391,6 +392,7 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
         m->asic.run_end = until;
         stop = arm_run(&m->cpu, until > now ? until - now : 1);
         ng_asic_advance(&m->asic, m->cpu.cycles);
+        ng_battery_advance(&m->battery, &m->asic.sense, m->asic.clock32k, m->cpu.cycles, m->cpu.idle_skipped);
         if (m->adsp_real) {
             ArmStop ds = adsp_follow(m);
             if (ds != ARM_STOP_NONE) {

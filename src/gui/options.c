@@ -1,4 +1,5 @@
 #include "options.h"
+#include "battery.h"
 #include "fault.h"
 #include "fbusnet.h"
 #include "gdbnet.h"
@@ -57,6 +58,11 @@ static const Field fields[] = {
     NUMBER(fbus, 0, 1),
     NUMBER(fbus_port, 1, 65535),
     NUMBER(mon_port, 1, 65535),
+    NUMBER(battery, 0, 1),
+    NUMBER(battery_charge, 0, 100),
+    NUMBER(battery_mah, 100, 5000),
+    NUMBER(battery_load, -1, 2000),
+    NUMBER(battery_speed, 1, 1000),
 };
 
 /* The start readings are kept as adc0 to adc13. */
@@ -70,6 +76,10 @@ void gui_options_default(GuiOptions *o)
     o->gdb_port = NG_GDB_DEFAULT_PORT;
     o->fbus_port = NG_FBUS_DEFAULT_PORT;
     o->mon_port = NG_MON_DEFAULT_PORT;
+    o->battery_charge = 100;
+    o->battery_mah = NG_BATTERY_MAH;
+    o->battery_load = -1;
+    o->battery_speed = 1;
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         o->adc[i] = -1;
     }
@@ -275,6 +285,17 @@ static int add_faults(Args *a, const char *text, char *err, int errlen)
     return 1;
 }
 
+const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
+{
+    char load[16] = "auto";
+    if (o->battery_load >= 0) {
+        SDL_snprintf(load, sizeof load, "%d", o->battery_load);
+    }
+    SDL_snprintf(out, (size_t)cap, "charge %d capacity %d load %s speed %d", o->battery_charge, o->battery_mah, load,
+                 o->battery_speed);
+    return out;
+}
+
 /* What ngage-emu would refuse, said before it is started. */
 static int check(const GuiOptions *o, char *err, int errlen)
 {
@@ -345,12 +366,16 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_flag(&a, "--fresh", o->fresh);
     add_flag(&a, "--adsp-firmware", o->adsp_firmware);
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
-        if (o->adc[i] >= 0) {
+        if (o->adc[i] >= 0 && !(o->battery && i == (int)NG_ADC_VBAT)) { /* the model sets that one */
             char v[16];
             add_number(&a, "--adc", i);
             SDL_snprintf(v, sizeof v, "%d", o->adc[i]);
             add(&a, v);
         }
+    }
+    if (o->battery) {
+        char s[NG_BATTERY_TEXT];
+        add_text(&a, "--battery", gui_battery_text(o, s, (int)sizeof s));
     }
     if (!add_faults(&a, o->faults, err, errlen)) {
         gui_args_free(a.v);

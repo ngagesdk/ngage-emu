@@ -165,4 +165,13 @@ void gui_faults_tab(GuiApp *a, float height);
 void gui_memory_tab(GuiApp *a, float height);
 void gui_memory_poll(GuiApp *a);
 
+/* ---- battview.c ---- */
+
+/* The battery model's controls. */
+void gui_battery_view(GuiApp *a);
+/* Is it on, at the running phone or for the next start? */
+int gui_battery_on(const GuiApp *a);
+/* The next start gets the battery as it is now. */
+void gui_battery_keep(GuiApp *a);
+
 #endif

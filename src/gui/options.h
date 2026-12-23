@@ -53,6 +53,8 @@ typedef struct GuiOptions
     int writable, fresh, adsp_firmware, network;
     int log, trace_mmcif, profile, lenient, no_idle_skip;
     int gdb, gdb_port, fbus, fbus_port, mon_port;
+    /* The battery model, battery.h; battery_load -1: estimated. */
+    int battery, battery_charge, battery_mah, battery_load, battery_speed;
     int adc[NG_ADC_CHANNELS]; /* readings from the start; -1: the emulator's */
 } GuiOptions;
 
@@ -61,6 +63,9 @@ void gui_options_default(GuiOptions *o);
 void gui_options_parse(GuiOptions *o, const char *text);
 /* The text of the options, to be freed with SDL_free; NULL on no memory. */
 char *gui_options_text(const GuiOptions *o);
+
+/* The battery model's settings as its text. */
+const char *gui_battery_text(const GuiOptions *o, char *out, int cap);
 
 /* The command line, NULL-terminated, the program first; to be freed with
  * gui_args_free. mon_port is the port to use this time. NULL with the

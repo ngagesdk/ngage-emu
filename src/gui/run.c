@@ -275,6 +275,9 @@ void gui_run_poll(GuiApp *a)
         }
         gui_client_status(c);
         gui_client_sense(c);
+        if (a->tab == GUI_TAB_VOLTAGES) {
+            gui_client_ask_battery(c);
+        }
         if (a->tab == GUI_TAB_FAULTS) {
             gui_client_faults(c);
         }

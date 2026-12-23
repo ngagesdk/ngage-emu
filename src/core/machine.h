@@ -5,6 +5,7 @@
 #include "adsp.h"
 #include "arm920t.h"
 #include "asic.h"
+#include "battery.h"
 #include "bus.h"
 #include "fault.h"
 #include "flash.h"
@@ -44,6 +45,7 @@ typedef struct NgMachine
     u32 keys;
     u32 keys_stuck, keys_dead; /* fault.h */
     NgFaults faults;
+    NgBattery battery;             /* off: fixed readings, battery.h */
     char imei[NG_IMEI_DIGITS + 1]; /* see imei.h */
     u8 mmc_cid[NG_CID_BYTES];      /* the memory card's CID, see mmccid.h */
     /* The memory card in the slot: its contents (card_blocks 512-byte
