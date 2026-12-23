@@ -280,6 +280,23 @@ void ng_machine_reset(NgMachine *m)
     m->cpu_hz = NG_SYSCLK_HZ;
     m->adsp_running = 0;
     memset(m->framebuffer, 0, sizeof m->framebuffer);
+    ng_fault_apply(m);
+}
+
+void ng_machine_power_cut(NgMachine *m, int again)
+{
+    int i;
+    for (i = 0; i < NG_FLASH_CHIPS; i++) {
+        ng_flash_power_loss(&m->flash[i]);
+    }
+    m->asic.power_off = 1;
+    if (again) {
+        /* [HYP] zeros, as at the emulator's start: what SDRAM powers up with
+         * is not known */
+        memset(m->sdram, 0, SDRAM_SIZE);
+        ng_asic_power_on(&m->asic);
+        ng_machine_reset(m);
+    }
 }
 
 /* The audio DSP's firmware (adsp.c) next to the MCU: the MCU leads, and
@@ -352,9 +369,21 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
     u64 end = m->cpu.cycles + cycles;
     ArmStop stop;
     m->asic.adsp_real = (u8)(m->adsp_real != 0);
+    if (m->asic.power_off) {
+        return ARM_STOP_POWER_OFF;
+    }
     for (;;) {
         u64 next = ng_asic_next_event(&m->asic), now = m->cpu.cycles;
-        u64 until = next < end ? next : end;
+        u64 until = next < end ? next : end, fault = ng_fault_next(m);
+        if (fault <= now) {
+            ng_fault_advance(m);
+            if (m->asic.power_off) {
+                stop = ARM_STOP_POWER_OFF;
+                break;
+            }
+            continue;
+        }
+        until = until < fault ? until : fault;
         if (m->adsp_running) {
             u64 cap = now + (u64)m->asic.cpu_hz / 1000000u * ADSP_SLICE_US;
             until = until < cap ? until : cap;
@@ -386,6 +415,7 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
             break;
         }
     }
+    ng_fault_advance(m); /* a glitch that has happened leaves the list */
     m->cpu_hz = m->asic.cpu_hz;
     return stop;
 }
@@ -401,7 +431,7 @@ void ng_machine_set_keys(NgMachine *m, u32 keys)
         }
     }
     m->keys = keys;
-    ng_asic_set_keys(&m->asic, keys);
+    ng_asic_set_keys(&m->asic, (keys | m->keys_stuck) & ~m->keys_dead);
 }
 
 const char *ng_key_name(NgKey k)

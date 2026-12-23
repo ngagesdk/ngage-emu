@@ -577,6 +577,43 @@ static inline void dcache_write(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, in
     }
 }
 
+/* ---- an underfed core (fault.h) ----
+ *
+ * [PAPER] A. Barenghi and others measured it on ARM926EJ-S chips
+ * (docs/HARDWARE.md, "Injected faults"): only words loaded into the core go
+ * wrong, data and instructions alike, by one bit read as 0 instead of 1,
+ * always the same one on a given chip, at random moments. [HYP] The
+ * ARM920T does the same, and a load that hits the D-cache too (they
+ * measured with the cache off). */
+static u32 lose_bits(ArmCpu *c, u32 v)
+{
+    ArmFault *f = &c->fault;
+    u32 got = v & ~f->once;
+    f->once = 0;
+    if (f->load_rate) {
+        c->bus->effects++; /* no pass of the idle loop is like the last */
+        f->rng ^= f->rng << 13;
+        f->rng ^= f->rng >> 17;
+        f->rng ^= f->rng << 5;
+        if (f->rng % 1000000u < f->load_rate) {
+            got &= ~f->load_mask;
+        }
+    }
+    f->hits += got != v;
+    return got;
+}
+
+static inline u32 loaded(ArmCpu *c, u32 v)
+{
+    return c->fault.once | c->fault.load_rate ? lose_bits(c, v) : v;
+}
+
+/* An instruction fetched from memory, not from the I-cache. */
+static inline u32 fetched(ArmCpu *c, u32 v)
+{
+    return c->fault.load_rate ? lose_bits(c, v) : v;
+}
+
 /* An instruction fetch from a cacheable page: the line in the I-cache,
  * filled first on a miss, from `host` (the byte at pa) if it is not NULL,
  * else over the bus. NULL if the bus faults. The line the last fetch hit
@@ -612,6 +649,9 @@ static inline const u8 *icache_fetch(ArmCpu *c, const NgRegion *r, u32 va, u32 p
                     return NULL;
                 }
             }
+        }
+        for (i = 0; i < 16u && c->fault.load_rate; i += 4u) {
+            ng_wr32le(line + i, lose_bits(c, ng_rd32le(line + i)));
         }
         t[way] = tag;
         m->ivictim[set] ^= 1u;
@@ -779,7 +819,7 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host) {
             mem_read_cost(c, e->region, va, pa, size, e->attr);
-            return rd_host(e->host + (pa & 0x3FFu), size);
+            return loaded(c, rd_host(e->host + (pa & 0x3FFu), size));
         }
         attr = e->attr;
     } else {
@@ -804,7 +844,7 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         }
         return 0;
     }
-    return v;
+    return loaded(c, v);
 }
 
 static int fetch(ArmCpu *c, u32 va, int size, u32 *out);
@@ -899,7 +939,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
             } else {
                 uncached_read(c, e->region, pa, size);
             }
-            *out = rd_host(p, size);
+            *out = (e->attr & ARM_MEM_CACHED) ? rd_host(p, size) : fetched(c, rd_host(p, size));
             return 1;
         }
         attr = e->attr;
@@ -922,7 +962,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
         if (r) {
             uncached_read(c, r, pa, size);
         }
-        *out = ng_bus_read(c->bus, pa, size, NULL);
+        *out = fetched(c, ng_bus_read(c->bus, pa, size, NULL));
     }
     if (c->bus->fault) {
         c->bus->fault = 0;
@@ -944,6 +984,8 @@ void arm_init(ArmCpu *c, NgBus *bus)
     memset(c, 0, sizeof *c);
     c->bus = bus;
     c->strict = 1;
+    c->fault.pc = ARM_NO_PC;
+    c->fault.rng = 0x2545F491u;
     bus->pc_for_log = &c->pc;
     arm_reset(c);
 }
@@ -961,9 +1003,11 @@ void arm_reset(ArmCpu *c)
     void *fw_hook_ctx = c->fw_hook_ctx;
     u32 bp[ARM_MAX_BP];
     int nbp = c->nbp, dbg = c->dbg, app_wait = c->dbg_app_wait;
+    ArmFault fault = c->fault;
     memcpy(bp, c->bp, sizeof bp);
     memset(c, 0, sizeof *c);
     memcpy(c->bp, bp, sizeof bp);
+    c->fault = fault;
     c->nbp = nbp;
     c->dbg = dbg;
     c->dbg_app_wait = app_wait;
@@ -1116,7 +1160,7 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
     c->stop = ARM_STOP_NONE;
     c->idle.valid = 0;
     while (c->cycles < end) {
-        u32 insn = 0;
+        u32 insn = 0, glitched = 0;
         int f, thumb;
 
         /* Interrupt lines and wait-for-interrupt, which are rarely set,
@@ -1176,9 +1220,25 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
             }
         }
 
-        /* The two PCs with something to do before their instruction. */
-        if ((c->pc == c->idle_pc) | (c->pc == c->fw_hook_pc)) {
-            if (c->pc == c->idle_pc && c->idle_pc && !c->trace) {
+        /* The PCs with something to do before their instruction. */
+        if ((c->pc == c->idle_pc) | (c->pc == c->fw_hook_pc) | (c->pc == c->fault.pc)) {
+            if (c->pc == c->fault.pc && c->fault.count && !--c->fault.count) {
+                c->fault.pc = ARM_NO_PC;
+                c->bus->effects++;
+                ng_log(NG_LOG_INFO, "fault: the glitch hits %08X at cycle %llu", (unsigned)c->pc,
+                       (unsigned long long)c->cycles);
+                if (c->fault.what == ARM_GLITCH_SKIP) {
+                    c->next_pc = c->pc + ((c->cpsr & PSR_T) ? 2u : 4u);
+                    c->cycles += 1u;
+                    continue;
+                }
+                if (c->fault.what == ARM_GLITCH_CODE) {
+                    glitched = c->fault.mask;
+                } else {
+                    c->fault.once = c->fault.mask;
+                }
+            }
+            if (c->pc == c->idle_pc && c->idle_pc && !c->trace && !c->fault.count) {
                 idle_check(c, end);
             }
             if (c->fw_hook && c->pc == c->fw_hook_pc) {
@@ -1207,6 +1267,9 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                     uncached_read(c, e->region, pa, thumb ? 2 : 4);
                 }
                 insn = rd_host(p, thumb ? 2 : 4);
+                if (!(e->attr & ARM_MEM_CACHED)) {
+                    insn = fetched(c, insn);
+                }
                 f = 1;
             } else {
                 /* On-chip ROM: emulate the routine instead of fetching
@@ -1249,6 +1312,10 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 c->stop = ARM_STOP_BREAK;
                 break;
             }
+        }
+        if (glitched) {
+            c->fault.hits += (insn & glitched) != 0;
+            insn &= ~glitched;
         }
         if (thumb) {
             c->next_pc = c->pc + 2u;

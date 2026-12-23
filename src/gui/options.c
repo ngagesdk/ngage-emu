@@ -1,4 +1,5 @@
 #include "options.h"
+#include "fault.h"
 #include "fbusnet.h"
 #include "gdbnet.h"
 #include "host.h"
@@ -35,6 +36,9 @@ static const Field fields[] = {
     TEXT(cycles),
     TEXT(trace_from),
     TEXT(presses),
+    TEXT(faults),
+    NUMBER(keep_damage, 0, 1),
+    NUMBER(dark, 0, 1),
     NUMBER(headless, 0, 1),
     NUMBER(fullscreen, 0, 1),
     NUMBER(scale, 1, 8),
@@ -245,6 +249,32 @@ static int add_presses(Args *a, const char *text, char *err, int errlen)
     return 1;
 }
 
+/* "cbus uem low; at 5000000000 power cut" as --fault options. */
+static int add_faults(Args *a, const char *text, char *err, int errlen)
+{
+    int count = 0;
+    while (*text) {
+        char one[2 * NG_FAULT_TEXT], why[128];
+        size_t n = strcspn(text, ";");
+        SDL_strlcpy(one, text, SDL_min(sizeof one, n + 1));
+        text += n + (text[n] == ';');
+        if (strspn(one, " ") == strlen(one)) {
+            continue;
+        }
+        if (!ng_fault_check(one, why, (int)sizeof why)) {
+            SDL_snprintf(err, (size_t)errlen, "Faults: %s", why);
+            return 0;
+        }
+        if (++count > NG_FAULT_MAX) {
+            SDL_snprintf(err, (size_t)errlen, "Faults: at most %d", NG_FAULT_MAX);
+            return 0;
+        }
+        add(a, "--fault");
+        add(a, one + strspn(one, " "));
+    }
+    return 1;
+}
+
 /* What ngage-emu would refuse, said before it is started. */
 static int check(const GuiOptions *o, char *err, int errlen)
 {
@@ -322,6 +352,11 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
             add(&a, v);
         }
     }
+    if (!add_faults(&a, o->faults, err, errlen)) {
+        gui_args_free(a.v);
+        return NULL;
+    }
+    add_flag(&a, "--keep-damage", o->keep_damage);
     add_flag(&a, "--verbose", o->log == GUI_LOG_VERBOSE);
     if (o->log == GUI_LOG_TRACE) {
         if (o->trace_from[0]) {

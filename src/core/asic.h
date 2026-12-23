@@ -169,6 +169,10 @@ typedef struct NgAsic
     u64 rtc_start;  /* UEM real-time clock at reset, in seconds; see asic.c */
     u16 adc_sel;    /* UEM ADC control (channel), see asic.c */
     NgSense sense;  /* what the ADC and the current sensor read */
+    /* Faults (fault.h). */
+    u8 sbus_fault[8]; /* by device (register / 0x20): the data line held 1 low, 2 high */
+    int sim_open;     /* the SIM card's contacts are open */
+    int sim_mute;     /* it lost its power that way: silent until its next reset */
     /* Keypad and the pin ports D and E it is wired to, see asic.c. */
     u32 keys;           /* NG_KEY_BIT mask of the keys held */
     u16 port_data[2];   /* 0x150400, 0x15040C: output data */
@@ -230,6 +234,11 @@ typedef struct NgAsic
 } NgAsic;
 
 void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu);
+/* The SIM card's contacts close or open. */
+void ng_asic_sim_contact(NgAsic *a, int closed);
+/* The battery was gone and is back: what a restart keeps in the chips is
+ * lost, except the clock and what else the backup battery holds. */
+void ng_asic_power_on(NgAsic *a);
 /* The readings a phone on its battery gives (see asic.c). */
 void ng_asic_sense_defaults(NgSense *s);
 void ng_asic_reset(NgAsic *a);

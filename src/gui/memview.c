@@ -183,7 +183,7 @@ static void hex_view(GuiApp *a, float height)
     const struct nk_user_font *f = &a->mono_font->handle;
     const struct nk_input *in = &ctx->input;
     const float line = f->height + 4.0f, cw = f->width(f->userdata, f->height, "0", 1);
-    const struct nk_color marked = nk_rgb(40, 90, 150);
+    const struct nk_color marked = gui_color(GUI_MARKED);
     struct nk_rect box;
     Uint64 now = SDL_GetTicks();
     int row, col, over;
@@ -193,7 +193,7 @@ static void hex_view(GuiApp *a, float height)
     }
     out = nk_window_get_canvas(ctx);
     over = nk_window_is_hovered(ctx) && nk_input_is_mouse_hovering_rect(in, box);
-    nk_fill_rect(out, box, 4.0f, nk_rgb(24, 26, 30));
+    nk_fill_rect(out, box, 4.0f, gui_color(GUI_FIELD));
     m->rows = SDL_clamp((int)((box.h - 8.0f) / line), 1, (int)NG_MON_MAX_MEM / ROW);
     if (over && in->mouse.scroll_delta.y != 0.0f) {
         m->addr -= (Uint32)((Sint32)(in->mouse.scroll_delta.y * 3.0f) * ROW);
@@ -204,27 +204,27 @@ static void hex_view(GuiApp *a, float height)
         float y = box.y + 4.0f + (float)row * line, x = box.x + 8.0f;
         char s[12];
         SDL_snprintf(s, sizeof s, "%08X", (unsigned)base);
-        draw_text(out, f, x, y, s, 8, nk_rgb(120, 140, 165));
+        draw_text(out, f, x, y, s, 8, gui_color(GUI_ADDRESS));
         for (col = 0; col < ROW; col++) {
             Uint32 at = base + (Uint32)col;
             int v = byte_at(m, at);
             float hx = x + cw * (float)(10 + col * 3 + col / 8), ax = x + cw * (float)(60 + col);
             struct nk_rect hex = nk_rect(hx - cw * 0.5f, y - 2.0f, cw * 3.0f, line);
             struct nk_rect text = nk_rect(ax, y - 2.0f, cw, line);
-            struct nk_color color = nk_rgb(215, 218, 222);
+            struct nk_color color = gui_color(GUI_TEXT);
             char ch = v >= 0x20 && v < 0x7F ? (char)v : '.';
             if (m->selected && at == m->at) {
                 nk_fill_rect(out, hex, 2.0f, marked);
                 nk_fill_rect(out, text, 0.0f, marked);
             }
             if (v < 0) {
-                color = nk_rgb(90, 94, 100);
+                color = gui_color(GUI_UNREADABLE);
                 ch = ' ';
                 SDL_strlcpy(s, "--", sizeof s);
             } else {
                 Uint64 when = m->changed[at - m->shown_addr];
                 if (when && now - when < CHANGE_MS) {
-                    color = nk_rgb(255, 170, 60);
+                    color = gui_color(GUI_CHANGED);
                 }
                 SDL_snprintf(s, sizeof s, "%02X", (unsigned)v);
             }
@@ -384,14 +384,8 @@ void gui_memory_tab(GuiApp *a, float height)
     m->format = nk_combo(ctx, formats, (int)SDL_arraysize(formats), m->format, 24, nk_vec2(160, 140));
     typed = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->value, (int)sizeof m->value,
                                            nk_filter_default);
-    if (!can_write) {
-        nk_widget_disable_begin(ctx);
-    }
-    if ((nk_button_label(ctx, "Write") || (typed & NK_EDIT_COMMITED)) && can_write) {
+    if (gui_button(ctx, "Write", can_write) || ((typed & NK_EDIT_COMMITED) && can_write)) {
         write_value(a);
-    }
-    if (!can_write) {
-        nk_widget_disable_end(ctx);
     }
     nk_layout_row_dynamic(ctx, 20, 1);
     nk_label(ctx, m->result, NK_TEXT_LEFT);

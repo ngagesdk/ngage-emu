@@ -70,6 +70,17 @@
  * cycles), in nanoseconds. */
 #define FLASH_PROGRAM_NS 11500u
 
+/* [DS] The longest a program and an erase may take (same table). [HYP] A
+ * sector that fails sets DQ5 then: the "internal pulse count limit" itself is
+ * not given. */
+#define FLASH_PROGRAM_MAX_NS 210000u
+#define FLASH_ERASE_MAX_US   5000000u
+
+/* [DS] How long a protected sector gives status before the bank reads the
+ * array again, unchanged (DQ7, DQ6). */
+#define FLASH_LOCKED_PROGRAM_NS 1000u
+#define FLASH_LOCKED_ERASE_US   100u
+
 /* [DS] The part has four banks of 16 Mbit (2 MB each, CFI bank region
  * information); an erase makes only its own bank read status, the others
  * still read the array (simultaneous read/write). On the NEM-4 the C:
@@ -90,6 +101,25 @@ static u32 sector_size(u32 off)
 static u32 sector_base(u32 off)
 {
     return off & ~(sector_size(off) - 1u);
+}
+
+static int sector_state(const NgFlash *f, u32 off)
+{
+    int i;
+    for (i = 0; i < f->bad_n; i++) {
+        if (f->bad[i].sector == sector_base(off)) {
+            return f->bad[i].what;
+        }
+    }
+    return 0;
+}
+
+void ng_flash_bad_sector(NgFlash *f, u32 off, int what)
+{
+    if (f->bad_n < NG_FLASH_BAD_MAX) {
+        f->bad[f->bad_n].sector = sector_base(off);
+        f->bad[f->bad_n++].what = what;
+    }
 }
 
 static u16 id_word(u32 w)
@@ -120,7 +150,8 @@ static u16 array_word(NgFlash *f, u32 off)
 {
     const u8 *a = contents(f);
     if (off + 1 < f->size) {
-        return (u16)(a[off] | (a[off + 1] << 8));
+        u32 v = (u32)a[off] | ((u32)a[off + 1] << 8);
+        return (u16)(f->stuck.n ? ng_stuck_read(&f->stuck, off, 2, v) : v);
     }
     return 0xFFFF;
 }
@@ -149,7 +180,7 @@ static int ensure_ram(NgFlash *f)
 /* Ends the erase once its time is up. */
 static void erase_update(NgFlash *f)
 {
-    if (f->erasing && !f->suspended && f->now && *f->now >= f->erase_end) {
+    if (f->erasing && !f->failed && !f->suspended && f->now && *f->now >= f->erase_end) {
         f->erasing = 0;
     }
 }
@@ -157,9 +188,16 @@ static void erase_update(NgFlash *f)
 /* Ends the word program once its time is up. */
 static void program_update(NgFlash *f)
 {
-    if (f->programming && *f->now >= f->prog_end) {
+    if (f->programming && !f->failed && *f->now >= f->prog_end) {
         f->programming = 0;
     }
+}
+
+/* [DS] DQ5: the time limit is exceeded. [HYP] DQ7, DQ6 and DQ2 go on as
+ * before until a reset command. */
+static u16 dq5(const NgFlash *f, u64 end)
+{
+    return (u16)(f->failed && *f->now >= end ? 0x0020u : 0u);
 }
 
 /* 1 if a read at `off` returns program status: it is in the bank of the
@@ -177,7 +215,7 @@ static int reads_program_status(NgFlash *f, u32 off)
 static u16 program_status(NgFlash *f)
 {
     f->toggle ^= 0x0040u;
-    return (u16)((~f->prog_data & 0x0080u) | (f->toggle & 0x0040u));
+    return (u16)((~f->prog_data & 0x0080u) | (f->toggle & 0x0040u) | dq5(f, f->prog_end));
 }
 
 /* [DS] Status word read from the erasing bank ("Write Operation Status",
@@ -198,7 +236,7 @@ static u16 erase_status(NgFlash *f, u32 off)
         return (u16)(0x0080u | (f->toggle & 0x0044u));
     }
     f->toggle ^= in_sector ? 0x0044u : 0x0040u;
-    s = (u16)(0x0008u | (f->toggle & 0x0040u));
+    s = (u16)(0x0008u | (f->toggle & 0x0040u) | dq5(f, f->erase_end));
     if (in_sector) {
         s |= (u16)(f->toggle & 0x0004u);
     }
@@ -257,6 +295,9 @@ static u32 flash_read(void *ctx, u32 off, int size)
             ng_bus_unhandled(f->bus, f->name, f->base + off, 0, size, 0);
             return 0;
         }
+        if (((off >> 1) & 0xFFu) == 2u && sector_state(f, off) == NG_FLASH_LOCKED) {
+            return 0x0001; /* [DS] sector lock verify */
+        }
         return id_word(off >> 1);
     }
     lo = array_word(f, off & ~1u);
@@ -301,7 +342,7 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
         }
     }
     *avail = end - off;
-    return contents(f) + off;
+    return ng_stuck_clear_of(&f->stuck, off, avail) ? contents(f) + off : NULL;
 }
 
 static void flash_write(void *ctx, u32 off, u32 v, int size)
@@ -327,8 +368,18 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
     if (f->programming) {
         program_update(f);
         if (f->programming) {
+            /* [DS] After DQ5 the reset command ends it. */
+            if (f->failed && v == 0xF0 && *f->now >= f->prog_end) {
+                f->programming = f->failed = 0;
+            }
             return;
         }
+    }
+    if (f->erasing && f->failed && !f->suspended && *f->now >= f->erase_end) {
+        if (v == 0xF0) {
+            f->erasing = f->failed = 0;
+        }
+        return;
     }
 
     /* [DS] While a sector erase runs the part takes only Erase Suspend
@@ -360,8 +411,17 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
      * Any value is data here, 0x00FF and 0x00F0 included: ENOS's settings
      * store programs 0x00FF and checks it reads back [ROM]. */
     if (f->cycle == 3) {
+        const int state = sector_state(f, off);
+        u32 ns = FLASH_PROGRAM_NS;
         f->cycle = 0;
+        f->prog_old = 0xFFFF;
         if (ensure_ram(f) && off + 1 < f->size) {
+            f->prog_old = (u16)(f->ram[off] | (f->ram[off + 1] << 8));
+        }
+        if (state) {
+            /* [HYP] A word that fails keeps what it held. */
+            ns = state == NG_FLASH_LOCKED ? FLASH_LOCKED_PROGRAM_NS : FLASH_PROGRAM_MAX_NS;
+        } else if (f->ram && off + 1 < f->size) {
             u16 cur = (u16)(f->ram[off] | (f->ram[off + 1] << 8));
             cur &= (u16)v;
             f->ram[off] = (u8)cur;
@@ -372,7 +432,8 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
             f->programming = 1;
             f->prog_off = off;
             f->prog_data = (u16)v;
-            f->prog_end = *f->now + (u64)*f->hz * FLASH_PROGRAM_NS / 1000000000u;
+            f->failed = state == NG_FLASH_FAILS;
+            f->prog_end = *f->now + (u64)*f->hz * ns / 1000000000u;
         }
         return;
     }
@@ -459,9 +520,14 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
         if (v == 0x10) { /* chip erase */
             memset(f->ram, 0xFF, f->size);
         } else if (v == 0x30) { /* sector erase */
+            const int state = sector_state(f, off);
             u32 s = sector_base(off), n = sector_size(off);
-            if (s < f->size) {
-                memset(f->ram + s, 0xFF,
+            u32 us = state == NG_FLASH_LOCKED ? FLASH_LOCKED_ERASE_US : state ? FLASH_ERASE_MAX_US
+                                                                              : FLASH_ERASE_US;
+            /* [DS] An erase first programs the whole sector to 0. [HYP] One
+             * that fails has got that far. */
+            if (s < f->size && state != NG_FLASH_LOCKED) {
+                memset(f->ram + s, state ? 0x00 : 0xFF,
                        f->size - s < n ? f->size - s : n);
             }
             /* The data is erased at once; the part reads status until the
@@ -470,7 +536,10 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
                 f->erasing = 1;
                 f->suspended = 0;
                 f->erase_sector = s;
-                f->erase_end = *f->now + (u64)*f->hz / 1000000u * FLASH_ERASE_US;
+                f->failed = state == NG_FLASH_FAILS;
+                f->erase_end = *f->now + (u64)*f->hz / 1000000u * us;
+                ng_log(NG_LOG_DEBUG, "%s: erases sector %06X at cycle %llu", f->name, (unsigned)s,
+                       (unsigned long long)*f->now);
             }
         }
         return;
@@ -493,6 +562,36 @@ void ng_flash_reset(NgFlash *f)
     f->erasing = 0;
     f->suspended = 0;
     f->programming = 0;
+    f->failed = 0;
+}
+
+void ng_flash_power_loss(NgFlash *f)
+{
+    u32 off, x;
+    if (!f->ram || !f->now) {
+        return;
+    }
+    program_update(f);
+    erase_update(f);
+    /* The same run again falls the same way. */
+    x = (u32)*f->now ^ f->base ^ 0x6D2B79F5u;
+    if (f->erasing && sector_state(f, f->erase_sector) != NG_FLASH_LOCKED) {
+        u32 end = f->erase_sector + sector_size(f->erase_sector);
+        for (off = f->erase_sector; off < end && off < f->size; off++) {
+            x = x * 1664525u + 1013904223u;
+            f->ram[off] = (u8)(x >> 24);
+        }
+        ng_log(NG_LOG_INFO, "%s: the power went during the erase of sector %06X", f->name, (unsigned)f->erase_sector);
+    }
+    if (f->programming && f->prog_off + 1 < f->size && !sector_state(f, f->prog_off)) {
+        u16 v;
+        x = x * 1664525u + 1013904223u;
+        v = (u16)(f->prog_old & (f->prog_data | (x >> 16)));
+        f->ram[f->prog_off] = (u8)v;
+        f->ram[f->prog_off + 1] = (u8)(v >> 8);
+        ng_log(NG_LOG_INFO, "%s: the power went while word %06X was programmed", f->name, (unsigned)f->prog_off);
+    }
+    ng_flash_reset(f);
 }
 
 void ng_flash_set_clock(NgFlash *f, const u64 *cycles, const u32 *hz)

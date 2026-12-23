@@ -56,6 +56,7 @@ static void test_options(void)
     int i;
 
     gui_options_default(&o);
+    CHECK("gui: light theme", o.dark, 0);
     CHECK("gui: no program", refused(&o), 1);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
     check_command("gui: defaults", &o, "ngage-emu run --monitor 2347");
@@ -69,6 +70,7 @@ static void test_options(void)
     o.adc[12] = 420;
     o.adc[0] = 0;
     o.log = GUI_LOG_TRACE;
+    o.dark = 1;
     SDL_strlcpy(o.trace_from, "1000", sizeof o.trace_from);
     check_command("gui: many", &o,
                   "ngage-emu run --scale 2 --lcd-fit --network off --mmc-writable --adc 0 0 --adc 12 420 "
@@ -91,6 +93,16 @@ static void test_options(void)
     CHECK("gui: number", back.fresh, 1);
     CHECK("gui: not a number", back.gdb, GUI_GDB_OFF);
     CHECK("gui: = in a text", strcmp(back.card, "a=b"), 0);
+
+    /* faults */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    SDL_strlcpy(o.faults, " cbus uem low;; at 5000 power cut ", sizeof o.faults);
+    o.keep_damage = 1;
+    check_command("gui: faults", &o,
+                  "ngage-emu run --fault \"cbus uem low\" --fault \"at 5000 power cut \" --keep-damage --monitor 2347");
+    SDL_strlcpy(o.faults, "cbus uem", sizeof o.faults);
+    CHECK("gui: bad fault", refused(&o), 1);
 
     /* key presses, only without a window */
     gui_options_default(&o);
@@ -236,6 +248,26 @@ static void test_client(void)
     gui_client_sense_default(&client);
     UNTIL(client.asked_n == 0);
     CHECK("gui: defaults", client.sense.adc[12], 650);
+
+    /* faults */
+    gui_client_fault(&client, "key 5 stuck");
+    gui_client_fault(&client, "at 900 sim open");
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: faults", client.fault_n, 2);
+    CHECK("gui: a fault", strcmp(client.fault[0], "key 5 stuck"), 0);
+    CHECK("gui: a later fault", strcmp(client.fault[1], "at 900 sim open"), 0);
+    CHECK("gui: at the phone, too", m->asic.keys, NG_KEY_BIT(NG_KEY_5));
+    gui_client_fault(&client, "remove 0");
+    gui_client_faults(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: one left", client.fault_n == 1 && !strcmp(client.fault[0], "at 900 sim open"), 1);
+    gui_client_fault(&client, "nonsense");
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: a refused fault", client.error[0] != 0, 1);
+    client.error[0] = 0;
+    gui_client_fault(&client, "clear");
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: no faults", client.fault_n, 0);
 
     /* memory */
     gui_client_poke(&client, 0, RAM_PA + 1, data, 3);

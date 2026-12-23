@@ -592,8 +592,8 @@ static int SDLCALL emu_thread(void *data)
     Shared *sh = (Shared *)data;
     NgMachine *m = sh->m;
     Uint64 start_ns = SDL_GetTicksNS(), next_fb = start_ns, t = start_ns;
-    double emu_ns = 0.0; /* emulated time so far, against start_ns */
-    int halted = 0, code = 0;
+    double emu_ns = 0.0;               /* emulated time so far, against start_ns */
+    int halted = 0, code = 0, off = 0; /* off: halted because it switched off */
     while (!SDL_GetAtomicInt(&sh->quit)) {
         Uint64 now = SDL_GetTicksNS();
         u32 keys = SDL_GetAtomicU32(&sh->keys);
@@ -606,6 +606,9 @@ static int SDLCALL emu_thread(void *data)
         if (sh->mon) {
             ng_monnet_poll(sh->mon, paused, halted);
             paused |= !ng_monnet_runnable(sh->mon);
+            if (off && !m->asic.power_off) { /* "power cycle" */
+                off = halted = code = 0;
+            }
             if (ng_monnet_quit(sh->mon)) {
                 SDL_SetAtomicInt(&sh->end, 1);
             }
@@ -637,6 +640,7 @@ static int SDLCALL emu_thread(void *data)
             } else if (s != ARM_STOP_BUDGET) {
                 code = report_stop(m, s);
                 halted = 1;
+                off = s == ARM_STOP_POWER_OFF;
             }
             if (sh->opt->max_cycles && m->cpu.cycles >= sh->opt->max_cycles) {
                 halted = 1;

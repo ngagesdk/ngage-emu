@@ -69,8 +69,10 @@ front-end does not slow it down.
 | Tab | What it does |
 |---|---|
 | Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
+| Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
 | Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. While no phone runs, the next one starts with what is set here |
+| Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
 | Log | What the emulator prints |
 
 Stop ends the run the way closing the emulator's window does: the phone's
@@ -89,6 +91,9 @@ programs and switches off within a minute.
 
 Connect reaches an emulator that was started elsewhere with `--monitor`.
 
+The button at the top right changes between the light theme, the default, and
+a dark one. The choice is kept.
+
 ## Run options
 
 Common options include:
@@ -101,6 +106,8 @@ Common options include:
 --imei IMEI
 --bsi N
 --adc CH N
+--fault SPEC
+--keep-damage
 --modem auto|off|PORT
 --network on|off
 --cid CID
@@ -355,6 +362,10 @@ sense                  ok sense adc=... reads=... zocus=REF,SAMPLE,READS
 adc CHANNEL VALUE      as sense
 zocus REF SAMPLE       as sense
 sense default          as sense
+faults                 ok faults used=U bits=N n=N FAULT|FAULT...
+fault SPEC             as faults                  adds one, see Fault injection
+fault remove N         as faults                  the N-th of that list, from 0
+fault clear            as faults
 pause, run             as status
 quit                   ok quit                    ends the run; the state is kept
 ```
@@ -363,6 +374,56 @@ Addresses and bytes are hexadecimal, other numbers decimal. `mem` gives `--`
 for a byte that is neither RAM nor flash. `src/frontend/monitor.h` has the
 details. Anyone who can open a connection on this computer can use the port
 while the emulator runs with it.
+
+## Fault injection
+
+A fault makes one part of the emulated phone misbehave, so that what the
+phone does about it can be seen without risking a real one. The emulator only
+changes what the part does; the rest is the phone's own firmware reacting.
+What each fault rests on, and what the stock firmware did with it, is in
+[Injected faults](HARDWARE.md#injected-faults).
+
+Faults come from the front-end's Faults tab, from `--fault SPEC` (may be
+repeated) or from the monitor's `fault SPEC`:
+
+```text
+cbus uem|zocus|bt|all low|high     serial bus: reads give zeros or ones, writes are lost
+flash CHIP stuck OFFSET BIT 0|1    one bit (0-15) of a 16-bit word always reads so
+flash CHIP lock OFFSET             the sector is write-protected
+flash CHIP fail OFFSET             the sector no longer programs or erases
+ram stuck ADDRESS BIT 0|1          one bit (0-7) of a byte always reads so
+ram flip ADDRESS BIT               turns that bit over once
+load BIT RATE                      an underfed processor: loads lose that bit (0-31), RATE in a million
+glitch PC COUNT skip               once, the COUNTth time it runs, the instruction at PC is skipped,
+glitch PC COUNT load BIT           ... or the next load after it starts loses a bit,
+glitch PC COUNT code BIT           ... or the instruction itself does
+sim open                           the SIM card's contacts are open
+card open                          the memory card's contacts are open
+key NAME stuck|dead                a key is always pressed, or never works (5, select, lsoft, ...)
+power cut                          the battery goes away
+power cycle                        the battery goes away and comes back at once
+at CYCLE SPEC                      any of these, but only from that CPU cycle on
+```
+
+OFFSET (below 800000), ADDRESS (A000000-AFFFFFF, physical) and PC (virtual)
+are hexadecimal, other numbers decimal. The C: drive starts at chip 1, offset
+400000. A fault stays through the phone's restarts until it is removed, and
+the same faults give the same run.
+
+For example, the bus to the power chip shorted from the start, and the
+battery pulled 50 seconds in:
+
+```sh
+ngage-emu run --fault "cbus uem low"
+ngage-emu run --fault "at 5200000000 power cut"
+```
+
+A run in which a fault took effect leaves the kept phone and the card folder
+as they were. `--keep-damage` keeps what it wrote, for example to see how
+the phone starts after a power cut in the middle of a flash erase. Use a copy
+of the data directory for that (`NGAGE_EMU_DATA`).
+
+A battery voltage below 2.8 V (`--adc 12 90`) switches the phone off at once.
 
 ## Controls
 

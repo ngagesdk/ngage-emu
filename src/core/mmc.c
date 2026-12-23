@@ -301,6 +301,16 @@ u32 ng_mmc_read(NgMmc *m, u32 off)
     }
 }
 
+void ng_mmc_contact(NgMmc *m, int closed)
+{
+    if (m->open == !closed) {
+        return;
+    }
+    m->open = !closed;
+    m->state = ST_IDLE;
+    m->ext_read = 0;
+}
+
 /* n cycles at the data clock, at the card's present clock. */
 static u64 bus_cycles(const NgMmc *m, u32 n)
 {
@@ -376,7 +386,7 @@ static void put_word(NgMmc *m, u32 w)
 /* The card's answer to command idx; 0 if it does not answer. */
 static int card_command(NgMmc *m, unsigned idx, u32 arg, u64 now)
 {
-    if (!m->present) {
+    if (!m->present || m->open) {
         return 0;
     }
     switch (idx) {
@@ -608,7 +618,9 @@ u64 ng_mmc_next_event(const NgMmc *m)
 int ng_mmc_data_ready(const NgMmc *m, int dir)
 {
     /* not while it answers a command or programs the last block */
-    return m->data_dir == dir && m->data_left && !(m->status & ST_CMD_BUSY) && !m->prog_at;
+    /* [HYP] With the contacts open no start bit or CRC status comes: the
+     * transfer hangs. Which bit of +18 says so on a phone is not known. */
+    return !m->open && m->data_dir == dir && m->data_left && !(m->status & ST_CMD_BUSY) && !m->prog_at;
 }
 
 int ng_mmc_line(const NgMmc *m, int id)

@@ -34,17 +34,21 @@ void gui_hint(struct nk_context *ctx, struct nk_rect where, const char *text)
 /* A free cell: nk_spacing at the end of a row would add an empty one. */
 static void blank(struct nk_context *ctx) { nk_label(ctx, "", NK_TEXT_LEFT); }
 
-static int button(struct nk_context *ctx, const char *label, int enabled)
+int gui_button(struct nk_context *ctx, const char *label, int enabled)
 {
-    int pressed;
-    if (!enabled) {
-        nk_widget_disable_begin(ctx);
+    struct nk_style_button style = ctx->style.button;
+    if (enabled) {
+        return nk_button_label(ctx, label);
     }
-    pressed = nk_button_label(ctx, label);
-    if (!enabled) {
-        nk_widget_disable_end(ctx);
-    }
-    return pressed && enabled;
+    /* Nuklear only makes colors darker, which on a light window looks as if
+     * the button could be pressed. */
+    style.normal = style.hover = style.active = nk_style_item_color(gui_color(GUI_WINDOW));
+    style.text_normal = style.text_hover = style.text_active = gui_color(GUI_OFF);
+    style.disabled_factor = 1.0f;
+    nk_widget_disable_begin(ctx);
+    nk_button_label_styled(ctx, &style, label);
+    nk_widget_disable_end(ctx);
+    return 0;
 }
 
 /* A label and what belongs to it; extra: buttons of this width at the end. */
@@ -65,6 +69,8 @@ static void row(struct nk_context *ctx, const char *label, const char *hint, int
         gui_hint(ctx, where, hint);
     }
 }
+
+void gui_row(struct nk_context *ctx, const char *label, const char *hint) { row(ctx, label, hint, 0, 0.0f); }
 
 static void edit(struct nk_context *ctx, char *field, size_t cap)
 {
@@ -111,7 +117,7 @@ static void port_row(struct nk_context *ctx, const char *label, int *port, const
 }
 
 /* nk_tree_push, whose __COUNTER__ is not C99. */
-static int section(struct nk_context *ctx, const char *title, enum nk_collapse_states state)
+int gui_section(struct nk_context *ctx, const char *title, enum nk_collapse_states state)
 {
     return nk_tree_push_hashed(ctx, NK_TREE_TAB, title, state, title, (int)SDL_strlen(title), 0);
 }
@@ -130,7 +136,7 @@ static void launch_options(GuiApp *a)
     struct nk_context *ctx = a->ctx;
     GuiOptions *o = &a->opt;
 
-    if (section(ctx, "Card and application", NK_MAXIMIZED)) {
+    if (gui_section(ctx, "Card and application", NK_MAXIMIZED)) {
         row(ctx, "Memory card", "A folder, a zip file or an AaruFormat image of a card. Empty: an empty card.", 2, 80.0f);
         edit(ctx, o->card, sizeof o->card);
         if (nk_button_label(ctx, "Folder")) {
@@ -150,7 +156,7 @@ static void launch_options(GuiApp *a)
               "Starts from the installed firmware, without the kept C: drive and settings.");
         nk_tree_pop(ctx);
     }
-    if (section(ctx, "Window", NK_MAXIMIZED)) {
+    if (gui_section(ctx, "Window", NK_MAXIMIZED)) {
         choice_row(ctx, "Show", screens, (int)SDL_arraysize(screens), &o->screen, NULL);
         row(ctx, "Size", "Times 640 x 480 pixels.", 0, 0.0f);
         nk_property_int(ctx, "#Times", 1, &o->scale, 8, 1, 0.05f);
@@ -165,7 +171,9 @@ static void launch_options(GuiApp *a)
         }
         nk_tree_pop(ctx);
     }
-    if (section(ctx, "Phone", NK_MINIMIZED)) {
+    if (gui_section(ctx, "Phone", NK_MINIMIZED)) {
+        nk_layout_row_dynamic(ctx, ROW_H, 1);
+        nk_label(ctx, "For the next run only. What is kept for every start is on the Connections tab", NK_TEXT_LEFT);
         text_row(ctx, "IMEI", o->imei, sizeof o->imei, "15 digits, for this run. Empty: the kept one, or a GSM modem's.");
         text_row(ctx, "Card id (CID)", o->cid, sizeof o->cid, "32 hex digits, for this run. Empty: the kept one.");
         text_row(ctx, "GSM modem", o->modem, sizeof o->modem, "auto, off or a serial port, for this run. Empty: as kept.");
@@ -176,10 +184,10 @@ static void launch_options(GuiApp *a)
         nk_layout_row_dynamic(ctx, ROW_H, 1);
         check(ctx, "Run the audio DSP's own firmware", &o->adsp_firmware,
               "Instead of its stand-in. Needs the DSP firmware to be installed; slower.");
-        nk_label(ctx, "Start with other voltages: set them on the Voltages tab", NK_TEXT_LEFT);
+        nk_label(ctx, "Start with other voltages: set them on the Voltages tab. With hardware faults: on the Faults tab", NK_TEXT_LEFT);
         nk_tree_pop(ctx);
     }
-    if (section(ctx, "Debugging and logging", NK_MINIMIZED)) {
+    if (gui_section(ctx, "Debugging and logging", NK_MINIMIZED)) {
         choice_row(ctx, "GDB server", gdbs, (int)SDL_arraysize(gdbs), &o->gdb, "For gdb, VS Code or Visual Studio.");
         if (o->gdb != GUI_GDB_OFF) {
             port_row(ctx, "GDB port", &o->gdb_port, NULL);
@@ -203,7 +211,7 @@ static void launch_options(GuiApp *a)
         }
         nk_tree_pop(ctx);
     }
-    if (section(ctx, "Files", NK_MINIMIZED)) {
+    if (gui_section(ctx, "Files", NK_MINIMIZED)) {
         path_row(a, "Emulator", o->emulator, GUI_BROWSE_OPEN, "The ngage-emu program.");
         path_row(a, "Data folder", o->data_dir, GUI_BROWSE_FOLDER,
                  "Another folder with the firmware and the phone's state, for tests that must not change the usual one. Empty: the usual one.");
@@ -239,16 +247,18 @@ static void launch_tab(GuiApp *a, float height)
         nk_edit_string_zero_terminated(ctx, NK_EDIT_READ_ONLY | NK_EDIT_SELECTABLE | NK_EDIT_CLIPBOARD, shown,
                                        (int)sizeof shown, nk_filter_default);
     } else {
-        nk_label_colored(ctx, err, NK_TEXT_LEFT, nk_rgb(240, 130, 110));
+        nk_label_colored(ctx, err, NK_TEXT_LEFT, gui_color(GUI_BAD));
     }
-    if (button(ctx, "Copy command", args != NULL)) {
+    if (gui_button(ctx, "Copy command", args != NULL)) {
         SDL_SetClipboardText(shown);
     }
     if (nk_button_label(ctx, "Defaults")) {
+        const int dark = a->opt.dark;
         char emulator[GUI_PATH];
         SDL_strlcpy(emulator, a->opt.emulator, sizeof emulator);
         gui_options_default(&a->opt);
         SDL_strlcpy(a->opt.emulator, emulator, sizeof a->opt.emulator);
+        a->opt.dark = dark;
     }
 }
 
@@ -450,7 +460,7 @@ static void voltages_tab(GuiApp *a, float height)
     nk_layout_row_template_end(ctx);
     nk_label(ctx, live ? "The running phone: changes take effect at once" : "No phone is running: the next one starts with these readings",
              NK_TEXT_LEFT);
-    if (button(ctx, "Keep for next start", live)) {
+    if (gui_button(ctx, "Keep for next start", live)) {
         SDL_zero(now);
         ng_asic_sense_defaults(&now);
         for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
@@ -511,10 +521,10 @@ static void log_tab(GuiApp *a, float height)
     nk_layout_row_template_push_static(ctx, 100);
     nk_layout_row_template_end(ctx);
     check(ctx, "Follow the newest line", &a->log_follow, "Turn this off to read further up while the phone runs.");
-    if (button(ctx, "Copy all", a->log.n > 0)) {
+    if (gui_button(ctx, "Copy all", a->log.n > 0)) {
         copy_log(a);
     }
-    if (button(ctx, "Clear", a->log.n > 0)) {
+    if (gui_button(ctx, "Clear", a->log.n > 0)) {
         gui_log_clear(a);
     }
     nk_layout_row_dynamic(ctx, height - ROW_H - ctx->style.window.spacing.y, 1);
@@ -524,11 +534,11 @@ static void log_tab(GuiApp *a, float height)
         nk_layout_row_static(ctx, (float)line, (int)width, 1);
         for (i = view.begin; i < view.end && i < a->log.n; i++) {
             const char *s = gui_log_line(a, i);
-            struct nk_color color = nk_rgb(200, 204, 210);
+            struct nk_color color = gui_color(GUI_TEXT);
             if (!SDL_strncmp(s, "[error]", 7)) {
-                color = nk_rgb(240, 130, 110);
+                color = gui_color(GUI_BAD);
             } else if (!SDL_strncmp(s, "[warn]", 6)) {
-                color = nk_rgb(255, 190, 90);
+                color = gui_color(GUI_WARNING);
             }
             nk_text_colored(ctx, s, (int)SDL_strlen(s), NK_TEXT_LEFT, color);
         }
@@ -547,13 +557,13 @@ static void log_tab(GuiApp *a, float height)
 static const char *state_text(const GuiApp *a, struct nk_color *color)
 {
     const GuiClient *c = &a->client;
-    *color = nk_rgb(235, 190, 90);
+    *color = gui_color(GUI_BUSY);
     if (a->stopping) {
         return "Stopping";
     }
     if (gui_live(a)) {
         if (!SDL_strcmp(c->run, "running")) {
-            *color = nk_rgb(120, 210, 120);
+            *color = gui_color(GUI_GOOD);
             return "Running";
         }
         return !SDL_strcmp(c->run, "paused")     ? "Paused"
@@ -566,7 +576,7 @@ static const char *state_text(const GuiApp *a, struct nk_color *color)
     if (c->state != GUI_CLIENT_OFF) {
         return "Waiting";
     }
-    *color = nk_rgb(150, 155, 162);
+    *color = gui_color(GUI_MUTED);
     return "Not running";
 }
 
@@ -602,22 +612,23 @@ static void top_bar(GuiApp *a)
     nk_layout_row_template_push_static(ctx, 90);
     nk_layout_row_template_push_static(ctx, 150);
     nk_layout_row_template_push_dynamic(ctx);
+    nk_layout_row_template_push_static(ctx, 70);
     nk_layout_row_template_end(ctx);
-    if (button(ctx, "Start", off)) {
+    if (gui_button(ctx, "Start", off)) {
         gui_start(a);
     }
     where = nk_widget_bounds(ctx);
-    if (button(ctx, "Stop", live && !a->stopping)) {
+    if (gui_button(ctx, "Stop", live && !a->stopping)) {
         gui_stop(a);
     }
     gui_hint(ctx, where, "Ends the emulator and keeps the phone's state.");
-    if (button(ctx, paused ? "Resume" : "Pause", (paused || running) && !a->stopping)) {
+    if (gui_button(ctx, paused ? "Resume" : "Pause", (paused || running) && !a->stopping)) {
         gui_client_pause(&a->client, !paused);
         a->next_poll = 0;
     }
     where = nk_widget_bounds(ctx);
     if (a->process || off) {
-        if (button(ctx, "Force end", a->process != NULL) && sure_to_kill(a)) {
+        if (gui_button(ctx, "Force end", a->process != NULL) && sure_to_kill(a)) {
             gui_kill(a);
         }
         gui_hint(ctx, where, "For an emulator that no longer answers: ends it without keeping the phone's state.");
@@ -628,7 +639,7 @@ static void top_bar(GuiApp *a)
         }
     }
     where = nk_widget_bounds(ctx);
-    if (button(ctx, "Connect", off)) {
+    if (gui_button(ctx, "Connect", off)) {
         gui_attach(a);
     }
     gui_hint(ctx, where, "To an emulator that was started elsewhere with --monitor, on the monitor port of the Launch tab.");
@@ -641,11 +652,16 @@ static void top_bar(GuiApp *a)
     } else {
         blank(ctx);
     }
+    where = nk_widget_bounds(ctx);
+    if (nk_button_label(ctx, a->opt.dark ? "Light" : "Dark")) {
+        a->opt.dark = !a->opt.dark; /* main.c changes the colors before the next frame */
+    }
+    gui_hint(ctx, where, "Changes between the light and the dark theme.");
 }
 
 void gui_ui(GuiApp *a, int w, int h)
 {
-    static const char *const tabs[] = { "Launch", "Memory", "Voltages", "Log" };
+    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Faults", "Log" };
     struct nk_context *ctx = a->ctx;
     float height;
     int i;
@@ -656,8 +672,8 @@ void gui_ui(GuiApp *a, int w, int h)
         for (i = 0; i < (int)SDL_arraysize(tabs); i++) {
             struct nk_style_button style = ctx->style.button;
             if (a->tab == i) {
-                style.normal = style.hover = style.active = nk_style_item_color(nk_rgb(40, 90, 150));
-                style.text_normal = style.text_hover = style.text_active = nk_rgb(255, 255, 255);
+                style.normal = style.hover = style.active = nk_style_item_color(gui_color(GUI_MARKED));
+                style.text_normal = style.text_hover = style.text_active = gui_color(GUI_TEXT);
             }
             if (nk_button_label_styled(ctx, &style, tabs[i])) {
                 a->tab = i;
@@ -669,18 +685,24 @@ void gui_ui(GuiApp *a, int w, int h)
         case GUI_TAB_LAUNCH:
             launch_tab(a, height);
             break;
+        case GUI_TAB_CONN:
+            gui_conn_tab(a, height);
+            break;
         case GUI_TAB_MEMORY:
             gui_memory_tab(a, height);
             break;
         case GUI_TAB_VOLTAGES:
             voltages_tab(a, height);
             break;
+        case GUI_TAB_FAULTS:
+            gui_faults_tab(a, height);
+            break;
         default:
             log_tab(a, height);
             break;
         }
         nk_layout_row_dynamic(ctx, 22, 1);
-        nk_label_colored(ctx, a->message, NK_TEXT_LEFT, a->message_bad ? nk_rgb(240, 130, 110) : nk_rgb(150, 155, 162));
+        nk_label_colored(ctx, a->message, NK_TEXT_LEFT, a->message_bad ? gui_color(GUI_BAD) : gui_color(GUI_MUTED));
     }
     nk_end(ctx);
 }

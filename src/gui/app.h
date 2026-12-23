@@ -5,6 +5,7 @@
 #include "client.h"
 #include "nk.h"
 #include "options.h"
+#include "theme.h"
 
 #define GUI_LOG_LINES 4000
 #define GUI_LOG_LINE  256
@@ -14,8 +15,10 @@
 enum
 {
     GUI_TAB_LAUNCH,
+    GUI_TAB_CONN,
     GUI_TAB_MEMORY,
     GUI_TAB_VOLTAGES,
+    GUI_TAB_FAULTS,
     GUI_TAB_LOG
 };
 
@@ -48,6 +51,35 @@ typedef struct GuiMemory
     int writing; /* bytes of the write on its way */
 } GuiMemory;
 
+/* The fields of the faults tab. */
+typedef struct GuiFaults
+{
+    char at[24];
+    int chip, level;
+    int load_bit, load_rate;
+    char pc[12];
+    int count, glitch, glitch_bit;
+    int flash, sector_how, flash_bit, flash_value;
+    char sector[12], word[12];
+    char ram[12];
+    int ram_bit, ram_how;
+    int card, key, key_how;
+} GuiFaults;
+
+/* The connections tab. */
+typedef struct GuiConn
+{
+    int loaded; /* the fields are what is kept in */
+    char loaded_dir[GUI_PATH];
+    int modem, bt, bt_random, network;
+    char modem_port[64], bt_where[96], bt_file[GUI_PATH], bt_addr[24];
+    char imei[32], cid[48];
+    SDL_Process *tool; /* an ngage-emu command that runs, or NULL */
+    char doing[256];   /* the last one */
+    int saving;        /* it changes a setting */
+    char out[8192];
+} GuiConn;
+
 typedef struct GuiApp
 {
     SDL_Window *window;
@@ -55,6 +87,7 @@ typedef struct GuiApp
     struct nk_context *ctx;
     struct nk_font *text_font, *mono_font;
     int tab;
+    int dark; /* the theme in use */
     GuiOptions opt;
 
     SDL_Process *process; /* the emulator started here, or NULL */
@@ -73,6 +106,8 @@ typedef struct GuiApp
     int history_first, history_n;
 
     GuiMemory mem;
+    GuiFaults faults;
+    GuiConn conn;
     GuiLog log;
     int log_follow;
     unsigned log_shown; /* the serial scrolled to */
@@ -90,6 +125,9 @@ enum
 void gui_browse(GuiApp *a, char *field, int kind);
 
 /* run.c */
+/* Starts args in the background, its output to be read, on the data folder
+ * chosen; NULL and SDL's error if it cannot. */
+SDL_Process *gui_spawn(const GuiApp *a, char *const *args);
 void gui_start(GuiApp *a);
 /* Connects to an emulator started elsewhere. */
 void gui_attach(GuiApp *a);
@@ -108,6 +146,20 @@ int gui_live(const GuiApp *a);
 void gui_ui(GuiApp *a, int w, int h);
 /* Shows text while the mouse is on a widget. */
 void gui_hint(struct nk_context *ctx, struct nk_rect where, const char *text);
+
+int gui_button(struct nk_context *ctx, const char *label, int enabled);
+/* A label with its hint; the widget it belongs to comes next. */
+void gui_row(struct nk_context *ctx, const char *label, const char *hint);
+/* Ends with nk_tree_pop, if not 0. */
+int gui_section(struct nk_context *ctx, const char *title, enum nk_collapse_states state);
+
+/* connview.c */
+void gui_conn_tab(GuiApp *a, float height);
+void gui_conn_poll(GuiApp *a);
+void gui_conn_close(GuiApp *a);
+
+/* faultview.c */
+void gui_faults_tab(GuiApp *a, float height);
 
 /* memview.c */
 void gui_memory_tab(GuiApp *a, float height);

@@ -137,46 +137,6 @@ static struct nk_font *add_font(struct nk_font_atlas *atlas, const char *const *
     return font ? font : nk_font_atlas_add_default(atlas, 13.0f * scale, &cfg);
 }
 
-static void set_style(struct nk_context *ctx)
-{
-    struct nk_color t[NK_COLOR_COUNT];
-    const struct nk_color accent = nk_rgb(60, 125, 200), bright = nk_rgb(85, 150, 225);
-    t[NK_COLOR_TEXT] = nk_rgb(215, 218, 222);
-    t[NK_COLOR_WINDOW] = nk_rgb(36, 39, 44);
-    t[NK_COLOR_HEADER] = nk_rgb(44, 48, 54);
-    t[NK_COLOR_BORDER] = nk_rgb(62, 67, 75);
-    t[NK_COLOR_BUTTON] = nk_rgb(56, 61, 69);
-    t[NK_COLOR_BUTTON_HOVER] = nk_rgb(70, 76, 86);
-    t[NK_COLOR_BUTTON_ACTIVE] = nk_rgb(48, 52, 59);
-    t[NK_COLOR_TOGGLE] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_TOGGLE_HOVER] = nk_rgb(56, 61, 69);
-    t[NK_COLOR_TOGGLE_CURSOR] = accent;
-    t[NK_COLOR_SELECT] = nk_rgb(36, 39, 44);
-    t[NK_COLOR_SELECT_ACTIVE] = nk_rgb(40, 90, 150);
-    t[NK_COLOR_SLIDER] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_SLIDER_CURSOR] = accent;
-    t[NK_COLOR_SLIDER_CURSOR_HOVER] = bright;
-    t[NK_COLOR_SLIDER_CURSOR_ACTIVE] = bright;
-    t[NK_COLOR_PROPERTY] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_EDIT] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_EDIT_CURSOR] = nk_rgb(215, 218, 222);
-    t[NK_COLOR_COMBO] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_CHART] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_CHART_COLOR] = accent;
-    t[NK_COLOR_CHART_COLOR_HIGHLIGHT] = nk_rgb(255, 170, 60);
-    t[NK_COLOR_SCROLLBAR] = nk_rgb(30, 33, 37);
-    t[NK_COLOR_SCROLLBAR_CURSOR] = nk_rgb(70, 76, 86);
-    t[NK_COLOR_SCROLLBAR_CURSOR_HOVER] = nk_rgb(85, 92, 104);
-    t[NK_COLOR_SCROLLBAR_CURSOR_ACTIVE] = nk_rgb(85, 92, 104);
-    t[NK_COLOR_TAB_HEADER] = nk_rgb(44, 48, 54);
-    t[NK_COLOR_KNOB] = nk_rgb(24, 26, 30);
-    t[NK_COLOR_KNOB_CURSOR] = accent;
-    t[NK_COLOR_KNOB_CURSOR_HOVER] = bright;
-    t[NK_COLOR_KNOB_CURSOR_ACTIVE] = bright;
-    nk_style_from_table(ctx, t);
-    ctx->style.chart.show_markers = false;
-}
-
 /* Makes the user interface for the display's scale, again when it changes. */
 static void make_ui(GuiApp *a)
 {
@@ -210,7 +170,8 @@ static void make_ui(GuiApp *a)
     nk_sdl_font_stash_end(a->ctx);
     a->text_font->handle.height /= scale;
     a->mono_font->handle.height /= scale;
-    set_style(a->ctx);
+    gui_theme(a->ctx, a->opt.dark);
+    a->dark = a->opt.dark;
     nk_style_set_font(a->ctx, &a->text_font->handle);
 }
 
@@ -290,10 +251,11 @@ static void draw(GuiApp *a)
 {
     int w = 0, h = 0;
     float sx = 1.0f, sy = 1.0f;
+    const struct nk_color back = gui_color(GUI_WINDOW);
     SDL_GetRenderOutputSize(a->renderer, &w, &h);
     SDL_GetRenderScale(a->renderer, &sx, &sy);
     gui_ui(a, (int)((float)w / sx), (int)((float)h / sy));
-    SDL_SetRenderDrawColor(a->renderer, 36, 39, 44, 255);
+    SDL_SetRenderDrawColor(a->renderer, back.r, back.g, back.b, 255);
     SDL_RenderClear(a->renderer);
     nk_sdl_render(a->ctx, NK_ANTI_ALIASING_ON);
     nk_sdl_update_TextInput(a->ctx);
@@ -314,6 +276,10 @@ static int frame(GuiApp *a, int wait_ms)
     nk_input_end(a->ctx);
     if (rescale) {
         make_ui(a);
+    }
+    if (a->dark != a->opt.dark) {
+        gui_theme(a->ctx, a->opt.dark);
+        a->dark = a->opt.dark;
     }
     gui_run_poll(a);
     if (a->closing && !a->process) {
@@ -340,6 +306,13 @@ int main(int argc, char **argv)
     a->log_follow = 1;
     a->mem.addr = 0x0A000000u;
     SDL_strlcpy(a->mem.addr_text, "0A000000", sizeof a->mem.addr_text);
+    /* The rate and the kind of bit are those measured (fault.h). */
+    a->faults.load_bit = 7;
+    a->faults.load_rate = 1864;
+    a->faults.count = 1;
+    SDL_strlcpy(a->faults.ram, "A000000", sizeof a->faults.ram);
+    SDL_strlcpy(a->faults.sector, "400000", sizeof a->faults.sector);
+    SDL_strlcpy(a->faults.word, "400000", sizeof a->faults.word);
     if (!a->opt.emulator[0]) {
         gui_say(a, 1, "Choose the ngage-emu program under Files");
     }
@@ -350,6 +323,7 @@ int main(int argc, char **argv)
     while (frame(a, 30)) {
     }
     save_options(a);
+    gui_conn_close(a);
     gui_client_close(&a->client);
     nk_sdl_shutdown(a->ctx);
     SDL_DestroyRenderer(a->renderer);

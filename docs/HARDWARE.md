@@ -86,9 +86,9 @@ Errors and inconsistencies in the manual itself:
   such key.
 
 Not modelled, from the manual: the power key watchdog (its register is
-unknown), charging (planned, see ACCURACY.md), the backup battery (the RTC
-keeps time about 7 hours without the main battery), battery removal and
-the 2.8 V hardware cut-off.
+unknown), charging (planned, see ACCURACY.md) and the backup battery (the RTC
+keeps time about 7 hours without the main battery). Battery removal and the
+2.8 V hardware cut-off are modelled, see "Injected faults".
 
 ## Physical memory map (UPP_WD2)
 
@@ -929,27 +929,38 @@ of 1 or 12 (MTC:SU:SELFTEST_FAIL:FATAL), takes another path on 2-9
 11; in states 4, 5 and 13 it
 ignores the result. Both current sensor tests are outside group 1
 (ST_ZOCUS_CBUS_IF_TEST group 0, ST_CURRENT_CONS_TEST group 2), so they do
-not run there [ROM]. The emulator, with the sensor reading 0 for the
-reference and the sample, and again with every sensor register reading 0,
-boots to the home screen and stays on for 20 G cycles (about 3 minutes)
-[run].
+not run there [ROM]. With the sensor reading 0 for the reference and the
+sample the emulator boots to the home screen and stays on for 20 G cycles
+(about 3 minutes) [run].
+
+The phone cannot start without the sensor, though [ROM]. The start-up of
+the serial bus driver (cbus.dll, 0x50382EC0) writes 0xFFFF to register 0x82
+and reads it back; 0 there is its fault 10. Then it reads the chip id, 0x80
+(0x50383038), and an id other than 0x04xx is its fault 25. Either fault
+restarts the phone. An earlier version of this page said that the firmware
+reads none of the sensor's registers, and that it starts with all of them
+reading 0; both were wrong.
 
 A faulty Zocus. A phone with a defective current sensor typically starts,
 shows a white screen without the Nokia logo and switches off (owner's
-report). The firmware does not cause that [run]: in a boot to the home
-screen it reads none of the sensor's registers at all, and with every read
-on the serial bus it shares with the UEM returning 0 from reset it still
-runs on. [HYP] The fault is electrical: the sensor sits on the system
-connector sheet with the battery current sense and on the UEM's serial bus
-(schematics, page A-16), so a shorted part that drags the supply down or
-holds the bus makes the UEM's own protection or watchdog cut the power,
-which no code can prevent. The emulator models the watchdog's time-out
-[HYP], but not a bus that stops writes as well (the test above only
-zeroed reads, and the watchdog is kicked by writes) nor a supply that
-collapses. Replacing the
-part should cure it; removing it probably too, as the start-up never needs
-it, unless charging uses the current reading, which is untested until
-charging is modelled.
+report). The emulator shows what the stock firmware does with three such
+faults ([Injected faults](#injected-faults)) [run]:
+
+- The sensor alone does not answer (`cbus zocus low` or `high`, as a dead or
+  a removed one would [HYP]): the check above fails and the phone restarts
+  every 2.9 s, 33 times in the 96 s of the run.
+- The bus is held for the UEM too (`cbus all low`): the start-up waits for
+  the UEM before it gets to that check. The screen stays white, without the
+  logo, and since nothing can write to the UEM's watchdog, that switches the
+  phone off 36.2 s after power-on. This is the reported picture. The UEM
+  alone (`cbus uem low`) gives the same.
+- The supply collapses: not modelled.
+
+So the report fits a sensor that holds the serial bus [HYP]; it sits on the
+system connector sheet with the battery current sense and on the UEM's
+serial bus (schematics, page A-16). How long the phone stayed on would tell:
+about 36 s for the bus, less for the supply. Replacing the part should cure
+it. Removing it should not: the phone would then restart over and over.
 
 ### More instruction forms (round 9)
 
@@ -1146,6 +1157,59 @@ Written and run in the emulator, not on a phone yet:
 | `periph.txt` | how long peripheral writes take |
 | `adc.txt` | all UEM ADC channels on a battery, and the conversion time |
 | `dma2.txt` | memory-to-memory DMA: units, steps, the meaning of +04, +10, +1C and +28, duration |
+
+## Injected faults
+
+What the emulator's faults (`src/core/fault.*`, USAGE.md, "Fault injection")
+rest on, and what the stock firmware did with them. A fault changes only
+what a part does; every outcome below is the firmware's own. [PAPER] marks
+measurements on another chip. The data an interrupted erase or program
+leaves is a fixed pseudo-random pattern, so that a run can be repeated.
+
+| Fault | What is known | What is assumed |
+| --- | --- | --- |
+| `cbus ... low/high` | The bus, its devices and the lines shared are in the schematics [DOC] | [HYP] A held data line reads as zeros or ones and loses writes, and the phone's side still finishes its transfer, as it drives the clock |
+| `flash ... lock` | A protected sector ends a program after about 1 us and an erase after about 100 us, unchanged [DS] | |
+| `flash ... fail` | A cell that does not take the operation raises DQ5 after the longest time, 210 us for a word and 5 s for a sector, until a reset command [DS] | |
+| `flash ... stuck`, `ram ...` | | [HYP] One cell alone; real wear is seldom so tidy |
+| `load BIT RATE` | An ARM926EJ-S run below its voltage failed in loads and instruction fetches from memory only, always 1 to 0, at a bit position fixed for the chip, 1864 times in a million in the range of single faults, with the D-cache off [PAPER] | [HYP] The N-Gage's ARM920T fails the same way. No measurement links a voltage to a rate, so the bit and the rate are to be chosen |
+| `glitch ...` | Skipped and changed instructions are what is reported for other processors | [HYP] That this processor can be made to do it, and how |
+| `sim open`, `card open`, `key ...` | An open contact gives no answer; a key is a switch in the matrix | |
+| `power cut`, `power cycle` | An interrupted program or erase leaves undefined data [DS] | [HYP] The data left, below; RAM all zeros after a power cycle |
+| Battery below 2.8 V | The UEM's hardware switches off [DOC] | [HYP] At a raw reading of 90, and at once |
+
+Sources: the flash's data sheet, Am29BDS643G
+(https://dtsheet.com/model/776929); the undervolted ARM9, Barenghi et al.,
+FDTC 2009 (https://barenghi.faculty.polimi.it/files/FDTC2009.pdf) and HOST
+2010 (https://barenghi.faculty.polimi.it/files/HOST2010.pdf).
+
+What the stock firmware did, each fault from power-on unless a time is
+given [run]:
+
+| Fault | Outcome |
+| --- | --- |
+| none | The time dialog by 35 s; still there at 115 s |
+| `cbus uem low`, `high`, `cbus all low`, `high` | White screen without the logo, then the watchdog switches the phone off at 36.2 s |
+| `cbus zocus low`, `high` | Restarts every 2.9 s with a white screen (see "Zocus current sensor") |
+| `cbus uem low` at 48 s | The watchdog switches the phone off at 83.9 s, 36 s later |
+| `sim open` | "Insert SIM card" |
+| `card open`, from the start or at 48 s | Starts and runs normally without the card |
+| `key 5 stuck` | Starts normally |
+| `load 7 1864`, `load 7 10` | The start-up hangs; the watchdog switches the phone off at 36.2 s |
+| `load 7 1` at 48 s | One restart; the screen is white at 77 s |
+| `flash 1 fail 500000`, `flash 1 lock 500000` (the C: drive) | Four restarts, then the phone sets the watchdog to a short time itself and is off |
+| `flash 0 fail 7F0000` (ENOS's settings) | Starts normally |
+| `flash 1 stuck 500100 3 0`, `ram stuck` at A000100, A48F000 and A800000 | No visible effect in 58 to 77 s |
+| `glitch 503245B4 1000 load 7` at 48 s | No visible effect |
+| `power cut` at 29 s, and at 59 and 62 s in the erase of a C: sector, kept | The next start is normal |
+| `power cycle` at 48 s | Starts again normally |
+| `--adc 12 90` | Off at once |
+
+One run each: another bit, address or time can end otherwise.
+
+Not modelled, so do not take a run for an answer: the link from a voltage to
+errors, heat and lasting damage, currents and a supply that collapses, the
+charger, a failing 32 kHz clock.
 
 ## Audio DSP flash image
 

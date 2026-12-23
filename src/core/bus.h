@@ -39,6 +39,27 @@ enum
                          ticks of 26 MHz, or io_ticks */
 };
 
+/* Memory cells that always read the same (fault.h), by byte. What was written
+ * to them is kept, so that they read right again once the fault is gone. */
+#define NG_STUCK_MAX 16
+
+typedef struct NgStuck
+{
+    struct
+    {
+        u32 off;
+        u8 mask, value;
+    } bit[NG_STUCK_MAX];
+    int n;
+} NgStuck;
+
+void ng_stuck_add(NgStuck *s, u32 off, u32 bit, int value);
+/* The value v of size bytes read at off, with its stuck bits. */
+u32 ng_stuck_read(const NgStuck *s, u32 off, int size, u32 v);
+/* 1 when nothing is stuck in off's 1 KB page; *avail then ends before the
+ * next page with a stuck bit. */
+int ng_stuck_clear_of(const NgStuck *s, u32 off, u32 *avail);
+
 typedef struct NgRegion
 {
     const char *name;
@@ -54,6 +75,7 @@ typedef struct NgRegion
     NgIoDirect io_direct; /* optional */
     NgIoTicks io_ticks;   /* optional, NG_MEM_TICKS */
     void *io_ctx;
+    NgStuck stuck;           /* backed regions: broken cells */
     u64 io_reads, io_writes; /* I/O regions: accesses so far (--profile) */
 } NgRegion;
 

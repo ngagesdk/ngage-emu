@@ -64,6 +64,7 @@ typedef struct NgMmc
     u8 *data;        /* the card's contents, data_blocks * 512 bytes (not owned) */
     u32 data_blocks; /* blocks in data */
     u32 blocks;      /* 512-byte blocks the card has, per its CSD */
+    int open;        /* its contacts are open (fault.h) */
     int read_only;   /* write-protected (CSD TMP or PERM_WRITE_PROTECT) */
     /* a data transfer: the card's byte address, bytes left of it (from
      * +08), and its direction */
@@ -85,6 +86,9 @@ typedef struct NgMmc
 
 /* Empties the slot and resets the controller. */
 void ng_mmc_reset(NgMmc *m);
+
+/* The card's contacts close or open. It loses its power with them. */
+void ng_mmc_contact(NgMmc *m, int closed);
 
 /* Card command classes (CSD CCC) of a ROM card: 0 (basic) and 2 (block
  * read). The phone's GD1DRV.ldd, which games ask about their card, sorts

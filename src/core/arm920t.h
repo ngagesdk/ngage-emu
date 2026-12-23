@@ -169,6 +169,29 @@ typedef enum
 
 #define ARM_MAX_BP 32
 
+/* Faults in the core (fault.h). They stay through a reset. */
+enum
+{
+    ARM_GLITCH_NONE,
+    ARM_GLITCH_SKIP,
+    ARM_GLITCH_LOAD,
+    ARM_GLITCH_CODE
+};
+#define ARM_NO_PC 1u /* no instruction is there */
+
+typedef struct ArmFault
+{
+    u32 pc;        /* the glitch's instruction, or ARM_NO_PC */
+    u32 count;     /* it happens the count-th time from now; 0: none */
+    int what;      /* ARM_GLITCH_* */
+    u32 mask;      /* the bit it clears */
+    u32 once;      /* the next load loses these bits */
+    u32 load_mask; /* every load and fill may lose these, */
+    u32 load_rate; /* this often in a million; 0: never */
+    u32 rng;
+    u64 hits; /* bits lost so far */
+} ArmFault;
+
 typedef struct ArmCpu
 {
     u32 r[16];
@@ -256,6 +279,7 @@ typedef struct ArmCpu
     /* Accesses that missed the fast paths (for --profile; counted on the
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;
+    ArmFault fault;
     u64 idle_skipped; /* cycles the idle skip counted instead of running */
 } ArmCpu;
 

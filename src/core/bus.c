@@ -10,6 +10,43 @@ void ng_bus_init(NgBus *bus)
     bus->gen = 1;
 }
 
+void ng_stuck_add(NgStuck *s, u32 off, u32 bit, int value)
+{
+    if (s->n < NG_STUCK_MAX) {
+        s->bit[s->n].off = off;
+        s->bit[s->n].mask = (u8)(1u << bit);
+        s->bit[s->n].value = (u8)(value ? 1u << bit : 0u);
+        s->n++;
+    }
+}
+
+u32 ng_stuck_read(const NgStuck *s, u32 off, int size, u32 v)
+{
+    int i;
+    for (i = 0; i < s->n; i++) {
+        u32 at = s->bit[i].off - off;
+        if (at < (u32)size) {
+            v = (v & ~((u32)s->bit[i].mask << (8u * at))) | (u32)s->bit[i].value << (8u * at);
+        }
+    }
+    return v;
+}
+
+int ng_stuck_clear_of(const NgStuck *s, u32 off, u32 *avail)
+{
+    int i;
+    for (i = 0; i < s->n; i++) {
+        u32 page = s->bit[i].off & ~0x3FFu;
+        if (page == (off & ~0x3FFu)) {
+            return 0;
+        }
+        if (page > off && page - off < *avail) {
+            *avail = page - off;
+        }
+    }
+    return 1;
+}
+
 static NgRegion *add_region(NgBus *bus, const char *name, u32 base, u32 size)
 {
     NgRegion *r;
@@ -102,7 +139,7 @@ u8 *ng_bus_direct(NgBus *bus, u32 addr, int write, u32 *avail, const NgRegion **
             return NULL;
         }
         *avail = r->size - off;
-        return r->mem + off;
+        return ng_stuck_clear_of(&r->stuck, off, avail) ? r->mem + off : NULL;
     }
     if (write || !r->io_direct) {
         return NULL;
@@ -168,7 +205,7 @@ u32 ng_bus_read(NgBus *bus, u32 addr, int size, int *cycles)
         v = ng_rd32le(r->mem + off);
         break;
     }
-    return v;
+    return r->stuck.n ? ng_stuck_read(&r->stuck, off, size, v) : v;
 }
 
 void ng_bus_write(NgBus *bus, u32 addr, u32 value, int size, int *cycles)
@@ -215,6 +252,15 @@ int ng_bus_peek(NgBus *bus, u32 addr, int size, u32 *out)
     const NgRegion *r;
     u32 avail = 0;
     const u8 *p = ng_bus_direct(bus, addr, 0, &avail, &r);
+    if (r && r->mem && r->stuck.n && addr - r->base + (u32)size <= r->size) {
+        u32 off = addr - r->base, v = 0;
+        int i;
+        for (i = 0; i < size; i++) {
+            v |= (u32)r->mem[off + (u32)i] << (8 * i);
+        }
+        *out = ng_stuck_read(&r->stuck, off, size, v);
+        return 1;
+    }
     if (!p || avail < (u32)size) {
         return 0;
     }

@@ -1,6 +1,8 @@
 #include "client.h"
 #include "monnet.h"
 
+#include <string.h>
+
 #define RETRY_MS 200u
 
 enum
@@ -12,6 +14,7 @@ enum
     ASK_SET, /* changes readings: answered as ASK_SENSE */
     ASK_MEM,
     ASK_POKE,
+    ASK_FAULTS,
     ASK_QUIT
 };
 
@@ -26,6 +29,8 @@ static void drop(GuiClient *c)
     c->len = 0;
     c->have_status = c->have_regs = c->have_sense = 0;
     c->mem_len = 0;
+    c->fault_n = 0;
+    c->lost_bits = 0;
 }
 
 void gui_client_open(GuiClient *c, int port)
@@ -64,8 +69,16 @@ int gui_client_status(GuiClient *c) { return ask(c, ASK_STATUS, "status\n"); }
 int gui_client_regs(GuiClient *c) { return ask(c, ASK_REGS, "regs\n"); }
 int gui_client_sense(GuiClient *c) { return ask(c, ASK_SENSE, "sense\n"); }
 int gui_client_sense_default(GuiClient *c) { return ask(c, ASK_SET, "sense default\n"); }
+int gui_client_faults(GuiClient *c) { return ask(c, ASK_FAULTS, "faults\n"); }
 int gui_client_pause(GuiClient *c, int pause) { return ask(c, ASK_STATUS, pause ? "pause\n" : "run\n"); }
 int gui_client_quit(GuiClient *c) { return ask(c, ASK_QUIT, "quit\n"); }
+
+int gui_client_fault(GuiClient *c, const char *what)
+{
+    char s[160];
+    SDL_snprintf(s, sizeof s, "fault %s\n", what);
+    return ask(c, ASK_FAULTS, s);
+}
 
 int gui_client_mem(GuiClient *c, int virt, Uint32 addr, int len)
 {
@@ -224,6 +237,29 @@ static int take_mem(GuiClient *c, const char *s)
     return 1;
 }
 
+static int take_faults(GuiClient *c, const char *s)
+{
+    int used, n, i, at = 0;
+    unsigned long long bits;
+    if (SDL_sscanf(s, "ok faults used=%d bits=%llu n=%d%n", &used, &bits, &n, &at) < 3 || n < 0 || n > NG_FAULT_MAX) {
+        return 0;
+    }
+    c->lost_bits = bits;
+    c->fault_n = n;
+    s += at;
+    for (i = 0; i < n; i++) {
+        size_t len;
+        if (!*s) {
+            return 0;
+        }
+        s++; /* the space, or the bar */
+        len = strcspn(s, "|");
+        SDL_strlcpy(c->fault[i], s, SDL_min(sizeof c->fault[i], len + 1));
+        s += len;
+    }
+    return 1;
+}
+
 /* One answer; 0 when it is not what was asked for. */
 static int answer(GuiClient *c, const char *s)
 {
@@ -255,6 +291,8 @@ static int answer(GuiClient *c, const char *s)
         return take_sense(c, s);
     case ASK_MEM:
         return take_mem(c, s);
+    case ASK_FAULTS:
+        return take_faults(c, s);
     case ASK_POKE:
         return SDL_sscanf(s, "ok poke %d", &c->poked) == 1;
     default:

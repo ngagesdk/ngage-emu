@@ -19,10 +19,15 @@
  *   adc CHANNEL VALUE      as sense
  *   zocus REF SAMPLE       as sense
  *   sense default          as sense
+ *   faults                 ok faults used=U bits=N n=N FAULT|FAULT...
+ *   fault SPEC             as faults; adds one, see fault.h
+ *   fault remove N         as faults; the N-th of the list, from 0
+ *   fault clear            as faults
  *   pause, run             as status
  *   quit                   ok quit
  *
- * S is running, paused (by "pause"), debugger (a GDB client holds the
+ * U is 1 once a fault has taken effect in this run, bits how many bits an
+ * underfed core has lost. S is running, paused (by "pause"), debugger (a GDB client holds the
  * phone) or stopped (it switched off or the emulation cannot go on).
  * ticks counts the phone's 32768 Hz clock since its last reset. v takes
  * virtual addresses as the MMU maps them at that moment, for whichever

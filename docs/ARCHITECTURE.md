@@ -47,6 +47,7 @@ src/core/        emulation core: portable C99, no SDL, no OS headers
   romimage.*     Symbian ROM header parsing and validation
   nokiafw.*      Nokia firmware files (MCU file, language pack) to a flash image,
                  decoding the coded area
+  fault.*        injected hardware faults
   adsp.*         the audio DSP: its flash image, the boot from its load table
   cell.*         a simulated GSM cell, as the cellular DSP would receive it
   gprs.*         the network's side of GPRS on it, down to the phone's IP packets
@@ -62,6 +63,9 @@ src/gui/         ngage-emu-gui, the front-end: a program of its own that starts
                  ngage-emu and talks to its monitor
   options.*      the run options, kept in a file and made a command line
   client.*       the monitor's other side; never waits
+  connview.c     the kept settings: modem, Bluetooth, network, identity
+  faultview.c    injected faults
+  theme.*        the light and the dark colors
   readings.*     raw analogue readings in volts, kelvin and so on
   nk.*           Nuklear and its SDL3 backend, fetched by CMake
 tests/           CPU/MMU conformance programs (tests/asm, assembled into

@@ -46,6 +46,9 @@ typedef struct GuiOptions
     char wav[GUI_PATH], screenshot[GUI_PATH];
     char cycles[32], trace_from[32];
     char presses[GUI_PATH]; /* "CYCLE KEY; CYCLE KEY; ..." */
+    char faults[GUI_PATH];  /* "FAULT; FAULT; ...", fault.h */
+    int keep_damage;
+    int dark; /* the window's theme; 0: light */
     int headless, fullscreen, scale, screen;
     int writable, fresh, adsp_firmware, network;
     int log, trace_mmcif, profile, lenient, no_idle_skip;

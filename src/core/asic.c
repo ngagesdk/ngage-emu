@@ -802,9 +802,19 @@ static void sbus_start(NgAsic *a)
 
 #define UEM_ADSP 0x10u /* UEM register of the audio DSP, see adsp_power */
 
+/* A held data line, by the device a command addresses (fault.h). [HYP] The
+ * phone's side of the bus drives the clock, so it finishes its transfer. */
+static int sbus_held(const NgAsic *a, u16 cmd) { return a->sbus_fault[(sbus_index(cmd) >> 5) & 7u]; }
+
 static void sbus_command(NgAsic *a, u16 cmd)
 {
-    if (cmd & SBUS_READ) {
+    if ((cmd & SBUS_READ) && sbus_held(a, cmd)) {
+        u32 v = sbus_held(a, cmd) == 1 ? 0u : sbus_mask(a);
+        a->sbus_data = (u16)v;
+        a->sbus_data_hi = (u16)(v >> 16);
+        a->sbus_cmd = (u16)(cmd | SBUS_DONE);
+        sbus_start(a);
+    } else if (cmd & SBUS_READ) {
         u32 v = a->sbus_regs[sbus_index(cmd)];
         if (sbus_index(cmd) == UEM_STATUS && (a->clock32k < POWER_KEY_HOLD || (a->keys & NG_KEY_BIT(NG_KEY_POWER)))) {
             v |= UEM_POWER_KEY;
@@ -893,6 +903,7 @@ static void adsp_power(NgAsic *a);
 #define UEM_WATCHDOG_UNIT  37028u /* clock32k ticks, 1.13 s [DEV] */
 #define UEM_WATCHDOG_8BIT  8u
 #define UEM_WATCHDOG_KEY   0x16u /* [HYP] */
+#define UEM_VBAT_OFF       90u   /* 2799 mV */
 
 static const u16 uem_wd_keys[] = { 0xAAAAu, 0x0000u, 0xFFFFu };
 #define UEM_WATCHDOG_KEYS (sizeof uem_wd_keys / sizeof uem_wd_keys[0])
@@ -929,6 +940,13 @@ static void uem_watchdog_check(NgAsic *a)
                (double)a->clock32k / UEM_WATCHDOG_HZ);
         a->power_off = 1;
     }
+    /* [DOC: NEM-4 service manual] Below 2.8 V the UEM's hardware switches the
+     * phone off by itself. [HYP] The reading for that, by ENOS's own
+     * conversion (docs/HARDWARE.md, "UEM ADC channels"), and at once. */
+    if (!a->power_off && a->sense.adc[NG_ADC_VBAT] <= UEM_VBAT_OFF) {
+        ng_log(NG_LOG_INFO, "the battery is below 2.8 V: the UEM switches the phone off [HYP]");
+        a->power_off = 1;
+    }
 }
 #define UEM_ADSP_RUN 0x0020u
 
@@ -936,6 +954,11 @@ static void sbus_write_data(NgAsic *a, u16 lo)
 {
     a->sbus_data = lo;
     if (a->sbus_cmd & (SBUS_READ | SBUS_DONE)) {
+        return;
+    }
+    if (sbus_held(a, a->sbus_cmd)) {
+        sbus_start(a);
+        a->sbus_cmd |= SBUS_DONE;
         return;
     }
     a->sbus_regs[sbus_index(a->sbus_cmd)] = (((u32)a->sbus_data_hi << 16) | lo) & sbus_mask(a);
@@ -1021,6 +1044,7 @@ static const PlainReg plain_regs[] = {
     { 0x14200C, 2, "[ROM] kernel or driver (pc 514C1C44, lr 514A6AD0): configuration (write, or read-modify-write)" },
     { 0x14B002, 2, "[ROM] kernel or driver (pc 514C1C4A, lr 514A6AD0): configuration (write, or read-modify-write)" },
     { 0x14B004, 2, "[ROM] kernel or driver (pc 514C1C4E, lr 514A6AD0): configuration (write, or read-modify-write)" },
+    { 0x1204C4, 4, "[ROM] the start register of an eighth DMA channel: before it puts the SDRAM into self-refresh (flash 0xAED10), ENOS checks that eight are off; the Symbian kernel uses seven" },
     { 0x120078, 4, "[ROM] ENOS's sleep set-up (flash 0xAF2F8) writes 3 before it loads the TLBs for the sleep code, then 3 to +120074 (0xAF3EC) [HYP] the clear word of +120074; storage" },
     { 0x14D006, 2, "[ROM] ENOS Hw_sti.c (the trace port at +14D000): 0 at start-up (flash 0x128B4C), or a command's 16-bit argument (0x128D46)" },
     { 0x14F002, 2, "[ROM] ENOS's pin table (flash 0x30CDE8): four 2-bit fields" },
@@ -2204,9 +2228,22 @@ static void sim_uem(NgAsic *a, u32 v)
     if (!on) {
         return;
     }
+    a->sim_mute = a->sim_open;
+    if (a->sim_mute) {
+        return; /* no answer to reset */
+    }
     a->sim_out_n = ng_simcard_reset(&a->sim, a->sim_out);
     ng_log(NG_LOG_DEBUG, "sim: card powered, sends its ATR");
     sim_schedule(a, a->cpu->cycles);
+}
+
+void ng_asic_sim_contact(NgAsic *a, int closed)
+{
+    a->sim_open = !closed;
+    if (!closed) {
+        a->sim_mute = 1;
+        a->sim_out_n = a->sim_out_pos = 0;
+    }
 }
 
 static void sim_advance(NgAsic *a, u64 now)
@@ -2221,7 +2258,7 @@ static void sim_advance(NgAsic *a, u64 now)
             if (a->sim_out_pos == a->sim_out_n) {
                 a->sim_out_n = a->sim_out_pos = 0;
             }
-            n = ng_simcard_byte(&a->sim, b, a->sim_out + a->sim_out_n);
+            n = a->sim_mute ? 0 : ng_simcard_byte(&a->sim, b, a->sim_out + a->sim_out_n);
             a->sim_out_n += n;
             if (a->sim_tx_n == 1) {
                 /* The last byte written starts out on the line: the FIFO
@@ -3794,6 +3831,13 @@ void ng_asic_reset(NgAsic *a)
     ng_simcard_init(&a->sim, NULL, NULL);
     ng_mmc_reset(&a->mmc);
     mmc_lines(a);
+}
+
+void ng_asic_power_on(NgAsic *a)
+{
+    memset(a->sram, 0, sizeof a->sram); /* [HYP] as at the emulator's start */
+    a->reset_cause = 0;
+    ng_asic_reset(a);
 }
 
 /* NgIoTicks for the register part of the window. */

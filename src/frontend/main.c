@@ -135,8 +135,14 @@ static void usage(void)
             "  --adc CH N       what the phone's analogue input CH, 0-13, reads, 0-1023, for\n"
             "                   this run only: 12 is the battery's voltage, 6 the BSI (see\n"
             "                   docs/HARDWARE.md, UEM ADC channels); may be repeated\n"
+            "  --fault SPEC     inject a hardware fault, for example \"cbus uem low\" or\n"
+            "                   \"at 8000000000 power cycle\"; may be repeated (see\n"
+            "                   docs/USAGE.md, Fault injection). What such a run changes\n"
+            "                   in the flash and on the card is not kept\n"
+            "  --keep-damage    keep it all the same\n"
             "  --imei IMEI      use this IMEI for this run only (otherwise a GSM modem's,\n"
-            "                   if one is found, or the kept one)\n"
+            "                   if one is found, or the kept one)\n");
+    fprintf(stderr,
             "  --modem WHERE    look for a GSM modem auto, off or on one port, for this\n"
             "                   run only (see ngage-emu modem)\n"
             "  --bluetooth WHERE  the host's Bluetooth controller for this run only (see\n"
@@ -1754,6 +1760,8 @@ static int cmd_run(int argc, char **argv)
     NgBtHostLink *bt_link = NULL;
     int net_on = -1;          /* -1: as kept */
     int adc[NG_ADC_CHANNELS]; /* -1: as a phone on its battery */
+    const char *fault[NG_FAULT_MAX];
+    int faults = 0, keep_damage = 0;
     NgBtCpu *bt_module = NULL;
     const char *app = NULL, *recognizer = NULL;
     char *default_recognizer = NULL;
@@ -1868,6 +1876,14 @@ static int cmd_run(int argc, char **argv)
                 return 1;
             }
             adc[ch] = (int)v;
+        } else if (!strcmp(argv[i], "--fault") && i + 1 < argc) {
+            if (faults == NG_FAULT_MAX) {
+                fprintf(stderr, "--fault: at most %d of them\n", NG_FAULT_MAX);
+                return 1;
+            }
+            fault[faults++] = argv[++i];
+        } else if (!strcmp(argv[i], "--keep-damage")) {
+            keep_damage = 1;
         } else if (!strcmp(argv[i], "--modem") && i + 1 < argc) {
             modem_arg = argv[++i];
         } else if (!strcmp(argv[i], "--bluetooth") && i + 1 < argc) {
@@ -2197,9 +2213,23 @@ static int cmd_run(int argc, char **argv)
             ng_log(NG_LOG_WARN, "network: cannot be used: %s", err);
         }
     }
-    ng_crash_watch(m);
-    code = ng_host_run(m, &opt);
-    ng_crash_watch(NULL);
+    for (i = 0; i < faults && ng_fault_add(m, fault[i], err, (int)sizeof err); i++) {
+    }
+    if (i < faults) {
+        fprintf(stderr, "--fault \"%s\": %s\n", fault[i], err);
+        code = 1;
+        fresh = 1; /* nothing has run: nothing to keep */
+        writable = 0;
+    } else {
+        ng_crash_watch(m);
+        code = ng_host_run(m, &opt);
+        ng_crash_watch(NULL);
+    }
+    if (m->faults.used && !keep_damage && (!fresh || writable)) {
+        ng_log(NG_LOG_INFO, "a fault was injected: this run's changes are not kept (--keep-damage keeps them)");
+        fresh = 1;
+        writable = 0;
+    }
     if (shot) {
         save_screenshot(m, shot);
     }

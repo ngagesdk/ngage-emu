@@ -4,6 +4,7 @@
 #ifndef GUI_CLIENT_H
 #define GUI_CLIENT_H
 
+#include "fault.h"
 #include "monitor.h"
 
 #include <SDL3/SDL.h>
@@ -43,6 +44,9 @@ typedef struct GuiClient
     unsigned mem_serial;        /* moves on with each answer */
     int poked, poke_want;       /* the last write: bytes changed and asked for; -1: none yet */
     char error[128];            /* the last "err" answer */
+    char fault[NG_FAULT_MAX][96];
+    int fault_n;
+    Uint64 lost_bits; /* by an underfed core */
 } GuiClient;
 
 /* Starts connecting to 127.0.0.1:port, again and again until it works or
@@ -61,6 +65,9 @@ int gui_client_poke(GuiClient *c, int virt, Uint32 addr, const Uint8 *data, int 
 int gui_client_set_adc(GuiClient *c, int channel, int value);
 int gui_client_set_zocus(GuiClient *c, int ref, int sample);
 int gui_client_sense_default(GuiClient *c);
+int gui_client_faults(GuiClient *c);
+/* what: a fault (fault.h), "remove N" or "clear". */
+int gui_client_fault(GuiClient *c, const char *what);
 int gui_client_pause(GuiClient *c, int pause);
 int gui_client_quit(GuiClient *c);
 

@@ -100,12 +100,32 @@ static const char *last_error(const GuiApp *a)
     return NULL;
 }
 
+SDL_Process *gui_spawn(const GuiApp *a, char *const *args)
+{
+    SDL_Environment *env = SDL_CreateEnvironment(true);
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_Process *p;
+    if (env && a->opt.data_dir[0]) {
+        SDL_SetEnvironmentVariable(env, "NGAGE_EMU_DATA", a->opt.data_dir, true);
+    }
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
+    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
+#ifdef SDL_PLATFORM_WINDOWS
+    /* No console window next to the phone's. */
+    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+#endif
+    p = SDL_CreateProcessWithProperties(props);
+    SDL_DestroyProperties(props);
+    SDL_DestroyEnvironment(env);
+    return p;
+}
+
 void gui_start(GuiApp *a)
 {
     static char shown[8192];
     char err[256], **args;
-    SDL_Environment *env;
-    SDL_PropertiesID props;
     int port = a->opt.mon_port, i;
     if (a->process || a->client.state != GUI_CLIENT_OFF) {
         return;
@@ -128,25 +148,10 @@ void gui_start(GuiApp *a)
     }
     gui_args_show(args, shown, sizeof shown);
     log_text(a, shown);
-    env = SDL_CreateEnvironment(true);
-    if (env && a->opt.data_dir[0]) {
-        SDL_SetEnvironmentVariable(env, "NGAGE_EMU_DATA", a->opt.data_dir, true);
-    }
-    props = SDL_CreateProperties();
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
-    SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_STDERR_TO_STDOUT_BOOLEAN, true);
-#ifdef SDL_PLATFORM_WINDOWS
-    /* No console window next to the phone's. */
-    SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
-#endif
-    a->process = SDL_CreateProcessWithProperties(props);
+    a->process = gui_spawn(a, args);
     if (!a->process) {
         gui_say(a, 1, "Cannot start the emulator: %s", SDL_GetError());
     }
-    SDL_DestroyProperties(props);
-    SDL_DestroyEnvironment(env);
     gui_args_free(args);
     if (!a->process) {
         return;
@@ -237,6 +242,7 @@ void gui_run_poll(GuiApp *a)
 {
     GuiClient *c = &a->client;
     Uint64 now = SDL_GetTicks();
+    gui_conn_poll(a);
     read_output(a);
     if (a->process && SDL_WaitProcess(a->process, false, NULL)) {
         ended(a);
@@ -269,6 +275,9 @@ void gui_run_poll(GuiApp *a)
         }
         gui_client_status(c);
         gui_client_sense(c);
+        if (a->tab == GUI_TAB_FAULTS) {
+            gui_client_faults(c);
+        }
         if (a->tab == GUI_TAB_MEMORY) {
             gui_client_regs(c);
             if (a->mem.rows > 0) {

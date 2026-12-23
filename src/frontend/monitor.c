@@ -31,7 +31,7 @@ void ng_mon_detach(NgMonitor *mon)
 
 static void reply(NgMonitor *mon, const char *fmt, ...)
 {
-    char buf[1024];
+    char buf[2048];
     va_list ap;
     int n;
     va_start(ap, fmt);
@@ -86,6 +86,23 @@ static void reply_sense(NgMonitor *mon)
     }
     reply(mon, "ok sense adc=%s reads=%s zocus=%u,%u,%lu", adc, reads, (unsigned)s->zocus_ref,
           (unsigned)s->zocus_sample, (unsigned long)s->zocus_reads);
+}
+
+/* The faults in force and those still to come. */
+static void reply_faults(NgMonitor *mon)
+{
+    const NgFaults *l = &mon->m->faults;
+    char text[NG_FAULT_MAX * (NG_FAULT_TEXT + 26) + 1];
+    int i, n = 0;
+    text[0] = 0;
+    for (i = 0; i < l->n; i++) {
+        n += snprintf(text + n, sizeof text - (size_t)n, "%s", i ? "|" : " ");
+        if (l->f[i].waiting) {
+            n += snprintf(text + n, sizeof text - (size_t)n, "at %llu ", (unsigned long long)l->f[i].at);
+        }
+        n += snprintf(text + n, sizeof text - (size_t)n, "%s", l->f[i].text);
+    }
+    reply(mon, "ok faults used=%d bits=%llu n=%d%s", l->used, (unsigned long long)mon->m->cpu.fault.hits, l->n, text);
 }
 
 static int hex_digit(char ch)
@@ -182,6 +199,25 @@ static void cmd_poke(NgMonitor *mon, char **arg)
     reply(mon, "ok poke %lu", (unsigned long)i);
 }
 
+/* "fault clear", "fault remove N" or "fault" and what fault.h takes. */
+static void cmd_fault(NgMonitor *mon, const char *arg)
+{
+    char err[128];
+    u32 i;
+    if (!strcmp(arg, "clear")) {
+        ng_fault_clear(mon->m);
+    } else if (!strncmp(arg, "remove ", 7)) {
+        if (!number(arg + 7, 10, NG_FAULT_MAX, &i) || !ng_fault_remove(mon->m, (int)i)) {
+            reply(mon, "err there is no such fault");
+            return;
+        }
+    } else if (!ng_fault_add(mon->m, arg, err, (int)sizeof err)) {
+        reply(mon, "err %s", err);
+        return;
+    }
+    reply_faults(mon);
+}
+
 static void command(NgMonitor *mon, char *line)
 {
     NgSense *s = &mon->m->asic.sense;
@@ -189,6 +225,10 @@ static void command(NgMonitor *mon, char *line)
     int n = 0;
     u32 a, b;
     char *p = line;
+    if (!strncmp(line, "fault ", 6)) {
+        cmd_fault(mon, line + 6);
+        return;
+    }
     while (*p) { /* one space or more between words */
         while (*p == ' ') {
             *p++ = 0;
@@ -207,6 +247,8 @@ static void command(NgMonitor *mon, char *line)
         reply(mon, "err empty line");
     } else if (!strcmp(word[0], "status") && n == 1) {
         reply_status(mon);
+    } else if (!strcmp(word[0], "faults") && n == 1) {
+        reply_faults(mon);
     } else if (!strcmp(word[0], "regs") && n == 1) {
         reply_regs(mon);
     } else if (!strcmp(word[0], "mem")) {

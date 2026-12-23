@@ -11,6 +11,11 @@
 
 #include "bus.h"
 
+/* What is wrong with a sector (fault.h). */
+#define NG_FLASH_LOCKED  1 /* protected: it takes no program or erase */
+#define NG_FLASH_FAILS   2 /* a program or erase in it never completes */
+#define NG_FLASH_BAD_MAX 16
+
 typedef struct NgFlash
 {
     NgBus *bus;
@@ -38,6 +43,16 @@ typedef struct NgFlash
     u32 prog_off;    /* byte offset of the word */
     u16 prog_data;   /* the value written to it */
     u64 prog_end;    /* cycle the program finishes */
+    u16 prog_old;    /* what the word held before */
+    int failed;      /* the program or erase will not succeed: DQ5 from its end on */
+    /* Faults. */
+    NgStuck stuck;
+    struct
+    {
+        u32 sector; /* its first byte */
+        int what;   /* NG_FLASH_LOCKED, NG_FLASH_FAILS */
+    } bad[NG_FLASH_BAD_MAX];
+    int bad_n;
 } NgFlash;
 
 /* Maps the part at `base` with room for 8 MB; `array` may be shorter (the
@@ -51,6 +66,11 @@ void ng_flash_reset(NgFlash *f);
 /* Gives the part a clock so a sector erase takes its real time; without
  * one an erase finishes at once. */
 void ng_flash_set_clock(NgFlash *f, const u64 *cycles, const u32 *hz);
+/* The sector holding off is broken from now on. */
+void ng_flash_bad_sector(NgFlash *f, u32 off, int what);
+/* The supply goes away: what a program or an erase in progress leaves is not
+ * defined [DS]; [HYP] every cell it was changing falls either way. */
+void ng_flash_power_loss(NgFlash *f);
 /* Frees the writable overlay, if any. */
 void ng_flash_free(NgFlash *f);
 

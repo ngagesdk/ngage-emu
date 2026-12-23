@@ -6,6 +6,7 @@
 #include "arm920t.h"
 #include "asic.h"
 #include "bus.h"
+#include "fault.h"
 #include "flash.h"
 #include "imei.h"
 #include "keys.h"
@@ -41,6 +42,8 @@ typedef struct NgMachine
     u16 framebuffer[NG_LCD_W * NG_LCD_H];
     /* Keys held on the device: NG_KEY_BIT(NgKey) set while down. */
     u32 keys;
+    u32 keys_stuck, keys_dead; /* fault.h */
+    NgFaults faults;
     char imei[NG_IMEI_DIGITS + 1]; /* see imei.h */
     u8 mmc_cid[NG_CID_BYTES];      /* the memory card's CID, see mmccid.h */
     /* The memory card in the slot: its contents (card_blocks 512-byte
@@ -78,6 +81,9 @@ void ng_machine_reset(NgMachine *m);
  * Returns 1 if installed, 0 with a reason. */
 int ng_machine_trace_mmcif(NgMachine *m, char *err, int errlen);
 ArmStop ng_machine_run(NgMachine *m, u64 cycles);
+/* The battery goes away now: the machine is off, as ng_machine_run then says.
+ * With again it also comes back at once, and the phone starts cold. */
+void ng_machine_power_cut(NgMachine *m, int again);
 /* The host reports the held keys whenever they change. */
 void ng_machine_set_keys(NgMachine *m, u32 keys);
 /* Takes up to max samples of the phone's sound made so far (16-bit mono
