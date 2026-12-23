@@ -338,12 +338,25 @@ Every N-Gage game card has nokia.dat at its root: the SHA-1 of the CID's
 manufacturer (byte 0), product name (bytes 3-8) and one of 128 9-byte
 keys in ENOS, picked by the name's last byte (`src/frontend/nokiadat.h`).
 When a program on the card starts, the phone's loader (GD1ENG.DLL) has
-ENOS check it, and the phone restarts if it does not fit. A card from an
+ENOS check it. If it does not fit, the phone closes its programs and
+switches off, about half a minute after the game started. A card from an
 image, or from a folder or zip whose name carries the card's MMC-ID, has
 the real CID and passes. For an ECP game the product name comes from the
-game's files and the manufacturer is found from nokia.dat. Any other
+game's files and the manufacturer is found from nokia.dat, as it is for an
+MMC-ID in a name: many names have a wrong one (06 where the card has 16, 05
+where it has 15), and Splinter Cell Chaos Theory and Operation Shadow were
+sold on cards of two manufacturers. Of 61 folders with an MMC-ID and a real
+nokia.dat, 15 needed that. Any other
 game from a folder without its MMC-ID (Ashen, for one) gets a made-up
-product name, which no manufacturer fits: the phone restarts when the
-game starts, and the log says so at start-up. The product name cannot be
-recovered from nokia.dat; the card's MMC-ID in the folder's name (or
-`--cid`) is needed.
+product name, which no manufacturer fits: the phone shuts down once the
+game has started, and the log says so at start-up. The card's
+MMC-ID in the folder's name (or `--cid`) is needed.
+
+The product name can be found from nokia.dat, though the emulator does not
+do it: it starts with 00 0B on the N-Gage's cards, which leaves four bytes to
+try with the manufacturers 06, 07, 15 and 16, some minutes on four processor
+cores. That found 35 of 43 nokia.dat files without an MMC-ID; the other
+eight are seven builds of March 2003 and the SDK's test card. Three of the
+names were compared with dumps of the real cards and match. The rest of the
+CID (OEM ID, revision, serial number, date) is not part of nokia.dat. The
+prefix and the search are Project ITERUM's (RazvanG).

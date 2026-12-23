@@ -8,14 +8,20 @@
  * 0x50F31994) reads the CID through the MmcIf driver and nokia.dat, and
  * sends both to ENOS (sub-blocks 41h and 42h); ENOS builds the 16 bytes
  * above (0x515931D0) and hashes them (SHA-1, 0x516A7540). When the hash
- * is not nokia.dat, the phone shuts its applications down and restarts.
+ * is not nokia.dat, the phone shuts its applications down and switches off
+ * about half a minute later [run with the phone's firmware].
  * [run with the phone] Glimmerati's and Glimmerati v0.50's nokia.dat are
- * this hash of their real cards' CIDs, and the phone restarts for any
+ * this hash of their real cards' CIDs, and the phone shuts down for any
  * other manufacturer; the OEM ID, revision, serial and date are not part
  * of it.
  *
- * An ECP game's files give its card's product name (ecp.h), so the
- * manufacturer is what is left to find: one of 256. */
+ * An ECP game's files give its card's product name (ecp.h), and so does
+ * an MMC-ID in a folder's name, so the manufacturer is what is left to
+ * find: one of 256. Of 61 folders with an MMC-ID and a real nokia.dat 15
+ * have a manufacturer that does not fit; for the 13 of them where it is
+ * just a wrong digit, the one found here makes the MMC-ID's own CRC right,
+ * and it is the one in dumps of the real cards. That a wrong CRC can mean a
+ * wrong manufacturer was pointed out by Project ITERUM (RazvanG). */
 #ifndef NG_NOKIADAT_H
 #define NG_NOKIADAT_H
 
