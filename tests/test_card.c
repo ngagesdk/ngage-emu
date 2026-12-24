@@ -1126,6 +1126,19 @@ static void test_fat_damaged(void)
     a[32 + 31] = 0x7F; /* FILE's size, close to 2 GB */
     memset(&s, 0, sizeof s);
     CHECK("fat file larger than the card", ng_fat_walk(&f, note, &s), 0);
+    a[32 + 31] = 0;
+    /* a folder in every cluster of the card, all of its entries deleted:
+       done at once, not in minutes */
+    for (i = ca; i < f.clusters + 1u; i++) {
+        u8 *e = img + (size_t)f.fat * NG_FAT_SECTOR + 2u * i;
+        e[0] = (u8)(i + 1u);
+        e[1] = (u8)((i + 1u) >> 8);
+    }
+    for (b = img + (size_t)f.data * NG_FAT_SECTOR; b + 32 <= img + (size_t)sectors * NG_FAT_SECTOR; b += 32) {
+        b[0] = 0xE5;
+    }
+    memset(&s, 0, sizeof s);
+    CHECK("fat longest folder", ng_fat_walk(&f, note, &s), 1);
     free(img);
 }
 

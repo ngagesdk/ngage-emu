@@ -6,6 +6,7 @@
 #define PART_START   32u /* first sector of the volume */
 #define ROOT_ENTRIES 512u
 #define DIRENT       32u
+#define DIR_ENTRIES  65536u /* the most a directory may hold */
 #define ATTR_RO      0x01u
 #define ATTR_VOLUME  0x08u
 #define ATTR_DIR     0x10u
@@ -271,33 +272,41 @@ static u32 alloc_cluster(NgFat *f)
 
 /* --- directories ------------------------------------------------------ */
 
+/* Where dir_entry got to in a directory's chain, so that going through its
+   entries does not follow the chain from its start for each. Starts zeroed. */
+typedef struct DirPos
+{
+    u32 cluster, first; /* the cluster and its first entry's number; 0: none */
+} DirPos;
+
 /* Entry i of the directory at cluster dir (0: the root). With grow, a
    directory that ends before it gets another cluster. NULL past the end
    or when the card is full. */
-static u8 *dir_entry(NgFat *f, u32 dir, u32 i, int grow)
+static u8 *dir_entry(NgFat *f, u32 dir, u32 i, int grow, DirPos *pos)
 {
-    u32 per = cluster_bytes(f) / DIRENT, steps = 0;
+    u32 per = cluster_bytes(f) / DIRENT;
     if (!dir) {
         return i < f->root_entries ? sector(f, f->root) + i * DIRENT : NULL;
     }
-    if (!cluster_ok(f, dir)) {
-        return NULL;
+    if (!cluster_ok(f, dir) || i / per >= f->clusters) {
+        return NULL; /* the second: a chain that runs in a circle */
     }
-    while (i >= per) {
-        u32 next = fat_get(f, dir);
+    if (!pos->cluster || i < pos->first) {
+        pos->cluster = dir;
+        pos->first = 0;
+    }
+    while (i - pos->first >= per) {
+        u32 next = fat_get(f, pos->cluster);
         if (!cluster_ok(f, next)) {
             if (!grow || !(next = alloc_cluster(f))) {
                 return NULL;
             }
-            fat_set(f, dir, next);
+            fat_set(f, pos->cluster, next);
         }
-        dir = next;
-        i -= per;
-        if (++steps > f->clusters) {
-            return NULL;
-        }
+        pos->cluster = next;
+        pos->first += per;
     }
-    return cluster_ptr(f, dir) + i * DIRENT;
+    return cluster_ptr(f, pos->cluster) + (i - pos->first) * DIRENT;
 }
 
 static u8 sfn_checksum(const u8 *name)
@@ -363,6 +372,7 @@ static u16 fold(u16 c)
 typedef struct DirIter
 {
     u32 dir, i;
+    DirPos pos;
     u16 lfn[MAX_NAME + 13];
     int lfn_n;  /* units, 0 if none pending */
     u8 lfn_sum; /* checksum the long name is for */
@@ -375,7 +385,7 @@ typedef struct DirIter
 static int dir_next(NgFat *f, DirIter *it)
 {
     u8 *e;
-    while ((e = dir_entry(f, it->dir, it->i, 0)) != NULL) {
+    while ((e = dir_entry(f, it->dir, it->i, 0, &it->pos)) != NULL) {
         it->i++;
         if (!e[0]) {
             return 0;
@@ -467,11 +477,69 @@ static u8 *dir_find(NgFat *f, u32 dir, const u16 *name, int n)
 /* Whether a short name (11 bytes) is taken in dir. */
 static int sfn_taken(NgFat *f, u32 dir, const u8 *sfn)
 {
+    DirPos pos = { 0, 0 };
     u32 i;
     u8 *e;
-    for (i = 0; (e = dir_entry(f, dir, i, 0)) != NULL && e[0]; i++) {
+    for (i = 0; (e = dir_entry(f, dir, i, 0, &pos)) != NULL && e[0]; i++) {
         if (e[0] != 0xE5 && e[11] != ATTR_LFN && !memcmp(e, sfn, 11)) {
             return 1;
+        }
+    }
+    return 0;
+}
+
+/* The digits of a "~n" tail, and how much of a base of b characters stays
+   before it. */
+static int tail_digits(u32 tail, char num[8], int b, int *keep)
+{
+    char back[8];
+    int len = 0, k;
+    do {
+        back[len++] = (char)('0' + tail % 10u);
+        tail /= 10u;
+    } while (tail);
+    for (k = 0; k < len; k++) {
+        num[k] = back[len - 1 - k];
+    }
+    *keep = b < 7 - len ? b : 7 - len;
+    return len;
+}
+
+/* The first n for which base (b characters) with the tail "~n" and ext are
+   not taken in dir, 0 if there is none. One pass over the directory notes
+   the tails in use: trying one name after the other took minutes for some
+   thousand files with names alike. */
+static u32 free_tail(NgFat *f, u32 dir, const u8 *base, int b, const u8 *ext)
+{
+    u8 used[DIR_ENTRIES / 8u];
+    DirPos pos = { 0, 0 };
+    u32 i, tail;
+    u8 *e;
+    memset(used, 0, sizeof used);
+    for (i = 0; (e = dir_entry(f, dir, i, 0, &pos)) != NULL && e[0]; i++) {
+        char num[8];
+        int at, k, len, keep;
+        if (e[0] == 0xE5 || e[11] == ATTR_LFN || memcmp(e + 8, ext, 3)) {
+            continue;
+        }
+        for (at = 7; at > 0 && e[at] != '~'; at--) {
+        }
+        tail = 0;
+        for (k = at + 1; k < 8 && e[k] >= '0' && e[k] <= '9'; k++) {
+            tail = 10u * tail + (u32)(e[k] - '0');
+        }
+        if (!tail || tail >= DIR_ENTRIES) {
+            continue;
+        }
+        len = tail_digits(tail, num, b, &keep);
+        if (at == keep && !memcmp(e, base, (size_t)keep) && !memcmp(e + at + 1, num, (size_t)len) &&
+            (at + 1 + len == 8 || e[at + 1 + len] == ' ')) {
+            used[tail / 8u] |= (u8)(1u << (tail % 8u));
+        }
+    }
+    for (tail = 1; tail < DIR_ENTRIES; tail++) {
+        if (!(used[tail / 8u] & (1u << (tail % 8u)))) {
+            return tail;
         }
     }
     return 0;
@@ -494,7 +562,9 @@ static int sfn_char(u16 c)
    free. */
 static int make_sfn(NgFat *f, u32 dir, const u16 *name, int n, u8 *sfn, int *plain)
 {
-    int dot = -1, k, b = 0, x = 0, lossy = 0, lower = 0, tail;
+    int dot = -1, k, b = 0, x = 0, lossy = 0, lower = 0, len, keep;
+    char num[8];
+    u32 tail;
     u8 base[8], ext[3];
     for (k = 0; k < n; k++) {
         if (name[k] == '.') {
@@ -547,25 +617,15 @@ static int make_sfn(NgFat *f, u32 dir, const u16 *name, int n, u8 *sfn, int *pla
         return 1;
     }
     *plain = 0;
-    for (tail = 1; tail < 1000000; tail++) {
-        char num[8];
-        int len = 0, keep, t = tail;
-        do {
-            num[len++] = (char)('0' + t % 10);
-            t /= 10;
-        } while (t);
-        keep = b < 7 - len ? b : 7 - len;
-        memset(sfn, ' ', 8);
-        memcpy(sfn, base, (size_t)keep);
-        sfn[keep] = '~';
-        for (k = 0; k < len; k++) {
-            sfn[keep + 1 + k] = (u8)num[len - 1 - k];
-        }
-        if (!sfn_taken(f, dir, sfn)) {
-            return 1;
-        }
+    if (!(tail = free_tail(f, dir, base, b, sfn + 8))) {
+        return 0;
     }
-    return 0;
+    len = tail_digits(tail, num, b, &keep);
+    memset(sfn, ' ', 8);
+    memcpy(sfn, base, (size_t)keep);
+    sfn[keep] = '~';
+    memcpy(sfn + keep + 1, num, (size_t)len);
+    return 1;
 }
 
 /* Adds an entry for name to dir. Returns the short entry, or NULL. */
@@ -574,13 +634,14 @@ static u8 *dir_add(NgFat *f, u32 dir, const u16 *name, int n, u8 attr, u32 clust
     u8 sfn[11], sum, *e;
     int plain, slots, run = 0, k;
     u32 i, first = 0;
+    DirPos pos = { 0, 0 };
     if (!make_sfn(f, dir, name, n, sfn, &plain)) {
         return NULL;
     }
     slots = plain ? 1 : (n + 12) / 13 + 1;
     /* a run of free entries */
     for (i = 0;; i++) {
-        e = dir_entry(f, dir, i, 1);
+        e = dir_entry(f, dir, i, 1, &pos);
         if (!e) {
             return NULL;
         }
@@ -599,7 +660,7 @@ static u8 *dir_add(NgFat *f, u32 dir, const u16 *name, int n, u8 attr, u32 clust
     for (k = slots - 1; k >= 1; k--) {
         static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
         int c;
-        e = dir_entry(f, dir, first + (u32)(slots - 1 - k), 0);
+        e = dir_entry(f, dir, first + (u32)(slots - 1 - k), 0, &pos);
         memset(e, 0, DIRENT);
         e[0] = (u8)(k | (k == slots - 1 ? 0x40 : 0));
         e[11] = ATTR_LFN;
@@ -610,7 +671,7 @@ static u8 *dir_add(NgFat *f, u32 dir, const u16 *name, int n, u8 attr, u32 clust
                                                            : 0xFFFFu);
         }
     }
-    e = dir_entry(f, dir, first + (u32)slots - 1u, 0);
+    e = dir_entry(f, dir, first + (u32)slots - 1u, 0, &pos);
     memset(e, 0, DIRENT);
     memcpy(e, sfn, 11);
     e[11] = attr;
