@@ -4,6 +4,7 @@
 #include "adsp.h"
 #include "test.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -503,6 +504,223 @@ static void test_fast(void)
     ng_adsp_free(&plain);
 }
 
+/* ---- single instructions ---- */
+
+/* One instruction (or pair) at byte 1000h, and the state before and after
+ * it as "NAME=hex" words: ACn, Tn, ARn, CDP, SP, TRNn, BKxx, BSAxx, the
+ * status bits by name, ARnLC, and [address] for a word of memory. What
+ * before does not name is 0, but for SXMD = 1. */
+typedef struct
+{
+    const char *what;
+    u8 n, code[7];
+    const char *before, *after;
+} Example;
+
+static const Example examples[] = {
+    /* the worked examples of SPRU374G */
+    { "SFTSC AC2, T1", 2, { 0x5C, 0xA6 }, "AC2=80AA001234 T1=5 SATD=1", "AC2=FF80000000 CARRY=1 ACOV2=1" },
+    { "SFTSC AC0, #-5, AC1", 3, { 0x10, 0x46, 0x3B }, "AC0=FF87650055", "AC1=FFFC3B2802 CARRY=1 ACOV1=0" },
+    { "BCNT AC1, AC2, TC1, T1", 3, { 0x10, 0x1A, 0x90 }, "AC1=7E23554FC0 AC2=0FE3405678", "T1=B TC1=1" },
+    { "ADDSUB T1, *AR1, AC1", 3, { 0xDE, 0x21, 0x58 }, "AC1=23000000 T1=4000 AR1=201 [201]=E300", "AC1=2300A300 CARRY=1 ACOV1=0" },
+    { "ADDSUBCC *AR1, AC0, TC2, AC1", 3, { 0xDE, 0x21, 0x11 }, "AC0=EC000000 AR1=200 [200]=3300 TC2=1", "AC1=11F000000 ACOV1=1 CARRY=1" },
+    { "ADDSUB2CC *AR2, AC0, T1, TC1, TC2, AC2", 3, { 0xDD, 0x41, 0x26 }, "AC0=EC000000 AR2=201 [201]=3300 T1=2 TC1=1", "AC2=EC00CC00 ACOV2=1 CARRY=0" },
+    { "FIRSADD *AR0, *AR1, *CDP, AC0, AC1", 4, { 0x85, 0x00, 0x8C, 0x04 }, "AC0=69000000 AC1=230000 AR0=200 AR1=201 CDP=202 [200]=3400 [201]=EF00 [202]=A067", "AC0=23000000 AC1=FFD8ED3F00 CARRY=1 ACOV0=0 ACOV1=0" },
+    { "FIRSSUB *AR0, *AR1, *CDP, AC0, AC1", 4, { 0x85, 0x00, 0x8C, 0x14 }, "AC0=69000000 AC1=230000 AR0=200 AR1=201 CDP=202 [200]=3400 [201]=EF00 [202]=A067", "AC0=45000000 AC1=FFD8ED3F00 CARRY=0 ACOV0=0 ACOV1=0" },
+    { "LMS *AR0, *AR1, AC0, AC1", 4, { 0x86, 0x00, 0x81, 0xC0 }, "AC0=11112222 AC1=10000000 AR0=200 AR1=201 [200]=1000 [201]=2000", "AC0=21110000 AC1=12000000 CARRY=0" },
+    { "SQDST *AR0, *AR1, AC0, AC1", 4, { 0x86, 0x00, 0x81, 0xE0 }, "AC0=FFABCD0000 AR0=200 AR1=201 [200]=55 [201]=AA", "AC0=FFFFAB0000 AC1=1BB18229 CARRY=0" },
+    { "ABDST *AR0+, *AR1, AC0, AC1", 4, { 0x86, 0x04, 0x81, 0xF0 }, "AC1=E8000000 AR0=202 AR1=302 [202]=3400 [302]=EF00", "AC0=45000000 AR0=203 AR1=302 CARRY=0" },
+    { "MPYMR *AR0+, T0, AC1 :: MOV HI(AC0 << T2), *AR1+", 4, { 0x87, 0x04, 0x91, 0x01 }, "AC0=FF84211234 AR0=200 AR1=300 T0=4000 T2=4 [200]=4000 [300]=1111 FRCT=1", "AC1=20000000 AR0=201 AR1=301 [300]=4211" },
+    { "ROL CARRY, AC1, TC2, AC1", 3, { 0x12, 0x13, 0x12 }, "AC1=FE3405678 TC2=1", "AC1=C680ACF1 TC2=1 CARRY=1" },
+    { "ROR TC2, AC0, TC2, AC1", 3, { 0x12, 0x03, 0x1B }, "AC0=5FB0001234 TC2=1", "AC1=D800091A TC2=0" },
+    { "SAT AC0, AC1", 2, { 0x54, 0x4C }, "AC0=EF0FF08023", "AC1=FF80000000 ACOV1=1" },
+    { "SATR AC0, AC1", 2, { 0x54, 0x4D }, "AC0=7FFF8000", "AC1=7FFF0000 ACOV1=1" },
+    { "SFTCC AC0, TC1: one sign bit", 2, { 0x5A, 0x02 }, "AC0=FF87650055", "AC0=FF87650055 TC1=1" },
+    { "SFTCC AC0, TC2: two", 2, { 0x5A, 0x03 }, "AC0=12340000 TC2=1", "AC0=24680000 TC2=0" },
+    /* rules it states without an example */
+    { "ROUND to the nearest, a tie to even", 2, { 0x54, 0x0A }, "AC0=28000 RDM=1", "AC0=20000" },
+    { "ROUND to the nearest, a tie from odd", 2, { 0x54, 0x0A }, "AC0=38000 RDM=1", "AC0=40000" },
+    { "ROUND to infinity", 2, { 0x54, 0x0A }, "AC0=28000", "AC0=30000" },
+    { "MACR saturates after rounding, CARRY stays", 2, { 0x56, 0x11 }, "AC0=7FFF7FFF AC1=10000 T0=1 SATD=1 CARRY=1", "AC0=7FFF0000 ACOV0=1 CARRY=1" },
+    { "MPY of 8000h by 8000h under SMUL", 2, { 0x58, 0x00 }, "AC0=FF80000000 T0=8000 FRCT=1 SMUL=1 SATD=1", "AC0=7FFFFFFF ACOV0=0" },
+    { "ADDV", 2, { 0x54, 0x10 }, "AC0=5 AC1=FFFFFE0000", "AC0=7" },
+    { "CMPAND AR0 == AR1, !TC2, TC1", 3, { 0x12, 0x81, 0x9A }, "AR0=5 AR1=5", "TC1=1" },
+    { "CMPOR AR0 == AR1, TC2, TC1", 3, { 0x12, 0x82, 0x92 }, "AR0=5 AR1=6 TC1=1", "TC1=0" },
+    { "SWAP AR0, AR2", 2, { 0x5E, 0x08 }, "AR0=1 AR2=2", "AR0=2 AR2=1" },
+    { "SWAP4 AR4, T0", 2, { 0x5E, 0x2C }, "AR4=1 AR7=2 T0=3 T3=4", "AR4=3 AR7=4 T0=1 T3=2" },
+    { "XOR k16 << #16, AC0, AC1", 4, { 0x7A, 0x12, 0x34, 0x18 }, "AC0=FF00005678", "AC1=FF12345678" },
+    { "MOV AC0, *AR1, *AR2", 3, { 0x80, 0x21, 0x08 }, "AC0=45000030 AR1=200 AR2=201", "[200]=30 [201]=4500" },
+    { "MOV *AR1, *AR2, AC0", 3, { 0x81, 0x21, 0x08 }, "AR1=200 AR2=201 [200]=1234 [201]=8765", "AC0=FF87651234" },
+    { "MOV *AR1+, *AR1, AC0: both from the old AR1", 3, { 0x81, 0x24, 0x88 }, "AR1=200 [200]=1 [201]=2", "AC0=10001 AR1=201" },
+    { "MACM *AR2+, uns(*AR3), AC0 >> #16, AC1", 4, { 0x86, 0x45, 0x81, 0x44 }, "AC0=50000 AR2=200 AR3=201 [200]=FFFF [201]=8000", "AC1=FFFFFF8005 AR2=201" },
+    { "MASM T3 = *AR1, T3, AC0 :: MOV *AR2 << #16, AC1", 4, { 0x86, 0x21, 0x01, 0x8E }, "AC0=100 T3=2 AR1=200 AR2=201 [200]=3 [201]=7", "AC0=FA AC1=70000 T3=3" },
+    { "ADD *AR1 << #16, AC0, AC1 :: MOV HI(AC1 << T2), *AR2", 4, { 0x87, 0x21, 0x01, 0x80 }, "AC0=1 AC1=120000 T2=4 AR1=200 AR2=201 [200]=3", "AC1=30001 [201]=120" },
+    { "MACMZ *AR1, *CDP+, AC0", 3, { 0xD0, 0x21, 0x01 }, "AC0=1 AR1=200 CDP=300 [200]=FFFE [300]=3", "AC0=FFFFFFFFFB [201]=FFFE CDP=301" },
+    { "DELAY *AR1", 2, { 0xB6, 0x21 }, "AR1=200 [200]=5", "[201]=5" },
+    { "MOV *AR1, BRC1", 3, { 0xDC, 0x21, 0x23 }, "AR1=200 [200]=5", "BRC1=5 BRS1=5" },
+    { "MOV BK47, *AR1", 3, { 0xE5, 0x21, 0xA8 }, "AR1=200 BK47=5", "[200]=5" },
+    { "MOV rnd(*AR1 << T0), AC1", 3, { 0xDD, 0x21, 0x53 }, "AR1=200 [200]=FFFF T0=F", "AC1=0" },
+    { "ADD *AR1 << #16: no carry leaves CARRY", 3, { 0xDE, 0x21, 0x04 }, "AR1=200 [200]=1 CARRY=1", "AC0=10000 CARRY=1" },
+    { "SUB *AR1 << #16: no borrow leaves CARRY", 3, { 0xDE, 0x21, 0x05 }, "AC0=20000 AR1=200 [200]=1", "AC0=10000 CARRY=0" },
+    { "SUB AC0, *AR1 << #16, AC1", 3, { 0xDE, 0x21, 0x16 }, "AC0=1 AR1=200 [200]=1", "AC1=FFFF CARRY=1" },
+    { "ADD *AR1, CARRY, AC0", 3, { 0xDF, 0x21, 0x08 }, "AC0=1 AR1=200 [200]=FFFF CARRY=1", "AC0=1 CARRY=1" },
+    { "SUB uns(*AR1), BORROW, AC0", 3, { 0xDF, 0x21, 0x0B }, "AC0=10000 AR1=200 [200]=FFFF", "AC0=0 CARRY=1" },
+    { "MOV high_byte(*AR1), T0", 3, { 0xDF, 0x21, 0x40 }, "AR1=200 [200]=8012", "T0=FF80" },
+    { "MOV uns(low_byte(*AR1)), AC0", 3, { 0xDF, 0x21, 0x03 }, "AR1=200 [200]=1280", "AC0=80" },
+    { "MOV high_byte(*AR1) << #8, AC1", 3, { 0xE2, 0x21, 0x48 }, "AR1=200 [200]=8012", "AC1=FFFFFF8000" },
+    { "MOV AC0, high_byte(*AR1)", 3, { 0xE5, 0x21, 0x04 }, "AC0=6788 AR1=200 [200]=6903", "[200]=8803" },
+    { "ADD #1, *AR1 saturates, for ACOV0", 4, { 0xF7, 0x21, 0x00, 0x01 }, "AR1=200 [200]=7FFF SATD=1", "[200]=7FFF ACOV0=1 CARRY=0" },
+    { "MPYMU *AR1, T0, AC0: both unsigned", 3, { 0xD3, 0x21, 0x0C }, "AR1=200 [200]=FFFF T0=FFFF", "AC0=FFFE0001" },
+    { "PSH T0, *AR1", 3, { 0xE4, 0x21, 0x40 }, "T0=1 AR1=200 [200]=2 SP=302", "SP=300 [300]=1 [301]=2" },
+    { "POP T0, *AR1", 3, { 0xE4, 0x21, 0x44 }, "AR1=200 SP=300 [300]=1 [301]=2", "T0=1 [200]=2 SP=302" },
+    { "MOV HI(AC0 << T0), *AR1", 3, { 0xE7, 0x21, 0x08 }, "AC0=1234 T0=8 AR1=200", "[200]=12" },
+    { "MOV HI(saturate(AC0)), *AR1", 3, { 0xE8, 0x21, 0x04 }, "AC0=123450000 AR1=200", "[200]=7FFF ACOV0=0" },
+    { "MOV uns(HI(saturate(AC0))), *AR1", 3, { 0xE8, 0x21, 0x06 }, "AC0=123450000 AR1=200", "[200]=FFFF" },
+    { "MOV AC0 << #-4, *AR1", 3, { 0xE9, 0x21, 0x3C }, "AC0=12345 AR1=200", "[200]=1234" },
+    { "MOV rnd(HI(AC0 << #8)), *AR1", 4, { 0xFA, 0x21, 0x08, 0x01 }, "AC0=1294 AR1=200", "[200]=13" },
+    { "MOV uns(saturate(AC0)), dbl(*AR1)", 3, { 0xEB, 0x21, 0x0B }, "AC0=123450000 AR1=200", "[200]=FFFF [201]=FFFF" },
+    { "MOV AC0 >> #1, dual(*AR1)", 3, { 0xEB, 0x21, 0x0D }, "AC0=80010003 AR1=200", "[200]=C000 [201]=1" },
+    { "ADD dual(*AR1), AC0: each half by itself", 3, { 0xEE, 0x21, 0x00 }, "AC0=7FFF7FFF AR1=200 [200]=1 [201]=1 SATD=1", "AC0=7FFF7FFF ACOV0=1 CARRY=0" },
+    { "SUB dual(*AR1), T0, AC0", 3, { 0xEE, 0x21, 0x06 }, "T0=5 AR1=200 [200]=2 [201]=6", "AC0=3FFFF" },
+    { "SUBADD T0, dual(*AR1), AC0", 3, { 0xEE, 0x21, 0x0E }, "T0=5 AR1=200 [200]=7 [201]=6", "AC0=2000B" },
+    { "MOV *(CDP + T0), dbl(*AR1)", 3, { 0xEF, 0x21, 0x0B }, "T0=5 CDP=200 AR1=300 [200]=3400 [201]=FD3", "CDP=205 [300]=3400 [301]=FD3" },
+    { "MOV dbl(*AR3+), *CDP", 3, { 0xEF, 0x63, 0x0C }, "AR3=200 CDP=300 [200]=1 [201]=2", "AR3=202 [300]=1 [301]=2" },
+    /* the low half of a 32-bit multiply in the firmware (021081) */
+    { "MAC *AR4-, uns(*CDP+), AC3 :: MPY *AR7, uns(*CDP+), AC1", 4, { 0x82, 0x8B, 0x85, 0x74 }, "AC3=1 AR4=200 AR7=201 CDP=300 [200]=FFFF [201]=2 [300]=8000", "AC3=FFFFFF8001 AC1=10000 AR4=1FF CDP=301" },
+    /* circular buffers: SPRU371F examples 6-1 and 6-2, and beyond */
+    { "circular, from BSA01 on", 2, { 0xA0, 0x23 }, "AR1LC=1 BK03=3 BSA01=A02 AR1=2 [A04]=7", "AC0=7 AR1=0" },
+    { "circular, the start in the pointer", 2, { 0xA0, 0x23 }, "AR1LC=1 BK03=3 AR1=A02 [A02]=7", "AC0=7 AR1=A00" },
+    { "circular, backwards", 2, { 0xA0, 0x25 }, "AR1LC=1 BK03=3 AR1=A00 [A00]=7", "AC0=7 AR1=A02" },
+    { "circular, AR4 has BK47", 2, { 0xA0, 0x83 }, "AR4LC=1 BK03=9 BK47=2 BSA45=300 AR4=1 [301]=7", "AC0=7 AR4=0" },
+    { "circular by .CR", 3, { 0xA0, 0x23, 0x9D }, "BK03=3 AR1=A02 [A02]=7", "AC0=7 AR1=A00" },
+    { "linear by .LR", 3, { 0xA0, 0x23, 0x9C }, "AR1LC=1 BK03=3 BSA01=5 AR1=A02 [A02]=7", "AC0=7 AR1=A03" },
+    { "AADD T0, AR1, circular", 3, { 0x14, 0x40, 0x90 }, "AR1LC=1 BK03=8 AR1=17 T0=3", "AR1=12" },
+    { "*(AR1 + T0B)", 2, { 0xA0, 0x3D }, "AR1=204 T0=4 [204]=7", "AC0=7 AR1=202" },
+    { "*(AR1 - T0B)", 2, { 0xA0, 0x3F }, "AR1=202 T0=4 [202]=7", "AC0=7 AR1=204" },
+    /* soft-dual pairs, as in the firmware (at 021C70, 45301C, 01F91F, 0210A8) */
+    { "MOV uns(*AR3), AC1 || MOV uns(*AR3), AC0", 6, { 0x8D, 0x61, 0x8F, 0xDF, 0x15, 0x05 }, "AR3=200 [200]=8001", "AC0=8001 AC1=8001 AR3=200" },
+    { "MOV uns(*AR2-), AC1 || MOV uns(*AR3), AC0", 6, { 0x8D, 0x49, 0x8F, 0xDF, 0x15, 0x05 }, "AR2=200 AR3=201 [200]=1 [201]=2", "AC1=1 AC0=2 AR2=1FF" },
+    { "MOV *AR0, T1 || MOV *AR2, AR4", 4, { 0x8A, 0x01, 0x0C, 0xA5 }, "AR0=200 AR2=201 [200]=1 [201]=2", "T1=1 AR4=2" },
+    { "MOV HI(AC1), *AR1+ || MPYMU *AR4, T1, AC1", 5, { 0x8D, 0x26, 0x03, 0xBD, 0x1D }, "AC1=50000 AR1=200 AR4=201 [201]=8000 T1=8000", "[200]=5 AR1=201 AC1=40000000" },
+    { "MOV T0, *AR1 || MOV *AR1, T1: the load sees the old word", 4, { 0x8A, 0x20, 0x85, 0xC4 }, "T0=1 AR1=200 [200]=2", "T1=2 [200]=1" },
+};
+
+/* The register or bit of a name; its width in *bits, a bit's place in *at. */
+static u16 *named(C55x *c, const char *name, int *at, int *bits)
+{
+    static const struct
+    {
+        const char *name;
+        u8 r, at, bits;
+    } regs[] = {
+        { "CDP", C55X_CDP, 0, 16 },
+        { "SP", C55X_SP, 0, 16 },
+        { "BK03", C55X_BK03, 0, 16 },
+        { "BK47", C55X_BK47, 0, 16 },
+        { "BSA01", C55X_BSA01, 0, 16 },
+        { "BSA45", C55X_BSA01 + 2, 0, 16 },
+        { "BRC1", C55X_BRC1, 0, 16 },
+        { "BRS1", C55X_BRS1, 0, 16 },
+        { "ACOV0", C55X_ST0, 10, 1 },
+        { "ACOV1", C55X_ST0, 9, 1 },
+        { "ACOV2", C55X_ST0, 15, 1 },
+        { "CARRY", C55X_ST0, 11, 1 },
+        { "TC1", C55X_ST0, 13, 1 },
+        { "TC2", C55X_ST0, 12, 1 },
+        { "SATD", C55X_ST1, 9, 1 },
+        { "FRCT", C55X_ST1, 6, 1 },
+        { "RDM", C55X_ST2, 10, 1 },
+        { "AR1LC", C55X_ST2, 1, 1 },
+        { "AR4LC", C55X_ST2, 4, 1 },
+        { "SMUL", C55X_ST3, 1, 1 },
+    };
+    size_t i;
+    for (i = 0; i < sizeof regs / sizeof regs[0]; i++) {
+        if (!strcmp(regs[i].name, name)) {
+            *at = regs[i].at;
+            *bits = regs[i].bits;
+            return &c->mmr[regs[i].r];
+        }
+    }
+    *at = 0;
+    *bits = 16;
+    if (name[0] == '[') {
+        return &c->ram[strtoul(name + 1, NULL, 16)];
+    }
+    if (name[0] == 'T' && !name[2]) {
+        return &c->mmr[C55X_T0 + name[1] - '0'];
+    }
+    if (name[0] == 'A' && name[1] == 'R' && !name[3]) {
+        return &c->mmr[C55X_AR0 + name[2] - '0'];
+    }
+    return NULL;
+}
+
+/* Sets the state a list names (check = 0), or compares with it. */
+static void state(C55x *c, const Example *e, const char *list, int check)
+{
+    static const u8 ac[4] = { C55X_AC0L, C55X_AC1L, C55X_AC2L, C55X_AC3L };
+    char name[16], what[120];
+    unsigned long long v;
+    const char *eq;
+    char *end;
+    for (; (eq = strchr(list, '=')) != NULL && eq - list < (int)sizeof name;
+         list = end + strspn(end, " ")) {
+        int at, bits;
+        memcpy(name, list, (size_t)(eq - list));
+        name[eq - list] = 0;
+        v = strtoull(eq + 1, &end, 16);
+        snprintf(what, sizeof what, "%s: %s", e->what, name);
+        if (name[0] == 'A' && name[1] == 'C' && !name[3]) {
+            u16 *r = &c->mmr[ac[name[2] - '0']];
+            if (check) {
+                CHECK_EQ(what, (u32)c55x_ac(c, name[2] - '0'), v);
+                CHECK_EQ(what, (u32)(c55x_ac(c, name[2] - '0') >> 32), v >> 32);
+            } else {
+                r[0] = (u16)v;
+                r[1] = (u16)(v >> 16);
+                r[2] = (u16)(v >> 32);
+            }
+        } else {
+            u16 *r = named(c, name, &at, &bits);
+            if (!r) {
+                CHECK_EQ(what, 0, 1);
+            } else if (check) {
+                CHECK_EQ(what, (*r >> at) & ((1u << bits) - 1), v);
+            } else {
+                *r = (u16)(*r | v << at);
+            }
+        }
+    }
+}
+
+static void test_examples(void)
+{
+    u16 *ram = (u16 *)malloc(C55X_RAM_WORDS * sizeof *ram);
+    size_t i;
+    int k;
+    for (i = 0; ram && i < sizeof examples / sizeof examples[0]; i++) {
+        const Example *e = &examples[i];
+        C55x c;
+        memset(ram, 0, C55X_RAM_WORDS * sizeof *ram);
+        c55x_init(&c, ram, NULL, 0);
+        for (k = 0; k < e->n; k++) {
+            ram[0x800 + k / 2] |= (u16)(e->code[k] << (k & 1 ? 0 : 8));
+        }
+        for (; k < 24; k++) { /* NOPs */
+            ram[0x800 + k / 2] |= (u16)(0x20 << (k & 1 ? 0 : 8));
+        }
+        c.mmr[C55X_ST0] = 0;
+        c.mmr[C55X_ST1] = C55X_ST1_INTM | C55X_ST1_SXMD;
+        c.pc = 0x1000;
+        state(&c, e, e->before, 0);
+        CHECK_EQ(e->what, c55x_run(&c, 1), C55X_STOP_BUDGET);
+        CHECK_EQ(e->what, c.pc, 0x1000u + e->n);
+        state(&c, e, e->after, 1);
+    }
+    free(ram);
+}
+
 void test_c55x(void)
 {
     NgAdsp d;
@@ -670,5 +888,6 @@ void test_c55x(void)
              C55X_STOP_UNMODELLED);
     ng_adsp_free(&d);
 
+    test_examples();
     test_fast();
 }

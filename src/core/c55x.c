@@ -42,7 +42,15 @@ struct Insn
     u8 len;           /* opcode + extension + qualifier bytes */
     u8 mmap;          /* mmap() qualifier */
     u8 port;          /* readport()/writeport() qualifier */
+    u8 circ;          /* .LR/.CR qualifier: 0 as ST2_55 says, or CIRC_* */
+    u8 dual;          /* one half of a soft-dual pair: dual AR addressing */
     u8 b[INSN_BYTES]; /* bytes from pc on */
+};
+
+enum
+{
+    CIRC_LINEAR = 1, /* .LR */
+    CIRC_CIRCULAR    /* .CR */
 };
 
 /* What runs in one step: an instruction or a parallel pair. */
@@ -169,7 +177,7 @@ static void set_x(C55x *c, int r, u32 v)
     case 1:
     case 2:
     case 3:
-        set_ac(c, r, v & 0x7FFFFF); /* [HYP] zero extended */
+        set_ac(c, r, v & 0x7FFFFF);
         break;
     case 4:
         c->mmr[C55X_SPH] = hi;
@@ -709,29 +717,12 @@ static int i_reti(C55x *c, Insn *in)
 
 /* ---- the D-unit ALU [TRM 2.10.2.9, 2.10.1.1-2] ---- */
 
-/* acc = a + b (or a - b), 40-bit operands sign extended into s64, with
- * M40, SATD, CARRY and ACOVx. */
-static void d_addsub(C55x *c, int acc, s64 a, s64 b, int sub)
+/* The D unit's overflow rules for a result r on its way to accumulator
+ * acc: overflow at bit 31 (m40 = 0) or 39 sets ACOVx and saturates under
+ * SATD. A rounded result saturates with its 16 low bits 0. */
+static s64 d_limit(C55x *c, int acc, s64 r, int m40, int rnd)
 {
-    int m40 = (ST1 & C55X_ST1_M40) != 0;
-    s64 r = sub ? a - b : a + b;
-    u64 ua = (u64)a, ub = (u64)b;
-    int carry, ovf;
-    if (m40) {
-        u64 m = 0xFFFFFFFFFFull;
-        carry = sub ? (ua & m) >= (ub & m) : (((ua & m) + (ub & m)) >> 40) & 1;
-        ovf = r != sx40((u64)r);
-    } else {
-        u64 m = 0xFFFFFFFFull;
-        carry = sub ? (ua & m) >= (ub & m) : (int)((((ua & m) + (ub & m)) >> 32) & 1);
-        ovf = r != (s64)(s32)r;
-    }
-    if (carry) {
-        ST0 |= C55X_ST0_CARRY;
-    } else {
-        ST0 = (u16)(ST0 & ~C55X_ST0_CARRY);
-    }
-    if (ovf) {
+    if (m40 ? r != sx40((u64)r) : r != (s64)(s32)r) {
         ST0 |= acov_bit(acc);
         if (ST1 & C55X_ST1_SATD) {
             if (m40) {
@@ -739,12 +730,41 @@ static void d_addsub(C55x *c, int acc, s64 a, s64 b, int sub)
             } else {
                 r = r < 0 ? -(s64)0x80000000ll : 0x7FFFFFFFll;
             }
+            if (rnd) {
+                r &= ~(s64)0xFFFF;
+            }
         }
     }
-    set_ac(c, acc, (u64)r & 0xFFFFFFFFFFull);
+    return r;
 }
 
-/* A 16-bit register as a D-unit operand: sign extended under SXMD [HYP]. */
+static void set_carry(C55x *c, int v)
+{
+    if (v) {
+        ST0 |= C55X_ST0_CARRY;
+    } else {
+        ST0 = (u16)(ST0 & ~C55X_ST0_CARRY);
+    }
+}
+
+/* a + b (or a - b), 40-bit operands sign extended into s64, for
+ * accumulator acc, with M40, SATD, CARRY and ACOVx. */
+static s64 d_sum(C55x *c, int acc, s64 a, s64 b, int sub)
+{
+    int m40 = (ST1 & C55X_ST1_M40) != 0;
+    u64 m = m40 ? 0xFFFFFFFFFFull : 0xFFFFFFFFull;
+    u64 ua = (u64)a & m, ub = (u64)b & m;
+    set_carry(c, sub ? ua >= ub : ua + ub > m);
+    return d_limit(c, acc, sub ? a - b : a + b, m40, 0);
+}
+
+/* acc = a + b (or a - b) */
+static void d_addsub(C55x *c, int acc, s64 a, s64 b, int sub)
+{
+    set_ac(c, acc, (u64)d_sum(c, acc, a, b, sub) & 0xFFFFFFFFFFull);
+}
+
+/* A 16-bit register as a D-unit operand: sign extended under SXMD. */
 static s64 d_ext16(C55x *c, u16 v)
 {
     return (ST1 & C55X_ST1_SXMD) ? (s64)(s16)v : (s64)v;
@@ -859,9 +879,83 @@ static int ext_bytes(int s)
     }
 }
 
-static u16 ar_step(u16 v, s32 d)
+/* A pointer as an operand uses it [TRM 6.11]: linear, or an index into a
+ * circular buffer of size words from base on. */
+typedef struct
 {
-    return (u16)(v + d);
+    u16 *reg;
+    u16 base, size;
+    int circ;
+} Ptr;
+
+/* ARn (n = 0-7) or CDP (8). Its linear/circular bit in ST2_55 yields to a
+ * .LR or .CR qualifier. */
+static int get_ptr(C55x *c, const Insn *in, int n, Ptr *p)
+{
+    p->reg = &c->mmr[n == 8 ? C55X_CDP : C55X_AR0 + n];
+    p->base = 0;
+    p->size = 0;
+    p->circ = in->circ ? in->circ == CIRC_CIRCULAR : (ST2 >> n) & 1;
+    if (p->circ) {
+        if (n == 8) {
+            p->base = c->mmr[C55X_BSAC];
+            p->size = c->mmr[C55X_BKC];
+        } else {
+            p->base = c->mmr[C55X_BSA01 + n / 2];
+            p->size = c->mmr[n < 4 || (ST1 & C55X_ST1_C54CM) ? C55X_BK03 : C55X_BK47];
+        }
+        if (!p->size) {
+            return stop(c, C55X_STOP_UNMODELLED, "a circular buffer of size 0 not modelled (%s)",
+                        in->op->syn);
+        }
+    }
+    return 1;
+}
+
+/* The pointer moved by d. In a circular buffer of R words the N low bits
+ * (the smallest N with 2^N > R) go round it and the others stay. */
+static u16 ptr_plus(const Ptr *p, s32 d)
+{
+    u32 mask;
+    s32 i;
+    if (!p->circ || !d) {
+        return (u16)(*p->reg + d);
+    }
+    mask = p->size;
+    mask |= mask >> 1;
+    mask |= mask >> 2;
+    mask |= mask >> 4;
+    mask |= mask >> 8;
+    i = (s32)(*p->reg & mask) + d;
+    if (d >= 0 && i >= p->size) {
+        i -= p->size;
+    } else if (i < 0) {
+        i += p->size;
+    }
+    return (u16)((*p->reg & ~mask) | ((u32)i & mask));
+}
+
+/* Where the pointer moved by d points, without its main data page. */
+static u16 ptr_at(const Ptr *p, s32 d)
+{
+    return (u16)(p->base + ptr_plus(p, d));
+}
+
+/* The pointer plus d with the carry going from the most to the least
+ * significant bit; never circular [TRM 6.5.3.9]. */
+static u16 ptr_reversed(const Ptr *p, u16 d, int sub)
+{
+    u32 a = 0, b = 0, r = 0;
+    int i;
+    for (i = 0; i < 16; i++) {
+        a |= ((*p->reg >> i) & 1u) << (15 - i);
+        b |= ((d >> i) & 1u) << (15 - i);
+    }
+    b = sub ? a - b : a + b;
+    for (i = 0; i < 16; i++) {
+        r |= ((b >> i) & 1u) << (15 - i);
+    }
+    return (u16)r;
 }
 
 /* The address of the instruction's Smem (words = 1) or Lmem (words = 2)
@@ -869,6 +963,7 @@ static u16 ar_step(u16 v, s32 d)
 static int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
 {
     int s = in->smem;
+    Ptr p;
     *io = in->port;
     if (!(s & 1)) { /* direct: @dma [TRM 6.3] */
         u32 off = (u32)(s >> 1);
@@ -887,7 +982,6 @@ static int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
         return unmodelled(c, in, "mmap() with indirect addressing");
     }
     if ((s & 0x1F) == 0x11) { /* absolute and CDP modes */
-        u16 *cdp = &c->mmr[C55X_CDP];
         u32 hi = (u32)c->mmr[C55X_CDPH] << 16;
         switch (s >> 5) {
         case 0:
@@ -903,102 +997,88 @@ static int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
         default:
             break;
         }
-        if (ST2 & C55X_ST2_CDPLC) {
-            return unmodelled(c, in, "circular addressing with CDP");
+        if (!get_ptr(c, in, 8, &p)) {
+            return 0;
         }
+        *addr = hi | ptr_at(&p, 0);
         switch (s >> 5) {
         case 3:
-            *addr = hi | *cdp;
-            return 1;
+            break;
         case 4:
-            *addr = hi | *cdp;
-            *cdp = ar_step(*cdp, words);
-            return 1;
+            *p.reg = ptr_plus(&p, words);
+            break;
         case 5:
-            *addr = hi | *cdp;
-            *cdp = ar_step(*cdp, -words);
-            return 1;
+            *p.reg = ptr_plus(&p, -words);
+            break;
         case 6:
-            *addr = hi | (u16)(*cdp + in->ext);
-            return 1;
+            *addr = hi | ptr_at(&p, (s16)in->ext);
+            break;
         default:
-            *cdp = (u16)(*cdp + in->ext);
-            *addr = hi | *cdp;
-            return 1;
+            *p.reg = ptr_plus(&p, (s16)in->ext);
+            *addr = hi | ptr_at(&p, 0);
+            break;
         }
+        return 1;
     }
     {
-        int n = s >> 5, arms = (ST2 & C55X_ST2_ARMS) != 0;
-        int c54 = (ST1 & C55X_ST1_C54CM) != 0;
-        u16 *ar = &c->mmr[C55X_AR0 + n];
-        u16 t0 = c54 ? c->mmr[C55X_AR0] : c->mmr[C55X_T0];
-        u16 t1 = c->mmr[C55X_T0 + 1];
-        u32 hi = (u32)c->arh[n] << 16;
-        if (ST2 & (1u << n)) {
-            return unmodelled(c, in, "circular addressing");
+        int n = s >> 5, arms = (ST2 & C55X_ST2_ARMS) != 0 && !in->dual;
+        s16 t0 = (s16)c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
+        s16 t1 = (s16)c->mmr[C55X_T0 + 1];
+        u32 hi = in->port ? 0 : (u32)c->arh[n] << 16; /* I/O addresses are 16-bit [HYP] */
+        if (!get_ptr(c, in, n, &p)) {
+            return 0;
         }
-        if (in->port) {
-            hi = 0; /* I/O addresses are 16-bit [HYP] */
-        }
+        *addr = hi | ptr_at(&p, 0);
         switch (s & 0x1F) {
         case 0x01:
-            *addr = hi | *ar;
             return 1;
         case 0x03:
-            *addr = hi | *ar;
-            *ar = ar_step(*ar, words);
+            *p.reg = ptr_plus(&p, words);
             return 1;
         case 0x05:
-            *addr = hi | *ar;
-            *ar = ar_step(*ar, -words);
+            *p.reg = ptr_plus(&p, -words);
             return 1;
         case 0x07:
-            *addr = hi | *ar;
-            *ar = (u16)(*ar + t0);
+            *p.reg = ptr_plus(&p, t0);
             return 1;
         case 0x09:
-            *addr = hi | *ar;
-            *ar = (u16)(*ar - t0);
+            *p.reg = ptr_plus(&p, -t0);
             return 1;
         case 0x0B:
-            *addr = hi | (u16)(*ar + t0);
+            *addr = hi | ptr_at(&p, t0);
             return 1;
         case 0x0D:
-            *addr = hi | (u16)(*ar + in->ext);
+            *addr = hi | ptr_at(&p, (s16)in->ext);
             return 1;
         case 0x0F:
-            *ar = (u16)(*ar + in->ext);
-            *addr = hi | *ar;
+            *p.reg = ptr_plus(&p, (s16)in->ext);
+            *addr = hi | ptr_at(&p, 0);
             return 1;
         default:
             break;
         }
         if (arms) { /* *ARn(short(#1..7)) */
-            *addr = hi | (u16)(*ar + (((s & 0x1F) - 0x11) >> 1));
+            *addr = hi | ptr_at(&p, ((s & 0x1F) - 0x11) >> 1);
             return 1;
         }
         switch (s & 0x1F) {
         case 0x13:
-            *addr = hi | *ar;
-            *ar = (u16)(*ar + t1);
+            *p.reg = ptr_plus(&p, t1);
             return 1;
         case 0x15:
-            *addr = hi | *ar;
-            *ar = (u16)(*ar - t1);
+            *p.reg = ptr_plus(&p, -t1);
             return 1;
         case 0x17:
-            *addr = hi | (u16)(*ar + t1);
+            *addr = hi | ptr_at(&p, t1);
             return 1;
         case 0x19:
-            *ar = ar_step(*ar, words);
-            *addr = hi | *ar;
-            return 1;
         case 0x1B:
-            *ar = ar_step(*ar, -words);
-            *addr = hi | *ar;
+            *p.reg = ptr_plus(&p, (s & 0x1F) == 0x19 ? words : -words);
+            *addr = hi | ptr_at(&p, 0);
             return 1;
-        default:
-            return unmodelled(c, in, "bit-reversed addressing");
+        default: /* *(ARn + T0B) and *(ARn - T0B) */
+            *p.reg = ptr_reversed(&p, (u16)t0, (s & 0x1F) == 0x1F);
+            return 1;
         }
     }
 }
@@ -1045,10 +1125,25 @@ static int i_unmodelled(C55x *c, Insn *in)
     return unmodelled(c, in, "this instruction");
 }
 
+/* The table row of the instruction in in->b. */
+static int find_op(Insn *in)
+{
+    u64 w = word48(in->b);
+    int i;
+    for (i = first[in->b[0]]; i < first[in->b[0] + 1]; i++) {
+        const C55xOp *op = &ops[by_first[i]];
+        if ((w & op->mask) == op->val) {
+            in->op = op;
+            in->fn = handler_of[by_first[i]] ? handler_of[by_first[i]] : i_unmodelled;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int decode(C55x *c, u32 pc, Insn *in)
 {
-    int i, k, nb;
-    u64 w;
+    int k, nb;
     memset(in, 0, sizeof *in);
     in->pc = pc;
     in->smem = -1;
@@ -1061,16 +1156,7 @@ static int decode(C55x *c, u32 pc, Insn *in)
             break; /* the rest reads 0; an instruction that needs it stops below */
         }
     }
-    w = word48(in->b);
-    for (i = first[in->b[0]]; i < first[in->b[0] + 1]; i++) {
-        const C55xOp *op = &ops[by_first[i]];
-        if ((w & op->mask) == op->val) {
-            in->op = op;
-            in->fn = handler_of[by_first[i]] ? handler_of[by_first[i]] : i_unmodelled;
-            break;
-        }
-    }
-    if (!in->op) {
+    if (!find_op(in)) {
         return stop(c, C55X_STOP_UNMODELLED, "undefined opcode %02X %02X %02X at %06X",
                     in->b[0], in->b[1], in->b[2], (unsigned)pc);
     }
@@ -1093,10 +1179,67 @@ static int decode(C55x *c, u32 pc, Insn *in)
         } else if (q == 0x99 || q == 0x9A) {
             in->port = 1;
             in->len++;
+        } else if (q == 0x9C || q == 0x9D) {
+            in->circ = q == 0x9C ? CIRC_LINEAR : CIRC_CIRCULAR;
+            in->len++;
         }
     }
     in->next = (pc + (u32)in->len) & 0xFFFFFF;
     return 1;
+}
+
+/* The soft-dual form [SPRU374G 2.4]: two memory instructions in parallel,
+ * both with dual AR indirect operands. The manual does not give its opcode.
+ * [IMG: every place in the firmware that has it decodes to sense this way]
+ *
+ *   10001hhh XXXMMMYY YMMMllll first, its rest, the second's rest
+ *
+ * first is the first instruction's opcode byte and X its operand, 1hhhllll
+ * the second's opcode and Y its operand; each one's rest is what follows
+ * its AAAAAAAI byte. 1 = one, 0 = no such pair. */
+static int decode_dual(C55x *c, u32 pc, Insn *x, Insn *y)
+{
+    /* AAAAAAAI's low bits for each MMM */
+    static const u8 mode[8] = { 0x01, 0x03, 0x05, 0x07, 0x13, 0x09, 0x15, 0x0B };
+    Insn *both[2];
+    u8 b[INSN_BYTES] = { 0 };
+    int at = 4, i, k;
+    both[0] = x;
+    both[1] = y;
+    for (k = 0; k < INSN_BYTES && pbyte(c, pc + (u32)k, &b[k]); k++) {
+    }
+    if ((b[0] & 0xF8) != 0x88) {
+        return 0;
+    }
+    memset(x, 0, sizeof *x);
+    memset(y, 0, sizeof *y);
+    x->smem = (s16)((b[1] & 0xE0) | mode[(b[1] >> 2) & 7]);
+    y->smem = (s16)((b[1] & 3) << 6 | (b[2] & 0x80) >> 2 | mode[(b[2] >> 4) & 7]);
+    x->b[0] = b[3];
+    y->b[0] = (u8)(0x80 | (b[0] & 7) << 4 | (b[2] & 0xF));
+    for (i = 0; i < 2; i++) {
+        Insn *in = both[i];
+        in->pc = pc;
+        in->dual = 1;
+        in->b[1] = (u8)in->smem;
+        for (k = 2; k < 6; k++) {
+            in->b[k] = b[at + k - 2];
+        }
+        if (!find_op(in) || in->op->smem != 8) {
+            return 0;
+        }
+        in->len = (u8)in->op->bytes;
+        at += in->len - 2;
+    }
+    x->next = y->next = (pc + (u32)at) & 0xFFFFFF;
+    return 1;
+}
+
+/* Whether an instruction writes its memory operand: the last one named. */
+static int stores(const Insn *in)
+{
+    const char *last = strrchr(in->op->syn, ',');
+    return (last && strstr(last, "mem")) || !strncmp(in->op->syn, "POP", 3);
 }
 
 static int par_bit(const Insn *in)
@@ -1468,52 +1611,84 @@ static s64 ac_cmp(C55x *c, int n, int uns)
 
 static int xmem_ea(C55x *c, Insn *in, int n, int mod, int words, u32 *addr)
 {
-    int c54 = (ST1 & C55X_ST1_C54CM) != 0;
-    u16 *ar = &c->mmr[C55X_AR0 + n];
-    u16 t0 = c54 ? c->mmr[C55X_AR0] : c->mmr[C55X_T0];
-    u16 t1 = c->mmr[C55X_T0 + 1];
+    s16 t0 = (s16)c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
+    s16 t1 = (s16)c->mmr[C55X_T0 + 1];
     u32 hi = (u32)c->arh[n] << 16;
-    if (ST2 & (1u << n)) {
-        return unmodelled(c, in, "circular addressing");
+    Ptr p;
+    if (!get_ptr(c, in, n, &p)) {
+        return 0;
     }
-    *addr = hi | *ar;
+    *addr = hi | ptr_at(&p, 0);
     switch (mod) {
     case 0:
         break;
     case 1:
-        *ar = ar_step(*ar, words);
+        *p.reg = ptr_plus(&p, words);
         break;
     case 2:
-        *ar = ar_step(*ar, -words);
+        *p.reg = ptr_plus(&p, -words);
         break;
     case 3:
-        *ar = (u16)(*ar + t0);
+        *p.reg = ptr_plus(&p, t0);
         break;
     case 4:
-        *ar = (u16)(*ar + t1);
+        *p.reg = ptr_plus(&p, t1);
         break;
     case 5:
-        *ar = (u16)(*ar - t0);
+        *p.reg = ptr_plus(&p, -t0);
         break;
     case 6:
-        *ar = (u16)(*ar - t1);
+        *p.reg = ptr_plus(&p, -t1);
         break;
     default:
-        *addr = hi | (u16)(*ar + t0);
+        *addr = hi | ptr_at(&p, t0);
         break;
     }
     return 1;
 }
 
-/* The X and Y operands of an 8xh instruction: XXXMMMYY YMMMxxxx. */
+/* The X and Y operands of an 8xh instruction: XXXMMMYY YMMMxxxx. Both
+ * addresses come from the registers as they were before the instruction. */
 static int xy_ea(C55x *c, Insn *in, int words, u32 *xa, u32 *ya)
 {
     int x = in->b[1] >> 5, xm = (in->b[1] >> 2) & 7;
     int y = ((in->b[1] & 3) << 1) | (in->b[2] >> 7), ym = (in->b[2] >> 4) & 7;
-    return xmem_ea(c, in, x, xm, words, xa) && xmem_ea(c, in, y, ym, words, ya);
+    u16 *ar = &c->mmr[C55X_AR0], old = ar[x], after;
+    if (!xmem_ea(c, in, x, xm, words, xa)) {
+        return 0;
+    }
+    after = ar[x];
+    ar[x] = old;
+    if (!xmem_ea(c, in, y, ym, words, ya)) {
+        return 0;
+    }
+    if (after != old) {
+        ar[x] = after;
+    }
+    return 1;
+}
+
+/* The coefficient operand Cmem: *CDP, *CDP+, *CDP-, *(CDP + T0) (AR0 for
+ * T0 under C54CM) [ISA Table 6-2, mm]. */
+static int cmem_ea(C55x *c, Insn *in, int words, u32 *addr)
+{
+    int mm = in->b[2] & 3;
+    Ptr p;
+    if (!get_ptr(c, in, 8, &p)) {
+        return 0;
+    }
+    *addr = ((u32)c->mmr[C55X_CDPH] << 16) | ptr_at(&p, 0);
+    if (mm == 3) {
+        *p.reg = ptr_plus(&p, (s16)c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0]);
+    } else if (mm) {
+        *p.reg = ptr_plus(&p, mm == 1 ? words : -words);
+    }
+    return 1;
 }
 
 /* ---- the batch from the image's reset path on ---- */
+
+static s64 signed_shift(C55x *c, int d, s64 x, int sw);
 
 /* MOV Xmem, Ymem / MOV dbl(Xmem), dbl(Ymem) */
 static int i_mov_xy(C55x *c, Insn *in)
@@ -1567,24 +1742,26 @@ static int i_addsub_smem(C55x *c, Insn *in)
     return 1;
 }
 
-/* ADD K16, Smem: [HYP] in the D unit on the sign-extended word, the 16 low
- * bits stored */
+/* ADD K16, Smem: in the D-unit ALU, both shifted left by 16 bits; the flags
+ * are accumulator 0's */
 static int i_add_k16_smem(C55x *c, Insn *in)
 {
     u32 a;
     int io;
     u16 v;
+    s64 r;
     if (!smem_ea(c, in, 1, &a, &io) || !rd(c, a, io, &v)) {
         return 0;
     }
-    return wr(c, a, io, (u16)(v + imm16(in, 2)));
+    set_carry(c, (u32)v + imm16(in, 2) > 0xFFFF); /* at bit 31 whatever M40 says */
+    r = d_limit(c, 0, (d_ext16(c, v) + d_ext16(c, imm16(in, 2))) * 65536, 0, 0);
+    return wr(c, a, io, (u16)(r >> 16));
 }
 
 /* ADD/SUB K16 << #SHFT, [ACx,] ACy and ADD/SUB K16 << #16 */
 static int i_addsub_k16_shift(C55x *c, Insn *in)
 {
     int s = in->b[3] >> 6, d = (in->b[3] >> 4) & 3, sh, sub;
-    s64 k = (s16)imm16(in, 1);
     if (in->b[0] == 0x7A) {
         sh = 16;
         sub = (in->b[3] & 0x0E) == 0x02;
@@ -1592,7 +1769,7 @@ static int i_addsub_k16_shift(C55x *c, Insn *in)
         sh = in->b[3] & 0xF;
         sub = in->b[0] == 0x71;
     }
-    d_addsub(c, d, sx40(c55x_ac(c, s)), k * ((s64)1 << sh), sub);
+    d_addsub(c, d, sx40(c55x_ac(c, s)), signed_shift(c, d, d_ext16(c, imm16(in, 1)), sh), sub);
     return 1;
 }
 
@@ -1600,7 +1777,7 @@ static int i_addsub_k16_shift(C55x *c, Insn *in)
 static int i_mov_k16_shift(C55x *c, Insn *in)
 {
     int d = (in->b[3] >> 4) & 3, sh = in->b[0] == 0x7A ? 16 : in->b[3] & 0xF;
-    set_ac(c, d, (u64)((s64)(s16)imm16(in, 1) * ((s64)1 << sh)) & M40MASK);
+    set_ac(c, d, (u64)signed_shift(c, d, d_ext16(c, imm16(in, 1)), sh) & M40MASK);
     return 1;
 }
 
@@ -1656,7 +1833,7 @@ static int i_not(C55x *c, Insn *in)
     return 1;
 }
 
-/* NEG [src,] dst: [HYP] flags as 0 - src */
+/* NEG [src,] dst: 0 - src */
 static int i_neg(C55x *c, Insn *in)
 {
     int s = in->b[1] >> 4, d = in->b[1] & 0xF;
@@ -1878,7 +2055,7 @@ static int i_addsub_lmem(C55x *c, Insn *in)
     u32 a, v;
     int io, s = in->b[2] >> 6, d = (in->b[2] >> 4) & 3, op = (in->b[2] >> 1) & 7;
     s64 m;
-    if (ST1 & C55X_ST1_C16) {
+    if ((ST1 & C55X_ST1_C16) && (ST1 & C55X_ST1_C54CM)) { /* [TRM 2.10.2.3] */
         return unmodelled(c, in, "dual 16-bit arithmetic (C16)");
     }
     if (!smem_ea(c, in, 2, &a, &io) || !rd32(c, a, io, &v)) {
@@ -1935,7 +2112,7 @@ static int i_mov_smem_hi(C55x *c, Insn *in)
     if (!smem_rd(c, in, &v)) {
         return 0;
     }
-    set_ac(c, in->b[0] & 3, (u64)(d_ext16(c, v) * 65536) & M40MASK);
+    set_ac(c, in->b[0] & 3, (u64)signed_shift(c, in->b[0] & 3, d_ext16(c, v), 16) & M40MASK);
     return 1;
 }
 
@@ -2053,11 +2230,16 @@ static int i_aadd(C55x *c, Insn *in)
 {
     int d = in->b[2] >> 4, op = in->b[2] & 3;
     u16 v = (in->b[2] & 4) ? in->b[1] : get_r16(c, in->b[1] >> 4);
-    if (d < 8 ? 0 : (ST2 & (1u << (d - 8)))) {
-        return unmodelled(c, in, "circular modification");
-    }
     if (d < 4) {
         return unmodelled(c, in, "an accumulator operand");
+    }
+    if (op != 1 && d >= 8) { /* circular as the pointer is [ISA AADD] */
+        Ptr p;
+        if (!get_ptr(c, in, d - 8, &p)) {
+            return 0;
+        }
+        *p.reg = ptr_plus(&p, op == 0 ? (s16)v : -(s16)v);
+        return 1;
     }
     switch (op) {
     case 0:
@@ -2306,20 +2488,39 @@ static int i_xcc(C55x *c, Insn *in)
     return 1;
 }
 
-/* The D-unit signed shift of x into accumulator d [ISA SFTS]: overflow at
- * bit 31 (M40 = 0) or 39, saturated under SATD; none under C54CM. */
+/* The D-unit signed shift of x, a 40-bit value, for accumulator d [ISA
+ * SFTS]: overflow at bit 31 (M40 = 0) or 39, saturated under SATD; none
+ * under C54CM. */
 static s64 signed_shift(C55x *c, int d, s64 x, int sw)
 {
-    int m40 = (ST1 & C55X_ST1_M40) != 0;
-    s64 r = sw >= 0 ? x * ((s64)1 << sw) : x >> -sw;
-    if (!(ST1 & C55X_ST1_C54CM) && (m40 ? r != sx40((u64)r) : r != (s64)(s32)r)) {
-        ST0 |= acov_bit(d);
-        if (ST1 & C55X_ST1_SATD) {
-            r = m40 ? (r < 0 ? -(s64)0x8000000000ll : 0x7FFFFFFFFFll)
-                    : (r < 0 ? -(s64)0x80000000ll : 0x7FFFFFFFll);
+    int top = (ST1 & C55X_ST1_M40) ? 39 : 31;
+    if (!(ST1 & C55X_ST1_C54CM)) {
+        s64 lost = sw < 0 ? (x >> -sw) >> top : x >> (top - sw);
+        if (lost != 0 && lost != -1) {
+            ST0 |= acov_bit(d);
+            if (ST1 & C55X_ST1_SATD) {
+                return x < 0 ? -((s64)1 << top) : ((s64)1 << top) - 1;
+            }
         }
     }
-    return r;
+    return sx40(sw < 0 ? (u64)(x >> -sw) : (u64)x << sw);
+}
+
+/* The shift count in Tx [ISA SFTS]: clamped to -32..31, *far set when it was
+ * beyond; its 6 low bits under C54CM, -32..-17 taken modulo 16. */
+static int shift_count(C55x *c, int t, int *far)
+{
+    int n = (s16)c->mmr[C55X_T0 + t];
+    *far = 0;
+    if (ST1 & C55X_ST1_C54CM) {
+        n = ((n & 63) ^ 32) - 32;
+        return n < -16 ? n + 16 : n;
+    }
+    if (n < -32 || n > 31) {
+        *far = 1;
+        return n < 0 ? -32 : 31;
+    }
+    return n;
 }
 
 /* Logical shift of accumulator s into d: 32 bits (guards cleared) or 40
@@ -2343,43 +2544,62 @@ static void sftl_acc(C55x *c, int d, int s, int sw)
     set_ac(c, d, r);
 }
 
-/* Signed shift of accumulator s into d: the input is 40 bits under M40 or
- * C54CM, else bits 31-0 extended under SXMD [ISA SFTS]. */
-static void sfts_acc(C55x *c, int d, int s, int sw)
+/* Accumulator s as the shifter takes it: 40 bits under M40 or C54CM, else
+ * bits 31-0 extended under SXMD [ISA SFTS]. */
+static s64 shift_in(C55x *c, int s)
 {
     u64 v = c55x_ac(c, s);
-    s64 x;
     if (ST1 & (C55X_ST1_M40 | C55X_ST1_C54CM)) {
-        x = sx40(v);
-    } else {
-        x = (ST1 & C55X_ST1_SXMD) ? (s64)(s32)(u32)v : (s64)(u32)v;
+        return sx40(v);
     }
+    return (ST1 & C55X_ST1_SXMD) ? (s64)(s32)(u32)v : (s64)(u32)v;
+}
+
+/* Signed shift of accumulator s into d. */
+static void sfts_acc(C55x *c, int d, int s, int sw)
+{
+    set_ac(c, d, (u64)signed_shift(c, d, shift_in(c, s), sw) & M40MASK);
+}
+
+/* SFTSC: the same, the last bit shifted out to CARRY, 0 for no shift. */
+static void sftsc_acc(C55x *c, int d, int s, int sw)
+{
+    int bits = (ST1 & (C55X_ST1_M40 | C55X_ST1_C54CM)) ? 40 : 32;
+    s64 x = shift_in(c, s);
+    set_carry(c, sw ? (int)((x >> (sw > 0 ? bits - sw : -sw - 1)) & 1) : 0);
     set_ac(c, d, (u64)signed_shift(c, d, x, sw) & M40MASK);
 }
 
-/* SFTS / SFTL ACx, #SHIFTW[, ACy] */
+/* SFTS[C] / SFTL ACx, #SHIFTW[, ACy] */
 static int i_sft_acc(C55x *c, Insn *in)
 {
     int d = in->b[1] >> 6, s = (in->b[1] >> 4) & 3, sw = (s8)(u8)(in->b[2] << 2) >> 2;
     if ((in->b[1] & 0xF) == 7) {
         sftl_acc(c, d, s, sw);
+    } else if ((in->b[1] & 0xF) == 6) {
+        sftsc_acc(c, d, s, sw);
     } else {
         sfts_acc(c, d, s, sw);
     }
     return 1;
 }
 
-/* SFTL / SFTS ACx, Tx[, ACy]: [HYP] Tx clamped to -32..31 */
+/* SFTL / SFTS[C] ACx, Tx[, ACy]: the signed ones report a count beyond
+ * -32..31 as an overflow */
 static int i_sft_tx(C55x *c, Insn *in)
 {
-    int d = in->b[1] >> 6, s = (in->b[1] >> 4) & 3;
-    int t = (s16)c->mmr[C55X_T0 + ((in->b[1] >> 2) & 3)];
-    t = t < -32 ? -32 : t > 31 ? 31
-                               : t;
-    if (in->b[1] & 1) {
+    int d = in->b[1] >> 6, s = (in->b[1] >> 4) & 3, far;
+    int t = shift_count(c, (in->b[1] >> 2) & 3, &far);
+    if (in->b[1] & 2) {
+        sftsc_acc(c, d, s, t);
+    } else if (in->b[1] & 1) {
         sfts_acc(c, d, s, t);
     } else {
         sftl_acc(c, d, s, t);
+        return 1;
+    }
+    if (far) {
+        ST0 |= acov_bit(d);
     }
     return 1;
 }
@@ -2451,13 +2671,13 @@ static s32 ac_hi17(C55x *c, int n)
     return (v ^ 0x10000) - 0x10000;
 }
 
-/* The multiplier: 17 x 17 bits, doubled under FRCT, 18000h x 18000h
- * saturated under SMUL, FRCT and SATD. */
+/* The multiplier: 17 x 17 bits, doubled under FRCT, 18000h x 18000h (the
+ * 17-bit -8000h) saturated under SMUL, FRCT and SATD. */
 static s64 mul17(C55x *c, s32 a, s32 b)
 {
     s64 p = (s64)a * b;
     if (ST1 & C55X_ST1_FRCT) {
-        if ((ST3 & ST3_SMUL) && (ST1 & C55X_ST1_SATD) && a == -65536 && b == -65536) {
+        if ((ST3 & ST3_SMUL) && (ST1 & C55X_ST1_SATD) && a == -32768 && b == -32768) {
             return 0x7FFFFFFF;
         }
         p *= 2;
@@ -2465,37 +2685,40 @@ static s64 mul17(C55x *c, s32 a, s32 b)
     return p;
 }
 
-/* Rounding [TRM 2.10.3.x RDM]: to +infinity (RDM = 0) or to the nearest
- * (RDM = 1); [HYP] bits 15-0 kept under C54CM. */
-static void round_ac(C55x *c, int d)
+/* Rounding [TRM 2.10.3, RDM]: to +infinity (RDM = 0) or to the nearest
+ * (RDM = 1), bits 15-0 then 0. ROUND, SATR and LMS (keep) leave them under
+ * C54CM. */
+static s64 rounded(C55x *c, s64 v, int keep)
 {
-    s64 v = sx40(c55x_ac(c, d));
     u32 low = (u32)v & 0xFFFF;
-    if (!(ST2 & ST2_RDM)) {
-        v += 0x8000;
-    } else if (low > 0x8000 || (low == 0x8000 && (v & 0x10000))) {
+    if (!(ST2 & ST2_RDM) || low > 0x8000 || (low == 0x8000 && (v & 0x10000))) {
         v += 0x8000;
     }
-    if (!(ST1 & C55X_ST1_C54CM)) {
-        v &= ~(s64)0xFFFF;
-    }
-    set_ac(c, d, (u64)v & M40MASK);
+    return keep && (ST1 & C55X_ST1_C54CM) ? v : v & ~(s64)0xFFFF;
 }
 
-/* ACy = acc + p (sub: acc - p) with the adder's overflow rules; acc NULL for
- * a plain product, which has its overflow detected per M40 if ovf. */
+/* What a MAC gives accumulator d: M40(rnd(acc + p)) (sub: acc - p), the
+ * overflow found after rounding; CARRY stays as it is. */
+static s64 mac_sum(C55x *c, int d, s64 acc, s64 p, int sub, int rnd, int m40)
+{
+    s64 r = sub ? acc - p : acc + p;
+    if (rnd) {
+        r = rounded(c, r, 0);
+    }
+    return d_limit(c, d, r, m40, rnd);
+}
+
+/* ACy = acc + p (sub: acc - p); acc NULL for a plain product, which has its
+ * overflow detected per M40 if ovf. */
 static void mac_store(C55x *c, int d, const s64 *acc, s64 p, int sub, int rnd, int ovf)
 {
-    if (acc) {
-        d_addsub(c, d, *acc, p, sub);
-    } else if (ovf) {
-        d_addsub(c, d, 0, p, 0);
+    s64 r;
+    if (acc || ovf) {
+        r = mac_sum(c, d, acc ? *acc : 0, p, sub, rnd, (ST1 & C55X_ST1_M40) != 0);
     } else {
-        set_ac(c, d, (u64)p & M40MASK);
+        r = rnd ? rounded(c, p, 0) : p;
     }
-    if (rnd) {
-        round_ac(c, d);
-    }
+    set_ac(c, d, (u64)r & M40MASK);
 }
 
 /* MPYK[R] K8 / K16, [ACx,] ACy and MACK[R] Tx, K8 / K16, [ACx,] ACy */
@@ -2557,7 +2780,8 @@ static int i_mac_tx(C55x *c, Insn *in)
 }
 
 /* The Smem multiplies (D2h-D5h, F8h): the memory operand signed, both
- * operands unsigned in MPYMU [HYP]; U (T3 = Smem) loads T3 with it. */
+ * operands unsigned in MPYMU [IMG: the 32-bit multiply at 01F78E needs that
+ * for its low words; the manual's "sign extended to 17 bits" cannot be]; U (T3 = Smem) loads T3 with it. */
 static int i_mpym(C55x *c, Insn *in)
 {
     int k = in->b[0] == 0xF8, b = in->b[k ? 3 : 2], u3, rnd, d, s, op;
@@ -2818,10 +3042,8 @@ static int i_acc_shiftw(C55x *c, Insn *in)
         return 1;
     }
     {
-        s64 x = wide ? sx40(v)
-                     : ((ST1 & C55X_ST1_SXMD) ? (s64)(s32)(u32)v : (s64)(u32)v);
-        x = sw >= 0 ? x * ((s64)1 << sw) : x >> -sw;
-        d_addsub(c, d, sx40(c55x_ac(c, d)), x, op == 4);
+        s64 acc = sx40(c55x_ac(c, d));
+        d_addsub(c, d, acc, signed_shift(c, d, shift_in(c, s), sw), op == 4);
         return 1;
     }
 }
@@ -2844,8 +3066,810 @@ static int i_smem_shiftw(C55x *c, Insn *in)
     if (op == 3) {
         return unmodelled(c, in, "this form");
     }
-    d_addsub(c, d, sx40(c55x_ac(c, s)), sw >= 0 ? x * ((s64)1 << sw) : x >> -sw, op == 1);
+    d_addsub(c, d, sx40(c55x_ac(c, s)), signed_shift(c, d, x, sw), op == 1);
     return 1;
+}
+
+/* ---- the rest of Table 6-1, from the manual [ISA, by mnemonic] ---- */
+
+/* A shift by Tx for accumulator d, as signed_shift; a count beyond
+ * -32..31 is an overflow too. */
+static s64 shift_by_tx(C55x *c, int d, s64 x, int t)
+{
+    int far, n = shift_count(c, t, &far);
+    if (far) {
+        ST0 |= acov_bit(d);
+    }
+    return signed_shift(c, d, x, n);
+}
+
+static s64 acc40(C55x *c, int n)
+{
+    return sx40(c55x_ac(c, n));
+}
+
+static void put_acc(C55x *c, int n, s64 v)
+{
+    set_ac(c, n, (u64)v & M40MASK);
+}
+
+/* BCNT ACx, ACy, TCx, Tx: the ones in ACx AND ACy; TCx = an odd number */
+static int i_bcnt(C55x *c, Insn *in)
+{
+    int n = popcount64(c55x_ac(c, (in->b[1] >> 4) & 3) & c55x_ac(c, in->b[2] >> 6));
+    c->mmr[C55X_T0 + ((in->b[2] >> 4) & 3)] = (u16)n;
+    set_tc(c, in->b[2] & 1, n & 1);
+    return 1;
+}
+
+/* CMPAND / CMPOR[U] src RELOP dst, [!]TCy, TCx */
+static int i_cmp_logic(C55x *c, Insn *in)
+{
+    int y = (ST0 & (in->b[2] & 2 ? C55X_ST0_TC2 : C55X_ST0_TC1)) != 0;
+    int s = in->b[1] >> 4, d = in->b[2] >> 4, uns = (in->b[2] >> 2) & 1, r;
+    if (s < 4 && d < 4) {
+        r = relop(in->b[1] >> 2, ac_cmp(c, s, uns), ac_cmp(c, d, uns));
+    } else {
+        u16 a = get_r16(c, s), b = get_r16(c, d);
+        r = uns ? relop(in->b[1] >> 2, a, b) : relop(in->b[1] >> 2, (s16)a, (s16)b);
+    }
+    if (in->b[2] & 8) {
+        y = !y;
+    }
+    set_tc(c, in->b[2] & 1, (in->b[1] & 3) == 1 ? r && y : r || y);
+    return 1;
+}
+
+/* ROL BitOut, src, BitIn, dst / ROR BitIn, src, BitOut, dst: BitIn and
+ * BitOut are CARRY or TC2 */
+static int i_rotate(C55x *c, Insn *in)
+{
+    int s = in->b[1] >> 4, d = in->b[2] >> 4, right = (in->b[2] >> 3) & 1;
+    int bits = d >= 4 ? 16 : (ST1 & C55X_ST1_M40) ? 40
+                                                  : 32;
+    u64 mask = ((u64)1 << bits) - 1, v = logic_val(c, s) & mask;
+    u64 bit_in = (ST0 & (in->b[2] & 2 ? C55X_ST0_TC2 : C55X_ST0_CARRY)) != 0;
+    int out = (int)((v >> (right ? 0 : bits - 1)) & 1);
+    v = right ? v >> 1 | bit_in << (bits - 1) : (v << 1 | bit_in) & mask;
+    if (d < 4) {
+        set_ac(c, d, v);
+    } else {
+        set_r16(c, d, (u16)v);
+    }
+    if (in->b[2] & 1) {
+        set_tc(c, 1, out);
+    } else {
+        set_carry(c, out);
+    }
+    return 1;
+}
+
+/* |ACx(32-16)|, from the multiplier: x 1 or -1 */
+static s64 mac_abs(C55x *c, int n)
+{
+    s32 h = ac_hi17(c, n);
+    return mul17(c, h, h < 0 ? -1 : 1);
+}
+
+/* ADD[R]V, ROUND, SAT[R] [ACx,] ACy */
+static int i_addv_round_sat(C55x *c, Insn *in)
+{
+    int d = in->b[1] >> 6, s = (in->b[1] >> 4) & 3, rnd = in->b[1] & 1;
+    int m40 = (ST1 & C55X_ST1_M40) != 0;
+    s64 v = acc40(c, s);
+    switch ((in->b[1] >> 1) & 7) {
+    case 0:
+        put_acc(c, d, mac_sum(c, d, acc40(c, d), mac_abs(c, s), 0, rnd, m40));
+        return 1;
+    case 5:
+        put_acc(c, d, d_limit(c, d, rounded(c, v, 1), m40, 1));
+        return 1;
+    default: /* SAT[R]: to 32 bits whatever M40 and SATD say */
+        if (rnd) {
+            v = rounded(c, v, 1);
+        }
+        if (v != (s64)(s32)v) {
+            ST0 |= acov_bit(d);
+            v = v < 0 ? -(s64)0x80000000ll : 0x7FFFFFFFll;
+            if (rnd && !(ST1 & C55X_ST1_C54CM)) {
+                v &= ~(s64)0xFFFF;
+            }
+        }
+        put_acc(c, d, v);
+        return 1;
+    }
+}
+
+/* ADD / SUB ACx << Tx, ACy and SFTCC ACx, TCx */
+static int i_5a(C55x *c, Insn *in)
+{
+    int d = in->b[1] >> 6, s = (in->b[1] >> 4) & 3;
+    if (in->b[1] & 2) { /* SFTCC: a left shift while there are two sign bits */
+        u64 v = c55x_ac(c, d);
+        int t = v == 0 || ((v >> 31) ^ (v >> 30)) & 1;
+        if (!t) {
+            set_ac(c, d, v << 1 & M40MASK);
+        }
+        set_tc(c, in->b[1] & 1, t);
+        return 1;
+    }
+    {
+        s64 x = shift_by_tx(c, d, shift_in(c, s), (in->b[1] >> 2) & 3);
+        d_addsub(c, d, acc40(c, d), x, in->b[1] & 1);
+        return 1;
+    }
+}
+
+/* SWAP, SWAPP, SWAP4 [ISA Table 6-2, kkkkkk] */
+static int i_swap(C55x *c, Insn *in)
+{
+    static const struct
+    {
+        u8 a, b, n; /* FSSS numbers of the first two, and how many pairs */
+    } pair[64] = {
+        [0x00] = { 0, 2, 1 },
+        [0x01] = { 1, 3, 1 },
+        [0x04] = { 4, 6, 1 },
+        [0x05] = { 5, 7, 1 },
+        [0x08] = { 8, 10, 1 },
+        [0x09] = { 9, 11, 1 },
+        [0x0C] = { 12, 4, 1 },
+        [0x0D] = { 13, 5, 1 },
+        [0x0E] = { 14, 6, 1 },
+        [0x0F] = { 15, 7, 1 },
+        [0x10] = { 0, 2, 2 },
+        [0x14] = { 4, 6, 2 },
+        [0x18] = { 8, 10, 2 },
+        [0x1C] = { 12, 4, 2 },
+        [0x1E] = { 14, 6, 2 },
+        [0x2C] = { 12, 4, 4 },
+        [0x38] = { 8, 9, 1 },
+    };
+    int k = in->b[1] & 0x3F, i;
+    if (!pair[k].n) {
+        return unmodelled(c, in, "a reserved swap");
+    }
+    for (i = 0; i < pair[k].n; i++) {
+        int a = pair[k].a + i, b = pair[k].b + i;
+        if (a < 4) {
+            u64 v = c55x_ac(c, a);
+            set_ac(c, a, c55x_ac(c, b));
+            set_ac(c, b, v);
+        } else {
+            u16 v = get_r16(c, a);
+            set_r16(c, a, get_r16(c, b));
+            set_r16(c, b, v);
+        }
+    }
+    return 1;
+}
+
+/* AND / OR / XOR k16 << #16, [ACx,] ACy */
+static int i_logic_k16_hi(C55x *c, Insn *in)
+{
+    logic_to(c, (in->b[3] >> 4) & 3, c55x_ac(c, in->b[3] >> 6), (u64)imm16(in, 1) << 16,
+             ((in->b[3] >> 1) & 7) - 2);
+    return 1;
+}
+
+/* ---- the dual-operand instructions, 80h-87h ---- */
+
+/* A 24-bit value and a 16-bit one, as the D-unit ALU works on them when it
+ * is split. */
+typedef struct
+{
+    s32 hi, lo;
+} Dual;
+
+static Dual dual_acc(C55x *c, int n)
+{
+    s64 v = acc40(c, n);
+    Dual r;
+    r.hi = (s32)(v >> 16);
+    r.lo = (s16)(u16)v;
+    return r;
+}
+
+static Dual dual_words(C55x *c, u16 hi, u16 lo)
+{
+    Dual r;
+    r.hi = (s32)d_ext16(c, hi);
+    r.lo = (s16)lo;
+    return r;
+}
+
+/* acc = a op b on both halves: overflow at bits 31 and 15, each saturated
+ * by itself under SATD; CARRY from bit 31. Under C54CM only the high half's
+ * overflow counts and nothing is saturated [ISA ADD dual]. */
+static void dual_alu(C55x *c, int acc, Dual a, Dual b, int sub_hi, int sub_lo)
+{
+    s32 hi = sub_hi ? a.hi - b.hi : a.hi + b.hi, lo = sub_lo ? a.lo - b.lo : a.lo + b.lo;
+    u32 ua = (u32)a.hi & 0xFFFF, ub = (u32)b.hi & 0xFFFF;
+    int c54 = (ST1 & C55X_ST1_C54CM) != 0, sat = !c54 && (ST1 & C55X_ST1_SATD);
+    set_carry(c, sub_hi ? ua >= ub : ua + ub > 0xFFFF);
+    if (hi != (s16)hi) {
+        ST0 |= acov_bit(acc);
+        hi = !sat ? hi : hi < 0 ? -0x8000
+                                : 0x7FFF;
+    }
+    if (lo != (s16)lo && !c54) {
+        ST0 |= acov_bit(acc);
+        lo = !sat ? lo : lo < 0 ? -0x8000
+                                : 0x7FFF;
+    }
+    set_ac(c, acc, (u64)((u32)hi & 0xFFFFFF) << 16 | ((u32)lo & 0xFFFF));
+}
+
+/* MOV ACx, Xmem, Ymem: LO to Xmem, HI to Ymem */
+static int i_mov_ac_xy(C55x *c, Insn *in)
+{
+    u32 xa, ya, v = (u32)c55x_ac(c, in->b[2] & 3);
+    return xy_ea(c, in, 1, &xa, &ya) && wr(c, xa, 0, (u16)v) && wr(c, ya, 0, (u16)(v >> 16));
+}
+
+/* ADD / SUB / MOV Xmem, Ymem, ACx */
+static int i_81(C55x *c, Insn *in)
+{
+    int d = in->b[2] & 3, op = (in->b[2] >> 2) & 3;
+    u32 xa, ya;
+    u16 x, y;
+    if (!xy_ea(c, in, 1, &xa, &ya) || !rd(c, xa, 0, &x) || !rd(c, ya, 0, &y)) {
+        return 0;
+    }
+    if (op == 2) { /* LO(ACx) = Xmem :: HI(ACx) = Ymem */
+        s64 hi = d_limit(c, d, d_ext16(c, y) * 65536, 0, 1);
+        set_ac(c, d, ((u64)hi & M40MASK) | x);
+    } else {
+        s64 a = signed_shift(c, d, d_ext16(c, x), 16), b = signed_shift(c, d, d_ext16(c, y), 16);
+        d_addsub(c, d, a, b, op);
+    }
+    return 1;
+}
+
+/* One MAC unit's work: ACn = the product, or ACn +/- it, or (ACn >> 16) +
+ * it. */
+enum
+{
+    MU_NONE = 0,
+    MU_MPY,
+    MU_MAC,
+    MU_MAS,
+    MU_MAC16
+};
+
+static s64 mac_unit(C55x *c, int op, int n, s64 p, int rnd, int m40)
+{
+    s64 acc = op == MU_MPY ? 0 : acc40(c, n);
+    if (op == MU_MAC16) {
+        acc >>= 16;
+    }
+    return mac_sum(c, n, acc, p, op == MU_MAS, rnd, m40);
+}
+
+/* The two MACs of 82h-85h: Xmem x Cmem for ACx :: Ymem x Cmem for ACy, and
+ * AMAR Xmem :: Ymem x Cmem. Bits uu: the first makes Xmem and Ymem
+ * unsigned, the second Cmem, and the first DD is ACx [IMG: the 32 x 32-bit
+ * multiplies at 021079-02108D, whose low words are the unsigned ones, only
+ * work this way]. */
+static int i_dual_mac(C55x *c, Insn *in)
+{
+    static const u8 unit[4][4][2] = {
+        { { MU_MPY, MU_MPY }, { MU_MAC, MU_MPY }, { MU_MAS, MU_MPY }, { MU_NONE, MU_MPY } },
+        { { MU_MAC, MU_MAC }, { MU_MAS, MU_MAC }, { MU_MAC16, MU_MAC }, { MU_NONE, MU_MAC } },
+        { { MU_MAS, MU_MAC16 }, { MU_NONE, MU_MAC16 }, { MU_MPY, MU_MAC16 }, { MU_MAC16, MU_MAC16 } },
+        { { MU_NONE, MU_MAS }, { MU_MAS, MU_MAS }, { 0, 0 }, { 0, 0 } },
+    };
+    const u8 *u = unit[in->b[0] - 0x82][(in->b[2] >> 2) & 3];
+    int b = in->b[3], x_acc = (b >> 4) & 3, y_acc = (b >> 2) & 3, rnd = b & 1;
+    int m40 = (b & 2) || (ST1 & C55X_ST1_M40);
+    u32 xa, ya, ca;
+    u16 x = 0, y, k;
+    s32 kv;
+    s64 rx = 0, ry;
+    if (!xy_ea(c, in, 1, &xa, &ya) || !cmem_ea(c, in, 1, &ca) || (u[0] && !rd(c, xa, 0, &x)) ||
+        !rd(c, ya, 0, &y) || !rd(c, ca, 0, &k)) {
+        return 0;
+    }
+    kv = b & 0x40 ? (s32)k : (s16)k;
+    if (u[0]) {
+        rx = mac_unit(c, u[0], x_acc, mul17(c, b & 0x80 ? (s32)x : (s16)x, kv), rnd, m40);
+    }
+    ry = mac_unit(c, u[1], y_acc, mul17(c, b & 0x80 ? (s32)y : (s16)y, kv), rnd, m40);
+    if (u[0]) {
+        put_acc(c, x_acc, rx);
+    }
+    put_acc(c, y_acc, ry);
+    return 1;
+}
+
+/* AMAR Xmem, Ymem, Cmem */
+static int i_amar_xyc(C55x *c, Insn *in)
+{
+    u32 a, b;
+    return xy_ea(c, in, 1, &a, &b) && cmem_ea(c, in, 1, &a);
+}
+
+/* FIRSADD / FIRSSUB: ACy += ACx(32-16) x Cmem :: ACx = (Xmem << 16) +/-
+ * (Ymem << 16) */
+static int i_firs(C55x *c, Insn *in)
+{
+    int b = in->b[3], ax = b >> 6, ay = (b >> 2) & 3;
+    u32 xa, ya, ca;
+    u16 x, y, k;
+    s64 r;
+    if (b & 2) {
+        return unmodelled(c, in, "bit U"); /* the syntax has no T3 = */
+    }
+    if (!xy_ea(c, in, 1, &xa, &ya) || !cmem_ea(c, in, 1, &ca) || !rd(c, xa, 0, &x) ||
+        !rd(c, ya, 0, &y) || !rd(c, ca, 0, &k)) {
+        return 0;
+    }
+    r = mac_unit(c, MU_MAC, ay, mul17(c, ac_hi17(c, ax), (s16)k), b & 1, (ST1 & C55X_ST1_M40) != 0);
+    d_addsub(c, ax, signed_shift(c, ax, d_ext16(c, x), 16), signed_shift(c, ax, d_ext16(c, y), 16),
+             (b >> 4) & 1);
+    put_acc(c, ay, r);
+    return 1;
+}
+
+/* 86h: MPYM / MACM / MASM of Xmem x Ymem, MASM / MACM of Xmem x Tx ::
+ * MOV Ymem << #16, LMS, SQDST, ABDST */
+static int i_86(C55x *c, Insn *in)
+{
+    int b = in->b[3], op = b >> 5, p1 = (in->b[2] >> 2) & 3, p2 = in->b[2] & 3, rnd = b & 1;
+    int m40 = (ST1 & C55X_ST1_M40) != 0;
+    s16 t = (s16)c->mmr[C55X_T0 + ((b >> 2) & 3)];
+    u32 xa, ya;
+    u16 x, y;
+    s64 r, xh, yh;
+    if (!xy_ea(c, in, 1, &xa, &ya) || !rd(c, xa, 0, &x) || !rd(c, ya, 0, &y)) {
+        return 0;
+    }
+    if (op < 6 && (b & 2)) { /* U: T3 = Xmem */
+        c->mmr[C55X_T0 + 3] = x;
+    }
+    if (op < 4) { /* ACy = ACx op Xmem x Ymem; [IMG] the first u is Xmem's */
+        s64 acc = op == 0 ? 0 : acc40(c, p1);
+        r = mul17(c, b & 8 ? (s32)x : (s16)x, b & 4 ? (s32)y : (s16)y);
+        if (op == 2) {
+            acc >>= 16;
+        }
+        put_acc(c, p2, mac_sum(c, p2, acc, r, op == 3, rnd, m40 || (b & 0x10)));
+        return 1;
+    }
+    if (op < 6) {
+        r = mac_unit(c, op == 4 ? MU_MAS : MU_MAC, p1, mul17(c, (s16)x, t), rnd, m40);
+        put_acc(c, p2, signed_shift(c, p2, d_ext16(c, y), 16));
+        put_acc(c, p1, r);
+        return 1;
+    }
+    xh = signed_shift(c, p1, d_ext16(c, x), 16);
+    if (op == 6) { /* LMS: ACy += Xmem x Ymem :: ACx = rnd(ACx + (Xmem << 16)) */
+        s64 sum = acc40(c, p1);
+        u64 m = m40 ? M40MASK : 0xFFFFFFFFull;
+        r = mac_unit(c, MU_MAC, p2, mul17(c, (s16)x, (s16)y), 0, m40);
+        set_carry(c, ((u64)sum & m) + ((u64)xh & m) > m);
+        put_acc(c, p1, d_limit(c, p1, rounded(c, sum + xh, 1), m40, 1));
+        put_acc(c, p2, r);
+        return 1;
+    }
+    /* SQDST / ABDST: ACy += HI(ACx) squared, or its absolute value :: ACx =
+     * (Xmem << 16) - (Ymem << 16) */
+    yh = signed_shift(c, p1, d_ext16(c, y), 16);
+    r = b & 0x10 ? mac_abs(c, p1) : mul17(c, ac_hi17(c, p1), ac_hi17(c, p1));
+    r = mac_unit(c, MU_MAC, p2, r, rnd, m40);
+    d_addsub(c, p1, xh, yh, 1);
+    put_acc(c, p2, r);
+    return 1;
+}
+
+/* Accumulator n shifted by sw for a store of its low or high word [ISA MOV
+ * ACx, Smem]: the input 40 bits, signed under SXMD unless uns; rounded if
+ * rnd; if sat, a result that does not fit in 32 bits is saturated. */
+static u32 store_value(C55x *c, int n, int sw, int uns, int rnd, int sat)
+{
+    u64 v = c55x_ac(c, n);
+    s64 x = !uns && (ST1 & C55X_ST1_SXMD) ? sx40(v) : (s64)v, r;
+    int top = uns ? 32 : 31, over;
+    s64 lost = sw < 0 ? (x >> -sw) >> top : x >> (top - sw);
+    over = lost != 0 && (uns || lost != -1);
+    r = sw < 0 ? x >> -sw : (s64)((u64)x << sw);
+    if (rnd) {
+        r = rounded(c, r, 0);
+        if (!over) {
+            lost = r >> top;
+            over = lost != 0 && (uns || lost != -1);
+        }
+    }
+    if (over && sat) {
+        return uns ? 0xFFFFFFFFu : x < 0 ? 0x80000000u
+                                         : 0x7FFFFFFFu;
+    }
+    return (u32)(u64)r;
+}
+
+/* Under C54CM the SST bit saturates what these instructions store. */
+static int sst_on(C55x *c)
+{
+    return (ST1 & C55X_ST1_C54CM) && (ST3 & 1);
+}
+
+/* 87h: an operation on Xmem :: MOV HI(ACx << T2), Ymem (ACy for ADD, SUB),
+ * the accumulator stored being the one before the operation */
+static int i_87(C55x *c, Insn *in)
+{
+    int b = in->b[3], op = b >> 5, s = (in->b[2] >> 2) & 3, d = in->b[2] & 3, far;
+    u32 xa, ya, w;
+    u16 x;
+    s64 r;
+    if (sst_on(c)) {
+        return unmodelled(c, in, "saturation on store (SST)");
+    }
+    if (!xy_ea(c, in, 1, &xa, &ya) || !rd(c, xa, 0, &x)) {
+        return 0;
+    }
+    w = store_value(c, op == 4 || op == 5 ? d : s, shift_count(c, 2, &far), 0, 0, 0);
+    if (op < 3) { /* MPYM / MACM / MASM Xmem, Tx, ACy */
+        s16 t = (s16)c->mmr[C55X_T0 + ((b >> 2) & 3)];
+        if (b & 2) {
+            c->mmr[C55X_T0 + 3] = x;
+        }
+        r = mac_unit(c, op == 0 ? MU_MPY : op == 1 ? MU_MAC
+                                                   : MU_MAS,
+                     d, mul17(c, (s16)x, t), b & 1, (ST1 & C55X_ST1_M40) != 0);
+    } else {
+        r = signed_shift(c, d, d_ext16(c, x), 16);
+        if (op == 4) {
+            r = d_sum(c, d, acc40(c, s), r, 0);
+        } else if (op == 5) {
+            r = d_sum(c, d, r, acc40(c, s), 1);
+        }
+    }
+    put_acc(c, d, r);
+    return wr(c, ya, 0, (u16)(w >> 16));
+}
+
+/* RESET [ISA Table 5-6]: ST0-ST2, T2 and IFR0-1; then the reset vector */
+static int i_reset(C55x *c, Insn *in)
+{
+    (void)in;
+    c->mmr[C55X_T0 + 2] = 0;
+    c->mmr[C55X_IFR0] = 0;
+    c->mmr[C55X_IFR1] = 0;
+    c->mmr[C55X_DP] &= 0x7F;
+    ST0 = 0x3800;
+    ST1 = 0x2920;
+    ST2 = 0x7000;
+    c->loops = 0;
+    c->rpt_state = 0;
+    return c55x_reset_to(c, (u32)c->mmr[C55X_IVPD] << 8);
+}
+
+/* ---- Smem with Cmem, or with a register ---- */
+
+static u32 next_word(u32 a)
+{
+    return (a & ~0xFFFFu) | ((a + 1) & 0xFFFF);
+}
+
+/* DELAY Smem: the word copied to the next address (never circular) */
+static int i_delay(C55x *c, Insn *in)
+{
+    u32 a;
+    int io;
+    u16 v;
+    return smem_ea(c, in, 1, &a, &io) && rd(c, a, io, &v) && wr(c, next_word(a), io, v);
+}
+
+/* MACM[R]Z / MPYM[R] / MACM[R] / MASM[R] [T3 = ]Smem, Cmem, ACx */
+static int i_mac_cmem(C55x *c, Insn *in)
+{
+    static const u8 unit[4] = { MU_MPY, MU_MAC, MU_MAS, MU_NONE };
+    int b = in->b[2], d = (b >> 4) & 3, z = in->b[0] == 0xD0, io;
+    u32 a, ca;
+    u16 v, k;
+    if (!smem_ea(c, in, 1, &a, &io) || !cmem_ea(c, in, 1, &ca) || !rd(c, a, io, &v) ||
+        !rd(c, ca, 0, &k)) {
+        return 0;
+    }
+    if (b & 0x80) {
+        c->mmr[C55X_T0 + 3] = v;
+    }
+    put_acc(c, d, mac_unit(c, z ? MU_MAC : unit[(b >> 2) & 3], d, mul17(c, (s16)v, (s16)k), (b >> 6) & 1, (ST1 & C55X_ST1_M40) != 0));
+    return !z || wr(c, next_word(a), io, v);
+}
+
+/* The registers DCh loads from and E5h stores to memory, by the bits that
+ * number them: with xx10 and with xx11 at the end of a load (10xx, 11xx of
+ * a store). */
+static const u8 ctl_reg[16] = { C55X_DP, C55X_CDP, C55X_BSA01, C55X_BSA01 + 1,
+                                C55X_BSA01 + 2, C55X_BSA01 + 3, C55X_BSAC, C55X_SP,
+                                C55X_SSP, C55X_BK03, C55X_BK47, C55X_BKC,
+                                C55X_DPH, 0, 0, C55X_PDP };
+static const u8 loop_reg[8] = { C55X_CSR, C55X_BRC0, C55X_BRC1, C55X_TRN0, C55X_TRN1, 0, 0, 0 };
+
+/* MOV Smem, DP ... TRN1 */
+static int i_load_ctl(C55x *c, Insn *in)
+{
+    int r = in->b[2] & 1 ? loop_reg[(in->b[2] >> 4) & 7] : ctl_reg[in->b[2] >> 4];
+    u16 v;
+    if (!smem_rd(c, in, &v)) {
+        return 0;
+    }
+    return mmr_write(c, (u32)r, v); /* it knows their widths, and BRS1 */
+}
+
+/* MOV DP ... TRN1, Smem */
+static int i_store_ctl(C55x *c, Insn *in)
+{
+    return smem_wr(c, in, c->mmr[in->b[2] & 4 ? loop_reg[(in->b[2] >> 4) & 7] : ctl_reg[in->b[2] >> 4]]);
+}
+
+/* ADD / SUB / MOV Smem << Tx and ADDSUB2CC Smem, ACx, Tx, TC1, TC2, ACy */
+static int i_dd(C55x *c, Insn *in)
+{
+    int b = in->b[2], s = b >> 6, d = (b >> 4) & 3, t = (b >> 2) & 3, op = b & 3;
+    int sub = op == 2 ? !(ST0 & C55X_ST0_TC1) : op;
+    u16 v;
+    s64 x;
+    if (!smem_rd(c, in, &v)) {
+        return 0;
+    }
+    x = d_ext16(c, v);
+    x = op == 2 && (ST0 & C55X_ST0_TC2) ? signed_shift(c, d, x, 16) : shift_by_tx(c, d, x, t);
+    if (op == 3) {
+        if (b & 0x40) {
+            x = d_limit(c, d, rounded(c, x, 0), (ST1 & C55X_ST1_M40) != 0, 1);
+        }
+        put_acc(c, d, x);
+    } else {
+        d_addsub(c, d, acc40(c, s), x, sub);
+    }
+    return 1;
+}
+
+/* DEh: ADDSUBCC, ADD / SUB with Smem << #16, ADDSUB / SUBADD Tx, Smem */
+static int i_de(C55x *c, Insn *in)
+{
+    int b = in->b[2], s = b >> 6, d = (b >> 4) & 3, op = b & 0xF, sub;
+    int tc1 = (ST0 & C55X_ST0_TC1) != 0, tc2 = (ST0 & C55X_ST0_TC2) != 0;
+    u16 v, carry = ST0 & C55X_ST0_CARRY;
+    s64 x;
+    if (!smem_rd(c, in, &v)) {
+        return 0;
+    }
+    if (op & 8) { /* HI(ACx) = Smem +/- Tx :: LO(ACx) = Smem -/+ Tx */
+        u16 t = c->mmr[C55X_T0 + s];
+        dual_alu(c, d, dual_words(c, v, v), dual_words(c, t, t), op & 1, !(op & 1));
+        return 1;
+    }
+    if (op == 2 && tc2) { /* ADDSUBCC with two conditions: a move */
+        put_acc(c, d, d_limit(c, d, acc40(c, s), (ST1 & C55X_ST1_M40) != 0, 0));
+        return 1;
+    }
+    x = signed_shift(c, d, d_ext16(c, v), 16);
+    if (op == 6) {
+        d_addsub(c, d, x, acc40(c, s), 1);
+        return 1;
+    }
+    sub = op == 5 || op == 4 ? op == 5 : !(op == 1 ? tc2 : tc1);
+    d_addsub(c, d, acc40(c, s), x, sub);
+    /* ADD can only set CARRY and SUB only clear it [TRM 2.10.1.2] */
+    if (op == 4) {
+        ST0 |= carry;
+    } else if (op == 5 && !carry) {
+        ST0 = (u16)(ST0 & ~C55X_ST0_CARRY);
+    }
+    return 1;
+}
+
+/* A byte of a word, extended for a register: signed for TAx, by SXMD for
+ * an accumulator, unless uns */
+static s64 byte_of(C55x *c, u16 w, int low, int uns, int d)
+{
+    u8 v = (u8)(low ? w : w >> 8);
+    return uns || (d < 4 && !(ST1 & C55X_ST1_SXMD)) ? (s64)v : (s64)(s8)v;
+}
+
+/* MOV [uns(]high_byte / low_byte(Smem)[)], dst */
+static int i_mov_byte_dst(C55x *c, Insn *in)
+{
+    int d = in->b[2] >> 4;
+    u16 w;
+    s64 v;
+    if (!smem_rd(c, in, &w)) {
+        return 0;
+    }
+    v = byte_of(c, w, in->b[2] & 2, in->b[2] & 1, d);
+    if (d < 4) {
+        put_acc(c, d, v);
+    } else {
+        set_r16(c, d, (u16)v);
+    }
+    return 1;
+}
+
+/* MOV low_byte (E1h) / high_byte (E2h) (Smem) << #SHIFTW, ACx */
+static int i_mov_byte_shift(C55x *c, Insn *in)
+{
+    int d = in->b[2] >> 6, sw = (s8)(u8)(in->b[2] << 2) >> 2;
+    u16 w;
+    if (!smem_rd(c, in, &w)) {
+        return 0;
+    }
+    put_acc(c, d, signed_shift(c, d, byte_of(c, w, in->b[0] == 0xE1, 0, d), sw));
+    return 1;
+}
+
+/* MOV src, high_byte / low_byte(Smem): the other byte stays */
+static int i_mov_src_byte(C55x *c, Insn *in)
+{
+    u16 v, s = get_r16(c, in->b[2] >> 4);
+    u32 a;
+    int io;
+    if (!smem_ea(c, in, 1, &a, &io) || !rd(c, a, io, &v)) {
+        return 0;
+    }
+    return wr(c, a, io, in->b[2] & 1 ? (u16)((v & 0xFF00) | (s & 0xFF)) : (u16)(s << 8 | (v & 0xFF)));
+}
+
+/* ADD Smem, CARRY / SUB Smem, BORROW, [ACx,] ACy */
+static int i_add_carry(C55x *c, Insn *in)
+{
+    int b = in->b[2], s = b >> 6, d = (b >> 4) & 3, sub = (b >> 1) & 1;
+    int m40 = (ST1 & C55X_ST1_M40) != 0, cy = (ST0 & C55X_ST0_CARRY) != 0;
+    u64 m = m40 ? M40MASK : 0xFFFFFFFFull, ua, ub;
+    u16 w;
+    s64 x, acc = acc40(c, s);
+    if (!smem_rd(c, in, &w)) {
+        return 0;
+    }
+    x = b & 1 ? (s64)w : d_ext16(c, w);
+    ua = (u64)acc & m;
+    ub = ((u64)x & m) + (u64)(sub ? !cy : cy);
+    set_carry(c, sub ? ua >= ub : ua + ub > m);
+    x += sub ? !cy : cy;
+    put_acc(c, d, d_limit(c, d, sub ? acc - x : acc + x, m40, 0));
+    return 1;
+}
+
+/* PSH src, Smem / POP dst, Smem: src and dst at the top of the stack, Smem
+ * below them; [HYP] the address is formed before SP moves */
+static int i_pshpop_smem(C55x *c, Insn *in)
+{
+    int r = in->b[2] >> 4, io;
+    u32 a;
+    u16 v, w;
+    if (!smem_ea(c, in, 1, &a, &io)) {
+        return 0;
+    }
+    if (!(in->b[2] & 4)) {
+        return rd(c, a, io, &v) && push(c, 0, v) && push(c, 0, get_r16(c, r));
+    }
+    if (!pop(c, 0, &v) || !pop(c, 0, &w)) {
+        return 0;
+    }
+    if (r < 4) {
+        c->mmr[ac_base(r)] = v;
+    } else {
+        set_r16(c, r, v);
+    }
+    return wr(c, a, io, w);
+}
+
+/* The stores of a shifted, rounded or saturated accumulator: E7h (by Tx),
+ * E8h (not shifted), E9h and EAh (by #SHIFTW), FAh (that, with the rest) */
+static int i_store_shifted(C55x *c, Insn *in)
+{
+    int b = in->b[2], s = b >> 6, sw = 0, rnd = 0, sat = 0, uns = 0, far;
+    u32 v;
+    if (sst_on(c)) {
+        return unmodelled(c, in, "saturation on store (SST)");
+    }
+    switch (in->b[0]) {
+    case 0xE7:
+        sw = shift_count(c, (b >> 4) & 3, &far);
+        if (b & 8) { /* 10x% and 11u%: HI() */
+            rnd = b & 1;
+            sat = (b >> 2) & 1;
+            uns = sat && (b & 2);
+        }
+        break;
+    case 0xE8:
+        rnd = b & 1;
+        sat = (b >> 2) & 1;
+        uns = sat && (b & 2);
+        break;
+    default: /* E9h, EAh SSSHIFTW; FAh uxSHIFTW SSxxx?x% */
+        sw = (s8)(u8)(b << 2) >> 2;
+        if (in->b[0] == 0xFA) {
+            s = in->b[3] >> 6;
+            rnd = in->b[3] & 1;
+            sat = (in->b[3] >> 2) & 1;
+            uns = sat && (b & 0x80);
+        }
+        break;
+    }
+    v = store_value(c, s, sw, uns, rnd, sat);
+    if (in->b[0] == 0xE9 || (in->b[0] == 0xE7 && !(b & 8))) {
+        return smem_wr(c, in, (u16)v); /* LO() */
+    }
+    return smem_wr(c, in, (u16)(v >> 16));
+}
+
+/* MOV [uns(]saturate(ACx)[)], dbl(Lmem) and MOV ACx >> #1, dual(Lmem) */
+static int i_store_long(C55x *c, Insn *in)
+{
+    int s = (in->b[2] >> 4) & 3, io;
+    u32 a, v;
+    if (sst_on(c)) {
+        return unmodelled(c, in, "saturation on store (SST)");
+    }
+    if ((in->b[2] & 0xF) == 0xD) {
+        u32 w = (u32)c55x_ac(c, s);
+        v = ((u32)(d_ext16(c, (u16)(w >> 16)) >> 1) & 0xFFFF) << 16 |
+            ((u32)(d_ext16(c, (u16)w) >> 1) & 0xFFFF);
+    } else {
+        v = store_value(c, s, 0, (in->b[2] >> 1) & 1, 0, 1);
+    }
+    return smem_ea(c, in, 2, &a, &io) && wr32(c, a, io, v);
+}
+
+/* EEh: the dual 16-bit arithmetic with dual(Lmem) and ACx, or Tx twice */
+static int i_dual_lmem(C55x *c, Insn *in)
+{
+    int b = in->b[2], s = b >> 6, d = (b >> 4) & 3, op = (b >> 1) & 7, io;
+    u16 t = c->mmr[C55X_T0 + s];
+    u32 a, v;
+    Dual m, x;
+    if (!smem_ea(c, in, 2, &a, &io) || !rd32(c, a, io, &v)) {
+        return 0;
+    }
+    m = dual_words(c, (u16)(v >> 16), (u16)v);
+    x = op < 3 ? dual_acc(c, s) : dual_words(c, t, t);
+    switch (op) {
+    case 0: /* ACy = ACx + Lmem */
+        dual_alu(c, d, x, m, 0, 0);
+        break;
+    case 1: /* ACy = ACx - Lmem */
+    case 3: /* ACx = Tx - Lmem */
+        dual_alu(c, d, x, m, 1, 1);
+        break;
+    case 2: /* ACy = Lmem - ACx */
+    case 5: /* ACx = Lmem - Tx */
+        dual_alu(c, d, m, x, 1, 1);
+        break;
+    case 4:
+        dual_alu(c, d, m, x, 0, 0);
+        break;
+    case 6: /* ADDSUB: + in the high half, - in the low one */
+        dual_alu(c, d, m, x, 0, 1);
+        break;
+    default: /* SUBADD */
+        dual_alu(c, d, m, x, 1, 0);
+        break;
+    }
+    return 1;
+}
+
+/* EFh: MOV between Cmem and Smem, dbl(Lmem) */
+static int i_mov_cmem(C55x *c, Insn *in)
+{
+    int op = (in->b[2] >> 2) & 3, words = op & 2 ? 2 : 1, io;
+    u32 a, ca, v;
+    u16 w;
+    if (!smem_ea(c, in, words, &a, &io) || !cmem_ea(c, in, words, &ca)) {
+        return 0;
+    }
+    switch (op) {
+    case 0:
+        return rd(c, ca, 0, &w) && wr(c, a, io, w);
+    case 1:
+        return rd(c, a, io, &w) && wr(c, ca, 0, w);
+    case 2:
+        return rd32(c, ca, 0, &v) && wr32(c, a, io, v);
+    default:
+        return rd32(c, a, io, &v) && wr32(c, ca, 0, v);
+    }
 }
 
 typedef struct
@@ -3095,6 +4119,150 @@ static const HandlerOf handlers[] = {
     { "11111001AAAAAAAIuxSHIFTWSSDD01xx", i_smem_shiftw },
     { "11111001AAAAAAAIuxSHIFTWxxDD10xx", i_smem_shiftw },
     { "0001000EDDSS0111xxSHIFTW", i_sft_acc },
+    { "0001000EDDSS0110xxSHIFTW", i_sft_acc },
+    { "0001000ExxSS1010SSddxxxt", i_bcnt },
+    { "0001001EFSSScc01FDDD0utt", i_cmp_logic },
+    { "0001001EFSSScc01FDDD1utt", i_cmp_logic },
+    { "0001001EFSSScc10FDDD0utt", i_cmp_logic },
+    { "0001001EFSSScc10FDDD1utt", i_cmp_logic },
+    { "0001001EFSSSxx11FDDD0xvv", i_rotate },
+    { "0001001EFSSSxx11FDDD1xvv", i_rotate },
+    { "0101010EDDSS000%", i_addv_round_sat },
+    { "0101010EDDSS101%", i_addv_round_sat },
+    { "0101010EDDSS110%", i_addv_round_sat },
+    { "0101101EDDSSss00", i_5a },
+    { "0101101EDDSSss01", i_5a },
+    { "0101101EDDxxxx1t", i_5a },
+    { "0101110EDDSSss10", i_sft_tx },
+    { "0101111E00kkkkkk", i_swap },
+    { "01111010kkkkkkkkkkkkkkkkSSDD010x", i_logic_k16_hi },
+    { "01111010kkkkkkkkkkkkkkkkSSDD011x", i_logic_k16_hi },
+    { "01111010kkkkkkkkkkkkkkkkSSDD100x", i_logic_k16_hi },
+    { "10000000XXXMMMYYYMMM10SS", i_mov_ac_xy },
+    { "10000001XXXMMMYYYMMM00DD", i_81 },
+    { "10000001XXXMMMYYYMMM01DD", i_81 },
+    { "10000001XXXMMMYYYMMM10DD", i_81 },
+    { "10000010XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
+    { "10000010XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
+    { "10000010XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
+    { "10000010XXXMMMYYYMMM11mmuuxxDDg%", i_dual_mac },
+    { "10000011XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
+    { "10000011XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
+    { "10000011XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
+    { "10000011XXXMMMYYYMMM11mmuuxxDDg%", i_dual_mac },
+    { "10000100XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
+    { "10000100XXXMMMYYYMMM01mmuuxxDDg%", i_dual_mac },
+    { "10000100XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
+    { "10000100XXXMMMYYYMMM11mmuuDDDDg%", i_dual_mac },
+    { "10000101XXXMMMYYYMMM00mmuuxxDDg%", i_dual_mac },
+    { "10000101XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
+    { "10000101XXXMMMYYYMMM10mmxxxxxxxx", i_amar_xyc },
+    { "10000101XXXMMMYYYMMM11mmDDx0DDU%", i_firs },
+    { "10000101XXXMMMYYYMMM11mmDDx1DDU%", i_firs },
+    { "10000110XXXMMMYYYMMMxxDD000guuU%", i_86 },
+    { "10000110XXXMMMYYYMMMSSDD001guuU%", i_86 },
+    { "10000110XXXMMMYYYMMMSSDD010guuU%", i_86 },
+    { "10000110XXXMMMYYYMMMSSDD011guuU%", i_86 },
+    { "10000110XXXMMMYYYMMMDDDD100xssU%", i_86 },
+    { "10000110XXXMMMYYYMMMDDDD101xssU%", i_86 },
+    { "10000110XXXMMMYYYMMMDDDD110xxxx%", i_86 },
+    { "10000110XXXMMMYYYMMMDDDD1110xxn%", i_86 },
+    { "10000110XXXMMMYYYMMMDDDD1111xxn%", i_86 },
+    { "10000111XXXMMMYYYMMMSSDD000xssU%", i_87 },
+    { "10000111XXXMMMYYYMMMSSDD001xssU%", i_87 },
+    { "10000111XXXMMMYYYMMMSSDD010xssU%", i_87 },
+    { "10000111XXXMMMYYYMMMSSDD100xxxxx", i_87 },
+    { "10000111XXXMMMYYYMMMSSDD101xxxxx", i_87 },
+    { "10000111XXXMMMYYYMMMSSDD110xxxxx", i_87 },
+    { "10010100xxxxxxxx", i_reset },
+    { "10110110AAAAAAAI", i_delay },
+    { "11010000AAAAAAAIU%DDxxmm", i_mac_cmem },
+    { "11010001AAAAAAAIU%DD00mm", i_mac_cmem },
+    { "11010001AAAAAAAIU%DD01mm", i_mac_cmem },
+    { "11010001AAAAAAAIU%DD10mm", i_mac_cmem },
+    { "11011100AAAAAAAI0000xx10", i_load_ctl },
+    { "11011100AAAAAAAI0001xx10", i_load_ctl },
+    { "11011100AAAAAAAI0010xx10", i_load_ctl },
+    { "11011100AAAAAAAI0011xx10", i_load_ctl },
+    { "11011100AAAAAAAI0100xx10", i_load_ctl },
+    { "11011100AAAAAAAI0101xx10", i_load_ctl },
+    { "11011100AAAAAAAI0110xx10", i_load_ctl },
+    { "11011100AAAAAAAI0111xx10", i_load_ctl },
+    { "11011100AAAAAAAI1000xx10", i_load_ctl },
+    { "11011100AAAAAAAI1001xx10", i_load_ctl },
+    { "11011100AAAAAAAI1010xx10", i_load_ctl },
+    { "11011100AAAAAAAI1011xx10", i_load_ctl },
+    { "11011100AAAAAAAI1100xx10", i_load_ctl },
+    { "11011100AAAAAAAI1111xx10", i_load_ctl },
+    { "11011100AAAAAAAIx000xx11", i_load_ctl },
+    { "11011100AAAAAAAIx001xx11", i_load_ctl },
+    { "11011100AAAAAAAIx010xx11", i_load_ctl },
+    { "11011100AAAAAAAIx011xx11", i_load_ctl },
+    { "11011100AAAAAAAIx100xx11", i_load_ctl },
+    { "11011101AAAAAAAISSDDss00", i_dd },
+    { "11011101AAAAAAAISSDDss01", i_dd },
+    { "11011101AAAAAAAISSDDss10", i_dd },
+    { "11011101AAAAAAAIx%DDss11", i_dd },
+    { "11011110AAAAAAAISSDD0000", i_de },
+    { "11011110AAAAAAAISSDD0001", i_de },
+    { "11011110AAAAAAAISSDD0010", i_de },
+    { "11011110AAAAAAAISSDD0100", i_de },
+    { "11011110AAAAAAAISSDD0101", i_de },
+    { "11011110AAAAAAAISSDD0110", i_de },
+    { "11011110AAAAAAAIssDD1000", i_de },
+    { "11011110AAAAAAAIssDD1001", i_de },
+    { "11011111AAAAAAAIFDDD000u", i_mov_byte_dst },
+    { "11011111AAAAAAAIFDDD001u", i_mov_byte_dst },
+    { "11011111AAAAAAAISSDD100u", i_add_carry },
+    { "11011111AAAAAAAISSDD101u", i_add_carry },
+    { "11100001AAAAAAAIDDSHIFTW", i_mov_byte_shift },
+    { "11100010AAAAAAAIDDSHIFTW", i_mov_byte_shift },
+    { "11100100AAAAAAAIFSSSx0xx", i_pshpop_smem },
+    { "11100100AAAAAAAIFDDDx1xx", i_pshpop_smem },
+    { "11100101AAAAAAAIFSSS01x0", i_mov_src_byte },
+    { "11100101AAAAAAAIFSSS01x1", i_mov_src_byte },
+    { "11100101AAAAAAAI000010xx", i_store_ctl },
+    { "11100101AAAAAAAI000110xx", i_store_ctl },
+    { "11100101AAAAAAAI001010xx", i_store_ctl },
+    { "11100101AAAAAAAI001110xx", i_store_ctl },
+    { "11100101AAAAAAAI010010xx", i_store_ctl },
+    { "11100101AAAAAAAI010110xx", i_store_ctl },
+    { "11100101AAAAAAAI011010xx", i_store_ctl },
+    { "11100101AAAAAAAI011110xx", i_store_ctl },
+    { "11100101AAAAAAAI100010xx", i_store_ctl },
+    { "11100101AAAAAAAI100110xx", i_store_ctl },
+    { "11100101AAAAAAAI101010xx", i_store_ctl },
+    { "11100101AAAAAAAI101110xx", i_store_ctl },
+    { "11100101AAAAAAAI110010xx", i_store_ctl },
+    { "11100101AAAAAAAI111110xx", i_store_ctl },
+    { "11100101AAAAAAAIx00011xx", i_store_ctl },
+    { "11100101AAAAAAAIx00111xx", i_store_ctl },
+    { "11100101AAAAAAAIx01011xx", i_store_ctl },
+    { "11100101AAAAAAAIx01111xx", i_store_ctl },
+    { "11100101AAAAAAAIx10011xx", i_store_ctl },
+    { "11100111AAAAAAAISSss00xx", i_store_shifted },
+    { "11100111AAAAAAAISSss10x%", i_store_shifted },
+    { "11100111AAAAAAAISSss11u%", i_store_shifted },
+    { "11101000AAAAAAAISSxxx0x%", i_store_shifted },
+    { "11101000AAAAAAAISSxxx1u%", i_store_shifted },
+    { "11101001AAAAAAAISSSHIFTW", i_store_shifted },
+    { "11101010AAAAAAAISSSHIFTW", i_store_shifted },
+    { "11101011AAAAAAAIxxSS10u1", i_store_long },
+    { "11101011AAAAAAAIxxSS1101", i_store_long },
+    { "11101110AAAAAAAISSDD000x", i_dual_lmem },
+    { "11101110AAAAAAAISSDD001x", i_dual_lmem },
+    { "11101110AAAAAAAISSDD010x", i_dual_lmem },
+    { "11101110AAAAAAAIssDD011x", i_dual_lmem },
+    { "11101110AAAAAAAIssDD100x", i_dual_lmem },
+    { "11101110AAAAAAAIssDD101x", i_dual_lmem },
+    { "11101110AAAAAAAIssDD110x", i_dual_lmem },
+    { "11101110AAAAAAAIssDD111x", i_dual_lmem },
+    { "11101111AAAAAAAIxxxx00mm", i_mov_cmem },
+    { "11101111AAAAAAAIxxxx01mm", i_mov_cmem },
+    { "11101111AAAAAAAIxxxx10mm", i_mov_cmem },
+    { "11101111AAAAAAAIxxxx11mm", i_mov_cmem },
+    { "11111010AAAAAAAIxxSHIFTWSSxxx0x%", i_store_shifted },
+    { "11111010AAAAAAAIuxSHIFTWSSxxx1x%", i_store_shifted },
 };
 
 static void build_index(void)
@@ -3207,13 +4375,17 @@ static int address_phase(C55x *c, Insn *in)
         !strncmp(syn, "AMAR", 4)) {
         return in->fn(c, in);
     }
-    if (strstr(syn, "Xmem") || strstr(syn, "Cmem")) {
-        return unmodelled(c, in, "XCCPART over dual-operand addressing");
+    if (in->fn == i_swap && (in->b[1] & 0x3F) != 0 && (in->b[1] & 0x3E) != 0x10 &&
+        (in->b[1] & 0x3F) != 1) {
+        return in->fn(c, in); /* ARx and Tx are swapped in the address phase */
     }
-    if (in->smem >= 0) {
-        return smem_ea(c, in, strstr(syn, "Lmem") ? 2 : 1, &a, &io);
+    if (strstr(syn, "Xmem") && !xy_ea(c, in, strstr(syn, "dbl(Xmem)") ? 2 : 1, &a, &a)) {
+        return 0;
     }
-    return 1;
+    if (in->smem >= 0 && !smem_ea(c, in, strstr(syn, "Lmem") ? 2 : 1, &a, &io)) {
+        return 0;
+    }
+    return !strstr(syn, "Cmem") || cmem_ea(c, in, strstr(syn, "Lmem") ? 2 : 1, &a);
 }
 
 static int run_or_skip(C55x *c, Insn *in, int skip)
@@ -3312,6 +4484,19 @@ static int decode_step(C55x *c, u32 pc, Slot *s)
     u32 end;
     s->pc = C55X_NO_PC;
     s->pair = PAIR_NONE;
+    if (decode_dual(c, pc, &s->a, &s->b)) {
+        /* both read memory before either writes it: the one that loads, if
+         * one does, goes first */
+        if (stores(&s->a) && !stores(&s->b)) {
+            Insn a = s->a;
+            s->a = s->b;
+            s->b = a;
+        }
+        s->pair = PAIR_BOTH;
+        s->pc = pc;
+        s->end = s->a.next;
+        return 1;
+    }
     if (!decode(c, pc, &s->a)) {
         return 0;
     }
@@ -3608,20 +4793,24 @@ static int disasm_fields(const Insn *in, char *out, int cap)
 int c55x_disasm(C55x *c, u32 pc, char *out, int cap)
 {
     Insn in[2];
-    int i, k, n = 0, total = 0, count = 1;
-    if (!quiet_decode(c, pc, &in[0])) {
+    int i, k, n = 0, total = 0, count = 1, dual = decode_dual(c, pc, &in[0], &in[1]);
+    if (!dual && !quiet_decode(c, pc, &in[0])) {
         snprintf(out, (size_t)cap, "%06X: ??", (unsigned)pc);
         return 0;
     }
-    if (quiet_decode(c, pc + (u32)in[0].len, &in[1]) && pairs_with(&in[0], &in[1])) {
+    if (dual || (quiet_decode(c, pc + (u32)in[0].len, &in[1]) && pairs_with(&in[0], &in[1]))) {
         count = 2;
     }
     n += snprintf(out + n, (size_t)(cap - n), "%06X: ", (unsigned)pc);
     for (i = 0; i < count; i++) {
-        for (k = 0; k < in[i].len && n < cap - 3; k++) {
-            n += snprintf(out + n, (size_t)(cap - n), "%02X", in[i].b[k]);
+        int len = !dual ? in[i].len : i ? 0
+                                        : (int)(in[0].next - pc);
+        for (k = 0; k < len && n < cap - 3; k++) {
+            u8 v = 0;
+            pbyte(c, pc + (u32)(total + k), &v);
+            n += snprintf(out + n, (size_t)(cap - n), "%02X", v);
         }
-        total += in[i].len;
+        total += len;
     }
     for (; n < 8 + 24 && n < cap - 1; n++) {
         out[n] = ' ';

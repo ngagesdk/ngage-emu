@@ -1604,6 +1604,24 @@ What running it showed [IMG]:
   `ED ... XSSS 0101`; the image uses `EB ... XSSS 0101` (about 3,900 times,
   with XAR0-3, XSP and XSSP numbers), so RETA's store is `EB ... xxxx 0100`.
   tools/c55x_optable.py applies the correction.
+- Soft-dual pairs. SPRU374G 2.4 describes two memory instructions in
+  parallel, both with dual AR indirect operands, but neither its text nor
+  Table 6-1 gives the opcode. The image has it, in the MP3 decoder and
+  elsewhere: `10001hhh XXXMMMYY YMMMllll`, the first instruction's opcode
+  byte, what follows its AAAAAAAI byte, then what follows the second's.
+  XXXMMM is the first instruction's operand, YYYMMM the second's, coded as
+  Xmem and Ymem are; the second's opcode byte is 1hhhllll.
+  `8D 61 8F DF 15 05` (0x021C70) is `MOV uns(*AR3), AC1 || MOV uns(*AR3),
+  AC0`, `8A 01 0C A5` (0x01F91F) `MOV *AR0, T1 || MOV *AR2, AR4`,
+  `8D 26 03 BD 1D` (0x0210A8) `MOV HI(AC1), *AR1+ || MPYMU *AR4, T1, AC1`.
+- In the dual multiplies (82h-85h) Table 6-1 writes the uns() bits as uu
+  and both accumulators as DDDD. The 32 x 32-bit multiplies at 0x02106E
+  only work if the first u is Xmem's and Ymem's, the second Cmem's, and
+  the first DD the accumulator of Xmem's product. In 86h the first u is
+  Xmem's, the second Ymem's (0x021007).
+- MPYMU multiplies two unsigned numbers: the 32-bit multiply at 0x01F78E
+  needs that for its low words, though SPRU374G says "sign extended to 17
+  bits" there too.
 - No chip name in the image; the only library tag is "CSL VERSION 1.05".
 
 ### The audio DSP's peripherals
