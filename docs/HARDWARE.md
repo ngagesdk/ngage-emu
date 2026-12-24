@@ -1592,10 +1592,18 @@ What running it showed [IMG]:
   the instruction it controls, as its partner: 276 uses, about 100 of
   them before a branch, call or return, which XCC may not control; the
   link's receive decoder (`BAND; OR; XCCPART !TC1; ADD #1, T0` at
-  0x004675) only yields the byte this way. 96h controls its partner
-  after it, 9Fh the next instruction.
+  0x004675) only yields the byte this way. 96h (not paired) and 9Fh
+  (paired with the instruction before) control the next instruction, both
+  of them where that is a pair: the MP3 decoder's `XCC TC1 & !TC2; ADD T1,
+  T2 || SFTS AC0, T1` (0x031D91) reads the song's numbers wrong if only
+  the ADD is.
 - In a pair the second instruction reads the registers as they were
   before the first wrote them (`MOV #1, AR3 || ADD AR3, AR2` at 0x03FC4F).
+  AADD, AMOV and ASUB are the exception: they are done in the address
+  phase, before the other reads its operands. `ASUB #40h, AR4 || PSH AR3,
+  AR4` (0x033A88) in the MP3 decoder's synthesis filter must push the new
+  AR4: with it the filter's output is the MP3 standard's formula to the
+  last bit or so, with the old one a jump comes every 32 samples.
 - A write to BRC1 also loads BRS1 [SPRU371F 2.9.2]: the firmware sets
   BRC1 once for a nested loop that runs many times.
 - The parallel-enable bit is in the second instruction of a pair
@@ -1604,16 +1612,26 @@ What running it showed [IMG]:
   `ED ... XSSS 0101`; the image uses `EB ... XSSS 0101` (about 3,900 times,
   with XAR0-3, XSP and XSSP numbers), so RETA's store is `EB ... xxxx 0100`.
   tools/c55x_optable.py applies the correction.
+- NOP_16 is in SPRU374G's text but not in Table 6-1: it is 5Eh 80h, the
+  filler before aligned routines (`48 04 | 5E 80 21`: RET, then NOP_16 ||
+  NOP).
 - Soft-dual pairs. SPRU374G 2.4 describes two memory instructions in
   parallel, both with dual AR indirect operands, but neither its text nor
-  Table 6-1 gives the opcode. The image has it, in the MP3 decoder and
-  elsewhere: `10001hhh XXXMMMYY YMMMllll`, the first instruction's opcode
-  byte, what follows its AAAAAAAI byte, then what follows the second's.
-  XXXMMM is the first instruction's operand, YYYMMM the second's, coded as
-  Xmem and Ymem are; the second's opcode byte is 1hhhllll.
-  `8D 61 8F DF 15 05` (0x021C70) is `MOV uns(*AR3), AC1 || MOV uns(*AR3),
-  AC0`, `8A 01 0C A5` (0x01F91F) `MOV *AR0, T1 || MOV *AR2, AR4`,
-  `8D 26 03 BD 1D` (0x0210A8) `MOV HI(AC1), *AR1+ || MPYMU *AR4, T1, AC1`.
+  Table 6-1 gives the opcode. The image has it in many places, most of
+  them in the MP3 decoder: `10001hhh XXXMMMYY YMMMllll`, the second
+  instruction's opcode byte, what follows the first's AAAAAAAI byte, then
+  what follows the second's. The first's opcode byte is 1hhhllll, its
+  operand XXXMMM, the second's YYYMMM, coded as Xmem and Ymem are.
+  `8D 49 8F DF 15 05` (0x45301C, shifting a buffer by a byte) is
+  `MOV uns(*AR2-), AC1 || MOV uns(*AR3), AC0`; a butterfly at 0x03220D
+  has `8E 5D FD EB A2 38`, `SUB dbl(*AR2(T0)), AC2 || MOV AC3,
+  dbl(*AR3(T0))`.
+- With 1xh as the second opcode byte the same form pairs a memory
+  instruction with AADD, AMOV or ASUB: `10001hhh AAAAAAAI FDDDllll
+  0001oooo`, the memory instruction's remaining bytes, then PPPPPPPP (or
+  FSSSxxxx); oooo is what opcode 14h has in its third byte. Any single
+  data memory operand goes, CDP's too: `8E 2B CD 1C 28 3E` is `MOV
+  dbl(*AR1(T0)), AC2 || AADD #3Eh, AR4`.
 - In the dual multiplies (82h-85h) Table 6-1 writes the uns() bits as uu
   and both accumulators as DDDD. The 32 x 32-bit multiplies at 0x02106E
   only work if the first u is Xmem's and Ymem's, the second Cmem's, and

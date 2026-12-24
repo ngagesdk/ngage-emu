@@ -56,9 +56,10 @@ enum
 /* What runs in one step: an instruction or a parallel pair. */
 typedef struct Slot
 {
-    u32 pc;  /* its byte address, C55X_NO_PC for none */
-    u32 end; /* the address after it */
-    u8 pair; /* PAIR_* */
+    u32 pc;   /* its byte address, C55X_NO_PC for none */
+    u32 end;  /* the address after it */
+    u8 pair;  /* PAIR_* */
+    u8 early; /* the register (4-15) a loads before b reads it, see order_pair */
     Insn a, b;
 } Slot;
 
@@ -1190,22 +1191,25 @@ static int decode(C55x *c, u32 pc, Insn *in)
 
 /* The soft-dual form [SPRU374G 2.4]: two memory instructions in parallel,
  * both with dual AR indirect operands. The manual does not give its opcode.
- * [IMG: every place in the firmware that has it decodes to sense this way]
+ * [IMG: the MP3 decoder's butterflies at 03220D, and every other place in
+ * the firmware that has it, make sense this way]
  *
- *   10001hhh XXXMMMYY YMMMllll first, its rest, the second's rest
+ *   10001hhh XXXMMMYY YMMMllll second, the first's rest, the second's rest
  *
- * first is the first instruction's opcode byte and X its operand, 1hhhllll
- * the second's opcode and Y its operand; each one's rest is what follows
- * its AAAAAAAI byte. 1 = one, 0 = no such pair. */
+ * 1hhhllll is the first instruction's opcode byte and X its operand, second
+ * the second's opcode byte and Y its operand; each one's rest is what
+ * follows its AAAAAAAI byte. With a second byte of 0001oooo the partner is
+ * instead AADD, AMOV or ASUB (opcode 14h):
+ *
+ *   10001hhh AAAAAAAI FDDDllll 0001oooo, the first's rest, PPPPPPPP
+ *
+ * 1 = one, 0 = no such pair. */
 static int decode_dual(C55x *c, u32 pc, Insn *x, Insn *y)
 {
     /* AAAAAAAI's low bits for each MMM */
     static const u8 mode[8] = { 0x01, 0x03, 0x05, 0x07, 0x13, 0x09, 0x15, 0x0B };
-    Insn *both[2];
     u8 b[INSN_BYTES] = { 0 };
-    int at = 4, i, k;
-    both[0] = x;
-    both[1] = y;
+    int at = 4, k, modify;
     for (k = 0; k < INSN_BYTES && pbyte(c, pc + (u32)k, &b[k]); k++) {
     }
     if ((b[0] & 0xF8) != 0x88) {
@@ -1213,23 +1217,46 @@ static int decode_dual(C55x *c, u32 pc, Insn *x, Insn *y)
     }
     memset(x, 0, sizeof *x);
     memset(y, 0, sizeof *y);
-    x->smem = (s16)((b[1] & 0xE0) | mode[(b[1] >> 2) & 7]);
-    y->smem = (s16)((b[1] & 3) << 6 | (b[2] & 0x80) >> 2 | mode[(b[2] >> 4) & 7]);
-    x->b[0] = b[3];
-    y->b[0] = (u8)(0x80 | (b[0] & 7) << 4 | (b[2] & 0xF));
-    for (i = 0; i < 2; i++) {
-        Insn *in = both[i];
-        in->pc = pc;
-        in->dual = 1;
-        in->b[1] = (u8)in->smem;
-        for (k = 2; k < 6; k++) {
-            in->b[k] = b[at + k - 2];
-        }
-        if (!find_op(in) || in->op->smem != 8) {
+    modify = (b[3] & 0xF0) == 0x10;
+    x->pc = y->pc = pc;
+    x->dual = y->dual = !modify;
+    x->smem = modify ? b[1] : (s16)((b[1] & 0xE0) | mode[(b[1] >> 2) & 7]);
+    if (modify && ((b[1] & 0x1D) == 0x0D || b[1] == 0x11 || b[1] == 0x31 || b[1] == 0x51 ||
+                   b[1] == 0xD1 || b[1] == 0xF1)) {
+        return 0; /* an address extension: no such pair seen */
+    }
+    x->b[0] = (u8)(0x80 | (b[0] & 7) << 4 | (b[2] & 0xF));
+    x->b[1] = (u8)x->smem;
+    for (k = 2; k < 6; k++) {
+        x->b[k] = b[at + k - 2];
+    }
+    if (!find_op(x) || x->op->smem != 8) {
+        return 0;
+    }
+    x->len = (u8)x->op->bytes;
+    at += x->len - 2;
+    if (modify) {
+        y->smem = -1;
+        y->b[0] = 0x14;
+        y->b[1] = b[at];
+        y->b[2] = (u8)((b[2] & 0xF0) | (b[3] & 0xF));
+        if (!find_op(y)) {
             return 0;
         }
-        in->len = (u8)in->op->bytes;
-        at += in->len - 2;
+        y->len = 3;
+        at++;
+    } else {
+        y->smem = (s16)((b[1] & 3) << 6 | (b[2] & 0x80) >> 2 | mode[(b[2] >> 4) & 7]);
+        y->b[0] = b[3];
+        y->b[1] = (u8)y->smem;
+        for (k = 2; k < 6; k++) {
+            y->b[k] = b[at + k - 2];
+        }
+        if (!find_op(y) || y->op->smem != 8) {
+            return 0;
+        }
+        y->len = (u8)y->op->bytes;
+        at += y->len - 2;
     }
     x->next = y->next = (pc + (u32)at) & 0xFFFFFF;
     return 1;
@@ -2463,9 +2490,10 @@ static int i_4a(C55x *c, Insn *in)
     return 1;
 }
 
-/* XCC / XCCPART [ISA XCC]: 96h controls the instruction paired with it
- * (after it) and 9Fh, paired with the instruction before, the next
- * instruction (pair). 9Eh controls the instruction before it, its
+/* XCC / XCCPART [ISA XCC]: 96h, not paired, and 9Fh, paired with the
+ * instruction before, control the next instruction (pair) [IMG: the MP3
+ * decoder's 96h at 031D91 must keep both halves of the pair after it from
+ * running]. 9Eh controls the instruction before it, its
  * parallel partner (see step) [IMG: the firmware puts branches, calls and
  * returns after 9Eh, which an XCC may not control, and its receive
  * decoder at 0x004675 only works this way]; met first, it is refused. */
@@ -2480,11 +2508,7 @@ static int i_xcc(C55x *c, Insn *in)
     if (!ok) {
         return 0;
     }
-    if (in->b[0] == 0x96) {
-        c->skip_partner = t ? 0 : kind;
-    } else {
-        c->skip = t ? 0 : kind;
-    }
+    c->skip = t ? 0 : kind;
     return 1;
 }
 
@@ -2889,8 +2913,9 @@ static int i_mov_pair(C55x *c, Insn *in)
 }
 
 /* EXP ACx, Tx and MANT ACx, ACy :: NEXP ACx, Tx: n = the left shifts that
- * align ACx on a signed 40-bit value; EXP gives n - 8, NEXP 8 - n, MANT
- * the shifted ACx; ACx = 0 gives 0 [ISA EXP, MANT::NEXP] */
+ * align ACx on a signed 40-bit value; EXP gives n - 8 (0 for ACx = 0), NEXP
+ * 8 - n (8000h for ACx = 0) and MANT ACx aligned on a signed 32-bit value,
+ * shifted left by n - 8 [ISA EXP, MANT::NEXP] */
 static int i_exp(C55x *c, Insn *in)
 {
     int s = (in->b[1] >> 4) & 3, t = (in->b[2] >> 4) & 3, n = 0;
@@ -2901,8 +2926,9 @@ static int i_exp(C55x *c, Insn *in)
         }
     }
     if (in->b[1] & 1) {
-        c->mmr[C55X_T0 + t] = (u16)(v ? 8 - n : 0);
-        set_ac(c, in->b[1] >> 6, (u64)(v * ((s64)1 << n)) & M40MASK);
+        c->mmr[C55X_T0 + t] = (u16)(v ? 8 - n : 0x8000);
+        v = n >= 8 ? v * ((s64)1 << (n - 8)) : v >> (8 - n);
+        set_ac(c, in->b[1] >> 6, (u64)v & M40MASK);
     } else {
         c->mmr[C55X_T0 + t] = (u16)(v ? n - 8 : 0);
     }
@@ -3881,6 +3907,7 @@ typedef struct
 /* By the opcode's bit pattern in c55x_ops.h. */
 static const HandlerOf handlers[] = {
     { "0010000E", i_nop },
+    { "0101111E10000000", i_nop },
     { "0100011Ekkkk0000", i_bitst },
     { "0100011Ekkkk0001", i_bitst },
     { "0100011Ekkkk0010", i_bitst },
@@ -4342,14 +4369,11 @@ int c55x_reset_to(C55x *c, u32 vec)
 
 /* The instruction after in is its parallel partner: it has its
  * parallel-enable bit set (XCC's 9Fh form included), or in is a form that
- * names its partner as the next instruction (XCC 96h; AADD/AMOV/ASUB with
- * bit 3 of the last byte set [HYP]). An XCC 9Eh after it controls it. */
+ * names its partner as the next instruction (AADD/AMOV/ASUB with bit 3 of
+ * the last byte set [HYP]). An XCC 9Eh after it controls it. */
 static int pairs_with(const Insn *in, const Insn *next)
 {
     if (par_bit(next) || next->b[0] == 0x9F || next->b[0] == 0x9E) {
-        return 1;
-    }
-    if (in->b[0] == 0x96) {
         return 1;
     }
     return (in->b[0] & 0xFE) == 0x14 && (in->b[2] & 0x08);
@@ -4445,17 +4469,68 @@ static void save_regs(const C55x *c, Regs *r)
     r->pc = c->pc;
 }
 
+/* Whether an instruction uses TAx register tax (4-15, as FDDD names it) in
+ * the address phase: as a pointer or an index of a memory operand. */
+static int addresses_with(const Insn *in, int tax)
+{
+    const char *syn = in->op->syn;
+    int xmem = strstr(syn, "Xmem") != NULL;
+    if (in->fn == i_xcc && !(in->b[1] & 0x80)) {
+        return 1; /* its condition is tested in the address phase */
+    }
+    if (xmem && (tax == 8 + (in->b[1] >> 5) ||
+                 tax == 8 + (((in->b[1] & 3) << 1) | (in->b[2] >> 7)))) {
+        return 1;
+    }
+    if (in->smem >= 0 && (in->smem & 1) && (in->smem & 0x1F) != 0x11) {
+        return tax == 8 + (in->smem >> 5) || tax < 6;
+    }
+    return tax < 6 && (xmem || strstr(syn, "Cmem"));
+}
+
+/* The register (4-15) an instruction loads in the pipeline's address
+ * phase, before a parallel one reads its operands, or -1. */
+static int address_phase_reg(const Insn *in)
+{
+    if (in->fn == i_aadd) {
+        return in->b[2] >> 4;
+    }
+    return in->fn == i_amov_d16 ? in->b[3] >> 4 : -1;
+}
+
+/* A pair's order, when one of the two is AADD, AMOV or ASUB: it is done in
+ * the address phase [ISA], so the other finds its result where it reads the
+ * register as data [IMG: the MP3 decoder's ASUB #40h, AR4 || PSH AR3, AR4
+ * at 033A88 must push the AR4 after it]. Memory addresses are made in the
+ * same phase, from the registers as they were. */
+static void order_pair(Slot *s)
+{
+    int d;
+    if (address_phase_reg(&s->a) < 4 && address_phase_reg(&s->b) >= 4) {
+        Insn a = s->a;
+        s->a = s->b;
+        s->b = a;
+    }
+    d = address_phase_reg(&s->a);
+    s->early = (u8)(d >= 4 && address_phase_reg(&s->b) < 0 && !addresses_with(&s->b, d) ? d : 0);
+}
+
 /* The second instruction of a pair: both read their register operands
  * before either writes [SPRU371F 1.4, the pipeline's read and write
- * phases], so it runs on the registers as they were before the pair, and
+ * phases], so it runs on the registers as they were before the pair (with
+ * the one early names already loaded, see order_pair), and
  * then each bit takes the second's value where it changed it, else the
  * first's. Memory is shared: a memory operand the first writes and the
  * second reads is not modelled [HYP: no program does that]. */
-static int run_pair(C55x *c, Insn *b, int skip, const Regs *before)
+static int run_pair(C55x *c, Insn *b, int skip, int early, Regs *before)
 {
     Regs after_a;
     int i, ok;
     save_regs(c, &after_a);
+    if (early) {
+        int r = early < 8 ? C55X_T0 + early - 4 : C55X_AR0 + early - 8;
+        before->mmr[r] = after_a.mmr[r];
+    }
     memcpy(c->mmr, before->mmr, sizeof c->mmr);
     memcpy(c->arh, before->arh, sizeof c->arh);
     c->pc = after_a.pc;
@@ -4484,6 +4559,7 @@ static int decode_step(C55x *c, u32 pc, Slot *s)
     u32 end;
     s->pc = C55X_NO_PC;
     s->pair = PAIR_NONE;
+    s->early = 0;
     if (decode_dual(c, pc, &s->a, &s->b)) {
         /* both read memory before either writes it: the one that loads, if
          * one does, goes first */
@@ -4493,6 +4569,7 @@ static int decode_step(C55x *c, u32 pc, Slot *s)
             s->b = a;
         }
         s->pair = PAIR_BOTH;
+        order_pair(s);
         s->pc = pc;
         s->end = s->a.next;
         return 1;
@@ -4508,6 +4585,7 @@ static int decode_step(C55x *c, u32 pc, Slot *s)
             s->pair = PAIR_XCC;
         } else if (s->b.fn != i_nop) { /* a NOP in parallel does nothing */
             s->pair = PAIR_BOTH;
+            order_pair(s);
         }
     }
     s->pc = pc;
@@ -4567,7 +4645,6 @@ static int complex_step(C55x *c, Slot *s, u32 start)
             skip = 1;
         }
     }
-    c->skip_partner = 0;
     if (s->pair == PAIR_XCC) { /* instruction || XCC: the XCC decides */
         int t = cond(c, b, b->b[1] & 0x7F, &ok);
         if (!ok) {
@@ -4583,10 +4660,8 @@ static int complex_step(C55x *c, Slot *s, u32 start)
     }
     ok = run_or_skip(c, a, skip);
     if (ok && paired) {
-        int ps = skip ? skip : c->skip_partner;
-        c->skip_partner = 0;
         c->insn_pc = b->pc;
-        ok = run_pair(c, b, ps, &before);
+        ok = run_pair(c, b, skip, s->early, &before);
     }
     if (!ok) {
         c->pc = start;

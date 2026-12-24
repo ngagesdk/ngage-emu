@@ -506,7 +506,7 @@ static void test_fast(void)
 
 /* ---- single instructions ---- */
 
-/* One instruction (or pair) at byte 1000h, and the state before and after
+/* One instruction (or pair, or an XCC and what it controls) at byte 1000h, and the state before and after
  * it as "NAME=hex" words: ACn, Tn, ARn, CDP, SP, TRNn, BKxx, BSAxx, the
  * status bits by name, ARnLC, and [address] for a word of memory. What
  * before does not name is 0, but for SXMD = 1. */
@@ -519,6 +519,9 @@ typedef struct
 
 static const Example examples[] = {
     /* the worked examples of SPRU374G */
+    { "MANT AC0, AC1 :: NEXP AC0, T1", 3, { 0x10, 0x49, 0x10 }, "AC0=210A0A0A0A AC1=FFFFFFF001", "AC0=210A0A0A0A AC1=42141414 T1=7" },
+    { "MANT AC0, AC1 :: NEXP AC0, T1 (2)", 3, { 0x10, 0x49, 0x10 }, "AC0=E8040000 AC1=FFFFFFF001", "AC0=E8040000 AC1=74020000 T1=1" },
+    { "EXP AC0, T1", 3, { 0x10, 0x08, 0x10 }, "AC0=FFFFFFFFCB", "AC0=FFFFFFFFCB T1=19" },
     { "SFTSC AC2, T1", 2, { 0x5C, 0xA6 }, "AC2=80AA001234 T1=5 SATD=1", "AC2=FF80000000 CARRY=1 ACOV2=1" },
     { "SFTSC AC0, #-5, AC1", 3, { 0x10, 0x46, 0x3B }, "AC0=FF87650055", "AC1=FFFC3B2802 CARRY=1 ACOV1=0" },
     { "BCNT AC1, AC2, TC1, T1", 3, { 0x10, 0x1A, 0x90 }, "AC1=7E23554FC0 AC2=0FE3405678", "T1=B TC1=1" },
@@ -547,6 +550,7 @@ static const Example examples[] = {
     { "CMPAND AR0 == AR1, !TC2, TC1", 3, { 0x12, 0x81, 0x9A }, "AR0=5 AR1=5", "TC1=1" },
     { "CMPOR AR0 == AR1, TC2, TC1", 3, { 0x12, 0x82, 0x92 }, "AR0=5 AR1=6 TC1=1", "TC1=0" },
     { "SWAP AR0, AR2", 2, { 0x5E, 0x08 }, "AR0=1 AR2=2", "AR0=2 AR2=1" },
+    { "NOP_16 || NOP", 3, { 0x5E, 0x80, 0x21 }, "AR4=1", "AR4=1" },
     { "SWAP4 AR4, T0", 2, { 0x5E, 0x2C }, "AR4=1 AR7=2 T0=3 T3=4", "AR4=3 AR7=4 T0=1 T3=2" },
     { "XOR k16 << #16, AC0, AC1", 4, { 0x7A, 0x12, 0x34, 0x18 }, "AC0=FF00005678", "AC1=FF12345678" },
     { "MOV AC0, *AR1, *AR2", 3, { 0x80, 0x21, 0x08 }, "AC0=45000030 AR1=200 AR2=201", "[200]=30 [201]=4500" },
@@ -597,12 +601,20 @@ static const Example examples[] = {
     { "AADD T0, AR1, circular", 3, { 0x14, 0x40, 0x90 }, "AR1LC=1 BK03=8 AR1=17 T0=3", "AR1=12" },
     { "*(AR1 + T0B)", 2, { 0xA0, 0x3D }, "AR1=204 T0=4 [204]=7", "AC0=7 AR1=202" },
     { "*(AR1 - T0B)", 2, { 0xA0, 0x3F }, "AR1=202 T0=4 [202]=7", "AC0=7 AR1=204" },
-    /* soft-dual pairs, as in the firmware (at 021C70, 45301C, 01F91F, 0210A8) */
-    { "MOV uns(*AR3), AC1 || MOV uns(*AR3), AC0", 6, { 0x8D, 0x61, 0x8F, 0xDF, 0x15, 0x05 }, "AR3=200 [200]=8001", "AC0=8001 AC1=8001 AR3=200" },
-    { "MOV uns(*AR2-), AC1 || MOV uns(*AR3), AC0", 6, { 0x8D, 0x49, 0x8F, 0xDF, 0x15, 0x05 }, "AR2=200 AR3=201 [200]=1 [201]=2", "AC1=1 AC0=2 AR2=1FF" },
-    { "MOV *AR0, T1 || MOV *AR2, AR4", 4, { 0x8A, 0x01, 0x0C, 0xA5 }, "AR0=200 AR2=201 [200]=1 [201]=2", "T1=1 AR4=2" },
-    { "MOV HI(AC1), *AR1+ || MPYMU *AR4, T1, AC1", 5, { 0x8D, 0x26, 0x03, 0xBD, 0x1D }, "AC1=50000 AR1=200 AR4=201 [201]=8000 T1=8000", "[200]=5 AR1=201 AC1=40000000" },
-    { "MOV T0, *AR1 || MOV *AR1, T1: the load sees the old word", 4, { 0x8A, 0x20, 0x85, 0xC4 }, "T0=1 AR1=200 [200]=2", "T1=2 [200]=1" },
+    /* soft-dual pairs, as in the firmware (at 45301C, 01F91F, 0210A8) */
+    { "MOV *AR2-, AC1 || MOV *AR3, AC0, both uns()", 6, { 0x8D, 0x49, 0x8F, 0xDF, 0x15, 0x05 }, "AR2=200 AR3=201 [200]=8001 [201]=2", "AC1=8001 AC0=2 AR2=1FF" },
+    { "MOV *AR0, AR4 || MOV *AR2, T1", 4, { 0x8A, 0x01, 0x0C, 0xA5 }, "AR0=200 AR2=201 [200]=1 [201]=2", "AR4=1 T1=2" },
+    { "MPYMU *AR1+, T1, AC1 || MOV HI(AC1), *AR4", 5, { 0x8D, 0x26, 0x03, 0xBD, 0x1D }, "AC1=50000 AR1=200 AR4=201 [200]=8000 T1=8000", "[201]=5 AR1=201 AC1=40000000" },
+    { "MOV T0, *AR1 || MOV *AR1, T1: the load sees the old word", 4, { 0x8C, 0x20, 0x84, 0xA5 }, "T0=1 AR1=200 [200]=2", "T1=2 [200]=1" },
+    /* the MP3 decoder's */
+    { "SUB dbl(*AR2(T0)), AC2 || MOV AC3, dbl(*AR3(T0))", 6, { 0x8E, 0x5D, 0xFD, 0xEB, 0xA2, 0x38 }, "AC2=7 AC3=10002 AR2=200 AR3=300 T0=2 [203]=3", "AC2=4 [302]=1 [303]=2" },
+    { "MOV dbl(*AR1(T0)), AC2 || AADD #3Eh, AR4", 6, { 0x8E, 0x2B, 0xCD, 0x1C, 0x28, 0x3E }, "AR1=200 T0=2 AR4=100 [202]=1 [203]=2", "AC2=10002 AR4=13E" },
+    { "MOV dbl(*CDP+), AC0 || ASUB #8, AR1", 6, { 0x8E, 0x91, 0x9D, 0x1E, 0x08, 0x08 }, "CDP=200 AR1=100 [200]=1 [201]=2", "AC0=10002 CDP=202 AR1=F8" },
+    { "MOV AC0, *AR2+ || AADD #1, T3", 5, { 0x8C, 0x43, 0x70, 0x14, 0x01 }, "AC0=5 AR2=200", "[200]=5 AR2=201 T3=1" },
+    { "ASUB #40h, AR4 || PSH AR3, AR4: pushes the new AR4", 5, { 0x14, 0x40, 0xC6, 0x39, 0xBC }, "AR3=1 AR4=50 SP=300", "AR4=10 SP=2FE [2FE]=1 [2FF]=10" },
+    { "MOV *AR4, AC0 || AADD #1, AR4: reads at the old AR4", 5, { 0xA0, 0x81, 0x15, 0x01, 0xC4 }, "AR4=200 [200]=7 [201]=8", "AC0=7 AR4=201" },
+    { "XCC TC1 & !TC2, true, controls a pair", 6, { 0x96, 0x69, 0x24, 0x56, 0x5D, 0x05 }, "TC1=1 T1=8 T2=2 AC0=1", "T2=A AC0=100" },
+    { "XCC TC1 & !TC2, false, controls a pair", 6, { 0x96, 0x69, 0x24, 0x56, 0x5D, 0x05 }, "T1=8 T2=2 AC0=1", "T2=2 AC0=1" },
 };
 
 /* The register or bit of a name; its width in *bits, a bit's place in *at. */
@@ -714,7 +726,9 @@ static void test_examples(void)
         c.mmr[C55X_ST1] = C55X_ST1_INTM | C55X_ST1_SXMD;
         c.pc = 0x1000;
         state(&c, e, e->before, 0);
-        CHECK_EQ(e->what, c55x_run(&c, 1), C55X_STOP_BUDGET);
+        for (k = 0; k < 2 && c.pc < 0x1000u + e->n; k++) { /* an XCC is a step of its own */
+            CHECK_EQ(e->what, c55x_run(&c, 1), C55X_STOP_BUDGET);
+        }
         CHECK_EQ(e->what, c.pc, 0x1000u + e->n);
         state(&c, e, e->after, 1);
     }
@@ -815,8 +829,8 @@ void test_c55x(void)
              C55X_STOP_BUDGET);
     CHECK_EQ("EXP of 1", c->mmr[C55X_T0 + 1], 30);
     CHECK_EQ("NEXP of 1", c->mmr[C55X_T0 + 2], (u16)-30);
-    CHECK_EQ("MANT of 1 (high)", (u32)(c55x_ac(c, 2) >> 32), 0x40);
-    CHECK_EQ("MANT of 1 (low)", (u32)c55x_ac(c, 2), 0);
+    CHECK_EQ("MANT of 1 (high)", (u32)(c55x_ac(c, 2) >> 32), 0);
+    CHECK_EQ("MANT of 1 (low)", (u32)c55x_ac(c, 2), 0x40000000);
     CHECK_EQ("pair store MSW", d.ram[0x2200], 30);
     CHECK_EQ("pair store LSW", d.ram[0x2201], 0xFFE2);
     CHECK_EQ("pair load AR0", c->mmr[C55X_AR0], 30);

@@ -232,7 +232,7 @@ static int dma_mem_read(void *ctx, u32 w, u16 *v)
  * 3-1).
  *
  * As master (register 7 MS) with its interface active (register 9 ACT)
- * and its clock running (register 6 OFF and CLK clear) it drives McBSP0's
+ * and powered (register 6 OFF clear) it drives McBSP0's
  * bit clock and frame syncs: in USB mode (register 8 bit 0) the bit clock
  * is MCLK, 12 MHz [HYP: the board's clock, as USB mode needs it] (halved
  * with CLKIN), and the DAC's frame sync comes every MCLK / fs bit clocks,
@@ -241,6 +241,9 @@ static int dma_mem_read(void *ctx, u32 w, u16 *v)
  * normal mode is not modelled. In DSP format (register 7 FOR = 11) a
  * frame sync is followed by the left and then the right word: McBSP0's
  * frames of two 16-bit words, as the firmware sets them up.
+ * Register 6 CLK and OSC do not stop these clocks: the firmware sets both
+ * (066h) while it plays and waits for McBSP0 [IMG]; CLK is taken to be the
+ * CLKOUT pin's.
  *
  * The DAC plays each frame's two words, mixed to one channel, when it is
  * selected (register 4 DAC), powered (register 6 DAC and OUT clear) and
@@ -287,7 +290,7 @@ static void codec_clocks(NgAdsp *d)
 {
     const u16 *r = d->codec;
     u32 bclk = 0, bclks = 0;
-    if ((r[9] & 1) && (r[7] & 0x40) && !(r[6] & 0xC0)) {
+    if ((r[9] & 1) && (r[7] & 0x40) && !(r[6] & 0x80)) {
         if (!(r[8] & 1)) {
             ng_log(NG_LOG_WARN, "adsp: the codec in normal clock mode is not modelled");
         } else if (!codec_usb_divisor(r[8])) {

@@ -43,6 +43,11 @@ ERRATA = {
     'MOV XAsrc, dbl(Lmem)': '11101011AAAAAAAIXSSS0101',
     'MOV RETA, dbl(Lmem)': '11101011AAAAAAAIxxxx0100',
 }
+# NOP_16 is in the manual's text but not in the table. The image fills
+# with 5E 80 where an aligned routine follows a RET, with 21 (|| NOP) after
+# it for three bytes, as the manual says NOP_16||NOP is used [IMG].
+rows.insert(next(i for i, r in enumerate(rows) if r[1].startswith('SWAP')) + 1,
+            [['0101111E', '10000000'], 'NOP_16'])
 for r in rows:
     if r[1] in ERRATA:
         b = ERRATA[r[1]]

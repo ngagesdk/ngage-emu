@@ -155,8 +155,7 @@ typedef struct C55x
     /* XCC/XCCPART: 1 skip the next instruction (pair), 2 only its address
      * phase runs */
     int skip;
-    int skip_partner; /* the same for the instruction paired with an XCC */
-    int stopped;      /* a C55xStop once stopped, else 0 */
+    int stopped; /* a C55xStop once stopped, else 0 */
     char why[160];
     char io_why[160]; /* set by an I/O hook that refuses an access */
     int yield;        /* set by an I/O hook: c55x_run returns after this step */
