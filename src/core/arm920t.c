@@ -107,6 +107,7 @@ void arm_write_pc(ArmCpu *c, u32 addr)
 {
     c->next_pc = addr;
     c->branched = 1;
+    c->st_pc = 1u; /* no longer "right after" the last store (arm_read), even if this goes there */
 }
 
 /* ---- exceptions ---- */
