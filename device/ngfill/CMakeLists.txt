@@ -6,6 +6,10 @@
 cmake_minimum_required(VERSION 3.19)
 project(ngfill C CXX)
 
+# Our code compiles without warnings; fix a new one at its cause. For Symbian's
+# GCC 2.9, which has -W for -Wextra.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-W;-pedantic;-Wshadow;-Wconversion;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings>")
+
 add_executable(ngfill src/ngfill.cpp)
 ngage_gcc2_sources(src/ngfill.cpp)
 ngage_exe(ngfill UID3 0x0E4E5050 STACK 0x4000 HEAP 0x1000 0x100000)

@@ -14,6 +14,10 @@
 #include <e32svr.h>
 #include <f32file.h>
 
+/* The SDK's _LIT says "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+
 _LIT(KLogDir, "E:\\ngfill\\");
 _LIT(KLogFile, "E:\\ngfill\\log.txt");
 _LIT(KLeaveFile, "E:\\ngfill\\leave.txt");

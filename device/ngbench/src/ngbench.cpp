@@ -63,6 +63,10 @@ extern "C" {
 #include "ngbench_dll_image.h"
 #include "ngbench_ldd_image.h"
 
+/* The SDK's _LIT says "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+
 _LIT(KDir, "E:\\ngbench\\");
 _LIT(KLogFile, "E:\\ngbench\\results.txt");
 _LIT(KBenchFile, "E:\\ngbench\\bench.txt");

@@ -67,6 +67,8 @@ static void set_clock(u32 dpll, u32 div)
 
 typedef void (*TestFn)(volatile NgBenchCtx *ctx);
 
+void *ngbench_kernel(const volatile NgBenchRequest *req);
+
 /* Export 1, called by ngbench.ldd's factory function in supervisor mode.
  * Returns NULL, so the driver load ends with KErrNoMemory. */
 void *ngbench_kernel(const volatile NgBenchRequest *req)

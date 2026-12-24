@@ -23,6 +23,10 @@
 #include <f32file.h>
 #include <in_sock.h>
 
+/* The SDK's _LIT says "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+
 _LIT(KScript, "E:\\ngnet.txt");
 _LIT(KApName, "Emulator");
 _LIT(KApn, "internet");

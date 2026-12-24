@@ -30,6 +30,12 @@
 #include <e32svr.h>
 #include <f32file.h>
 
+/* The SDK's _LIT and _LIT8 say "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+#undef _LIT8
+#define _LIT8(name, s) static const TLitC8<sizeof(s)> name = { sizeof(s) - 1, s }
+
 _LIT(KDir, "E:\\ngromdump\\");
 _LIT(KLog, "E:\\ngromdump\\log.txt");
 _LIT(KRanges, "E:\\ngromdump\\ranges.txt");

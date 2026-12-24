@@ -28,8 +28,28 @@
 
 typedef unsigned int u32;
 
-#define MRC(crn, crm, op2) \
-    ({ u32 _v; __asm__ volatile("mrc p15, 0, %0, " #crn ", " #crm ", " #op2 : "=r"(_v)); _v; })
+/* A function that reads a CP15 register. */
+#define MRC(name, crn, crm, op2)                                                 \
+    static inline __attribute__((always_inline)) u32 name(void)                  \
+    {                                                                            \
+        u32 v;                                                                   \
+        __asm__ volatile("mrc p15, 0, %0, " #crn ", " #crm ", " #op2 : "=r"(v)); \
+        return v;                                                                \
+    }
+
+MRC(read_id, c0, c0, 0)
+MRC(read_cache_type, c0, c0, 1)
+MRC(read_control, c1, c0, 0)
+MRC(read_ttb, c2, c0, 0)
+MRC(read_dacr, c3, c0, 0)
+MRC(read_dfsr, c5, c0, 0)
+MRC(read_ifsr, c5, c0, 1)
+MRC(read_far, c6, c0, 0)
+MRC(read_dlock, c9, c0, 0)
+MRC(read_ilock, c9, c0, 1)
+MRC(read_dtlb_lock, c10, c0, 0)
+MRC(read_itlb_lock, c10, c0, 1)
+MRC(read_pid, c13, c0, 0)
 
 static u32 read_cpsr(void)
 {
@@ -66,31 +86,31 @@ static u32 read_word(const volatile NgPeekRequest *req, u32 index)
     case 0:
         return read_cpsr();
     case 1:
-        return MRC(c0, c0, 0);
+        return read_id();
     case 2:
-        return MRC(c0, c0, 1);
+        return read_cache_type();
     case 3:
-        return MRC(c1, c0, 0);
+        return read_control();
     case 4:
-        return MRC(c2, c0, 0);
+        return read_ttb();
     case 5:
-        return MRC(c3, c0, 0);
+        return read_dacr();
     case 6:
-        return MRC(c5, c0, 0);
+        return read_dfsr();
     case 7:
-        return MRC(c5, c0, 1);
+        return read_ifsr();
     case 8:
-        return MRC(c6, c0, 0);
+        return read_far();
     case 9:
-        return MRC(c9, c0, 0);
+        return read_dlock();
     case 10:
-        return MRC(c9, c0, 1);
+        return read_ilock();
     case 11:
-        return MRC(c10, c0, 0);
+        return read_dtlb_lock();
     case 12:
-        return MRC(c10, c0, 1);
+        return read_itlb_lock();
     case 13:
-        return MRC(c13, c0, 0);
+        return read_pid();
     }
     index -= NGPEEK_CPU_WORDS;
     for (i = 0; i < req->nranges && i < NGPEEK_MAX_RANGES; i++) {
@@ -181,7 +201,7 @@ static void copy_queue(u32 aHeadAddress, u32 aMaxNodes, volatile u32 *aOut)
 
 static void copy_out(const volatile NgPeekRange *r)
 {
-    u32 i, n = r->length, w = r->width, cpsr = read_cpsr(), dacr = MRC(c3, c0, 0);
+    u32 i, n = r->length, w = r->width, cpsr = read_cpsr(), dacr = read_dacr();
     __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr | 0xC0));
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(0xFFFFFFFFu));
     if (w == NGPEEK_WALK) {
@@ -208,6 +228,8 @@ static void copy_out(const volatile NgPeekRange *r)
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(dacr));
     __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr));
 }
+
+void *ngpeek_kernel(const volatile NgPeekRequest *req);
 
 /* Export 1, called by ngpeek.ldd's factory function in supervisor mode.
  * Returns NULL, so the driver load ends with KErrNoMemory. */

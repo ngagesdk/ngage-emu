@@ -11,6 +11,11 @@
 cmake_minimum_required(VERSION 3.19)
 project(ngbench C CXX)
 
+# Our code compiles without warnings; fix a new one at its cause. For Symbian's
+# GCC 2.9, which has -W for -Wextra.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-W;-pedantic;-Wshadow;-Wconversion;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings>")
+add_compile_options("$<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic;-Wshadow;-Wconversion;-Wsign-conversion;-Wstrict-prototypes;-Wmissing-prototypes;-Wold-style-definition;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings;-Wformat=2;-Wnull-dereference>")
+
 # Kernel side, in two parts (as ngpeek): ngbenchk.dll runs the jobs, and
 # ngbench.ldd, a stub driver written by ngpeek's make_ldd.py, imports it.
 add_executable(ngbench_k src/ngbench_k.c)

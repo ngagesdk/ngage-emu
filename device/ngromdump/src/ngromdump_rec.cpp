@@ -19,6 +19,10 @@
 #include <e32std.h>
 #include <f32file.h>
 
+/* The SDK's _LIT says "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+
 _LIT(KExe, "E:\\ngromdump\\ngromdump.exe");
 _LIT(KDone, "E:\\ngromdump\\done.txt");
 _LIT(KStarted, "E:\\ngromdump\\started.txt");

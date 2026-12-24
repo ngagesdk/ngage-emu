@@ -9,6 +9,10 @@
 cmake_minimum_required(VERSION 3.19)
 project(ngromdump CXX)
 
+# Our code compiles without warnings; fix a new one at its cause. For Symbian's
+# GCC 2.9, which has -W for -Wextra.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-W;-pedantic;-Wshadow;-Wconversion;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings>")
+
 add_executable(ngromdump src/ngromdump.cpp)
 ngage_gcc2_sources(src/ngromdump.cpp)
 ngage_exe(ngromdump UID3 0x0E4E5052 STACK 0x4000 HEAP 0x1000 0x200000)

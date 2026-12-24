@@ -9,6 +9,10 @@
 cmake_minimum_required(VERSION 3.19)
 project(ngreset CXX)
 
+# Our code compiles without warnings; fix a new one at its cause. For Symbian's
+# GCC 2.9, which has -W for -Wextra.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-W;-pedantic;-Wshadow;-Wconversion;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings>")
+
 # The start-up starts SharedDataServer.exe by its bare name, so a program of
 # that name on the card runs in place of the one in the ROM.
 add_executable(ngreset src/ngreset.cpp)

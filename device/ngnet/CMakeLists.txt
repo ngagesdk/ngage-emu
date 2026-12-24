@@ -7,6 +7,10 @@
 cmake_minimum_required(VERSION 3.19)
 project(ngnet CXX)
 
+# Our code compiles without warnings; fix a new one at its cause. For Symbian's
+# GCC 2.9, which has -W for -Wextra.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Wall;-W;-pedantic;-Wshadow;-Wconversion;-Wundef;-Wpointer-arith;-Wcast-qual;-Wwrite-strings>")
+
 add_executable(ngnet src/ngnet.cpp)
 ngage_gcc2_sources(src/ngnet.cpp)
 ngage_exe(ngnet UID3 0x0E4E5060 STACK 0x4000 HEAP 0x1000 0x100000)
