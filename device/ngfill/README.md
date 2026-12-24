@@ -3,7 +3,8 @@
 Fills the phone's internal memory (C:) with files, to reproduce the white
 screen an N-Gage shows when C: is full. Meant for the emulator; on a real
 phone it leaves the phone in that state, so only run it there with a way
-to delete the files again (ngrescue, or ngage-link while it still starts).
+to delete the files again (ngreset, which wipes C:, or ngage-link while it
+still starts).
 
 ## How it works
 

@@ -33,7 +33,7 @@ Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag
 - Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
 - macOS 11 or newer, Apple silicon and Intel: extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. The application is not notarized by Apple, so macOS refuses the first start: go to System Settings, Privacy & Security, and choose Open Anyway.
 
-The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngrescue.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
+The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
 
 ## Build
 

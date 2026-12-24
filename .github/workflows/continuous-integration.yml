@@ -123,7 +123,7 @@ jobs:
           echo "NGAGESDK=$RUNNER_TEMP/ngagesdk-linux-x64" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          for p in ngbench ngfill ngpeek ngrescue ngromdump; do
+          for p in ngbench ngfill ngpeek ngreset ngromdump; do
             cmake --preset ngage-release -S "device/$p"
             cmake --build "device/$p/out/build/ngage-release"
           done
@@ -135,17 +135,19 @@ jobs:
               "commit:          $GITHUB_SHA" \
               "ngage-toolchain: $NGAGESDK_RELEASE"
           }
-          # ngrescue.zip is laid out as the memory card: extracted to the
-          # card's root it puts the recognizer in \system\recogs\ and its
-          # README in \ngrescue\, the folder it writes its log to.
+          # ngreset.zip is laid out as the memory card: extracted to the
+          # card's root it puts the program in \System\Programs\, and the
+          # file that arms it and its README in \ngreset\, the folder it
+          # writes its log to.
           card=dist/stage-card
-          mkdir -p "$card/system/recogs" "$card/ngrescue"
-          cp device/ngrescue/out/build/ngage-release/ngrescue.mdl "$card/system/recogs/"
-          test -s "$card/system/recogs/ngrescue.mdl" || { echo "::error::missing ngrescue.mdl"; exit 1; }
-          cp device/ngrescue/README.md "$card/ngrescue/"
-          info ngrescue > "$card/ngrescue/BUILD-INFO.txt"
-          (cd "$card" && zip -r -9 -X ../ngrescue.zip system ngrescue)
-          unzip -l dist/ngrescue.zip
+          mkdir -p "$card/System/Programs" "$card/ngreset"
+          cp device/ngreset/out/build/ngage-release/SharedDataServer.exe "$card/System/Programs/"
+          test -s "$card/System/Programs/SharedDataServer.exe" || { echo "::error::missing SharedDataServer.exe"; exit 1; }
+          echo "With this file on the card, the next start wipes C:." > "$card/ngreset/armed.txt"
+          cp device/ngreset/README.md "$card/ngreset/"
+          info ngreset > "$card/ngreset/BUILD-INFO.txt"
+          (cd "$card" && zip -r -9 -X ../ngreset.zip System ngreset)
+          unzip -l dist/ngreset.zip
           # ngromdump.zip too: the recognizer in \system\recogs\, the program
           # and its README in \ngromdump\, where it writes the dump, and
           # ngpeek.exe in \ngpeek\, which ngromdump runs for ENOS's window.
@@ -185,7 +187,7 @@ jobs:
             dist/ngbench.zip
             dist/ngfill.zip
             dist/ngpeek.zip
-            dist/ngrescue.zip
+            dist/ngreset.zip
             dist/ngromdump.zip
           if-no-files-found: error
 
@@ -286,7 +288,7 @@ jobs:
           test -s dist/ngage-emu-windows-x64-pgo.zip
           test -s dist/ngage-emu-windows-x64-pgo-source.zip
           test -s dist/ngage-emu-macos-universal.zip
-          for p in ngbench ngfill ngpeek ngrescue ngromdump ngbox; do test -s "dist/device/$p.zip"; done
+          for p in ngbench ngfill ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
           api_status() {
             curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -311,7 +313,7 @@ jobs:
             '' 'Download `ngage-emu-windows-x64-pgo.zip` for Windows x64 or `ngage-emu-macos-universal.zip` for macOS 11 or newer (Apple silicon and Intel).' \
             'The macOS application is not notarized: if macOS refuses to open it, use Open Anyway in System Settings, Privacy & Security.' \
             'The source archive includes the patched AaruFormat source used for both.' \
-            '' '`ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngrescue.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngrescue.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
+            '' '`ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md

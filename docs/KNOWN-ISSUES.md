@@ -45,13 +45,16 @@ An earlier report here of a hang at the white NOKIA screen with a
 switch-off 32 s later came from the emulator: it erased 0x7E0000 as a
 16 KB sector where the phone's driver expects 64 KB (fixed in flash.c).
 
-`device/ngrescue` is a memory card that fixes both states without other
-hardware: a recognizer on the card, which apparc loads at every boot
-before the phone's applications start, moves the largest files from C:
-to the card. In the emulator the phone then reaches the idle screen and
-stops restarting. On a real phone it has not been shown to load yet; it
-now logs every load, so a card without `E:\ngrescue\log.txt` was never
-loaded.
+One white screen is reproduced: a C: that cannot be opened, on a phone
+without a stored request to format it (docs/ACCURACY.md, C: drive). The
+phone then restarts about every 3 s, too early to load a recognizer from
+the memory card.
+
+`device/ngreset` is a memory card that wipes and formats C: without other
+hardware, whatever its state. It runs in place of a program that the
+start-up looks for on the card before the ROM. It replaces ngrescue, a
+recognizer that moved files from a full C: to the card and never ran in the
+case above. ngreset has only run in the emulator so far.
 
 ## Formatting a memory card takes minutes
 
