@@ -137,6 +137,8 @@ static void usage(void)
             "  --adc CH N       what the phone's analogue input CH, 0-13, reads, 0-1023, for\n"
             "                   this run only: 12 is the battery's voltage, 6 the BSI (see\n"
             "                   docs/HARDWARE.md, UEM ADC channels); may be repeated\n"
+            "  --cpu-mhz N      run the main processor at N MHz, 52-312, instead of 104, set\n"
+            "                   as Pulse sets it on a phone; see docs/USAGE.md, CPU speed\n"
             "  --battery SPEC   model the battery instead of a fixed voltage, for example\n"
             "                   \"charge 50\" or \"charge 20 load 350 speed 60\";\n"
             "                   \"charger on\" plugs in the phone's charger (see\n"
@@ -1937,6 +1939,7 @@ static int cmd_run(int argc, char **argv)
     NgBtHostLink *bt_link = NULL;
     int net_on = -1; /* -1: as kept */
     const char *battery = NULL;
+    u32 cpu_dpll = 0, cpu_hz = 0;
     char battery_err[128];
     int adc[NG_ADC_CHANNELS]; /* -1: as a phone on its battery */
     const char *fault[NG_FAULT_MAX];
@@ -2055,6 +2058,14 @@ static int cmd_run(int argc, char **argv)
                 return 1;
             }
             adc[ch] = (int)v;
+        } else if (!strcmp(argv[i], "--cpu-mhz") && i + 1 < argc) {
+            char *end;
+            double mhz = strtod(argv[++i], &end);
+            cpu_dpll = end != argv[i] && !*end ? ng_cpu_dpll(mhz, &cpu_hz) : 0;
+            if (!cpu_dpll) {
+                fprintf(stderr, "--cpu-mhz takes a clock in MHz, %d-%d\n", NG_CPU_MHZ_MIN, NG_CPU_MHZ_MAX);
+                return 1;
+            }
         } else if (!strcmp(argv[i], "--battery") && i + 1 < argc) {
             battery = argv[++i];
         } else if (!strcmp(argv[i], "--fault") && i + 1 < argc) {
@@ -2313,6 +2324,10 @@ static int cmd_run(int argc, char **argv)
     }
     memcpy(m->imei, imei, sizeof m->imei);
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
+    if (cpu_dpll) {
+        ng_asic_set_cpu_clock(&m->asic, cpu_dpll);
+        ng_log(NG_LOG_INFO, "the main processor runs at %.2f MHz", cpu_hz / 1e6);
+    }
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         if (adc[i] >= 0) {
             m->asic.sense.adc[i] = (u16)adc[i];

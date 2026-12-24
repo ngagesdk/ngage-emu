@@ -35,6 +35,7 @@ static const Field fields[] = {
     TEXT(wav),
     TEXT(screenshot),
     TEXT(cycles),
+    TEXT(cpu_mhz),
     TEXT(trace_from),
     TEXT(presses),
     TEXT(faults),
@@ -305,6 +306,14 @@ const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
     return out;
 }
 
+static int is_clock(const char *s)
+{
+    char *end;
+    u32 hz;
+    double mhz = SDL_strtod(s, &end);
+    return end != s && !*end && ng_cpu_dpll(mhz, &hz) != 0;
+}
+
 /* What ngage-emu would refuse, said before it is started. */
 static int check(const GuiOptions *o, char *err, int errlen)
 {
@@ -324,6 +333,8 @@ static int check(const GuiOptions *o, char *err, int errlen)
         why = "Waiting for the application needs a debug-built .exe as application";
     } else if (o->cycles[0] && !is_count(o->cycles)) {
         why = "Stop after: give a number of CPU cycles";
+    } else if (o->cpu_mhz[0] && !is_clock(o->cpu_mhz)) {
+        why = "CPU speed: give 52 to 312 MHz";
     } else if (o->log == GUI_LOG_TRACE && o->trace_from[0] && !is_count(o->trace_from)) {
         why = "Trace from: give a CPU cycle";
     }
@@ -374,6 +385,7 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_flag(&a, "--mmc-writable", o->writable);
     add_flag(&a, "--fresh", o->fresh);
     add_flag(&a, "--adsp-firmware", o->adsp_firmware);
+    add_text(&a, "--cpu-mhz", o->cpu_mhz);
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         if (o->adc[i] >= 0 && !(o->battery && ng_battery_channel((unsigned)i))) { /* the model sets those */
             char v[16];

@@ -45,6 +45,7 @@ typedef struct GuiOptions
     char imei[32], cid[48], modem[64], bluetooth[GUI_PATH];
     char wav[GUI_PATH], screenshot[GUI_PATH];
     char cycles[32], trace_from[32];
+    char cpu_mhz[16];       /* empty: the phone's own clock */
     char presses[GUI_PATH]; /* "CYCLE KEY; CYCLE KEY; ..." */
     char faults[GUI_PATH];  /* "FAULT; FAULT; ...", fault.h */
     int keep_damage;

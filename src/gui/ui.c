@@ -228,7 +228,7 @@ static void window_options(GuiApp *a, int arg)
     gui_row_short(ctx, "Size", "Times 640 x 480 pixels.");
     nk_property_int(ctx, "#Times", 1, &o->scale, 8, 1, 0.05f);
     checks(ctx, two, 2);
-    text_row(ctx, "Stop after", o->cycles, sizeof o->cycles, "CPU cycles, 104000000 to a second. Empty: no limit.");
+    text_row(ctx, "Stop after", o->cycles, sizeof o->cycles, "CPU cycles, 104000000 to a second at the usual CPU speed. Empty: no limit.");
     if (o->headless) {
         text_row(ctx, "Key presses", o->presses, sizeof o->presses,
                  "CPU cycle and key, such as: 4300000000 left softkey; 5000000000 menu");
@@ -251,6 +251,8 @@ static void phone_options(GuiApp *a, int arg)
              "The host's controller for this run, as ngage-emu bluetooth takes it: off, module, usb, wsl and so on. Empty: as kept.");
     choice_row(ctx, "Network", nets, (int)SDL_arraysize(nets), &o->network,
                "Does the phone's data connection reach this computer's network and the Internet?");
+    text_row(ctx, "CPU speed", o->cpu_mhz, sizeof o->cpu_mhz,
+             "In MHz, 52 to 312, such as 130 or 156. Empty: the phone's 104. At multiples of 26 all its timers stay right.");
     checks(ctx, &dsp, 1);
     gui_note(ctx, "Start with other voltages: set them on the Voltages tab. With hardware faults: on the Faults tab.",
              gui_color(GUI_MUTED));
@@ -303,7 +305,7 @@ static void launch_tab(GuiApp *a)
 {
     static const GuiCard cards[] = {
         { "Card and application", NK_MAXIMIZED, 160, card_and_app, 0 },
-        { "Phone", NK_MAXIMIZED, 270, phone_options, 0 },
+        { "Phone", NK_MAXIMIZED, 298, phone_options, 0 },
         { "Window", NK_MAXIMIZED, 160, window_options, 0 },
         { "Debugging and logging", NK_MAXIMIZED, 220, debug_options, 0 },
         { "Files", NK_MAXIMIZED, 160, file_options, 0 },

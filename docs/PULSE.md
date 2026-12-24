@@ -124,6 +124,9 @@ changed from C: to E: (it is meant to be installed on C:) [run]. Set to 130
 MHz the emulated CPU runs at 130 MHz and the kernel counts 63.99 ticks a
 second; at 136.5 MHz 64.25, 0.4 % fast, as preset 11's reload gives.
 
+`run --cpu-mhz N` sets such a speed without Pulse, from the phone's start and
+also while it idles (docs/USAGE.md, "CPU speed").
+
 ## Kernel functions Pulse calls
 
 Pulse's EKERN imports resolve to these kernel functions:

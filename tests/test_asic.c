@@ -97,6 +97,68 @@ static void test_slow_registers(void)
     CHECK_EQ("bus: a store, 156 / 6", reg_ticks(0x0C150030u, 1), 10);
 }
 
+/* ng_asic_set_cpu_clock: what the firmware's own writes give then. */
+static void test_cpu_clock(void)
+{
+    u32 hz = 0;
+    int i;
+    CHECK_EQ("cpu clock: 130, Pulse's value", ng_cpu_dpll(130, &hz), 0x2A70u);
+    CHECK_EQ("cpu clock: 130 MHz", hz, 130000000u);
+    CHECK_EQ("cpu clock: 136.5", ng_cpu_dpll(136.5, &hz), 0x2AF0u);
+    CHECK_EQ("cpu clock: 143", ng_cpu_dpll(143, &hz), 0x2B70u);
+    CHECK_EQ("cpu clock: 147.33", ng_cpu_dpll(147.33, &hz), 0x28D0u);
+    CHECK_EQ("cpu clock: 149.5", ng_cpu_dpll(149.5, &hz), 0x2BF0u);
+    CHECK_EQ("cpu clock: 156", ng_cpu_dpll(156, &hz), 0x2C70u);
+    CHECK_EQ("cpu clock: 104, the firmware's", ng_cpu_dpll(104, &hz), 0x2210u);
+    CHECK_EQ("cpu clock: too slow", ng_cpu_dpll(51, &hz), 0);
+    CHECK_EQ("cpu clock: too fast", ng_cpu_dpll(313, &hz), 0);
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_set_cpu_clock(&a_asic, 0x2C70u);
+    ng_asic_reset(&a_asic); /* it stays */
+    /* the bootstrap's writes, in either order */
+    for (i = 0; i < 2; i++) {
+        if (i) {
+            ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+        }
+        ng_bus_write(&a_bus, 0x0C120018u, 0x180F8000u, 4, NULL);
+        ng_bus_write(&a_bus, 0x0C120014u, 0x08018000u, 4, NULL);
+        if (!i) {
+            ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+        }
+        dpll_wait();
+        CHECK_EQ("cpu clock: 156 MHz", a_asic.cpu_hz, 156000000u);
+        CHECK_EQ("cpu clock: bus at 26", a_cpu.mem.tick_fp, 6u * 256u);
+        CHECK_EQ("cpu clock: DPLL reads", ng_bus_read(&a_bus, DPLL_CPU, 2, NULL), 0x2C73u);
+    }
+    ng_bus_write(&a_bus, TIMER0 + 0x18, 406250u, 4, NULL);
+    CHECK_EQ("cpu clock: the tick as it is", a_asic.timer[0].reload, 406250u);
+    /* a program that sets its own */
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2AF0u, 2, NULL);
+    ng_bus_write(&a_bus, 0x0C120018u, 0x180F8000u, 4, NULL);
+    ng_bus_write(&a_bus, 0x0C120014u, 0x08018000u, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 0x18, 531155u, 4, NULL);
+    dpll_wait();
+    CHECK_EQ("cpu clock: Pulse's", a_asic.cpu_hz, 136500000u);
+    CHECK_EQ("cpu clock: Pulse's divider", a_cpu.mem.tick_fp, 4u * 256u);
+    CHECK_EQ("cpu clock: Pulse's tick", a_asic.timer[0].reload, 531155u);
+    /* 136.5 MHz / 6 = 22.75 MHz: the tick takes 12.5 % fewer counts */
+    ng_asic_set_cpu_clock(&a_asic, 0x2AF0u);
+    ng_asic_reset(&a_asic);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+    dpll_wait();
+    ng_bus_write(&a_bus, TIMER0 + 0x18, 406250u, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 0x20 + 0x18, 406250u, 4, NULL);
+    CHECK_EQ("cpu clock: bus at 22.75", a_cpu.mem.tick_fp, 6u * 256u);
+    CHECK_EQ("cpu clock: the tick scaled", a_asic.timer[0].reload, 355469u);
+    CHECK_EQ("cpu clock: timer 1 as written", a_asic.timer[1].reload, 406250u);
+    ng_asic_set_cpu_clock(&a_asic, 0x2210u);
+    ng_asic_reset(&a_asic);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+    dpll_wait();
+    CHECK_EQ("cpu clock: 104 MHz", a_asic.cpu_hz, 104000000u);
+}
+
 /* [DEV] a read of timer 5 takes 5 of its ticks and ends on one. */
 static void test_slow_timer_read(void)
 {
@@ -738,6 +800,7 @@ void test_asic(void)
     test_dpll_clock_transition();
     test_bus_divider();
     test_slow_registers();
+    test_cpu_clock();
     test_slow_timer_read();
     test_timer_modes();
     test_usb_pin();

@@ -96,6 +96,16 @@ static void test_options(void)
     CHECK("gui: not a number", back.gdb, GUI_GDB_OFF);
     CHECK("gui: = in a text", strcmp(back.card, "a=b"), 0);
 
+    /* another CPU speed */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    SDL_strlcpy(o.cpu_mhz, "149.5", sizeof o.cpu_mhz);
+    check_command("gui: CPU speed", &o, "ngage-emu run --cpu-mhz 149.5 --monitor 2347");
+    SDL_strlcpy(o.cpu_mhz, "20", sizeof o.cpu_mhz);
+    CHECK("gui: CPU speed too low", refused(&o), 1);
+    SDL_strlcpy(o.cpu_mhz, "156x", sizeof o.cpu_mhz);
+    CHECK("gui: CPU speed no number", refused(&o), 1);
+
     /* the battery model, which sets the voltage itself */
     gui_options_default(&o);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);

@@ -163,6 +163,7 @@ Common options include:
 --imei IMEI
 --bsi N
 --adc CH N
+--cpu-mhz N
 --fault SPEC
 --keep-damage
 --modem auto|off|PORT
@@ -188,6 +189,36 @@ Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 Use `--bsi N` to set the battery's BSI reading (0-1023) for a run. The default, 461, is a Nokia battery, as one read on a phone. A reading of 5-49, such as the 14 a flasher box's service jig gives, starts the firmware in local mode: no user interface, as on a phone on the box.
 
 Use `--adc CH N` to set what one channel, 0-13, of the phone's analogue inputs reads (0-1023); it can be repeated. `--adc 12 420` is a battery at 3.67 V, and `--bsi N` is the same as `--adc 6 N`. See [UEM ADC channels](HARDWARE.md#uem-adc-channels-and-how-service-software-reads-them).
+
+## CPU speed
+
+`--cpu-mhz N` runs the main processor at N MHz, 52 to 312, instead of 104,
+from the start and without a program such as Pulse on the phone. The front-end
+has it on the Launch tab, under Phone.
+
+```sh
+ngage-emu run --cpu-mhz 156 "path/to/card"
+```
+
+It goes through the clock registers a phone has, with values they can take:
+the clock is 26 MHz times 2 to 31, divided by 1 to 4, and the nearest one is
+used and logged. Pulse's speeds are 117, 121.33, 123.5, 130, 136.5, 143,
+147.33, 149.5 and 156 among others.
+
+- At multiples of 26 (78, 130, 156, 182 ...) all of the phone's timers stay
+  right. Prefer those.
+- At other speeds the bus of the peripherals runs below its usual 26 MHz, by
+  an eighth at 136.5 MHz and at most a quarter, at 58.5. The system's tick is
+  corrected for it, as Pulse does; timers 1 to 4 run that much slow.
+- Pulse uses faster buses instead at some speeds. The emulated firmware
+  restarted over and over with those when they were there from the start
+  (tried at 27.3 and 28 MHz; why is not known, nor whether a phone would).
+- A program that sets the clock itself gets what it asks for. Pulse goes back
+  to 104 MHz when the phone idles, and then this option's speed applies.
+
+A real phone may not be stable at the higher speeds; the emulated one is not
+made to fail at them. No phone was tried above 156 MHz. The computer has more to do at higher speeds. `--cycles`, `--press`
+and other counts of CPU cycles are then a shorter time each.
 
 ## Battery
 

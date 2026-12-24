@@ -1456,8 +1456,83 @@ static void clocks_changed(NgAsic *a, u32 hz)
 #define DPLL_LOCK_US     11u
 #define DPLL_LOCK_DIV_US 24u
 
+/* Another CPU clock than the firmware's (ng_asic_set_cpu_clock), set the way
+ * Pulse does it on a phone (docs/PULSE.md): registers a phone has, with values
+ * it can take. Where the firmware writes its DPLL value for 104 MHz, the other
+ * one goes in; its divider of 4 for the bus becomes the smallest that keeps the
+ * bus at 26 MHz or below; and what it writes to timer 0, the kernel's tick, is
+ * scaled by what the bus is off. The firmware reads back what is in the
+ * registers. At a multiple of 26 MHz every timer runs as usual; at others
+ * timers 1 to 4 run slow. Not faster, as Pulse has them at some speeds: with
+ * the bus at 27.3 or 28 MHz the firmware restarted over and over while it
+ * booted [run]; Pulse sets its speeds later. A program that sets another clock
+ * itself, as Pulse does, gets that. */
+#define DPLL_FIELDS 0x3FF0u
+#define DPLL_STOCK  0x2210u
+#define DPLL_BASE_V 0x2010u /* on */
+#define CLK_DIV     0x000F8000u
+#define CLK_DIV_4   0x00018000u
+
+static u32 dpll_gives(u32 v) { return (u32)((u64)SYSCLK_HZ * ((v >> 7) & 0x1Fu) / (((v >> 5) & 3u) + 1u)); }
+
+u32 ng_cpu_dpll(double mhz, u32 *hz)
+{
+    u32 m, d, best = 0;
+    double off = 1e9;
+    if (!(mhz >= NG_CPU_MHZ_MIN && mhz <= NG_CPU_MHZ_MAX)) {
+        return 0;
+    }
+    /* of equal ones the largest divider, as Pulse has them */
+    for (d = 4; d >= 1; d--) {
+        for (m = 2; m <= 31; m++) {
+            double e = 26.0 * m / d - mhz;
+            e = e < 0 ? -e : e;
+            if (e < off - 1e-6) {
+                off = e;
+                best = DPLL_BASE_V | m << 7 | (d - 1u) << 5;
+            }
+        }
+    }
+    *hz = dpll_gives(best);
+    return *hz == dpll_gives(DPLL_STOCK) ? DPLL_STOCK : best;
+}
+
+void ng_asic_set_cpu_clock(NgAsic *a, u32 dpll) { a->cpu_dpll = dpll == DPLL_STOCK ? 0 : dpll; }
+
+/* It is in effect: not before the firmware set its clock, nor when a program
+ * set its own. */
+static int own_clock(const NgAsic *a)
+{
+    return a->cpu_dpll && (a->dpll[DPLL_CPU] & DPLL_FIELDS) == (a->cpu_dpll & DPLL_FIELDS);
+}
+
+static u32 own_div(const NgAsic *a)
+{
+    return (dpll_gives(a->cpu_dpll) + SYSCLK_HZ - 1u) / SYSCLK_HZ;
+}
+
+/* The bus's divider, if it is the firmware's. */
+static void own_clock_div(NgAsic *a)
+{
+    if (own_clock(a) && (a->clock & CLK_DIV) == CLK_DIV_4) {
+        a->clock = (a->clock & ~CLK_DIV) | (own_div(a) - 1u) << 15;
+    }
+}
+
+/* What goes into timer 0 for a value written to it. */
+static u32 own_tick(const NgAsic *a, u32 v)
+{
+    if (!own_clock(a)) {
+        return v;
+    }
+    return (u32)(((u64)v * dpll_gives(a->cpu_dpll) + (u64)SYSCLK_HZ * own_div(a) / 2u) / ((u64)SYSCLK_HZ * own_div(a)));
+}
+
 static void dpll_write(NgAsic *a, int n, u32 v)
 {
+    if (n == DPLL_CPU && a->cpu_dpll && (v & DPLL_FIELDS) == (DPLL_STOCK & DPLL_FIELDS)) {
+        v = (v & ~DPLL_FIELDS) | (a->cpu_dpll & DPLL_FIELDS);
+    }
     u32 mult = (v >> 7) & 0x1F, div = ((v >> 5) & 3) + 1;
     int on = (v & 0x10) && mult >= 2;
     v &= 0xFFFFu;
@@ -1469,6 +1544,7 @@ static void dpll_write(NgAsic *a, int n, u32 v)
     ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
     a->dpll[n] = v & ~1u; /* bypass */
     a->dpll_lock_at = 0;
+    own_clock_div(a);
     clocks_changed(a, SYSCLK_HZ);
     if (on) {
         a->dpll_hz = (u32)((u64)SYSCLK_HZ * mult / div);
@@ -3169,6 +3245,7 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
     } else {
         a->clock &= ~v;
     }
+    own_clock_div(a);
     clocks_changed(a, a->cpu_hz);
 }
 
@@ -4029,7 +4106,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
                 t->pre_left = 0;
                 return;
             case 0x10:
-                t->counter = v;
+                t->counter = t == a->timer ? own_tick(a, v) : v;
                 if (t->mode) {
                     timer_serve(a, (int)(t - a->timer), 0); /* [DEV] only while it runs */
                 }
@@ -4037,7 +4114,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
                 t->pre_left = 0;
                 return;
             case 0x18:
-                t->reload = v;
+                t->reload = t == a->timer ? own_tick(a, v) : v;
                 return;
             default:
                 break;
@@ -4245,6 +4322,7 @@ void ng_asic_reset(NgAsic *a)
     NgSense sense = a->sense; /* the battery stays in */
     NgPnLog *log = a->pn_log;
     s8 level = a->cell.level; /* and the phone where it is */
+    u32 cpu_dpll = a->cpu_dpll;
     u16 cause = a->reset_cause;
     void (*fbus_out)(void *, u8) = a->fbus_out; /* so does what is on the FBUS port */
     void *fbus_out_ctx = a->fbus_out_ctx;
@@ -4273,6 +4351,7 @@ void ng_asic_reset(NgAsic *a)
     a->charger = sense.charger;
     a->pn_log = log;
     a->cell.level = level;
+    a->cpu_dpll = cpu_dpll;
     a->fbus_out = fbus_out;
     a->fbus_out_ctx = fbus_out_ctx;
     a->bt.host = bt_host;

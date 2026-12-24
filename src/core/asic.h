@@ -131,6 +131,7 @@ typedef struct NgAsic
     u32 dpll_hz;              /* the CPU's clock from then on */
     u64 adc_ready;            /* CPU cycle the UEM's ADC has its result at */
     u32 cpu_hz;               /* CPU clock the DPLL gives */
+    u32 cpu_dpll;             /* ng_asic_set_cpu_clock; 0: the firmware's */
     u32 plain[NG_PLAIN_REGS]; /* storage registers, see asic.c */
     /* Display interface at 0x121200, see asic.c. */
     u32 lcd_cfg, lcd_ctrl, lcd_data;
@@ -273,6 +274,15 @@ void ng_asic_sim_contact(NgAsic *a, int closed);
 void ng_asic_power_on(NgAsic *a);
 /* The readings a phone on its battery gives (see asic.c). */
 void ng_asic_sense_defaults(NgSense *s);
+/* The CPU's clock where the firmware asks for its usual 104 MHz: the DPLL value
+ * for the clock nearest to mhz that it can give, with *hz that clock; 0 if mhz
+ * is outside NG_CPU_MHZ_MIN to NG_CPU_MHZ_MAX. */
+#define NG_CPU_MHZ_MIN 52
+#define NG_CPU_MHZ_MAX 312
+u32 ng_cpu_dpll(double mhz, u32 *hz);
+/* Takes ng_cpu_dpll's value, before the phone starts. It stays through a
+ * reset; 0: the firmware's own clock. See asic.c, "Another CPU clock". */
+void ng_asic_set_cpu_clock(NgAsic *a, u32 dpll);
 void ng_asic_reset(NgAsic *a);
 /* The keys held (NG_KEY_BIT mask), as the host reports them. */
 void ng_asic_set_keys(NgAsic *a, u32 keys);
