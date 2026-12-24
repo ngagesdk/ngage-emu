@@ -31,7 +31,7 @@ typedef struct NgMachine
     NgFlash flash[NG_FLASH_CHIPS];
     NgAdsp adsp; /* the audio DSP, see adsp.h */
     /* Run the audio DSP's firmware instead of asic.c's stand-in: set by
-     * the host when the image is loaded. */
+     * the host when the image is loaded, unless told otherwise. */
     int adsp_real;
     int adsp_running; /* booted and let run by the UEM */
     u64 adsp_mcu_at;  /* CPU cycle the DSP has caught up with */

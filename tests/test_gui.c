@@ -88,13 +88,20 @@ static void test_options(void)
         SDL_free(text);
     }
     gui_options_default(&back);
-    gui_options_parse(&back, "scale=99\r\nnothing\nunknown=1\nadc12=5000\nadc14=1\nadc6=14\nfresh=1\ngdb=x\ncard=a=b");
+    gui_options_parse(&back, "scale=99\r\nnothing\nunknown=1\nadc12=5000\nadc14=1\nadc6=14\nfresh=1\nadsp_firmware=0\ngdb=x\ncard=a=b");
     CHECK("gui: bad scale", back.scale, 1);
     CHECK("gui: bad reading", back.adc[12], -1);
     CHECK("gui: reading", back.adc[6], 14);
     CHECK("gui: number", back.fresh, 1);
+    CHECK("gui: the audio DSP's firmware runs, whatever older files say", back.adsp_stand_in, 0);
     CHECK("gui: not a number", back.gdb, GUI_GDB_OFF);
     CHECK("gui: = in a text", strcmp(back.card, "a=b"), 0);
+
+    /* the audio DSP's stand-in */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    o.adsp_stand_in = 1;
+    check_command("gui: stand-in for the audio DSP", &o, "ngage-emu run --adsp-stand-in --monitor 2347");
 
     /* another CPU speed */
     gui_options_default(&o);

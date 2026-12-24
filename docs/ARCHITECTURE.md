@@ -146,7 +146,7 @@ the same result, the same data and the same cycles as the full path:
   the slice does are counted instead of run. Devices change only between
   slices, so the result is the same, cycle for cycle. `--no-idle-skip`
   runs every pass; a boot to the home screen, the Memory screen through
-  the menus, and a run with `--adsp-firmware` end in the same registers,
+  the menus, and a run with the audio DSP's firmware end in the same registers,
   cycles, screen and flash both ways (with the clock pinned, since it
   starts from the host's).
 - The audio DSP's core (c55x.c) decodes an instruction or parallel pair
@@ -167,7 +167,7 @@ the same result, the same data and the same cycles as the full path:
   loop uses, first brings registers and memory to the state of that very
   cycle. A loop that touches I/O or the flash is never skipped. The core on
   its own runs about 150 million cycles a second this way (5 million
-  before; the DSP's clock is 60 MHz), and a boot with `--adsp-firmware`
+  before; the DSP's clock is 60 MHz), and a boot with the firmware
   takes the time one with the stand-in does. Registers, memory, flash and
   what goes over the link are those of running every instruction
   (tests/test_c55x.c; the firmware's first 60 million cycles were compared

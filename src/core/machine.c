@@ -358,6 +358,7 @@ static ArmStop adsp_follow(NgMachine *m)
                (unsigned long long)d->cpu.cycles, d->cpu.why);
         ng_log(NG_LOG_INFO, "its last changes of flow:");
         c55x_log_jumps(&d->cpu);
+        ng_log(NG_LOG_INFO, "--adsp-stand-in runs the phone without the audio DSP's firmware");
         m->adsp_running = 0;
         return ARM_STOP_UNSUPPORTED;
     }

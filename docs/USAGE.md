@@ -125,7 +125,8 @@ shorter pulse, such as those of the keypad's scan, can be missed.
 Six points have no state: J218 (a test pin of the processor), J905 (the
 display light, whose register is not known yet), J559 (sound from the codec:
 recording is not modelled) and J568, J569 and J575 (USB). J558, J560-J563 and
-J567 have one only when the audio DSP runs its own firmware (Launch, Phone).
+J567 have one only when the audio DSP runs its own firmware (the default when it
+is installed; Launch, Phone).
 
 ### Messages
 
@@ -175,7 +176,7 @@ Common options include:
 --verbose
 --trace
 --lenient
---adsp-firmware
+--adsp-stand-in
 --no-idle-skip
 --profile
 --trace-mmcif
@@ -183,6 +184,8 @@ Common options include:
 ```
 
 Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 100 ms. Repeat `--press` up to 32 times. Run `ngage-emu keys` to list key names.
+
+The audio DSP runs its own firmware when `E403A400H450.USB` is installed; the Music player needs it to play MP3 files. `--adsp-stand-in` lets a simple stand-in answer for the DSP instead, as when no image is installed: the phone starts and games run the same, but the Music player plays nothing. Use it if a slow computer stutters while music plays, or if the DSP stops the emulator at something not modelled yet.
 
 Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 

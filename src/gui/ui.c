@@ -240,8 +240,8 @@ static void phone_options(GuiApp *a, int arg)
     static const char *const nets[] = { "As kept by ngage-emu network", "On, for this run", "Off, for this run" };
     struct nk_context *ctx = a->ctx;
     GuiOptions *o = &a->opt;
-    const Check dsp = { "Run the audio DSP's own firmware", &o->adsp_firmware,
-                        "Instead of its stand-in. Needs the DSP firmware to be installed; slower." };
+    const Check dsp = { "Use a stand-in for the audio DSP", &o->adsp_stand_in,
+                        "Instead of its own firmware, which runs when it is installed. Faster while music would play, but plays none." };
     (void)arg;
     gui_note(ctx, "For the next run only. What is kept for every start is on the Connections tab.", gui_color(GUI_MUTED));
     text_row(ctx, "IMEI", o->imei, sizeof o->imei, "15 digits, for this run. Empty: the kept one, or a GSM modem's.");

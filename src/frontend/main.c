@@ -175,7 +175,9 @@ static void usage(void)
             "  --no-idle-skip   run every pass of the phone's idle loop (the run is the\n"
             "                   same, only slower; for checking)\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
-            "  --adsp-firmware  run the audio DSP's firmware instead of its stand-in\n"
+            "  --adsp-stand-in  let a stand-in answer for the audio DSP instead of its\n"
+            "                   installed firmware (no music then)\n"
+            "  --adsp-firmware  run the audio DSP's firmware (the default when installed)\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
             "                   for 100 ms from CPU cycle C\n"
             "  --wav F          also write the phone's sound to the WAV file F\n"
@@ -1949,7 +1951,7 @@ static int cmd_run(int argc, char **argv)
     char *default_recognizer = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[256], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_firmware = 0, writable = 0, ecp,
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_stand_in = 0, writable = 0, ecp,
            from_name = 0, idle_skip = 1, trace_mmcif = 0;
     u8 token[NG_ECP_TOKEN];
     NgCard card;
@@ -2010,7 +2012,9 @@ static int cmd_run(int argc, char **argv)
         } else if (!strcmp(argv[i], "--verbose")) {
             verbose = 1;
         } else if (!strcmp(argv[i], "--adsp-firmware")) {
-            adsp_firmware = 1;
+            adsp_stand_in = 0;
+        } else if (!strcmp(argv[i], "--adsp-stand-in")) {
+            adsp_stand_in = 1;
         } else if (!strcmp(argv[i], "--press") && i + 2 < argc && opt.presses < NG_HOST_PRESSES) {
             int k;
             opt.press_at[opt.presses] = strtoull(argv[++i], NULL, 0);
@@ -2316,12 +2320,8 @@ static int cmd_run(int argc, char **argv)
         ng_log(NG_LOG_WARN, "running a SYM.ROM dump: only the first flash chip is filled; "
                             "install the firmware files for a complete phone");
     }
-    if (load_installed_adsp(m) && adsp_firmware) {
-        m->adsp_real = 1;
-        ng_log(NG_LOG_INFO, "the audio DSP runs its firmware");
-    } else if (adsp_firmware) {
-        ng_log(NG_LOG_WARN, "--adsp-firmware needs the audio DSP image: the stand-in plays it");
-    }
+    m->adsp_real = load_installed_adsp(m) && !adsp_stand_in;
+    ng_log(NG_LOG_INFO, m->adsp_real ? "the audio DSP runs its firmware" : "a stand-in answers for the audio DSP");
     memcpy(m->imei, imei, sizeof m->imei);
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
     if (cpu_dpll) {
