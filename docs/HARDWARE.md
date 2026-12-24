@@ -737,7 +737,7 @@ up by 8 with 0xF0 below (0x85F0 for 0x85).
 | 0x04 | 0x85 | 0 |
 | 0x06 | 0x03 | 0xFF |
 | 0x07 | 0xFF | 0xFF |
-| 0x0B, 0x0D, 0x0F, 0x10 | 0 | 0, now (were 0xA1, 0x1B, 0x0F, 0x60) |
+| 0x09, 0x0B, 0x0D, 0x0F, 0x10 | 0 | 0, now (were 0 or 8, 0xA1, 0x1B, 0x0F, 0x60) |
 | 0x11-0x13 (RTC seconds, minutes, hours) | the time | the emulated time |
 | 0x16 | 0xCC27 | 0xDC27 |
 | 0x1A (ADC result, 16-bit frame) | 0x2200 | 0 |
@@ -868,7 +868,8 @@ same, converted). 0x515B7F40 maps logical to UEM channels and
 
 [OPEN] which of 2, 6-12 are KEYB1/2, LS, VCXOTEMP and PATEMP. The
 emulator returns these raw values (the smaller of a range), with a
-Nokia battery's BSI and 3.9 V for VBAT instead of the box's.
+Nokia battery's BSI (461, read on a phone) and 3.9 V for VBAT instead of
+the box's.
 
 What ENOS makes of a raw reading [run]: set with `run --adc`, asked over
 FBUS (message 0x11, below) on the emulated phone, which has no real phone's
@@ -887,8 +888,9 @@ calibration:
 Against the NEM-4 on the Twister, the table above: channel 12 gives 4493 for
 its raw 735 where the phone said 4601, channels 1, 3, 6, 9 and 10 differ by
 at most 7, channels 4, 5 and 13 are lower by a factor of about 2.1, and 7 and
-8 higher by one of 1.34. [HYP] The
-phone's own calibration values make the difference. The emulator's battery
+8 higher by one of 1.34. The
+phone's own calibration values make the difference ("Battery and charger
+voltages, checked", below). The emulator's battery
 raw 650, chosen as 3.9 V at the 6.0 mV a step of ENOS's battery check, is
 4270 mV in this conversion.
 
@@ -939,10 +941,50 @@ later ones. The emulator does the same, with [HYP] 40 us from the write.
 
 In an earlier run, which wrote 0 to the control register's low bits instead
 of the 0x5A4 it should have, channels 0, 5, 7, 8, 14 and 15 read 21, 6, 527,
-538, 530 and 2, the others much the same. [OPEN] Channel 12 is the battery's
-voltage for ENOS, which reads several hundred there, but 13 here: ENOS must
-set up something that the test does not. So the test says nothing about VBAT,
-and the emulator keeps its value.
+538, 530 and 2, the others much the same. Channel 12 reads 13 here because the test left out what ENOS does before a
+battery check.
+
+**Battery and charger voltages, checked** [DEV: `volt.txt`; December 2026,
+the NEM-4 with its battery, on the charger]. [ROM: 0x514C1014] Before it reads
+channel 12, ENOS writes 0 to UEM register 0x09 and then 0x19 with bit 8 set,
+and afterwards 8 to 0x09 again. On the phone channel 12 gives the battery's
+voltage only after both writes: with either left out it stays at 13, and with
+0x09 back at 8 it reads 17 or 18. Once set, conversions from 0.2 to 9 ms later
+agree to 6 steps, but the first of a run can still be low. Channel 11 follows
+too (12, then 567), and 7 and 8 change (494 and 437 to 318 and 279): [HYP]
+0x09 switches loads or a divider at the ADC's inputs. Channels 6 and 9 do not
+care. 0x09 always reads 0. The emulator does the same for channel 12.
+
+ENOS converts with values that it keeps in RAM from 0x800225DC, taken from the
+phone's own calibration, or defaults without one:
+
+| | This phone | Default, as in the emulator |
+|---|---|---|
+| 0x800225DC: offset, then gain x 10000 | 1, 27613 | 0, 13196 |
+| VBAT, mV | 2502 + 2.8872 x raw | 2562 + 2.6278 x raw |
+| Charger voltage, mV | 16.299 x raw | 15.6396 x raw |
+| Charger current, mA | 1.1227 x raw | 1.41736 x raw |
+
+(the two small offsets of the charger's rows left out). So the phone's
+readings, by its own values:
+
+| | Raw | Value |
+|---|---|---|
+| Battery, 112 mA drawn | 564-570 | 4.13-4.15 V |
+| Battery, 253 mA drawn, some minutes earlier | 556-562 | 4.11-4.12 V |
+| Charger | 367-369, mostly 368 | 6.00 V |
+| Charger current | 1 | 1 mA |
+| BSI | 461 | 82 kOhm |
+
+The charger's label says 5.7 V at 800 mA; it gave no current then, so 6.0 V
+is its voltage without a load. The charger was seen (UEM 0x1F read 0x092C, bit
+3 set) but the phone was not charging, with a battery near 4.15 V. The current
+sensor agrees: its positive reading is current out of the battery, as the
+emulator takes it. The two battery lines give 26 mV for 141 mA, 0.18 Ohm; the
+battery model has 0.14 at once and 0.10 more within minutes. That is one
+pair of readings, minutes apart, so a check of the order and no more.
+
+These are the phone's own readings. No meter was on the battery.
 
 Regulator outputs (page A-5: VCOREA, VAUD, VAUX2, VADSP, VMEMA, VHPA) are
 not ADC inputs. A tool can only check them indirectly, by whether the
@@ -1371,7 +1413,8 @@ sleep deeply, so it is at about 17 mA when it idles.
 
 The phone reads the result as raw = (mV - 2562) / 2.6278 on UEM channel 12
 and, from the current sensor, 0x95 = 0x8F x (mA / 2200 + 0.5), ENOS's own
-conversions turned round, without a real phone's calibration.
+conversions turned round, with the defaults that ENOS uses without a phone's
+calibration.
 
 What the stock firmware (V4.03) does with it [run]:
 

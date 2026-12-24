@@ -131,7 +131,7 @@ static void usage(void)
             "  --app FILE       stage and start an .exe or .app on the emulated card\n"
             "  --recognizer FILE  boot recognizer for --app (or $NGAGESDK/lib/ngagelink/ngagelink.mdl)\n"
             "  --bsi N          the battery's BSI reading, 0-1023, for this run only:\n"
-            "                   480 a Nokia battery (default); 5-49 as on a flasher\n"
+            "                   461 a Nokia battery (default); 5-49 as on a flasher\n"
             "                   box's service jig starts ENOS in local mode, with no\n"
             "                   user interface\n"
             "  --adc CH N       what the phone's analogue input CH, 0-13, reads, 0-1023, for\n"

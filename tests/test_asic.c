@@ -353,8 +353,16 @@ static void test_uem_adc(void)
     ng_asic_init(&a_asic, &a_bus, &a_cpu);
     ng_asic_reset(&a_asic);
     CHECK_EQ("adc: nothing right after the start", adc_start(13u), 0u);
-    CHECK_EQ("adc: BSI of a Nokia battery", adc_read(13u), 0x1E0u);
+    CHECK_EQ("adc: BSI of a Nokia battery", adc_read(13u), 461u);
     CHECK_EQ("adc: VBAT 3.9 V", adc_read(25u), 0x28Au);
+    ng_bus_write(&a_bus, SBUS + 0x02, 0x29u, 2, NULL);
+    ng_bus_write(&a_bus, SBUS + 0x06, 8, 2, NULL);
+    (void)adc_read(24u);
+    CHECK_EQ("adc: no VBAT with 8 in register 9", adc_read(25u), 13u);
+    ng_bus_write(&a_bus, SBUS + 0x02, 0x29u, 2, NULL);
+    ng_bus_write(&a_bus, SBUS + 0x06, 0, 2, NULL);
+    CHECK_EQ("adc: nor in the first conversion after 0", adc_read(25u), 13u);
+    CHECK_EQ("adc: VBAT from the second on", adc_read(25u), 0x28Au);
     CHECK_EQ("adc: UEM 1 as a phone read it", adc_read(3u), 288u);
     CHECK_EQ("adc: an even field reads 0", adc_read(20u), 0u);
     a_asic.sense.adc[NG_ADC_BSI] = 14u;

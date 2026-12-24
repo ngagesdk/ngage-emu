@@ -181,7 +181,7 @@ Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 1
 
 Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 
-Use `--bsi N` to set the battery's BSI reading (0-1023) for a run. The default, 480, is a Nokia battery. A reading of 5-49, such as the 14 a flasher box's service jig gives, starts the firmware in local mode: no user interface, as on a phone on the box.
+Use `--bsi N` to set the battery's BSI reading (0-1023) for a run. The default, 461, is a Nokia battery, as one read on a phone. A reading of 5-49, such as the 14 a flasher box's service jig gives, starts the firmware in local mode: no user interface, as on a phone on the box.
 
 Use `--adc CH N` to set what one channel, 0-13, of the phone's analogue inputs reads (0-1023); it can be repeated. `--adc 12 420` is a battery at 3.67 V, and `--bsi N` is the same as `--adc 6 N`. See [UEM ADC channels](HARDWARE.md#uem-adc-channels-and-how-service-software-reads-them).
 

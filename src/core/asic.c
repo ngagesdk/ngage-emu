@@ -316,8 +316,8 @@
  * Symbian kernel makes the same measurement (0x503831E0) and turns it
  * into the start-up reason ENOS reads: 5-49 LOCAL mode (factory), 50-93
  * TEST mode, 380-590 a Nokia battery, anything else "other". A phone in
- * LOCAL mode never starts its user interface. [HYP] 0x1E0, inside the
- * battery band, for every channel until the ADC channels are modelled. */
+ * LOCAL mode never starts its user interface. A phone with its battery
+ * reads 461 [DEV]. */
 #include "asic.h"
 #include "pnlog.h"
 
@@ -441,6 +441,12 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
  * later ones. [HYP] The time, somewhere between the two. */
 #define UEM_ADC_DONE 0x2000u
 #define UEM_ADC_US   40u
+/* [DEV] volt.txt: channel 12 gives the battery's voltage only while UEM
+ * register 0x09 is 0, and from the write to 0x19 after the one that follows
+ * the change; else 13 to 18. [ROM] ENOS keeps 8 there and does those writes
+ * before each battery check (0x514C1014). */
+#define UEM_ADC_SET     0x29u
+#define UEM_ADC_NO_VBAT 13u
 
 static const u16 adc_uem_value[NG_ADC_CHANNELS] = {
     0,                  /* 0: not read by ENOS */
@@ -466,6 +472,9 @@ static u32 uem_adc(NgAsic *a)
         return 0;
     }
     a->sense.adc_reads[field >> 1]++;
+    if ((field >> 1) == NG_ADC_VBAT && !a->adc_vbat) {
+        return UEM_ADC_NO_VBAT;
+    }
     return a->sense.adc[field >> 1];
 }
 
@@ -909,6 +918,7 @@ static void sbus_command(NgAsic *a, u16 cmd)
             a->sense.zocus_reads++;
         }
         switch (sbus_index(cmd)) {
+        case UEM_REG(0x09): /* volt.txt */
         case UEM_REG(0x0B):
         case UEM_REG(0x0D):
         case UEM_REG(0x0F):
@@ -1252,6 +1262,8 @@ static void sbus_write_data(NgAsic *a, u16 lo)
     sbus_start(a);
     if ((sbus_index(a->sbus_cmd) & 0xFFu) == UEM_ADC_CTRL) {
         a->adc_sel = (u16)a->sbus_regs[sbus_index(a->sbus_cmd)];
+        a->adc_vbat = a->adc_vbat_set;
+        a->adc_vbat_set = a->sbus_regs[UEM_ADC_SET] == 0;
         a->adc_ready = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * UEM_ADC_US;
     }
     if (sbus_index(a->sbus_cmd) == 0x28u) {
@@ -4235,6 +4247,7 @@ void ng_asic_reset(NgAsic *a)
     a->plain[plain_find(RESET_CTRL, 2)] = cause; /* see plain_regs */
     a->cpu_hz = SYSCLK_HZ;
     a->now = cpu->cycles;
+    a->adc_vbat = a->adc_vbat_set = 1;
     a->sbus_regs[NG_SBUS_ID_REG] = NG_SBUS_ID;
     a->sbus_regs[ZOCUS_CTRL] = ZOCUS_RUN; /* [DEV] Zocus, as a phone reads them */
     a->sbus_regs[ZOCUS_LENGTH] = 0x1300u;

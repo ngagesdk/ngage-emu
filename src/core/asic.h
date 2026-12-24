@@ -176,16 +176,17 @@ typedef struct NgAsic
     void *fbus_out_ctx;
     u16 reset_cause; /* what the software wrote to 0x150000 to reset the phone; 0: power-on */
     u64 frame_frac;
-    u64 clock32k;   /* 32768 Hz ticks since reset */
-    u64 uem_wd_end; /* clock32k tick the UEM's watchdog runs out at, see asic.c */
-    u8 uem_wd_step; /* values of its unlock sequence seen, see asic.c */
-    int power_off;  /* the watchdog ran out: the UEM switched the phone off */
-    u64 rtc_start;  /* UEM real-time clock at reset, in seconds; see asic.c */
-    u16 adc_sel;    /* UEM ADC control (channel), see asic.c */
-    NgSense sense;  /* what the ADC and the current sensor read */
-    int charger;    /* sense.charger as last seen, see asic.c */
-    u64 charge_t0;  /* clock32k tick the charge switch's pulses began at */
-    u64 charge_n;   /* pulses begun since */
+    u64 clock32k;              /* 32768 Hz ticks since reset */
+    u64 uem_wd_end;            /* clock32k tick the UEM's watchdog runs out at, see asic.c */
+    u8 uem_wd_step;            /* values of its unlock sequence seen, see asic.c */
+    int power_off;             /* the watchdog ran out: the UEM switched the phone off */
+    u64 rtc_start;             /* UEM real-time clock at reset, in seconds; see asic.c */
+    u16 adc_sel;               /* UEM ADC control (channel), see asic.c */
+    u8 adc_vbat, adc_vbat_set; /* channel 12 is the battery: now, from the next write on */
+    NgSense sense;             /* what the ADC and the current sensor read */
+    int charger;               /* sense.charger as last seen, see asic.c */
+    u64 charge_t0;             /* clock32k tick the charge switch's pulses began at */
+    u64 charge_n;              /* pulses begun since */
     /* the current sensor's measurement, see "Zocus" */
     u64 zocus_t0;    /* clock32k tick it was started at */
     u64 zocus_step;  /* steps done since */
@@ -304,7 +305,7 @@ u32 ng_asic_fbus_put(NgAsic *a, const u8 *p, u32 n);
 
 /* [HYP] What the UEM's ADC result register reads (see asic.c). */
 #define NG_UEM_ADC_RESULT  0x3A
-#define NG_UEM_ADC_BATTERY 0x1E0 /* a Nokia battery's BSI, see asic.c */
+#define NG_UEM_ADC_BATTERY 461 /* a Nokia battery's BSI [DEV], see asic.c */
 #define NG_SBUS_ID_REG     0x80
 #define NG_SBUS_ID         0x0442 /* [DEV] read on a phone */
 

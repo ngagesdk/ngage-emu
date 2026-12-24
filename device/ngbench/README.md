@@ -33,7 +33,8 @@ NOPs measures 36.00 cycles per iteration (32 + SUBS + a taken BNE).
 
 Most tests write nothing to hardware but the kernel's spare timers. The
 exceptions: `clock.txt` writes the CPU's DPLL and the clock register, up to
-an overclock of 156 MHz, and puts them back; `adc.txt` starts conversions;
+an overclock of 156 MHz, and puts them back; `adc.txt` and `volt.txt` start conversions, and
+`volt.txt` writes UEM register 0x09 as the firmware does;
 `dma2.txt` starts DMA channels; `periph.txt` writes registers with the values
 they hold. The tests run in kernel mode with
 interrupts off: a test that faults (an unaligned access: CP15 control A is
@@ -75,7 +76,7 @@ code that needs relocating.
 docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
 misses, `cpu12` memory without the caches, `periph` peripheral writes, `clock` what follows the
-CPU's clock, `adc` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
+CPU's clock, `adc` and `volt` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
 A read of timer 5 takes 153 us: wait for a number of reads, never for one value of its counter.
 
 ## In the emulator

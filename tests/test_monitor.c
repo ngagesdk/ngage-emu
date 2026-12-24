@@ -179,8 +179,8 @@ void test_monitor(void)
     check_line("poke p 0A000000 zz\n", "err ");
 
     /* readings */
-    check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 reads=0,0,");
-    check_line("adc 12 500\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,500,1002 ");
+    check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,461,505,328,1,14,0,650,1002 reads=0,0,");
+    check_line("adc 12 500\n", "ok sense adc=0,288,1007,1010,682,5,461,505,328,1,14,0,500,1002 ");
     CHECK_EQ("monitor: adc", m->asic.sense.adc[NG_ADC_VBAT], 500);
     check_line("adc 12 1024\n", "err ");
     check_line("adc 14 1\n", "err ");
@@ -189,7 +189,7 @@ void test_monitor(void)
     CHECK_EQ("monitor: zocus", strstr(out, " zocus=1400,700,0\n") != NULL, 1);
     ng_asic_reset(&m->asic);
     CHECK_EQ("monitor: readings stay through a reset", m->asic.sense.adc[NG_ADC_VBAT], 500);
-    check_line("sense default\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 ");
+    check_line("sense default\n", "ok sense adc=0,288,1007,1010,682,5,461,505,328,1,14,0,650,1002 ");
     CHECK_EQ("monitor: zocus default", strstr(out, " zocus=1437,795,0\n") != NULL, 1);
 
     /* the battery model */
@@ -207,7 +207,7 @@ void test_monitor(void)
     check_line("sense default\n", "ok sense ");
     check_line("battery charge\n", "err ");
     check_line("battery off\n", "ok battery on=0 ");
-    check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,480,505,328,1,14,0,650,1002 ");
+    check_line("sense\n", "ok sense adc=0,288,1007,1010,682,5,461,505,328,1,14,0,650,1002 ");
 
     /* messages with the DSP */
     check_line("msgs 0\n", "ok msgs first=0 next=0\n");
