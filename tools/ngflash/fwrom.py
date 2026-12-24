@@ -328,6 +328,10 @@ LIST = "files.json"
 
 
 def host_path(base, rom_path):
+    # A firmware file names its files itself: none may leave the folder.
+    for part in rom_path.split("\\"):
+        if part in ("", ".", "..") or any(c in '/:*?"<>|' or c < " " for c in part):
+            raise RomError("a ROM file is named %r" % rom_path)
     return os.path.join(base, *rom_path.split("\\"))
 
 
