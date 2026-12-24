@@ -22,8 +22,16 @@
 #define ARM920T_CACHE_TYPE 0x05109149u
 #define CR_SBO             0x00000078u /* bits 6:3 read as one */
 
+static void tlb_drop(ArmTlb *t, int i)
+{
+    t->e[i].valid = 0;
+    t->mva[i] = 1;
+    t->mask[i] = 0;
+}
+
 void cp15_reset(ArmCpu *c)
 {
+    int i;
     memset(&c->cp15, 0, sizeof c->cp15);
     if (c->bus) {
         ng_bus_changed(c->bus);
@@ -31,6 +39,10 @@ void cp15_reset(ArmCpu *c)
     /* VINITHI is assumed low: the N-Gage ROM starts with its vectors at
      * physical address 0. */
     c->cp15.control = CR_SBO;
+    for (i = 0; i < ARM_TLB_ENTRIES; i++) {
+        tlb_drop(&c->cp15.itlb, i);
+        tlb_drop(&c->cp15.dtlb, i);
+    }
 }
 
 u32 cp15_mva(const ArmCpu *c, u32 va)
@@ -47,7 +59,7 @@ static void tlb_invalidate_all(ArmTlb *t)
     int i;
     for (i = 0; i < ARM_TLB_ENTRIES; i++) {
         if (!t->e[i].preserve) {
-            t->e[i].valid = 0;
+            tlb_drop(t, i);
         }
     }
 }
@@ -58,21 +70,18 @@ static void tlb_invalidate_mva(ArmTlb *t, u32 mva)
     for (i = 0; i < ARM_TLB_ENTRIES; i++) {
         ArmTlbEntry *e = &t->e[i];
         if (e->valid && ((mva & e->mask) == e->mva)) {
-            e->valid = 0;
+            tlb_drop(t, i);
         }
     }
 }
 
 static ArmTlbEntry *tlb_lookup(ArmTlb *t, u32 mva)
 {
-    int i;
-    for (i = 0; i < ARM_TLB_ENTRIES; i++) {
-        ArmTlbEntry *e = &t->e[i];
-        if (e->valid && ((mva & e->mask) == e->mva)) {
-            return e;
-        }
+    u32 i, found = ARM_TLB_ENTRIES;
+    for (i = ARM_TLB_ENTRIES; i-- > 0;) { /* no early way out: the compiler makes vectors of it */
+        found = (mva & t->mask[i]) == t->mva[i] ? i : found;
     }
-    return NULL;
+    return found < ARM_TLB_ENTRIES ? &t->e[found] : NULL;
 }
 
 static ArmTlbEntry *tlb_victim(ArmTlb *t)
@@ -235,6 +244,8 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
         c->bus->effects++;
         *e = tmp;
         e->preserve = (u8)(tlb->lockdown & 1u);
+        tlb->mva[e - tlb->e] = e->mva;
+        tlb->mask[e - tlb->e] = e->mask;
     }
     section = (e->mask == 0xFFF00000u);
     dmode = (c->cp15.dacr >> (e->domain * 2u)) & 3u;
@@ -254,6 +265,28 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
     *pa = e->pa | (mva & ~e->mask);
     *cb = e->cb;
     return 0;
+}
+
+u32 cp15_itlb_mask(ArmCpu *c, u32 va)
+{
+    const ArmTlbEntry *e = (c->cp15.control & CR_M) ? tlb_lookup(&c->cp15.itlb, cp15_mva(c, va)) : NULL;
+    if (!e) {
+        return 0;
+    }
+    return !e->sub_shift || (e->ap[0] == e->ap[1] && e->ap[0] == e->ap[2] && e->ap[0] == e->ap[3]) ? e->mask : ~0x3FFu;
+}
+
+/* Makes the fast paths forget the pages of these domains (a bit each). What
+ * they remember while the MMU is on is always in a TLB as well. */
+static void drop_domains(ArmCpu *c, const ArmTlb *tlb, int fetch, u32 domains)
+{
+    int n;
+    for (n = 0; n < ARM_TLB_ENTRIES; n++) {
+        const ArmTlbEntry *e = &tlb->e[n];
+        if (e->valid && ((domains >> e->domain) & 1u)) {
+            arm_fast_drop(c, fetch, e->mva, e->mask);
+        }
+    }
 }
 
 /* va to physical address the way a debugger sees it: no permission check,
@@ -418,8 +451,10 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
             }
         }
         if (doms & p->fast_domains) {
-            ng_bus_changed(c->bus);
-            p->fast_domains = 0;
+            drop_domains(c, &p->dtlb, 0, doms);
+            drop_domains(c, &p->itlb, 1, doms);
+            c->bus->effects++;
+            p->fast_domains &= ~doms;
         }
         p->dacr = v;
         return 1;

@@ -23,7 +23,8 @@ typedef void (*NgIoWrite)(void *ctx, u32 offset, u32 value, int size);
 /* For an I/O region whose reads at `offset` currently have no side effects
  * and return plain little-endian memory: a pointer to that memory, with
  * *avail bytes readable from it. NULL when reads must go through io_read.
- * The answer may change only together with NgBus.gen. */
+ * The answer may change only together with NgBus.gen, or with a call of
+ * ng_bus_part_changed. */
 typedef const u8 *(*NgIoDirect)(void *ctx, u32 offset, u32 *avail);
 /* For a region of kind NG_MEM_TICKS: the 26 MHz ticks an access at
  * `offset` takes, for a block whose cost differs from the region's. */
@@ -94,6 +95,10 @@ typedef struct NgBus
     /* Moves on whenever something that the CPU's fast paths remember may
      * have changed: a mapping, a device's read mode, a TLB, CP15. */
     u64 gen;
+    /* What a CPU with fast paths sets, to hear of smaller changes
+     * (ng_bus_part_changed) without forgetting everything. */
+    void (*part_changed)(void *ctx, const void *device, u32 off, u32 size, const u8 *host);
+    void *part_ctx;
     /* Moves on with everything that may change the machine as the CPU
      * runs: every device register access (a device takes back a read
      * that changes nothing with ng_bus_no_effect), every write, every
@@ -133,6 +138,17 @@ u8 *ng_bus_direct_write(NgBus *bus, u32 addr, u32 *avail, const NgRegion **regio
 const NgRegion *ng_bus_region(NgBus *bus, u32 addr);
 
 static inline void ng_bus_changed(NgBus *bus) { bus->gen++; }
+
+/* The device (its io_ctx) reads another way now from off on, for size bytes:
+ * from the memory at host, or not directly any more. */
+static inline void ng_bus_part_changed(NgBus *bus, const void *device, u32 off, u32 size, const u8 *host)
+{
+    if (bus->part_changed) {
+        bus->part_changed(bus->part_ctx, device, off, size, host);
+    } else {
+        bus->gen++;
+    }
+}
 
 /* For a device's register read, from its read function: the read changes
  * nothing (no state, no interrupt line) and its value does not depend on

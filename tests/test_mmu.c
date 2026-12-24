@@ -68,7 +68,7 @@ static void fast_after_eviction(void)
 static void fast_after_domain_change(void)
 {
     ArmCpu *c = &rig.cpu;
-    u64 gen;
+    u64 misses;
     memset(&rig, 0, sizeof rig);
     ng_bus_init(&rig.bus);
     ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
@@ -80,17 +80,17 @@ static void fast_after_domain_change(void)
     c->cp15.control |= 1u;                /* MMU on */
     ng_bus_changed(&rig.bus);
     (void)arm_read(c, 0x100400, 4, 0);
-    gen = rig.bus.gen;
+    misses = c->miss_read;
     c->r[0] = c->cp15.dacr | (3u << 6); /* domain 3 (unused): manager */
     arm_exec_arm(c, 0xEE030F10u);
-    CHECK_EQ("fast page: other domain changes, page kept", rig.bus.gen == gen, 1);
     c->abort = 0;
     (void)arm_read(c, 0x100400, 4, 0);
+    CHECK_EQ("fast page: other domain changes, page kept", c->miss_read == misses, 1);
     CHECK_EQ("fast page: read still allowed", c->abort, 0);
     c->r[0] = c->cp15.dacr & ~(3u << 2); /* domain 1: no access */
     arm_exec_arm(c, 0xEE030F10u);
-    CHECK_EQ("fast page: its domain changes, page forgotten", rig.bus.gen != gen, 1);
     (void)arm_read(c, 0x100400, 4, 0);
+    CHECK_EQ("fast page: its domain changes, page forgotten", c->miss_read != misses, 1);
     CHECK_EQ("fast page: read now faults", c->abort, 1);
     CHECK_EQ("fast page: domain fault in FSR", c->cp15.dfsr, 0x19u);
 }

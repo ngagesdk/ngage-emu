@@ -174,9 +174,10 @@ static void data_fault(ArmCpu *c, u32 va, u32 fsr)
  * same data and the same cycles as the full path. Only successful
  * translations are remembered; faults always take the full path. */
 
-static ArmFastPage *fast_entry(ArmFastPage *t, u32 va)
+/* The ROM's libraries run in both modes, so the two get entries apart. */
+static inline ArmFastPage *fast_entry(ArmFastPage *t, u32 va, int user)
 {
-    return &t[(va >> 10) & (ARM_FAST_PAGES - 1u)];
+    return &t[((va >> 10) ^ (user ? ARM_FAST_PAGES / 2u : 0u)) & (ARM_FAST_PAGES - 1u)];
 }
 
 static u32 fast_key(u32 va, int user)
@@ -188,7 +189,7 @@ static u32 fast_key(u32 va, int user)
  * access gets (ARM_MEM_*). */
 static void fast_fill(ArmCpu *c, ArmFastPage *t, u32 va, int user, u32 pa, int write, int attr)
 {
-    ArmFastPage *e = fast_entry(t, va);
+    ArmFastPage *e = fast_entry(t, va, user);
     u32 avail = 0, page = pa & ~0x3FFu;
     if (write) {
         u8 *host = ng_bus_direct_write(c->bus, page, &avail, &e->region);
@@ -208,9 +209,12 @@ static void fast_fill(ArmCpu *c, ArmFastPage *t, u32 va, int user, u32 pa, int w
 
 static void fast_forget(ArmFastPage *t, u32 va)
 {
-    ArmFastPage *e = fast_entry(t, va);
-    if ((e->key & ~1u) == (va & ~0x3FFu)) {
-        e->gen = 0;
+    int user;
+    for (user = 0; user < 2; user++) {
+        ArmFastPage *e = fast_entry(t, va, user);
+        if (e->key == fast_key(va, user)) {
+            e->gen = 0;
+        }
     }
 }
 
@@ -223,6 +227,29 @@ static void fast_scan(ArmCpu *c, ArmFastPage *t, u32 mva, u32 mask)
     for (n = 0; n < ARM_FAST_PAGES; n++) {
         if ((cp15_mva(c, t[n].key & ~0x3FFu) & mask) == mva) {
             t[n].gen = 0;
+        }
+    }
+}
+
+/* NgBus.part_changed */
+static void part_changed(void *ctx, const void *device, u32 off, u32 size, const u8 *host)
+{
+    ArmCpu *c = (ArmCpu *)ctx;
+    ArmFastPage *t[3];
+    int i, k, n;
+    NG_UNUSED(host);
+    t[0] = c->fast_fetch;
+    t[1] = c->fast_read;
+    t[2] = c->fast_write;
+    for (i = 0; i < c->bus->count; i++) {
+        u32 pa = c->bus->region[i].base + off;
+        if (c->bus->region[i].io_ctx != device) {
+            continue;
+        }
+        for (k = 0; k < 3; k++) {
+            for (n = 0; n < ARM_FAST_PAGES; n++) {
+                t[k][n].gen = t[k][n].pa - pa < size ? 0 : t[k][n].gen;
+            }
         }
     }
 }
@@ -717,6 +744,27 @@ void arm_icache_drop(ArmCpu *c, u32 mva)
     m->iline = 0;
 }
 
+/* With the MMU off every fetch is cacheable when the I-cache is on. */
+static int fetch_attr(const ArmCpu *c, u8 cb)
+{
+    return ((c->cp15.control & CR_I) && (!(c->cp15.control & CR_M) || (cb & 2))) ? ARM_MEM_CACHED : 0;
+}
+
+static const ArmFastPage *fetch_page(ArmCpu *c, u32 va, int user)
+{
+    const ArmFastPage *e = fast_entry(c->fast_fetch, va, user);
+    u32 mask;
+    if ((e->gen != c->bus->gen || e->key != fast_key(va, user)) && (mask = cp15_itlb_mask(c, va)) != 0) {
+        u32 pa;
+        u8 cb;
+        if (!cp15_translate(c, va, 2, user, &pa, &cb)) { /* a hit: no cost */
+            c->miss_fetch++;
+            fast_fill(c, c->fast_fetch, va, user, pa, 0, fetch_attr(c, cb));
+        }
+    }
+    return e->host.rd && e->gen == c->bus->gen && e->key == fast_key(va, user) && (e->attr & ARM_MEM_CACHED) ? e : NULL;
+}
+
 static void mem_read_cost(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size, int attr)
 {
     if (attr & ARM_MEM_CACHED) {
@@ -851,7 +899,7 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         data_fault(c, va, 0x1);
         return 0;
     }
-    e = fast_entry(c->fast_read, va);
+    e = fast_entry(c->fast_read, va, user);
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host.rd) {
@@ -897,9 +945,7 @@ static void prefetch_ahead(ArmCpu *c)
     ArmStop stop = c->stop;
     for (i = 1; i <= 2; i++) {
         u32 va = c->pc + i * step, ifsr = c->cp15.ifsr;
-        ArmFastPage *e = fast_entry(c->fast_fetch, va);
-        if (e->gen == c->bus->gen && e->host.rd && (e->attr & ARM_MEM_CACHED) &&
-            e->key == fast_key(va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
+        if (fetch_page(c, va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
             (void)fetch(c, va, (int)step, &insn);
         }
         c->cp15.ifsr = ifsr;
@@ -924,7 +970,7 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
         data_fault(c, va, 0x1);
         return;
     }
-    e = fast_entry(c->fast_write, va);
+    e = fast_entry(c->fast_write, va, user);
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host.wr) {
@@ -965,7 +1011,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
     u32 pa, fsr;
     u8 cb = 0;
     int attr, user = (c->cpsr & 0x1Fu) == ARM_MODE_USR;
-    ArmFastPage *e = fast_entry(c->fast_fetch, va);
+    ArmFastPage *e = fast_entry(c->fast_fetch, va, user);
     const NgRegion *r;
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = e->pa | (va & 0x3FFu);
@@ -987,8 +1033,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
             c->cp15.ifsr = fsr;
             return 0;
         }
-        /* With the MMU off every fetch is cacheable when the I-cache is on. */
-        attr = ((c->cp15.control & CR_I) && (!(c->cp15.control & CR_M) || (cb & 2))) ? ARM_MEM_CACHED : 0;
+        attr = fetch_attr(c, cb);
         fast_fill(c, c->fast_fetch, va, user, pa, 0, attr);
     }
     r = ng_bus_region(c->bus, pa);
@@ -1020,6 +1065,8 @@ void arm_init(ArmCpu *c, NgBus *bus)
     arm_decode_init();
     memset(c, 0, sizeof *c);
     c->bus = bus;
+    bus->part_changed = part_changed;
+    bus->part_ctx = c;
     c->strict = 1;
     c->fault.pc = ARM_NO_PC;
     c->fault.rng = 0x2545F491u;
@@ -1292,9 +1339,9 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
              * the on-chip ROM's page (fast_fill), so its routines are
              * looked for only off this path. */
             u32 va = c->pc;
-            ArmFastPage *e = fast_entry(c->fast_fetch, va);
-            if (e->host.rd && e->gen == c->bus->gen &&
-                e->key == fast_key(va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
+            int user = (c->cpsr & 0x1Fu) == ARM_MODE_USR;
+            ArmFastPage *e = fast_entry(c->fast_fetch, va, user);
+            if (e->host.rd && e->gen == c->bus->gen && e->key == fast_key(va, user)) {
                 u32 pa = e->pa | (va & 0x3FFu);
                 const u8 *p = e->host.rd + (pa & 0x3FFu);
                 if (e->attr & ARM_MEM_CACHED) {

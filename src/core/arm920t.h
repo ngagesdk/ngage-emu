@@ -59,6 +59,9 @@ typedef struct ArmTlbEntry
 typedef struct ArmTlb
 {
     ArmTlbEntry e[ARM_TLB_ENTRIES];
+    /* mva and mask of the valid ones, side by side for the look-up; 1 and 0,
+     * which no address matches, for the others. */
+    u32 mva[ARM_TLB_ENTRIES], mask[ARM_TLB_ENTRIES];
     u32 lockdown; /* c10: base [31:26], victim [25:20], P [0] */
 } ArmTlb;
 
@@ -392,6 +395,10 @@ int cp15_mcr(ArmCpu *cpu, int opc1, int crn, int crm, int opc2, u32 value);
 /* access: 0 read, 1 write, 2 instruction fetch. Returns 0 on success or
  * the fault status (domain << 4 | status). */
 u32 cp15_translate(ArmCpu *cpu, u32 va, int access, int user, u32 *pa, u8 *cb);
+/* The I-TLB's entry for va (cp15_translate then costs nothing): the mask of
+ * the part around va that has the same permissions. 0: it has none, or the
+ * MMU is off. */
+u32 cp15_itlb_mask(ArmCpu *cpu, u32 va);
 u32 cp15_mva(const ArmCpu *cpu, u32 va);
 
 /* arm920t.c: the fast paths forget every page in the range a TLB entry

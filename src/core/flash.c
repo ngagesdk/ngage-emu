@@ -177,11 +177,19 @@ static int ensure_ram(NgFlash *f)
     return 1;
 }
 
+/* The bank that holds off starts or stops to read status. */
+static void bank_changed(NgFlash *f, u32 off)
+{
+    off &= ~(FLASH_BANK - 1u);
+    ng_bus_part_changed(f->bus, f, off, FLASH_BANK, contents(f) + off);
+}
+
 /* Ends the erase once its time is up. */
 static void erase_update(NgFlash *f)
 {
     if (f->erasing && !f->failed && !f->suspended && f->now && *f->now >= f->erase_end) {
         f->erasing = 0;
+        bank_changed(f, f->erase_sector);
     }
 }
 
@@ -190,6 +198,7 @@ static void program_update(NgFlash *f)
 {
     if (f->programming && !f->failed && *f->now >= f->prog_end) {
         f->programming = 0;
+        bank_changed(f, f->prog_off);
     }
 }
 
@@ -345,12 +354,8 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
     return ng_stuck_clear_of(&f->stuck, off, avail) ? contents(f) + off : NULL;
 }
 
-static void flash_write(void *ctx, u32 off, u32 v, int size)
+static void command(NgFlash *f, u32 off, u32 v, int size)
 {
-    NgFlash *f = (NgFlash *)ctx;
-    f->writes++;
-    /* Any command may change what reads return (flash_direct). */
-    ng_bus_changed(f->bus);
     /* The part decodes command cycles on the low 11 address lines only, so
      * the unlock words 0x555/0x2AA match regardless of the bank or
      * partition base in the higher bits. [ROM] The bootstrap writes 0x55
@@ -548,6 +553,27 @@ static void flash_write(void *ctx, u32 off, u32 v, int size)
 
     ng_bus_unhandled(f->bus, f->name, f->base + off, 1, size, v);
     f->cycle = 0;
+}
+
+static void flash_write(void *ctx, u32 off, u32 v, int size)
+{
+    NgFlash *f = (NgFlash *)ctx;
+    const NgFlash was = *f;
+    f->writes++;
+    command(f, off, v, size);
+    /* Most writes are steps of a command and leave reads as they are; the
+     * others change what flash_direct says. */
+    if (f->status != was.status || f->autoselect != was.autoselect || f->ram != was.ram) {
+        ng_bus_changed(f->bus);
+        return;
+    }
+    if (f->programming != was.programming || (f->programming && f->prog_off != was.prog_off)) {
+        bank_changed(f, f->prog_off);
+    }
+    if (f->erasing != was.erasing || f->suspended != was.suspended ||
+        (f->erasing && f->erase_sector != was.erase_sector)) {
+        bank_changed(f, f->erase_sector);
+    }
 }
 
 void ng_flash_reset(NgFlash *f)
