@@ -106,6 +106,12 @@ the cause is likely, not proven. Presets 10 and 15 clear it for a moment at
 every change, before they set it again, so [HYP] a card transfer under way
 then may fail.
 
+Every instruction and memory test of ngbench also ran at each of these clocks
+(HARDWARE.md, "Every test at Pulse's clocks"): instructions, cache hits and
+misses, SDRAM and flash take the same number of CPU cycles as at 104 MHz, so
+they get faster exactly with the clock. Registers and on-chip RAM go by the
+bus: presets 10 and 15, which keep it at 26 MHz, do not make them faster.
+
 Timer 0 is the only timer Pulse corrects. Under presets 4-9 and 11-14 the
 event timer (timer 1) and the busy wait (timer 2) run fast by the timer
 column / 26 MHz, up to 44 %, so [HYP] short waits and timeouts end early.

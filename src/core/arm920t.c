@@ -333,12 +333,13 @@ static inline void wr_host(u8 *p, u32 v, int size)
  * instruction, and two more for each jump, which drops the two instructions
  * already fetched.
  *
- * The CPU's clock changes none of these cycle counts [DEV: clock.txt].
+ * The CPU's clock changes none of these cycle counts [DEV: every cpu*.txt
+ * test at 78 to 156 MHz].
  *
  * The peripheral bus [DEV]: accesses start on a tick of its clock, the
  * CPU's divided by 4 at stock speed (asic.c, bus_div),
- * and take a number of ticks by block (the region's or io_ticks); a write
- * keeps the bus busy past one more edge. */
+ * and take a number of ticks by block (the region's or io_ticks). The core
+ * goes on before that, and the bus rests after it; see io_access. */
 #define MEM_LINE_FILL_SDRAM 20  /* [DEV] 21.2 with the LDR's own cycle */
 #define MEM_LINE_FILL_FLASH 46  /* [DEV] 47 with the LDR's own cycle */
 #define MEM_IFILL_SDRAM     17  /* [DEV] instruction fetch: 16.3-17.7 a line */
@@ -388,29 +389,27 @@ static int region_ticks(const NgRegion *r, u32 pa, int write)
     return write ? r->cost_s : r->cost_n;
 }
 
-/* A peripheral-bus access that may start at `from`: when it ends. */
+/* When the core goes on [DEV: bus.txt, an access and 0 to 20 NOPs with the bus
+ * at a third to a sixth of the CPU's clock]: IO_SYNC cycles of its own clock
+ * after an edge that comes this many ticks before the access's last. */
+#define IO_READ_EARLY  3
+#define IO_WRITE_EARLY 2
+#define IO_SYNC        8u
+
+/* A peripheral-bus access that may start at `from`: when the core goes on. */
 static u64 io_access(ArmCpu *c, const NgRegion *r, u32 pa, int write, u64 from)
 {
     ArmMem *m = &c->mem;
     u64 start = from > m->io_free ? from : m->io_free;
     u64 k = (start * 256u + m->tick_fp - 1u) / m->tick_fp;
-    u64 n = (u64)region_ticks(r, pa, write);
-    u64 end = ((k + n) * m->tick_fp + 255u) / 256u;
-    u64 tick = (m->tick_fp + 255u) / 256u;
+    int n = region_ticks(r, pa, write), early = write ? IO_WRITE_EARLY : IO_READ_EARLY;
+    int rest = (write ? 2 : 1) + (m->tick_fp <= 3u * 256u);
+    u64 go = (k + (u64)(n > early ? n - early : 0)) * m->tick_fp / 256u + IO_SYNC;
     c->io_used = 1;
-    /* [DEV] after a write the bus needs another tick: an access right
-     * after it starts on the second edge from its end */
-    if (write) {
-        m->io_free = end + tick + 1u;
-        return end;
-    }
-    /* [DEV] a read's data reaches the core a cycle before the access's
-     * last edge (a load and 8 NOPs repeat every 10 ticks of on-chip RAM),
-     * and the bus then rests a tick (back-to-back loads and each word of
-     * an LDM take 9). With the bus at a third of the CPU's clock it rests
-     * two; at a quarter to a sixth, one (clock.txt, mem_*) */
-    m->io_free = end + tick * (m->tick_fp == 3u * 256u ? 2u : 1u);
-    return end - 1u > from ? end - 1u : from + 1u;
+    /* [DEV] when the bus takes its next access: a tick after a read, two
+     * after a write, and one more with the bus at a third of the CPU's clock */
+    m->io_free = ((k + (u64)(n + rest)) * m->tick_fp + 255u) / 256u;
+    return go > from ? go : from + 1u;
 }
 
 /* Cycles a write to r takes once it reaches the bus at `from`. */
@@ -466,6 +465,9 @@ static void wb_push(ArmCpu *c, const NgRegion *r, u32 pa, int size)
 /* An uncached read of r: waits for the write buffer, then the access. */
 static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
 {
+    /* [DEV] the peripheral bus takes a read a cycle after the write buffer
+     * is empty (cpu3.txt, onchip_after_str and timer_after_8str) */
+    u64 drained = c->mem.wb_last > mem_now(c) ? c->mem.wb_last + 1u : 0;
     wb_wait(c);
     switch (r->kind) {
     case NG_MEM_SDRAM:
@@ -473,7 +475,7 @@ static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
                           (sdram_row(&c->mem, pa) ? MEM_SDRAM_ROW_READ : 0);
         break;
     case NG_MEM_TICKS:
-        mem_stall_until(c, io_access(c, r, pa, 0, mem_now(c)));
+        mem_stall_until(c, io_access(c, r, pa, 0, drained ? drained : mem_now(c)));
         break;
     case NG_MEM_FLASH:
         c->insn_cycles += size == 4 ? MEM_FLASH_READ : MEM_FLASH_READ_SUB;
@@ -516,6 +518,12 @@ int arm_walk_cost(ArmCpu *c, u32 pa)
     int before = c->insn_cycles;
     if (r) {
         uncached_read(c, r, pa, 4);
+        /* [DEV] as after the write buffer, the peripheral bus takes the
+         * access later: two cycles fit the times with the bus at a quarter
+         * to a sixth of the CPU's clock (cpu11.txt, dtlb_inv_section) */
+        if (c->mem.io_free < mem_now(c) + 2u) {
+            c->mem.io_free = mem_now(c) + 2u;
+        }
     }
     return c->insn_cycles - before;
 }

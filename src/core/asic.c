@@ -333,15 +333,27 @@
  * (docs/HARDWARE.md, "CPU and memory timing"); writes measured for the
  * on-chip RAM [DEV], two ticks less than its reads, and taken as two
  * ticks less than the block's reads elsewhere [HYP]. */
-#define TICKS_ISRAM_R 8  /* [DEV] 0x0C004000 */
-#define TICKS_ISRAM_W 6  /* [DEV] */
-#define TICKS_REGS_R  7  /* [DEV] 0x0C120000-0x0C12FFFF: clocks, GPIO, timers */
-#define TICKS_CHIPREV 10 /* [DEV] 0x0C14B000 */
-#define TICKS_SLOW_R  12 /* [DEV] DPLLs 0x0C148000, groups 0x0C150000, MDI 0x0C115000; \
-                          * [HYP] every other block above 0x0C130000, the DSP memory */
+#define TICKS_ISRAM_R    8 /* [DEV] 0x0C004000 */
+#define TICKS_ISRAM_W    6 /* [DEV] */
+#define TICKS_REGS_R     7 /* [DEV] 0x0C120000-0x0C12FFFF: clocks, GPIO, timers */
 #define TICKS_WRITE_LESS 2
-#define TICKS_PORT       7 /* [HYP] trace and debug ports */
-#define MEMCTL_COST      4 /* [DEV] 5 cycles with the LDR's own */
+/* The other blocks take some ticks and a time in the CPU's cycles, which a
+ * tick rounds up. [DEV] The ticks were read on a phone with the bus at a third
+ * to a sixth of the CPU's clock (bus.txt), and the split fitted to them. With
+ * the DPLL at a multiple of 26 MHz and the bus at a quarter, a read takes a
+ * tick more after some locks than after others; the emulator always takes it, as
+ * a phone does at its stock clock. With a DPLL value that divides, as Pulse's
+ * do, it never came: SLOW_DIV_*. */
+#define SLOW_TICKS(ticks, cycles, div) ((int)((ticks) + ((cycles) + (div) - 1u) / (div)))
+#define SLOW_R(div)                    SLOW_TICKS(6u, 21u, div) /* DPLLs 0x0C148000, groups 0x0C150000; [HYP] \
+                                                                 * all others above 0x0C130000, the DSP memory */
+#define SLOW_W(div)     SLOW_TICKS(3u, 25u, div)                /* 0x0C150030; [HYP] the others */
+#define SLOW_DIV_R(div) SLOW_TICKS(8u, 12u, div)
+#define SLOW_DIV_W(div) SLOW_TICKS(4u, 20u, div)
+#define MDI_R(div)      SLOW_TICKS(6u, 23u, div) /* 0x0C115000 */
+#define CHIPREV_R(div)  SLOW_TICKS(7u, 9u, div)  /* 0x0C14B000 */
+#define TICKS_PORT      7                        /* [HYP] trace and debug ports */
+#define MEMCTL_COST     4                        /* [DEV] 5 cycles with the LDR's own */
 
 #define INTC_IRQ   0x120100u
 #define INTC_FIQ   0x1201C0u
@@ -4315,29 +4327,50 @@ void ng_asic_power_on(NgAsic *a)
     ng_asic_reset(a);
 }
 
+static int slow_ticks(const NgAsic *a, int write)
+{
+    const u32 div = bus_div(a);
+    if (a->dpll[DPLL_CPU] & 0x60u) { /* it divides its reference */
+        return write ? SLOW_DIV_W(div) : SLOW_DIV_R(div);
+    }
+    return write ? SLOW_W(div) : SLOW_R(div);
+}
+
 /* NgIoTicks for the register part of the window. */
 static int regs_ticks(void *ctx, u32 off, int write)
 {
-    u32 pa = NG_REGS_PA + off;
-    int t;
-    (void)ctx;
+    const NgAsic *a = (const NgAsic *)ctx;
+    const u32 pa = NG_REGS_PA + off;
     if (pa < 0x0C130000u) {
-        t = TICKS_REGS_R;
-    } else if ((pa & ~0xFFFu) == 0x0C14B000u) {
-        t = TICKS_CHIPREV;
-    } else {
-        t = TICKS_SLOW_R;
+        return write ? TICKS_REGS_R - TICKS_WRITE_LESS : TICKS_REGS_R;
     }
-    return write ? t - TICKS_WRITE_LESS : t;
+    if (!write && (pa & ~0xFFFu) == 0x0C14B000u) {
+        return CHIPREV_R(bus_div(a));
+    }
+    return slow_ticks(a, write);
 }
 
-static void map_ticks(NgRegion *r, int rd, int wr, NgIoTicks fn)
+static int dspmem_ticks(void *ctx, u32 off, int write)
+{
+    (void)off;
+    return slow_ticks((const NgAsic *)ctx, write);
+}
+
+static int mdi_ticks(void *ctx, u32 off, int write)
+{
+    const NgAsic *a = (const NgAsic *)ctx;
+    (void)off;
+    return write ? slow_ticks(a, 1) : MDI_R(bus_div(a));
+}
+
+static void map_ticks(NgRegion *r, int rd, int wr, NgIoTicks fn, NgAsic *a)
 {
     if (r) {
         r->kind = NG_MEM_TICKS;
         r->cost_n = rd;
         r->cost_s = wr;
         r->io_ticks = fn;
+        r->io_ctx = a;
     }
 }
 
@@ -4358,19 +4391,17 @@ void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)
     a->sbus_regs[UEM_RTC_SET] = UEM_RTC_SET_VALUE; /* power-on, see UEM_RTC_SET */
     ng_asic_sense_defaults(&a->sense);
     map_ticks(ng_bus_map_io(bus, "onchip", NG_ISRAM_PA, NG_ISRAM_SIZE, onchip_read, onchip_write, a, 0, 0),
-              TICKS_ISRAM_R, TICKS_ISRAM_W, NULL);
+              TICKS_ISRAM_R, TICKS_ISRAM_W, NULL, a);
     ng_bus_map_io(bus, "memctl", NG_MEMCTL_PA, NG_MEMCTL_SIZE, memctl_read, memctl_write, a,
                   MEMCTL_COST, MEMCTL_COST);
     map_ticks(ng_bus_map_io(bus, "trace", NG_TRACE_PA, NG_TRACE_SIZE, trace_read, trace_write, a, 0, 0),
-              TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL);
+              TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL, a);
     map_ticks(ng_bus_map_io(bus, "dbgport", NG_DBGPORT_PA, NG_DBGPORT_SIZE, dbgport_read, dbgport_write, a, 0, 0),
-              TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL);
-    map_ticks(ng_bus_map(bus, "dspmem", NG_DSPMEM_PA, NG_DSPMEM_SIZE, a->dspmem, 1, 0, 0),
-              TICKS_SLOW_R, TICKS_SLOW_R - TICKS_WRITE_LESS, NULL);
-    map_ticks(ng_bus_map(bus, "mdi", NG_MDI_PA, NG_MDI_SIZE, a->mdi, 1, 0, 0),
-              TICKS_SLOW_R, TICKS_SLOW_R - TICKS_WRITE_LESS, NULL);
+              TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL, a);
+    map_ticks(ng_bus_map(bus, "dspmem", NG_DSPMEM_PA, NG_DSPMEM_SIZE, a->dspmem, 1, 0, 0), 0, 0, dspmem_ticks, a);
+    map_ticks(ng_bus_map(bus, "mdi", NG_MDI_PA, NG_MDI_SIZE, a->mdi, 1, 0, 0), 0, 0, mdi_ticks, a);
     map_ticks(ng_bus_map_io(bus, "asic", NG_REGS_PA, NG_PERIPH_PA + NG_PERIPH_SIZE - NG_REGS_PA, periph_read,
                             periph_store, a, 0, 0),
-              0, 0, regs_ticks);
+              0, 0, regs_ticks, a);
     ng_asic_reset(a);
 }

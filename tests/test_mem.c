@@ -179,10 +179,35 @@ static void peripheral_bus(void)
     c->cycles += 16u;
     (void)wr(0x400000);
     a = rd(0x400000);
-    /* the write's 6 ticks and its recovery tick: the read starts on the
-     * second edge after the write (32 cycles), takes 8 ticks and hands
-     * over its data a cycle before the last; with the LDR's own cycle */
-    CHECK_EQ("mem: read right after a write", a, 39);
+    /* the core goes on 4 ticks and 8 cycles into the write (24 cycles), the
+     * bus takes the read 8 ticks after the write began (32) and lets the core
+     * go on 5 ticks and 8 cycles later (60) */
+    CHECK_EQ("mem: read right after a write", a, 36);
+    /* [DEV: device/ngbench tests/bus.txt] an access and n NOPs repeat every
+     * so many ticks, with the bus at the CPU's clock / 3 to / 6 */
+    {
+        static const struct
+        {
+            u32 div, nops, rd, wr;
+        } t[] = { { 3, 6, 10, 9 }, { 3, 7, 11, 10 }, { 4, 7, 9, 8 }, { 4, 8, 10, 9 }, { 5, 11, 9, 8 }, { 5, 12, 10, 9 }, { 6, 15, 9, 8 }, { 6, 16, 10, 9 }, { 6, 21, 10, 9 }, { 6, 22, 11, 10 } };
+        u32 i, k, w;
+        for (i = 0; i < sizeof t / sizeof *t; i++) {
+            arm_set_clock(c, t[i].div);
+            for (w = 0; w < 2; w++) {
+                u64 from = 0;
+                for (k = 0; k < 20; k++) {
+                    if (k == 10) {
+                        from = c->cycles;
+                    }
+                    (void)(w ? wr(0x400000) : rd(0x400000));
+                    c->cycles += t[i].nops;
+                }
+                CHECK_EQ(w ? "mem: a store and NOPs" : "mem: a load and NOPs", (u32)(c->cycles - from),
+                         10u * t[i].div * (w ? t[i].wr : t[i].rd));
+            }
+        }
+        arm_set_clock(c, 4);
+    }
 }
 
 /* Runs n instructions from va. */

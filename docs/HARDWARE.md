@@ -557,8 +557,8 @@ physical `0x0A074000`, virtual `0x41000000`.
 | D-cache line fill after stores | waits for the write buffer | 4 stores then a fill: 26.6 cycles longer than the fill alone |
 | D-cache fill evicting a dirty line | + 33 cycles, synchronous | the write-back is not buffered |
 | Critical word first | no | a fill stalls for the whole line whichever word was asked for |
-| On-chip RAM 0x0C004000 store | 31.75 cycles back to back | 6 ticks of 26 MHz and a tick to recover; with NOPs after it the core runs on (44 for a store and 12 NOPs) |
-| On-chip RAM load | 35.75 back to back; a load and 8 NOPs 40 | the data arrives a cycle before the access's last tick edge, then the bus rests a tick; an LDM4 is four loads (143.75) |
+| On-chip RAM 0x0C004000 store | 31.75 cycles back to back | 8 ticks of the bus; the core runs on after 24 cycles ("Every test at Pulse's clocks") |
+| On-chip RAM load | 35.75 back to back; a load and 8 NOPs 40 | 9 ticks of the bus; the core runs on after 28 cycles; an LDM4 is four loads (143.75) |
 | A load right after a store | + 1 cycle | LDR or LDM, cache hit or miss, any address; with an instruction between them, no cycle |
 | I-cache line fill from SDRAM | 16-17 cycles | sequential code called cold (`sdram_cold`, `loop_cold`) |
 | I-cache line fill from flash | 66-68 cycles | a ROM function called cold (`rom_cold`), against 46 for a D-cache fill from flash |
@@ -1217,9 +1217,7 @@ the rest against timer 5, whose 32768 Hz does not depend on them [DEV]:
   and bits 15-19 are not the flash clock's divider, as was guessed here.
 - Peripheral reads take the same ticks of the bus at dividers 4 to 6: timers
   8, on-chip RAM 9. At divider 3 it is one more, 9 and 10. The DPLL's
-  register varies: 13 ticks at the stock setting and 136.5 / 4, 15 at 104 / 3,
-  11 at 104 / 6 and 156 / 6, 12 at the others. [HYP] It is on a clock of its
-  own. The emulator takes 13 always, 14 at divider 3.
+  register and some others vary, see the next section.
 - After a write to the DPLL its lock bit came at once on none of the
   settings. The lock_* tests count the timer ticks lost over a write: if the
   CPU runs at 26 MHz until the lock [HYP], it takes 11 us at 26 MHz x 4,
@@ -1227,8 +1225,56 @@ the rest against timer 5, whose 32768 Hz does not depend on them [DEV]:
   divided by 3 or 4. The emulator runs at 26 MHz for 11 us or 24 us.
 
 The phone ran every setting up to 156 MHz without a fault, for a few
-milliseconds each with interrupts off. That says nothing about running at
-them for long, or warm.
+milliseconds each with interrupts off; PULSE.md has longer runs.
+
+### Every test at Pulse's clocks (ngbench)
+
+All of `cpu.txt` to `cpu12.txt` and `periph.txt` ran on the phone at 78, 104,
+130, 136.5, 143, 147.33, 149.5 and 156 MHz, with the bus's dividers in
+`tests/speeds.txt` [DEV]. Each run was made at its clock with interrupts off,
+at 104 MHz in between.
+
+- **Instructions, the caches and SDRAM and flash take the same number of CPU
+  cycles at every clock**: hits, misses, line fills, evictions of clean and
+  dirty lines, the write buffer, cache and TLB operations. Nothing in the
+  core or its memory has a time of its own, up to 156 MHz.
+- A few cache tests differed by up to a third (`ifetch_24k`, `evict_dirty`,
+  `str_after_fill`, `clean_all_8dirty`, `dset_axbyaz`). With the clocks in
+  reverse order the difference stayed with the first runs, not with the
+  clock, and `dset_axbyaz` run again took the same at every clock: what the
+  caches held before decides.
+- Peripheral accesses are the exception, as they go by the bus's ticks.
+
+`tests/bus.txt` timed an access followed by 0 to 20 NOPs at dividers 3 to 6.
+When the time goes up tells when the core goes on, and the time without NOPs
+when the bus takes its next access:
+
+| Access | The bus is taken for | The core goes on after |
+| --- | --- | --- |
+| Load, on-chip RAM | 9 ticks | 5 ticks + 8 CPU cycles |
+| Store, on-chip RAM | 8 ticks | 4 ticks + 8 CPU cycles |
+| Load, timers, clocks, GPIO (0x0C120000) | 8 ticks | 4 ticks + 8 CPU cycles |
+
+At divider 3 the bus is taken for one tick more; the core goes on as before.
+So the next access can follow 7 NOPs as soon as none at stock speed, and 15 at
+156 MHz / 6.
+
+The blocks above 0x0C130000, and the MDI, take a number of ticks that depends
+on the divider:
+
+| Ticks back to back | / 3 | / 4 | / 5 | / 6 |
+| --- | --- | --- | --- | --- |
+| DPLLs, interrupt groups, load | 15 | 12 or 13 | 12 | 11 |
+| 0x0C115000 (MDI), load | 16 | 13 | 12 | 11 |
+| 0x0C14B000 (chip revision), load | 12 | 10 or 11 | 10 | 10 |
+| 0x0C150030, store | | 11 or 12 | 10 | 10 |
+
+[HYP] A part of the access runs on another clock. At divider 4 the first two
+of the "or" rows depend on when the DPLL last locked: with it at 26 MHz x 3 or x
+4 both came, sometimes in the same test on another run; with Pulse's values,
+which also divide, the DPLLs and the groups always took 12. The emulator takes
+13, 11 and 12 with an undivided DPLL, which is what the phone does as it
+starts, and 12, 11 and 11 with a divided one.
 
 ### CPU, round 11 (ngbench)
 

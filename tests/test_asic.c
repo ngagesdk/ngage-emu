@@ -60,6 +60,43 @@ static void test_bus_divider(void)
     CHECK_EQ("bus: 156 / 6", timer_ticks(60000), 10000u);
 }
 
+/* The ticks a register takes back to back: its access's, one of rest after a
+ * read and two after a write (arm920t.c, io_access). */
+static u32 reg_ticks(u32 pa, int write)
+{
+    const NgRegion *r = ng_bus_region(&a_bus, pa);
+    return (u32)r->io_ticks(r->io_ctx, pa - r->base, write) + (write ? 2u : 1u);
+}
+
+/* [DEV] bus.txt, cpu3.txt and periph.txt at Pulse's clocks. */
+static void test_slow_registers(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2210u, 2, NULL);
+    dpll_wait();
+    CHECK_EQ("bus: timer 0, 104 / 4", reg_ticks(TIMER0, 0), 8);
+    CHECK_EQ("bus: DPLL, 104 / 4", reg_ticks(DPLL_CPU, 0), 13);
+    CHECK_EQ("bus: chip revision, 104 / 4", reg_ticks(0x0C14B000u, 0), 11);
+    CHECK_EQ("bus: MDI, 104 / 4", reg_ticks(0x0C115000u, 0), 13);
+    CHECK_EQ("bus: a store above 0x0C130000, 104 / 4", reg_ticks(0x0C150030u, 1), 12);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2BF0u, 2, NULL);
+    dpll_wait();
+    CHECK_EQ("bus: DPLL, 149.5 / 4", reg_ticks(DPLL_CPU, 0), 12);
+    CHECK_EQ("bus: MDI, 149.5 / 4", reg_ticks(0x0C115000u, 0), 13);
+    CHECK_EQ("bus: a store, 149.5 / 4", reg_ticks(0x0C150030u, 1), 11);
+    ng_bus_write(&a_bus, 0x0C120018u, 0x000F8000u, 4, NULL);
+    ng_bus_write(&a_bus, 0x0C120014u, 0x00028000u, 4, NULL);
+    ng_bus_write(&a_bus, DPLL_CPU, 0x2C70u, 2, NULL);
+    dpll_wait();
+    CHECK_EQ("bus: timer 0, 156 / 6", reg_ticks(TIMER0, 0), 8);
+    CHECK_EQ("bus: DPLL, 156 / 6", reg_ticks(DPLL_CPU, 0), 11);
+    CHECK_EQ("bus: chip revision, 156 / 6", reg_ticks(0x0C14B000u, 0), 10);
+    CHECK_EQ("bus: MDI, 156 / 6", reg_ticks(0x0C115000u, 0), 11);
+    CHECK_EQ("bus: a store, 156 / 6", reg_ticks(0x0C150030u, 1), 10);
+}
+
 /* [DEV] a read of timer 5 takes 5 of its ticks and ends on one. */
 static void test_slow_timer_read(void)
 {
@@ -700,6 +737,7 @@ void test_asic(void)
     test_uem_adc();
     test_dpll_clock_transition();
     test_bus_divider();
+    test_slow_registers();
     test_slow_timer_read();
     test_timer_modes();
     test_usb_pin();
