@@ -139,14 +139,17 @@ static inline void ng_bus_changed(NgBus *bus) { bus->gen++; }
  * the time, so the same read again gives the same value. */
 static inline void ng_bus_no_effect(NgBus *bus) { bus->effects--; }
 
-/* Charges an access the way ng_bus_read and ng_bus_write do. */
+/* Charges an access the way ng_bus_read and ng_bus_write do. Without cycles
+ * nothing happens: the CPU charges its accesses by itself, and only those
+ * that reach the bus, so what follows what does not depend on whether the
+ * access went through ng_bus_read or the fast paths. */
 static inline void ng_bus_charge(NgBus *bus, u32 addr, int cost_n, int cost_s, int *cycles)
 {
     if (cycles) {
         int seq = (addr == bus->last_addr + 4u) || (addr == bus->last_addr + 2u);
         *cycles += seq ? cost_s : cost_n;
+        bus->last_addr = addr;
     }
-    bus->last_addr = addr;
 }
 
 /* Debugger access: no side effects, no cost, no fault logging. Reads RAM,
