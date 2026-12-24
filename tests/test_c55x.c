@@ -298,6 +298,55 @@ static const u8 prog6[] = {
 };
 #define PROG6_END 0x1008u
 
+/* A seventh, one that waits: it goes round a loop that calls the routine,
+ * reads two words, and writes and reads a third. */
+static const u8 prog7[] = {
+    0x46,
+    0xB2, /* 1000 BCLR INTM */
+    0xFB,
+    0x92,
+    0x00,
+    0x01,
+    0x98, /* 1002 MOV #1, mmap(@IVPD) */
+    0xEC,
+    0x31,
+    0x4E,
+    0x00,
+    0xF0,
+    0x00, /* 1007 AMAR *(#00F000h), XSP */
+    0x78,
+    0xE0,
+    0x00,
+    0x02, /* 100D MOV #0E000h, SSP */
+    0x6C,
+    0x00,
+    0x11,
+    0x00, /* 1011 CALL 001100h */
+    0xA0,
+    0x31,
+    0x00,
+    0x21,
+    0x00, /* 1015 MOV *(#002100h), AC0 */
+    0xA5,
+    0x31,
+    0x00,
+    0x21,
+    0x01, /* 101A MOV *(#002101h), T1 */
+    0xC0,
+    0x31,
+    0x00,
+    0x21,
+    0x02, /* 101F MOV AC0, *(#002102h) */
+    0xA1,
+    0x31,
+    0x00,
+    0x21,
+    0x02, /* 1024 MOV *(#002102h), AC1 */
+    0x4A,
+    0x66, /* 1029 B 1011h */
+};
+#define PROG7_LOOP 0x1011u
+
 /* The interrupt service routine for vector 2, at byte 1180h (word 8C0h). */
 static const u8 isr[] = {
     0xAF,
@@ -378,6 +427,80 @@ static C55xStop boot_and_run(NgAdsp *d, const u8 *code, size_t n, u32 end)
         }
     }
     return C55X_STOP_BUDGET;
+}
+
+/* Whether two cores and their memories are in the same state. */
+static int same_core(NgAdsp *a, NgAdsp *b)
+{
+    c55x_settle(&a->cpu);
+    c55x_settle(&b->cpu);
+    return !memcmp(a->cpu.mmr, b->cpu.mmr, sizeof a->cpu.mmr) &&
+           !memcmp(a->cpu.arh, b->cpu.arh, sizeof a->cpu.arh) && a->cpu.reta == b->cpu.reta &&
+           a->cpu.cfct == b->cpu.cfct && a->cpu.pc == b->cpu.pc &&
+           a->cpu.cycles == b->cpu.cycles &&
+           !memcmp(a->ram, b->ram, C55X_RAM_WORDS * sizeof *a->ram);
+}
+
+/* The decode cache and the skipping of idle loops change nothing: a core
+ * with them and one that decodes and runs every instruction, through the
+ * same interrupts and writes from outside. */
+static void test_fast(void)
+{
+    static NgAdsp fast, plain;
+    NgAdsp *both[2] = { &fast, &plain };
+    u32 rnd = 1, idled = 0, differ = 0, i;
+    int k;
+    for (k = 0; k < 2; k++) {
+        CHECK_EQ("the waiting program runs", boot_and_run(both[k], prog7, sizeof prog7, PROG7_LOOP),
+                 C55X_STOP_BUDGET);
+    }
+    plain.cpu.fast = NULL;
+    plain.cpu.mark = NULL;
+    plain.cpu.idle_next = ~(u64)0;
+    for (i = 0; i < 4000; i++) {
+        u32 budget, what;
+        rnd = rnd * 1103515245u + 12345u;
+        budget = 1 + (rnd >> 16) % (i % 8 ? 300u : 20000u);
+        what = (rnd >> 8) % 32u;
+        for (k = 0; k < 2; k++) {
+            C55x *c = &both[k]->cpu;
+            c55x_run(c, budget);
+            switch (what) {
+            case 0: /* a word the loop reads */
+                c55x_write(c, 0x2100, (u16)i);
+                break;
+            case 1:
+                c55x_write(c, 0x2101, (u16)i);
+                break;
+            case 2: /* the word it writes and reads */
+                c55x_write(c, 0x2102, (u16)i);
+                break;
+            case 3: /* its stack */
+                c55x_write(c, 0xEFFF, (u16)i);
+                break;
+            case 4: /* its code: MOV T1, AR2 or AR3 */
+                c55x_write(c, 0x880, (u16)(0x225A | (i & 1)));
+                break;
+            case 5:
+            case 6: /* an interrupt */
+                c55x_settle(c);
+                c->mmr[C55X_IER0] = 1u << 2;
+                c55x_raise(c, 2);
+                break;
+            default:
+                break;
+            }
+        }
+        idled += fast.cpu.idling;
+        if (i % 3 == 0) {
+            differ += !same_core(&fast, &plain);
+        }
+    }
+    CHECK_EQ("the loop was skipped, most of the time", idled > 1000, 1);
+    CHECK_EQ("no difference from running every instruction", differ, 0);
+    CHECK_EQ("the changed routine ran", fast.cpu.mmr[C55X_AR0 + 3] != 0, 1);
+    ng_adsp_free(&fast);
+    ng_adsp_free(&plain);
 }
 
 void test_c55x(void)
@@ -546,4 +669,6 @@ void test_c55x(void)
     CHECK_EQ("unmodelled instruction stops", boot_and_run(&d, idle, sizeof idle, 0x1004),
              C55X_STOP_UNMODELLED);
     ng_adsp_free(&d);
+
+    test_fast();
 }

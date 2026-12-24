@@ -124,6 +124,8 @@ typedef int (*C55xExtWrite)(void *ctx, u32 word, u16 v);
 
 #define C55X_JUMPS 32
 
+struct C55xFast; /* the decode cache and the idle loop known, see c55x.c */
+
 typedef struct C55x
 {
     u16 mmr[C55X_MMRS]; /* by canonical address; aliases fold onto these */
@@ -162,11 +164,40 @@ typedef struct C55x
      * interrupts, loop ends): from, to; jump_n counts all of them. */
     u32 jump_from[C55X_JUMPS], jump_to[C55X_JUMPS];
     u32 jump_n;
+
+    /* Running faster without changing what is computed; all 0 without
+     * c55x_fast (every instruction is then decoded each time). */
+    struct C55xFast *fast;
+    u8 *mark;      /* MARK_* bits per RAM word (c55x_int.h) */
+    u8 logging;    /* a step is being recorded (c55x_idle.c) */
+    u8 recording;  /* a recording is under way */
+    u8 idling;     /* in the idle loop known: registers and memory are those
+                      of idle_at, see c55x_settle */
+    u32 watch;     /* where the idle loop was left, else C55X_NO_PC */
+    u64 idle_at;   /* the cycle idling began */
+    u64 idle_next; /* the cycle to look for an idle loop at */
 } C55x;
+
+#define C55X_NO_PC 0xFFFFFFFFu
 
 /* The core in its hardware-reset state [TRM 2.10, Figure 2-16] over the
  * given RAM and flash (both stay the caller's). */
 void c55x_init(C55x *c, u16 *ram, const u8 *flash, u32 flash_size);
+
+/* Gives the core its decode cache and the tracking of idle loops, after
+ * c55x_init: f is from an earlier call, to use again, or NULL. The caller
+ * keeps what it returns (NULL when out of memory: the core runs without)
+ * and frees it with c55x_fast_free. From then on RAM may only change
+ * through c55x_write, and a change of the flash has to be told
+ * (c55x_code_changed). */
+struct C55xFast *c55x_fast(C55x *c, struct C55xFast *f);
+void c55x_fast_free(struct C55xFast *f);
+/* The word at program byte address a, in the flash, changed. */
+void c55x_code_changed(C55x *c, u32 a);
+/* While the core idles its registers and memory lag behind its cycles;
+ * this brings them up to date. c55x_read and c55x_write do so themselves
+ * where it matters; needed before looking at the C55x directly. */
+void c55x_settle(C55x *c);
 
 /* Takes the reset vector at program byte address vec: its 24 low bits are
  * the entry, its bits 29-28 the stack configuration [TRM Table 4-2].

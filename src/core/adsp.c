@@ -71,6 +71,8 @@ void ng_adsp_free(NgAdsp *d)
     free(d->flash);
     free(d->ram);
     free(d->io);
+    c55x_fast_free(d->fast);
+    d->fast = NULL;
     d->flash = NULL;
     d->ram = NULL;
     d->io = NULL;
@@ -196,6 +198,7 @@ static int ext_write(void *ctx, u32 w, u16 v)
         u32 o = (w - FLASH_WORD) * 2u;
         d->flash[o] &= (u8)(v >> 8);
         d->flash[o + 1u] &= (u8)v;
+        c55x_code_changed(&d->cpu, C55X_FLASH_BYTE + o);
         d->flash_cmd = 0x70;
         return 1;
     }
@@ -470,6 +473,7 @@ int ng_adsp_boot(NgAdsp *d, char *err, int errlen)
         snprintf(err, (size_t)errlen, "the load table is empty");
         return 0;
     }
+    d->fast = c55x_fast(&d->cpu, d->fast);
     if (!c55x_reset_to(&d->cpu, vec)) {
         snprintf(err, (size_t)errlen, "%s", d->cpu.why);
         return 0;

@@ -140,6 +140,7 @@ endif()
 add_library(ngcore STATIC
   src/core/adsp.c
   src/core/c55x.c
+  src/core/c55x_idle.c
   src/core/c5509.c
   src/core/bus.c
   src/core/cp15.c

@@ -1,11 +1,16 @@
 #include "c55x.h"
+#include "c55x_int.h"
 #include "log.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- the opcode table [ISA Table 6-1] ---- */
+
+/* Opcode, 3 bytes of extension, a qualifier and the byte after it. */
+#define INSN_BYTES 12
 
 typedef struct C55xOp
 {
@@ -22,22 +27,53 @@ static const C55xOp ops[] = {
 };
 #define NOPS ((int)(sizeof ops / sizeof ops[0]))
 
+typedef struct Insn Insn;
+typedef int (*Handler)(C55x *c, Insn *in);
+
 /* One decoded instruction. */
-typedef struct Insn
+struct Insn
 {
     const C55xOp *op;
-    int n;    /* index into ops */
-    u32 pc;   /* its byte address */
-    u8 b[16]; /* bytes from pc on */
-    int len;  /* opcode + extension + qualifier bytes */
-    int smem; /* the AAAAAAAI byte, or -1 */
-    u32 ext;  /* the Smem operand's extension (k16, K16 or k23) */
-    int mmap; /* mmap() qualifier */
-    int port; /* readport()/writeport() qualifier */
-    u32 next; /* the address after it, or after the pair it is in */
-} Insn;
+    Handler fn;
+    u32 pc;           /* its byte address */
+    u32 next;         /* the address after it, or after the pair it is in */
+    u32 ext;          /* the Smem operand's extension (k16, K16 or k23) */
+    s16 smem;         /* the AAAAAAAI byte, or -1 */
+    u8 len;           /* opcode + extension + qualifier bytes */
+    u8 mmap;          /* mmap() qualifier */
+    u8 port;          /* readport()/writeport() qualifier */
+    u8 b[INSN_BYTES]; /* bytes from pc on */
+};
 
-typedef int (*Handler)(C55x *c, Insn *in);
+/* What runs in one step: an instruction or a parallel pair. */
+typedef struct Slot
+{
+    u32 pc;  /* its byte address, C55X_NO_PC for none */
+    u32 end; /* the address after it */
+    u8 pair; /* PAIR_* */
+    Insn a, b;
+} Slot;
+
+enum
+{
+    PAIR_NONE = 0,
+    PAIR_BOTH, /* b runs in parallel with a */
+    PAIR_XCC   /* b is an XCC (9Eh) that controls a */
+};
+
+/* The decode cache, by the address of the step. The firmware's code is
+ * 1.4 MB, what it runs at a time far smaller. */
+#define SLOTS 8192u
+/* Bytes before a word a step that includes it can start at: two
+ * instructions and the byte looked at after each. */
+#define SLOT_SPAN (2 * INSN_BYTES)
+
+struct C55xFast
+{
+    Slot slot[SLOTS];
+    u8 mark[C55X_RAM_WORDS];
+    C55xIdle *idle;
+};
 
 /* ---- stopping ---- */
 
@@ -299,15 +335,16 @@ static int mmr_write(C55x *c, u32 a, u16 v)
 
 /* ---- memory ---- */
 
-int c55x_read(C55x *c, u32 a, u16 *v)
+static int slow_read(C55x *c, u32 a, u16 *v)
 {
-    a &= 0x7FFFFF;
     if (a < C55X_MMRS) {
+        if (c->logging && (a == C55X_IFR0 || a == C55X_IFR1)) {
+            c55x_idle_spoil(c); /* they change from outside */
+        }
         return mmr_read(c, a, v);
     }
-    if (a < C55X_RAM_WORDS) {
-        *v = c->ram[a];
-        return 1;
+    if (c->logging) {
+        c55x_idle_spoil(c);
     }
     if (c->ext_read) {
         return c->ext_read(c->io_ctx, a, v);
@@ -320,17 +357,105 @@ int c55x_read(C55x *c, u32 a, u16 *v)
     return 0;
 }
 
+static u32 slot_index(u32 pc)
+{
+    return (pc ^ (pc >> 13)) & (SLOTS - 1);
+}
+
+/* Takes the steps that include the word at byte address a out of the
+ * decode cache. */
+static void forget_code(C55x *c, u32 a)
+{
+    u32 pc = a + 2, n = pc < SLOT_SPAN + 2 ? pc : SLOT_SPAN + 2;
+    while (n--) {
+        Slot *s = &c->fast->slot[slot_index(--pc)];
+        if (s->pc == pc) {
+            s->pc = C55X_NO_PC;
+        }
+    }
+}
+
+/* RAM word a is written while it has marks or a recording runs. */
+static void marked_write(C55x *c, u32 a, u16 v)
+{
+    if (c->logging) {
+        c55x_idle_write(c, a, v);
+    }
+    if ((c->mark[a] & (MARK_CODE | MARK_GUARD)) && c->ram[a] != v) {
+        if (c->mark[a] & MARK_CODE) {
+            forget_code(c, a * 2);
+            c->mark[a] = (u8)(c->mark[a] & ~MARK_CODE);
+        }
+        c55x_idle_drop(c);
+    }
+    c->ram[a] = v;
+}
+
+static int slow_write(C55x *c, u32 a, u16 v)
+{
+    if (a < C55X_MMRS) {
+        if (c->logging && (a == C55X_IFR0 || a == C55X_IFR1)) {
+            c55x_idle_spoil(c);
+        }
+        return mmr_write(c, a, v);
+    }
+    if (c->logging) {
+        c55x_idle_spoil(c);
+    }
+    return c->ext_write && c->ext_write(c->io_ctx, a, v);
+}
+
+static int is_ram(u32 a)
+{
+    return a - C55X_MMRS < C55X_RAM_WORDS - C55X_MMRS;
+}
+
+/* The core's own accesses; a is a 23-bit word address. */
+static int mem_read(C55x *c, u32 a, u16 *v)
+{
+    if (is_ram(a)) {
+        if (c->logging) {
+            c55x_idle_read(c, a);
+        }
+        *v = c->ram[a];
+        return 1;
+    }
+    return slow_read(c, a, v);
+}
+
+static int mem_write(C55x *c, u32 a, u16 v)
+{
+    if (is_ram(a)) {
+        if (c->mark && (c->mark[a] || c->logging)) {
+            marked_write(c, a, v);
+        } else {
+            c->ram[a] = v;
+        }
+        return 1;
+    }
+    return slow_write(c, a, v);
+}
+
+/* From outside: the DMA controller's accesses, or a look at memory. */
+int c55x_read(C55x *c, u32 a, u16 *v)
+{
+    a &= 0x7FFFFF;
+    if (c->idling && (!is_ram(a) || (c->mark[a] & MARK_OWN))) {
+        c55x_settle(c);
+    }
+    return mem_read(c, a, v);
+}
+
 int c55x_write(C55x *c, u32 a, u16 v)
 {
     a &= 0x7FFFFF;
-    if (a < C55X_MMRS) {
-        return mmr_write(c, a, v);
+    if (c->mark && (!is_ram(a) || (c->mark[a] && c->ram[a] != v))) {
+        c55x_settle(c);
+        if (is_ram(a) && (c->mark[a] & MARK_OWN)) {
+            c55x_idle_drop(c); /* the loop is not alone with its words */
+        }
     }
-    if (a < C55X_RAM_WORDS) {
-        c->ram[a] = v;
-        return 1;
-    }
-    return c->ext_write && c->ext_write(c->io_ctx, a, v);
+    return mem_write(c, a, v);
 }
 
 /* A program-space byte. */
@@ -352,6 +477,9 @@ static int pbyte(C55x *c, u32 a, u8 *v)
 static int rd(C55x *c, u32 a, int io, u16 *v)
 {
     if (io) {
+        if (c->logging) {
+            c55x_idle_spoil(c);
+        }
         c->io_why[0] = 0;
         if (!c->io_read || !c->io_read(c->io_ctx, (u16)a, v)) {
             if (c->io_why[0]) {
@@ -362,7 +490,7 @@ static int rd(C55x *c, u32 a, int io, u16 *v)
         return 1;
     }
     c->io_why[0] = 0;
-    if (!c55x_read(c, a, v)) {
+    if (!mem_read(c, a & 0x7FFFFF, v)) {
         if (c->io_why[0]) {
             return stop(c, C55X_STOP_UNMODELLED, "read of data word %06X: %s", (unsigned)a,
                         c->io_why);
@@ -376,6 +504,9 @@ static int rd(C55x *c, u32 a, int io, u16 *v)
 static int wr(C55x *c, u32 a, int io, u16 v)
 {
     if (io) {
+        if (c->logging) {
+            c55x_idle_spoil(c);
+        }
         c->io_why[0] = 0;
         if (!c->io_write || !c->io_write(c->io_ctx, (u16)a, v)) {
             if (c->io_why[0]) {
@@ -388,7 +519,7 @@ static int wr(C55x *c, u32 a, int io, u16 v)
         return 1;
     }
     c->io_why[0] = 0;
-    if (!c55x_write(c, a, v)) {
+    if (!mem_write(c, a & 0x7FFFFF, v)) {
         if (c->io_why[0]) {
             return stop(c, C55X_STOP_UNMODELLED, "write of %04X to data word %06X: %s",
                         (unsigned)v, (unsigned)a, c->io_why);
@@ -550,9 +681,9 @@ static int reti(C55x *c)
         !pop(c, 0, &st2)) {
         return 0;
     }
-    c55x_write(c, C55X_ST1, st1);
-    c55x_write(c, C55X_ST0, (u16)((st0 & 0xFE00) | (ST0 & 0x01FF)));
-    c55x_write(c, C55X_ST2, st2);
+    mmr_write(c, C55X_ST1, st1);
+    mmr_write(c, C55X_ST0, (u16)((st0 & 0xFE00) | (ST0 & 0x01FF)));
+    mmr_write(c, C55X_ST2, st2);
     return 1;
 }
 
@@ -909,6 +1040,11 @@ static u64 word48(const u8 *b)
            ((u64)b[4] << 8) | b[5];
 }
 
+static int i_unmodelled(C55x *c, Insn *in)
+{
+    return unmodelled(c, in, "this instruction");
+}
+
 static int decode(C55x *c, u32 pc, Insn *in)
 {
     int i, k, nb;
@@ -916,7 +1052,7 @@ static int decode(C55x *c, u32 pc, Insn *in)
     memset(in, 0, sizeof *in);
     in->pc = pc;
     in->smem = -1;
-    for (k = 0; k < 16; k++) {
+    for (k = 0; k < INSN_BYTES; k++) {
         if (!pbyte(c, pc + (u32)k, &in->b[k])) {
             if (k == 0) {
                 return stop(c, C55X_STOP_BUS, "fetch from %06X outside the modelled memory",
@@ -925,13 +1061,12 @@ static int decode(C55x *c, u32 pc, Insn *in)
             break; /* the rest reads 0; an instruction that needs it stops below */
         }
     }
-    build_index();
     w = word48(in->b);
     for (i = first[in->b[0]]; i < first[in->b[0] + 1]; i++) {
         const C55xOp *op = &ops[by_first[i]];
         if ((w & op->mask) == op->val) {
             in->op = op;
-            in->n = by_first[i];
+            in->fn = handler_of[by_first[i]] ? handler_of[by_first[i]] : i_unmodelled;
             break;
         }
     }
@@ -940,7 +1075,7 @@ static int decode(C55x *c, u32 pc, Insn *in)
                     in->b[0], in->b[1], in->b[2], (unsigned)pc);
     }
     nb = in->op->bytes;
-    in->len = nb;
+    in->len = (u8)nb;
     if (in->op->smem >= 0) {
         int e;
         in->smem = in->b[in->op->smem / 8];
@@ -948,9 +1083,9 @@ static int decode(C55x *c, u32 pc, Insn *in)
         for (k = 0; k < e; k++) {
             in->ext = (in->ext << 8) | in->b[nb + k];
         }
-        in->len += e;
+        in->len = (u8)(in->len + e);
     }
-    if (in->len < 15) {
+    if (in->len < INSN_BYTES) {
         u8 q = in->b[in->len];
         if (q == 0x98) {
             in->mmap = 1;
@@ -3012,6 +3147,8 @@ void c55x_init(C55x *c, u16 *ram, const u8 *flash, u32 flash_size)
     c->mmr[C55X_ST3] = 0x1C00;
     c->mmr[C55X_IVPD] = 0xFFFF;
     c->mmr[C55X_IVPH] = 0xFFFF;
+    c->watch = C55X_NO_PC;
+    c->idle_next = ~(u64)0;
     build_index();
 }
 
@@ -3035,15 +3172,6 @@ int c55x_reset_to(C55x *c, u32 vec)
     return 1;
 }
 
-static int exec(C55x *c, Insn *in)
-{
-    Handler h = handler_of[in->n];
-    if (!h) {
-        return unmodelled(c, in, "this instruction");
-    }
-    return h(c, in);
-}
-
 /* The instruction after in is its parallel partner: it has its
  * parallel-enable bit set (XCC's 9Fh form included), or in is a form that
  * names its partner as the next instruction (XCC 96h; AADD/AMOV/ASUB with
@@ -3062,12 +3190,9 @@ static int pairs_with(const Insn *in, const Insn *next)
 static int quiet_decode(C55x *c, u32 pc, Insn *in)
 {
     int saved = c->stopped, ok;
-    char why[sizeof c->why];
-    memcpy(why, c->why, sizeof why);
-    c->stopped = C55X_STOP_UNMODELLED;
+    c->stopped = C55X_STOP_UNMODELLED; /* stop() then keeps why as it is */
     ok = decode(c, pc, in) && in->op;
     c->stopped = saved;
-    memcpy(c->why, why, sizeof why);
     return ok;
 }
 
@@ -3080,7 +3205,7 @@ static int address_phase(C55x *c, Insn *in)
     int io;
     if (!strncmp(syn, "AADD", 4) || !strncmp(syn, "ASUB", 4) || !strncmp(syn, "AMOV", 4) ||
         !strncmp(syn, "AMAR", 4)) {
-        return exec(c, in);
+        return in->fn(c, in);
     }
     if (strstr(syn, "Xmem") || strstr(syn, "Cmem")) {
         return unmodelled(c, in, "XCCPART over dual-operand addressing");
@@ -3096,7 +3221,7 @@ static int run_or_skip(C55x *c, Insn *in, int skip)
     if (skip == 1) {
         return 1;
     }
-    return skip == 2 ? address_phase(c, in) : exec(c, in);
+    return skip == 2 ? address_phase(c, in) : in->fn(c, in);
 }
 
 /* The block-repeat loops at the end of an instruction (pair) from start to
@@ -3181,26 +3306,63 @@ static void note_jump(C55x *c, u32 from, u32 to)
     c->jump_n++;
 }
 
-static int step(C55x *c)
+/* Decodes the instruction or pair at pc into s. */
+static int decode_step(C55x *c, u32 pc, Slot *s)
 {
-    Insn a, b;
-    Regs before;
-    u32 start = c->pc, end;
-    int paired = 0, skip, ok, repeated;
-    c->insn_pc = start;
-    if (!decode(c, start, &a)) {
+    u32 end;
+    s->pc = C55X_NO_PC;
+    s->pair = PAIR_NONE;
+    if (!decode(c, pc, &s->a)) {
         return 0;
     }
-    end = (a.pc + (u32)a.len) & 0xFFFFFF;
-    if (quiet_decode(c, end, &b) && pairs_with(&a, &b)) {
-        paired = 1;
-        end = (b.pc + (u32)b.len) & 0xFFFFFF;
-        a.next = end;
+    end = s->a.next;
+    if (quiet_decode(c, end, &s->b) && pairs_with(&s->a, &s->b)) {
+        end = s->b.next;
+        s->a.next = end;
+        if (s->b.b[0] == 0x9E) {
+            s->pair = PAIR_XCC;
+        } else if (s->b.fn != i_nop) { /* a NOP in parallel does nothing */
+            s->pair = PAIR_BOTH;
+        }
     }
-    c->pc = end;
-    /* [HYP] one cycle an instruction (pair): the pipeline is not modelled
-     * (but see run_pair for the order of reads and writes). */
-    c->cycles++;
+    s->pc = pc;
+    s->end = end;
+    return 1;
+}
+
+/* The step at pc, from the cache where there is one, else in tmp. */
+static Slot *find_step(C55x *c, u32 pc, Slot *tmp)
+{
+    Slot *s = tmp;
+    if (c->fast) {
+        s = &c->fast->slot[slot_index(pc)];
+        if (s->pc == pc) {
+            return s;
+        }
+    }
+    if (!decode_step(c, pc, s)) {
+        return NULL;
+    }
+    if (c->fast && pc < C55X_RAM_WORDS * 2) {
+        /* every byte that decided how it decodes */
+        u32 a = pc / 2, last = (s->end + INSN_BYTES) / 2;
+        for (; a <= last && a < C55X_RAM_WORDS; a++) {
+            if (c->mark[a] & MARK_OWN) {
+                c55x_idle_drop(c); /* a loop must not write code */
+            }
+            c->mark[a] |= MARK_CODE;
+        }
+    }
+    return s;
+}
+
+/* A step with a pair, a skip or a single repeat. */
+static int complex_step(C55x *c, Slot *s, u32 start)
+{
+    Regs before;
+    Insn *a = &s->a, *b = &s->b;
+    int paired = s->pair == PAIR_BOTH, skip, ok, repeated;
+    u32 end = s->end;
     if (c->rpt_state == 1) {
         c->rpt_state = 2;
     }
@@ -3210,7 +3372,7 @@ static int step(C55x *c)
     skip = c->skip;
     c->skip = 0;
     if (!skip && c->rpt_state == 2 && c->rpt_cond >= 0) {
-        int t = cond(c, &a, c->rpt_cond, &ok);
+        int t = cond(c, a, c->rpt_cond, &ok);
         if (!ok) {
             c->pc = start;
             return 0;
@@ -3221,26 +3383,25 @@ static int step(C55x *c)
         }
     }
     c->skip_partner = 0;
-    if (paired && b.b[0] == 0x9E) { /* instruction || XCC: the XCC decides */
-        int t = cond(c, &b, b.b[1] & 0x7F, &ok);
+    if (s->pair == PAIR_XCC) { /* instruction || XCC: the XCC decides */
+        int t = cond(c, b, b->b[1] & 0x7F, &ok);
         if (!ok) {
             c->pc = start;
             return 0;
         }
         if (!skip && !t) {
-            skip = (b.b[1] & 0x80) ? 2 : 1;
+            skip = (b->b[1] & 0x80) ? 2 : 1;
         }
-        paired = 0;
     }
     if (paired) {
         save_regs(c, &before);
     }
-    ok = run_or_skip(c, &a, skip);
+    ok = run_or_skip(c, a, skip);
     if (ok && paired) {
         int ps = skip ? skip : c->skip_partner;
         c->skip_partner = 0;
-        c->insn_pc = b.pc;
-        ok = run_pair(c, &b, ps, &before);
+        c->insn_pc = b->pc;
+        ok = run_pair(c, b, ps, &before);
     }
     if (!ok) {
         c->pc = start;
@@ -3262,6 +3423,41 @@ static int step(C55x *c)
     return 1;
 }
 
+static int step(C55x *c)
+{
+    Slot tmp, *s;
+    u32 start = c->pc, end;
+    c->insn_pc = start;
+    s = find_step(c, start, &tmp);
+    if (!s) {
+        return 0;
+    }
+    end = s->end;
+    c->pc = end;
+    /* [HYP] one cycle an instruction (pair): the pipeline is not modelled
+     * (but see run_pair for the order of reads and writes). */
+    c->cycles++;
+    if (s->pair | c->rpt_state | c->skip) {
+        return complex_step(c, s, start);
+    }
+    if (!s->a.fn(c, &s->a)) {
+        c->pc = start;
+        return 0;
+    }
+    if (c->pc != end) {
+        note_jump(c, start, c->pc);
+    }
+    if (c->loops) {
+        block_repeat(c, start, end);
+    }
+    return 1;
+}
+
+int c55x_step(C55x *c)
+{
+    return step(c);
+}
+
 void c55x_log_jumps(const C55x *c)
 {
     u32 n = c->jump_n < C55X_JUMPS ? c->jump_n : C55X_JUMPS, i;
@@ -3271,16 +3467,45 @@ void c55x_log_jumps(const C55x *c)
     }
 }
 
+int c55x_interrupt_waits(const C55x *c)
+{
+    return (c->mmr[C55X_IFR0] & c->mmr[C55X_IER0] & 0xFFFC) ||
+           (c->mmr[C55X_IFR1] & c->mmr[C55X_IER1] & 0x7FF);
+}
+
 C55xStop c55x_run(C55x *c, u64 budget)
 {
     u64 end = c->cycles + budget;
+    if (c->stopped) {
+        return (C55xStop)c->stopped;
+    }
     while (!c->stopped && c->cycles < end) {
-        u32 at = c->pc;
-        if (!take_interrupt(c)) {
+        if (c55x_interrupt_waits(c)) {
+            u32 at;
+            if (c->idling) {
+                c55x_settle(c);
+            } else if (c->recording) {
+                c55x_idle_drop(c);
+            }
+            at = c->pc;
+            if (!take_interrupt(c)) {
+                break;
+            }
+            if (c->pc != at) {
+                note_jump(c, at, c->pc); /* an interrupt */
+            }
+        } else if (c->idling) {
+            c55x_idle_skip(c, end);
             break;
-        }
-        if (c->pc != at) {
-            note_jump(c, at, c->pc); /* an interrupt */
+        } else if (c->pc == c->watch && c55x_idle_resume(c)) {
+            continue;
+        } else if (c->cycles >= c->idle_next) {
+            c55x_idle_record(c, end);
+            if (c->yield) {
+                c->yield = 0;
+                break;
+            }
+            continue;
         }
         if (!step(c)) {
             break;
@@ -3291,6 +3516,53 @@ C55xStop c55x_run(C55x *c, u64 budget)
         }
     }
     return c->stopped ? (C55xStop)c->stopped : C55X_STOP_BUDGET;
+}
+
+struct C55xFast *c55x_fast(C55x *c, struct C55xFast *f)
+{
+    u32 i;
+    if (!f) {
+        f = (struct C55xFast *)calloc(1, sizeof *f);
+        if (!f) {
+            return NULL;
+        }
+        f->idle = c55x_idle_new(f->mark);
+        if (!f->idle) {
+            free(f);
+            return NULL;
+        }
+    }
+    memset(f->mark, 0, sizeof f->mark);
+    c->fast = f;
+    c->mark = f->mark;
+    for (i = 0; i < SLOTS; i++) {
+        f->slot[i].pc = C55X_NO_PC;
+    }
+    c55x_idle_drop(c);
+    c->idle_next = c->cycles;
+    return f;
+}
+
+void c55x_fast_free(struct C55xFast *f)
+{
+    if (f) {
+        free(f->idle);
+        free(f);
+    }
+}
+
+void c55x_code_changed(C55x *c, u32 a)
+{
+    if (c->fast) {
+        c55x_settle(c);
+        c55x_idle_drop(c);
+        forget_code(c, a & ~1u);
+    }
+}
+
+C55xIdle *c55x_idle_of(const C55x *c)
+{
+    return c->fast->idle;
 }
 
 /* The values of an instruction's operand fields, by their letters in its

@@ -1730,6 +1730,7 @@ static int cmd_adsp(int argc, char **argv)
                 budget = 1000000u; /* to show what the DSP sends as it goes */
             }
             s = ng_adsp_run(&m->adsp, trace ? 1 : budget);
+            c55x_settle(c); /* c is looked at directly here */
             if (ng_adsp_link_take(&m->adsp, &b)) {
                 printf("audio DSP: sent by cycle %llu: %02X", (unsigned long long)c->cycles,
                        (unsigned)b);
