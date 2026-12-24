@@ -13,8 +13,11 @@
  * again and puts everything back. Timer 0 counts down at 26 MHz and
  * reloads every 1/64 s, so a job must take less than 15 ms.
  *
- * Nothing is written to hardware: the driver only reads the timer, the
- * MCU DPLL and CP15 control, and writes the chunk and the domain register. */
+ * A job may ask for a clock of its own. The driver then sets the MCU DPLL and
+ * the bus's divider before it and puts both back after it, all with
+ * interrupts off, so nothing else ever runs at that clock. Otherwise nothing
+ * is written to hardware: the driver only reads the timer, the MCU DPLL and
+ * CP15 control, and writes the chunk and the domain register. */
 #include "ngbench_shared.h"
 
 typedef unsigned int u32;
@@ -42,6 +45,24 @@ static u32 read_control(void)
     u32 v;
     __asm__ volatile("mrc p15, 0, %0, c1, c0, 0" : "=r"(v));
     return v;
+}
+
+/* Sets the DPLL and the bus's divider, and waits for the lock and a while
+ * more. The divider's new bits are set before the old ones are cleared, so on
+ * the way it is never less than both; the register's other bits stay. */
+static void set_clock(u32 dpll, u32 div)
+{
+    volatile unsigned short *pll = (volatile unsigned short *)NGBENCH_MCU_DPLL;
+    volatile u32 *clock = (volatile u32 *)NGBENCH_CLOCK;
+    u32 i;
+    clock[0] = div;
+    clock[1] = clock[0] & NGBENCH_CLOCK_DIV & ~div;
+    *pll = (unsigned short)(dpll & ~1u);
+    for (i = 0; i < 0x4000 && !(*pll & 1); i++) {
+    }
+    for (i = 0; i < 0x100; i++) {
+        (void)*pll;
+    }
 }
 
 typedef void (*TestFn)(volatile NgBenchCtx *ctx);
@@ -81,10 +102,20 @@ void *ngbench_kernel(const volatile NgBenchRequest *req)
         if (h->magic == NGBENCH_MAGIC && j->code) {
             TestFn fn = (TestFn)j->code;
             volatile NgBenchCtx *ctx = (volatile NgBenchCtx *)j->ctx;
+            u32 pll = 0, div = 0;
             ctx->iters = j->iters;
+            if (j->dpll) {
+                pll = *(volatile const unsigned short *)NGBENCH_MCU_DPLL;
+                div = *(volatile const u32 *)NGBENCH_CLOCK & NGBENCH_CLOCK_DIV;
+                set_clock(j->dpll, j->div & NGBENCH_CLOCK_DIV);
+            }
+            j->locked = *(volatile const unsigned short *)NGBENCH_MCU_DPLL;
             t0 = *(volatile const u32 *)NGBENCH_TIMER0_COUNT;
             fn(ctx);
             t1 = *(volatile const u32 *)NGBENCH_TIMER0_COUNT;
+            if (pll) {
+                set_clock(pll, div);
+            }
             j->t0 = t0;
             j->t1 = t1;
             h->done = i + 1;

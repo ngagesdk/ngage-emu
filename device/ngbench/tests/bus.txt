@@ -1,0 +1,77 @@
+# ngbench: when the peripheral bus lets the CPU go on (see cpu.txt for the format).
+# An access and n NOPs, for n from 0 to 20, meant to be run at several dividers
+# of the bus's clock (mkbench.py --speeds busspeeds.txt): each time is a whole number of the
+# bus's ticks, and where it goes up tells when the data arrives and when the
+# bus is free again. isr: on-chip RAM, tim: timer 0's counter, r a load, w a
+# store (on-chip RAM only). rate_*: blocks whose ticks change with the clock.
+isr_r0 16 200 r0=58004000 :: :: ldr r1, [r0]
+isr_w0 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]
+tim_r0 16 200 r0=58120A10 :: :: ldr r1, [r0]
+isr_r1 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 1; mov r0, r0; .endr
+isr_w1 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 1; mov r0, r0; .endr
+isr_r2 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 2; mov r0, r0; .endr
+isr_w2 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 2; mov r0, r0; .endr
+tim_r2 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 2; mov r0, r0; .endr
+isr_r3 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 3; mov r0, r0; .endr
+isr_w3 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 3; mov r0, r0; .endr
+isr_r4 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 4; mov r0, r0; .endr
+isr_w4 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 4; mov r0, r0; .endr
+tim_r4 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 4; mov r0, r0; .endr
+isr_r5 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 5; mov r0, r0; .endr
+isr_w5 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 5; mov r0, r0; .endr
+isr_r6 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 6; mov r0, r0; .endr
+isr_w6 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 6; mov r0, r0; .endr
+tim_r6 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 6; mov r0, r0; .endr
+isr_r7 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 7; mov r0, r0; .endr
+isr_w7 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 7; mov r0, r0; .endr
+isr_r8 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 8; mov r0, r0; .endr
+isr_w8 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 8; mov r0, r0; .endr
+tim_r8 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 8; mov r0, r0; .endr
+isr_r9 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 9; mov r0, r0; .endr
+isr_w9 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 9; mov r0, r0; .endr
+isr_r10 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 10; mov r0, r0; .endr
+isr_w10 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 10; mov r0, r0; .endr
+tim_r10 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 10; mov r0, r0; .endr
+isr_r11 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 11; mov r0, r0; .endr
+isr_w11 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 11; mov r0, r0; .endr
+isr_r12 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 12; mov r0, r0; .endr
+isr_w12 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 12; mov r0, r0; .endr
+tim_r12 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 12; mov r0, r0; .endr
+isr_r13 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 13; mov r0, r0; .endr
+isr_w13 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 13; mov r0, r0; .endr
+isr_r14 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 14; mov r0, r0; .endr
+isr_w14 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 14; mov r0, r0; .endr
+tim_r14 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 14; mov r0, r0; .endr
+isr_r15 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 15; mov r0, r0; .endr
+isr_w15 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 15; mov r0, r0; .endr
+isr_r16 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 16; mov r0, r0; .endr
+isr_w16 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 16; mov r0, r0; .endr
+tim_r16 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 16; mov r0, r0; .endr
+isr_r17 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 17; mov r0, r0; .endr
+isr_w17 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 17; mov r0, r0; .endr
+isr_r18 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 18; mov r0, r0; .endr
+isr_w18 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 18; mov r0, r0; .endr
+tim_r18 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 18; mov r0, r0; .endr
+isr_r19 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 19; mov r0, r0; .endr
+isr_w19 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 19; mov r0, r0; .endr
+isr_r20 16 200 r0=58004000 :: :: ldr r1, [r0]; .rept 20; mov r0, r0; .endr
+isr_w20 16 200 r0=58004000 :: ldr r1, [r0] :: str r1, [r0]; .rept 20; mov r0, r0; .endr
+tim_r20 16 200 r0=58120A10 :: :: ldr r1, [r0]; .rept 20; mov r0, r0; .endr
+rate_dpll_cpu_1 16 200 r0=58149000 :: :: ldrh r1, [r0]
+rate_dpll_cpu_2 16 200 r0=58149000 :: :: ldrh r1, [r0]
+rate_dpll_cpu_3 16 200 r0=58149000 :: :: ldrh r1, [r0]
+rate_dpll_0_1 16 200 r0=58148000 :: :: ldrh r1, [r0]
+rate_dpll_0_2 16 200 r0=58148000 :: :: ldrh r1, [r0]
+rate_dpll_0_3 16 200 r0=58148000 :: :: ldrh r1, [r0]
+rate_chiprev_1 16 200 r0=5814B000 :: :: ldrh r1, [r0]
+rate_chiprev_2 16 200 r0=5814B000 :: :: ldrh r1, [r0]
+rate_chiprev_3 16 200 r0=5814B000 :: :: ldrh r1, [r0]
+rate_groups_100_1 16 200 r0=58150100 :: :: ldrh r1, [r0]
+rate_groups_100_2 16 200 r0=58150100 :: :: ldrh r1, [r0]
+rate_groups_100_3 16 200 r0=58150100 :: :: ldrh r1, [r0]
+rate_groups_b8_1 16 200 r0=581500B8 :: :: ldrh r1, [r0]
+rate_groups_b8_2 16 200 r0=581500B8 :: :: ldrh r1, [r0]
+rate_groups_b8_3 16 200 r0=581500B8 :: :: ldrh r1, [r0]
+rate_p115_1 16 200 r0=58115000 :: :: ldr r1, [r0]
+rate_p115_2 16 200 r0=58115000 :: :: ldr r1, [r0]
+rate_p115_3 16 200 r0=58115000 :: :: ldr r1, [r0]

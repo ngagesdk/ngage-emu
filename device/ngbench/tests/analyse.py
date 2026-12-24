@@ -2,8 +2,8 @@
 
 Usage: analyse.py results.txt [more results.txt]
 
-For each timed test: cycles per loop iteration (timer 0 ticks x 4, the CPU
-at 104 MHz) and per copy of the body, (iteration - 4) / copies, the loop's
+For each timed test: cycles per loop iteration (timer 0 ticks x 4, or x D in a
+test whose name ends in @MHz/D) and per copy of the body, (iteration - 4) / copies, the loop's
 subs + bne being 4 cycles. For each test, the registers after one iteration."""
 import sys
 
@@ -25,7 +25,8 @@ def main(*files):
         if "t" in d and d["t"][1]:
             copies, iters, ticks = d["t"]
             k1, k2 = min(ticks[:3]), min(ticks[3:])
-            it = (k2 - k1) * 4.0 / iters
+            div = float(test.rsplit("/", 1)[1]) if "@" in test else 4.0
+            it = (k2 - k1) * div / iters
             spread = max(ticks[3:]) - k2
             print("%-20s iter %7.2f  per copy %6.3f  (spread %d ticks)" % (test, it, (it - 4) / copies, spread))
         elif "r" in d:

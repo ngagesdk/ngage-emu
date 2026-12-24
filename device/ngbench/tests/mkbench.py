@@ -1,6 +1,6 @@
 """Assembles an ngbench test list into the phone's bench.txt.
 
-Usage: mkbench.py <tests.txt> <bench.txt> [first test]
+Usage: mkbench.py [--speeds speeds.txt] <tests.txt> <bench.txt> [first test]
 
 Each line of tests.txt is one test:
 
@@ -8,7 +8,10 @@ Each line of tests.txt is one test:
 
 copies and iters are decimal, register values hex (B+offset: an address in
 the scratch buffer, L+offset: one in the loop). The setup and body are ARM assembly, assembled with the
-ngage-toolchain's llvm-mc (NGAGESDK). Lines starting with # are comments."""
+ngage-toolchain's llvm-mc (NGAGESDK). Lines starting with # are comments.
+
+--speeds puts that file's "speed" lines before the tests: each test then runs
+at every one of those clocks (see speeds.txt)."""
 import os
 import subprocess
 import sys
@@ -36,8 +39,13 @@ def assemble(src, tmp):
     return [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
 
 
-def main(src, dst, first=None):
-    out = []
+def main(*args):
+    args, out = list(args), []
+    if args[0] == "--speeds":
+        out = [line.strip() for line in open(args[1]) if line.startswith("speed ")]
+        args = args[2:]
+    src, dst, first = args[0], args[1], args[2] if len(args) > 2 else None
+    speeds = len(out)
     with tempfile.TemporaryDirectory() as tmp:
         for line in open(src):
             line = line.strip()
@@ -59,7 +67,7 @@ def main(src, dst, first=None):
             out.append(text)
     with open(dst, "w", newline="\r\n") as f:
         f.write("\n".join(out) + "\n")
-    print("%d tests" % len(out))
+    print("%d tests" % (len(out) - speeds))
 
 
 if __name__ == "__main__":

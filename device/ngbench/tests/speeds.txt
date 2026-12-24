@@ -1,0 +1,17 @@
+# ngbench: clocks to run a list of tests at (mkbench.py --speeds).
+#
+#   speed LABEL DPLL BITS
+#
+# LABEL is MHz/divider, the divider being the one from the CPU's clock to timer
+# 0 and the bus, which analyse.py needs. DPLL is what goes to the MCU DPLL,
+# BITS bits 15-19 of the clock control register, the divider less 1. The first
+# is a phone's own; those from 130 are the clocks of Pulse 0.2's presets 10 to
+# 15 and overclock the phone.
+speed 104/4 2210 18000
+speed 78/4 2190 18000
+speed 130/5 2A70 20000
+speed 136/4 2AF0 18000
+speed 143/4 2B70 18000
+speed 147/4 28D0 18000
+speed 149/4 2BF0 18000
+speed 156/6 2C70 28000

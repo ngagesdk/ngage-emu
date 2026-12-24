@@ -8,7 +8,9 @@ returns its results through a global chunk instead of a timing channel.
 
 ## How it works
 
-1. `ngbench.exe` reads the tests from `E:\ngbench\bench.txt`. For each test
+1. `ngbench.exe` reads the tests from `E:\ngbench\bench.txt`, or, if there is
+   no memory card, from `D:\ngbench\bench.txt` (the RAM drive), and puts the
+   results next to it. For each test
    it writes a small function into a global chunk: it loads r0-r12 from the
    test's values, runs the setup code, then loops the body (copied
    `copies` times) `iters` times, and finally stores r0-r12 and the CPSR.
@@ -32,7 +34,7 @@ timer ticks, so the setup and the call cancel out. With the CPU at 104 MHz
 NOPs measures 36.00 cycles per iteration (32 + SUBS + a taken BNE).
 
 Most tests write nothing to hardware but the kernel's spare timers. The
-exceptions: `clock.txt` writes the CPU's DPLL and the clock register, up to
+exceptions: `--speeds` writes the DPLL and the clock register for any test; `clock.txt` writes the CPU's DPLL and the clock register, up to
 an overclock of 156 MHz, and puts them back; `adc.txt` and `volt.txt` start conversions, and
 `volt.txt` writes UEM register 0x09 as the firmware does;
 `hold.txt` keeps such clocks for up to 30 seconds;
@@ -73,6 +75,19 @@ changes itself. The body may use r0-r12, not sp or lr. llvm-mc leaves a BL
 to a label for the linker, so write one as a `.word`; `mkbench.py` refuses
 code that needs relocating.
 
+`mkbench.py --speeds tests/speeds.txt tests/cpu.txt bench.txt` makes a list in
+which every test runs at each clock in `speeds.txt`:
+
+```
+speed LABEL DPLL BITS
+```
+
+`DPLL` is the MCU DPLL's value, `BITS` bits 15 to 19 of the clock control
+register and `LABEL` MHz/divider, which the test's name ends in
+(`nop@156/6`) and from which `analyse.py` works out the cycles. The driver sets
+the clock before each run and puts it back after it, all with interrupts off, so
+no other code runs at it. `hold` tests do not use this.
+
 A test whose name begins with `hold` is another kind. Its setup runs once,
 then the program stays at what that set up for `copies` milliseconds in user
 mode with interrupts on, and then its body runs, which has to put everything
@@ -84,7 +99,7 @@ kernel's ticks.
 `tests/cpu.txt` to `cpu8.txt` are the tests behind the measurements in
 docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
-misses, `cpu12` memory without the caches, `periph` peripheral writes, `clock` what follows the
+misses, `cpu12` memory without the caches, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
 CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
 A read of timer 5 takes 153 us: wait for a number of reads, never for one value of its counter.
 

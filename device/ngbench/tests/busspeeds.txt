@@ -1,0 +1,10 @@
+# ngbench: clocks for bus.txt (mkbench.py --speeds, see speeds.txt): the bus
+# at a third to a sixth of the CPU's clock, at 104 MHz and overclocked.
+speed 104/4 2210 18000
+speed 104/3 2210 10000
+speed 104/5 2210 20000
+speed 104/6 2210 28000
+speed 136/4 2AF0 18000
+speed 149/4 2BF0 18000
+speed 130/5 2A70 20000
+speed 156/6 2C70 28000

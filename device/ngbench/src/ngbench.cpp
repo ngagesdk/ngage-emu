@@ -38,6 +38,13 @@
 // for each test, the six tick counts and the registers and CPSR after the
 // single iteration.
 //
+// "speed LABEL DPLL BITS" lines before the tests give the clocks to run each
+// of them at, one after the other: the MCU DPLL's value and bits 15-19 of the
+// clock control register. The driver sets a clock for each run and puts the
+// old one back after it. The test's name in results.txt then ends in @LABEL.
+//
+// The files are on E:, or, if there is no memory card, on D:, the RAM drive.
+//
 // A test whose name begins with "hold" is another kind: its setup is run once,
 // as a job of its own, then the program keeps the phone at whatever that set
 // up for `copies` milliseconds in user mode, with interrupts on, and then
@@ -59,6 +66,9 @@ extern "C" {
 _LIT(KDir, "E:\\ngbench\\");
 _LIT(KLogFile, "E:\\ngbench\\results.txt");
 _LIT(KBenchFile, "E:\\ngbench\\bench.txt");
+_LIT(KRamDir, "D:\\ngbench\\");
+_LIT(KRamLogFile, "D:\\ngbench\\results.txt");
+_LIT(KRamBenchFile, "D:\\ngbench\\bench.txt");
 _LIT(KLddDir, "C:\\System\\Libs\\");
 _LIT(KLddFile, "C:\\System\\Libs\\NGBENCH.LDD");
 _LIT(KLddName, "NGBENCH");
@@ -70,6 +80,7 @@ static const TInt KJobsPerTest = 7;
 
 static RFs gFs;
 static RFile gLog;
+static TBool gOnRam; // no memory card
 
 static void Log(TRefByValue<const TDesC8> aFmt, ...)
 {
@@ -112,6 +123,31 @@ struct TTest
     TUint32 iBody[KMaxWords];
     TInt iNBody;
 };
+
+struct TSpeed
+{
+    TBuf8<16> iLabel; // "@" and the line's label; empty for the clock as found
+    TUint32 iDpll;
+    TUint32 iDiv;
+};
+
+// "speed LABEL DPLL BITS"
+static TBool ParseSpeed(const TDesC8 &aLine, TSpeed &aS)
+{
+    TLex8 lex(aLine);
+    if (lex.NextToken() != _L8("speed")) {
+        return EFalse;
+    }
+    lex.SkipSpace();
+    aS.iLabel = _L8("@");
+    aS.iLabel.Append(lex.NextToken().Left(15));
+    lex.SkipSpace();
+    if (lex.Val(aS.iDpll, EHex) != KErrNone) {
+        return EFalse;
+    }
+    lex.SkipSpace();
+    return lex.Val(aS.iDiv, EHex) == KErrNone;
+}
 
 // Reads hex words separated by commas.
 static TInt ParseWords(TLex8 &aLex, TUint32 *aOut)
@@ -371,14 +407,12 @@ static void Hold(TUint32 aMs, TBool aBusy, TUint32 *aRam, TUint32 aSum, THold &a
     aH.iTicks = User::TickCount() - start;
 }
 
-// Runs a "hold" test: both jobs use the same place in the table, so that the
-// driver's file is not written again between them.
-static TInt RunHold(TTest &aT, TUint8 *aBase, TInt aIndex, TUint32 *aCode, TUint32 *aEnd, TInt &aWords)
+// Runs a "hold" test.
+static TInt RunHold(TTest &aT, TUint8 *aBase, TUint32 *aCode, TUint32 *aEnd, TInt &aWords)
 {
     NgBenchHeader *h = (NgBenchHeader *)aBase;
-    TUint32 first = aIndex * KJobsPerTest;
-    NgBenchJob *jb = (NgBenchJob *)(aBase + NGBENCH_JOBS) + first;
-    NgBenchCtx *ctx = (NgBenchCtx *)(aBase + NGBENCH_CTX) + aIndex;
+    NgBenchJob *jb = (NgBenchJob *)(aBase + NGBENCH_JOBS);
+    NgBenchCtx *ctx = (NgBenchCtx *)(aBase + NGBENCH_CTX);
     TUint32 ms = aT.iCopies, *loop, sum = RomSum();
     TTest *on = new TTest;
     THold held;
@@ -406,14 +440,14 @@ static TInt RunHold(TTest &aT, TUint8 *aBase, TInt aIndex, TUint32 *aCode, TUint
     jb->code = (TUint32)aCode;
     jb->ctx = (TUint32)ctx;
     jb->iters = 1;
-    h->count = first + 1;
-    TInt r = RunJobs((TUint32)aBase, first, 1);
+    h->count = 1;
+    TInt r = RunJobs((TUint32)aBase, 0, 1);
     if (r != KErrNone) {
         return r;
     }
     Hold(ms, aT.iIters != 0, (TUint32 *)(aBase + NGBENCH_BUF + 0x8000), sum, held);
     jb->code = (TUint32)(aCode + aWords);
-    r = RunJobs((TUint32)aBase, first, 1);
+    r = RunJobs((TUint32)aBase, 0, 1);
     aWords += m;
     Log(_L8("H %S rounds %d ram %d rom %d ticks %d"), &aT.iName, held.iRounds, held.iRamErrors, held.iRomErrors,
         held.iTicks);
@@ -423,9 +457,9 @@ static TInt RunHold(TTest &aT, TUint8 *aBase, TInt aIndex, TUint32 *aCode, TUint
 static TInt Run()
 {
     RFile f;
-    TInt r = f.Open(gFs, KBenchFile, EFileRead | EFileShareAny);
+    TInt r = f.Open(gFs, gOnRam ? KRamBenchFile() : KBenchFile(), EFileRead | EFileShareAny);
     if (r != KErrNone) {
-        Log(_L8("no E:\\ngbench\\bench.txt: %d"), r);
+        Log(_L8("no bench.txt: %d"), r);
         return r;
     }
     TInt size = 0;
@@ -470,7 +504,9 @@ static TInt Run()
         return KErrNoMemory;
     }
     TLex8 all(tp);
-    TInt tests = 0;
+    TInt tests = 0, speeds = 0;
+    TSpeed speed[NGBENCH_MAX_SPEEDS];
+    speed[0].iDpll = speed[0].iDiv = 0;
     while (!all.Eos() && tests < (TInt)NGBENCH_MAX_TESTS) {
         all.Mark();
         while (!all.Eos() && all.Peek() != '\n') {
@@ -480,13 +516,17 @@ static TInt Run()
         if (!all.Eos()) {
             all.Inc();
         }
+        if (speeds < (TInt)NGBENCH_MAX_SPEEDS && ParseSpeed(line, speed[speeds])) {
+            speeds++;
+            continue;
+        }
         if (!ParseLine(line, *t, (TUint32)(base + NGBENCH_BUF))) {
             continue;
         }
         if (t->iName.Left(4) == _L8("hold")) {
             TInt used = 0;
             Log(_L8("running %S (%d ms; if the phone restarts now, this is the culprit)"), &t->iName, t->iCopies);
-            r = RunHold(*t, base, tests, code, codeEnd, used);
+            r = RunHold(*t, base, code, codeEnd, used);
             if (r != KErrNone) {
                 Log(_L8("%S: %d"), &t->iName, r);
                 break;
@@ -502,56 +542,72 @@ static TInt Run()
             break;
         }
         User::IMB_Range(code, code + words);
-        NgBenchCtx *ctx = &ctxs[tests];
-        Mem::FillZ(ctx, sizeof *ctx);
-        Mem::Copy(ctx->in, t->iReg, sizeof ctx->in);
-        for (TInt i = 0; i < 13; i++) {
-            if (t->iRegLoop[i]) {
-                ctx->in[i] += (TUint32)loop;
+        // Every test uses the table from its start and the driver is always
+        // asked for as many jobs, so its file is written only once. iters 0:
+        // a single run of one iteration (for code that changes itself).
+        TInt runs = speeds ? speeds : 1, slots = runs * KJobsPerTest, last = 0;
+        TInt njobs = t->iIters ? KJobsPerTest : 1;
+        Mem::FillZ(jobs, slots * sizeof *jobs);
+        for (TInt s = 0; s < runs; s++) {
+            NgBenchCtx *ctx = &ctxs[s];
+            Mem::FillZ(ctx, sizeof *ctx);
+            Mem::Copy(ctx->in, t->iReg, sizeof ctx->in);
+            for (TInt i = 0; i < 13; i++) {
+                if (t->iRegLoop[i]) {
+                    ctx->in[i] += (TUint32)loop;
+                }
+            }
+            for (TInt j = 0; j < njobs; j++) {
+                last = s * KJobsPerTest + j;
+                NgBenchJob *jb = &jobs[last];
+                jb->code = (TUint32)code;
+                jb->ctx = (TUint32)ctx;
+                jb->iters = j == njobs - 1 ? 1 : (j & 1) ? 2 * t->iIters
+                                                         : t->iIters;
+                jb->dpll = speed[s].iDpll;
+                jb->div = speed[s].iDiv;
             }
         }
-        // iters 0: a single run of one iteration (for code that changes itself)
-        TInt njobs = t->iIters ? KJobsPerTest : 1;
-        TUint32 first = tests * KJobsPerTest;
-        for (TInt j = 0; j < njobs; j++) {
-            NgBenchJob *jb = &jobs[first + j];
-            Mem::FillZ(jb, sizeof *jb);
-            jb->code = (TUint32)code;
-            jb->ctx = (TUint32)ctx;
-            jb->iters = j == njobs - 1 ? 1 : (j & 1) ? 2 * t->iIters
-                                                     : t->iIters;
-        }
-        h->count = first + njobs;
+        h->count = slots;
+        h->done = 0;
         Log(_L8("running %S (%d copies, %d iterations; if the phone restarts now, this is the culprit)"),
             &t->iName, t->iCopies, t->iIters);
-        r = RunJobs((TUint32)base, first, njobs);
+        r = RunJobs((TUint32)base, 0, slots);
         if (r != KErrNone) {
             Log(_L8("%S: driver load %d"), &t->iName, r);
             break;
         }
-        if (h->done != first + njobs) {
+        if (h->done != (TUint32)last + 1) {
             Log(_L8("%S: the driver ran %d jobs"), &t->iName, h->done);
             r = KErrGeneral;
             break;
-        }
-        TUint32 period = h->reload ? h->reload : 1;
-        TUint32 tk[KJobsPerTest];
-        for (TInt j = 0; j < KJobsPerTest; j++) {
-            tk[j] = j < njobs ? Ticks(jobs[first + j].t0, jobs[first + j].t1, period) : 0;
-        }
-        if (njobs == 1) {
-            tk[KJobsPerTest - 1] = tk[0];
-            tk[0] = 0;
         }
         if (tests == 0) {
             Log(_L8("timer0 reload %08x, MCU DPLL %04x, CP15 control %08x, cpsr %08x"), h->reload, h->dpll,
                 h->control, h->cpsr);
         }
-        Log(_L8("T %S %d %d ticks %d %d %d %d %d %d one %d"), &t->iName, t->iCopies, t->iIters, tk[0], tk[2],
-            tk[4], tk[1], tk[3], tk[5], tk[6]);
-        Log(_L8("R %S %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x cpsr %08x"), &t->iName,
-            ctx->out[0], ctx->out[1], ctx->out[2], ctx->out[3], ctx->out[4], ctx->out[5], ctx->out[6], ctx->out[7],
-            ctx->out[8], ctx->out[9], ctx->out[10], ctx->out[11], ctx->out[12], ctx->out_cpsr);
+        TUint32 period = h->reload ? h->reload : 1;
+        for (TInt s = 0; s < runs; s++) {
+            const NgBenchJob *jb = &jobs[s * KJobsPerTest];
+            const NgBenchCtx *ctx = &ctxs[s];
+            TUint32 tk[KJobsPerTest];
+            for (TInt j = 0; j < KJobsPerTest; j++) {
+                tk[j] = j < njobs ? Ticks(jb[j].t0, jb[j].t1, period) : 0;
+            }
+            if (njobs == 1) {
+                tk[KJobsPerTest - 1] = tk[0];
+                tk[0] = 0;
+            }
+            if (speeds && tests == 0) {
+                Log(_L8("speed %S: MCU DPLL %04x"), &speed[s].iLabel, jb->locked);
+            }
+            Log(_L8("T %S%S %d %d ticks %d %d %d %d %d %d one %d"), &t->iName, &speed[s].iLabel, t->iCopies,
+                t->iIters, tk[0], tk[2], tk[4], tk[1], tk[3], tk[5], tk[6]);
+            Log(_L8("R %S%S %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x cpsr %08x"), &t->iName,
+                &speed[s].iLabel, ctx->out[0], ctx->out[1], ctx->out[2], ctx->out[3], ctx->out[4], ctx->out[5],
+                ctx->out[6], ctx->out[7], ctx->out[8], ctx->out[9], ctx->out[10], ctx->out[11], ctx->out[12],
+                ctx->out_cpsr);
+        }
         code += (words + 7) & ~7;
         tests++;
     }
@@ -568,7 +624,13 @@ GLDEF_C TInt E32Main()
         return 1;
     }
     gFs.MkDirAll(KDir);
-    if (gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny) != KErrNone) {
+    TInt opened = gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
+    if (opened != KErrNone) {
+        gOnRam = ETrue;
+        gFs.MkDirAll(KRamDir);
+        opened = gLog.Replace(gFs, KRamLogFile, EFileWrite | EFileShareAny);
+    }
+    if (opened != KErrNone) {
         gFs.Close();
         return 1;
     }

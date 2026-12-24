@@ -18,12 +18,18 @@
 #define NGBENCH_TIMER0_RELOAD 0x58120A18u
 #define NGBENCH_MCU_DPLL      0x58149000u /* 16-bit */
 
+/* The clock control register: 1s written here set bits, 1s written 4 above
+ * clear them. Bits 15-19 + 1 divide the CPU's clock for timer 0 and the bus. */
+#define NGBENCH_CLOCK     0x58120014u
+#define NGBENCH_CLOCK_DIV 0x000F8000u
+
 /* chunk layout */
 #define NGBENCH_CHUNK_SIZE 0x80000u
 #define NGBENCH_JOBS       0x01000u /* NgBenchJob[NGBENCH_MAX_JOBS] */
 #define NGBENCH_MAX_JOBS   2048u
 #define NGBENCH_CTX        0x11000u /* NgBenchCtx[NGBENCH_MAX_TESTS] */
 #define NGBENCH_MAX_TESTS  256u
+#define NGBENCH_MAX_SPEEDS 12u
 #define NGBENCH_CODE       0x20000u /* generated code */
 #define NGBENCH_CODE_END   0x60000u
 #define NGBENCH_BUF        0x60000u /* scratch memory the tests may use */
@@ -41,12 +47,14 @@ typedef struct NgBenchHeader
 
 typedef struct NgBenchJob
 {
-    unsigned int code;  /* entry of the generated code */
-    unsigned int ctx;   /* its NgBenchCtx */
-    unsigned int iters; /* loop iterations */
-    unsigned int t0;    /* timer 0 before */
-    unsigned int t1;    /* and after */
-    unsigned int pad[3];
+    unsigned int code;   /* entry of the generated code */
+    unsigned int ctx;    /* its NgBenchCtx */
+    unsigned int iters;  /* loop iterations */
+    unsigned int t0;     /* timer 0 before */
+    unsigned int t1;     /* and after */
+    unsigned int dpll;   /* the MCU DPLL's value for this job; 0: leave the clocks */
+    unsigned int div;    /* and bits 15-19 of the clock control register */
+    unsigned int locked; /* the DPLL as it read when the job began */
 } NgBenchJob;
 
 /* Registers in and out of a test; the generated code reads r0-r12 from
