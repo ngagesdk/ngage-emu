@@ -90,6 +90,16 @@ ngage-emu run <card.aaruf>            # AaruFormat memory card image
 
 See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on macOS, the command is `ngage-emu.app/Contents/MacOS/ngage-emu`), controls, applications, memory cards, sound, GDB, and troubleshooting.
 
+## Debug your own programs
+
+Together with the [N-Gage SDK](https://github.com/ngagesdk/ngage-toolchain), the emulator can be used for source-level debugging. It has a GDB server built in, so no phone or Bluetooth is needed: set breakpoints in the C or C++ source, step through it and look at variables. The SDK's example projects have "Debug ... on emulator" entries for Visual Studio and VS Code. To connect GDB yourself, start a debug build with:
+
+```sh
+ngage-emu run --gdb-app --app <program.exe>
+```
+
+This works for `.exe` programs, not for `.app` files. The debugger controls the whole phone, not only the program, so pausing or stepping can stop in other code. See [Debugging](docs/USAGE.md#debugging) and the SDK's [ngage-link guide](https://github.com/ngagesdk/ngage-toolchain/blob/main/docs/NGAGE-LINK.md).
+
 ## Phone tools
 
 Python tools in [tools/ngflash](tools/ngflash/README.md) for a real NEM-4 on a Twister (UFS3) box:
