@@ -187,7 +187,7 @@ static int open_window(GuiApp *a)
     size = SDL_GetWindowDisplayScale(a->window) / SDL_GetWindowPixelDensity(a->window);
     if (size > 0.0f) {
         SDL_SetWindowSize(a->window, (int)(WINDOW_W * size), (int)(WINDOW_H * size));
-        SDL_SetWindowMinimumSize(a->window, (int)(820 * size), (int)(520 * size));
+        SDL_SetWindowMinimumSize(a->window, (int)(500 * size), (int)(420 * size));
         SDL_SetWindowPosition(a->window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
     SDL_SetRenderVSync(a->renderer, 1);
@@ -318,7 +318,7 @@ int main(int argc, char **argv)
     GuiApp *a = &app;
     (void)argc;
     (void)argv;
-    if (!SDL_Init(SDL_INIT_VIDEO) || !NET_Init()) {
+    if (!SDL_Init(SDL_INIT_VIDEO) || !NET_Init() || !gui_layout_init()) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "ngage-emu", SDL_GetError(), NULL);
         return 1;
     }
@@ -351,6 +351,7 @@ int main(int argc, char **argv)
     gui_modem_close(a);
     gui_client_close(&a->client);
     nk_sdl_shutdown(a->ctx);
+    gui_layout_quit();
     SDL_DestroyRenderer(a->renderer);
     SDL_DestroyWindow(a->window);
     NET_Quit();

@@ -66,6 +66,10 @@ looks for `ngage-emu` next to itself; another one can be chosen under Launch,
 Files. The emulator is a program of its own with its own window, so the
 front-end does not slow it down.
 
+The window can have any size from 500 x 420 on. In a wide one the panels of a
+tab stand side by side, in a narrow one below each other, and the memory view
+shows 8, 16 or 32 bytes in a row. A click on a panel's title folds it.
+
 | Tab | What it does |
 |---|---|
 | Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |

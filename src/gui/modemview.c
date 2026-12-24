@@ -3,8 +3,6 @@
 #include "app.h"
 #include "atcmd.h"
 
-#define ROW_H 26.0f
-
 void gui_modem_close(GuiApp *a)
 {
     GuiModem *m = &a->modem;
@@ -73,15 +71,28 @@ static void send(GuiApp *a, const char *cmd, int force)
     }
 }
 
+#define READY_MADE 6
+static const char *const names[READY_MADE] = { "Who is it", "SIM card", "Signal", "Registered", "Operator", "Supply" };
+
+static void ready_cells(struct nk_context *ctx, GuiCell *cells)
+{
+    int i;
+    for (i = 0; i < READY_MADE; i++) {
+        cells[i] = gui_fit(ctx, names[i]);
+        cells[i].max = 130;
+    }
+}
+
 static void ready_made(GuiApp *a, int ready)
 {
-    static const char *const names[] = { "Who is it", "SIM card", "Signal", "Registered", "Operator", "Supply" };
-    static const char *const cmds[] = { "ATI", "AT+CPIN?", "AT+CSQ", "AT+CREG?", "AT+COPS?", "AT+CBC" };
+    static const char *const cmds[READY_MADE] = { "ATI", "AT+CPIN?", "AT+CSQ", "AT+CREG?", "AT+COPS?", "AT+CBC" };
     struct nk_context *ctx = a->ctx;
+    GuiCell cells[READY_MADE];
     int i;
-    nk_layout_row_dynamic(ctx, ROW_H, (int)SDL_arraysize(names));
-    for (i = 0; i < (int)SDL_arraysize(names); i++) {
-        struct nk_rect where = nk_widget_bounds(ctx);
+    ready_cells(ctx, cells);
+    gui_flow(ctx, GUI_ROW_H, cells, READY_MADE);
+    for (i = 0; i < READY_MADE; i++) {
+        struct nk_rect where = gui_cell(ctx);
         if (gui_button(ctx, names[i], ready)) {
             send(a, cmds[i], 0);
         }
@@ -98,26 +109,21 @@ static struct nk_color line_color(const char *s)
                                                           : GUI_MUTED);
 }
 
-void gui_modem_tab(GuiApp *a, float height)
+void gui_modem_tab(GuiApp *a)
 {
+    static const GuiCell port[] = { { 100, 220 }, { 90, 0 }, { 76, 0 }, { 60, 0 } };
+    static const GuiCell command[] = { { 170, 600 }, { 70, 0 } };
+    static const GuiCell question[] = { { 100, GUI_GROW }, { 76, 0 }, { 76, 0 } };
+    GuiCell cells[READY_MADE];
     struct nk_context *ctx = a->ctx;
     GuiModem *m = &a->modem;
-    const float gap = ctx->style.window.spacing.y;
     const int on = m->tool != NULL, ready = on && !m->ask[0];
     nk_flags typed;
     struct nk_rect where;
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 110);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, "Serial port", NK_TEXT_LEFT);
-    gui_hint(ctx, where, "Such as COM5 or /dev/ttyUSB0. Empty: where the Connections tab says to look.");
+    gui_fields(ctx, "Serial port", "Such as COM5 or /dev/ttyUSB0. Empty: where the Connections tab says to look.", port, 4);
+    gui_cell(ctx);
     nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, m->port, (int)sizeof m->port, nk_filter_default);
-    where = nk_widget_bounds(ctx);
+    where = gui_cell(ctx);
     if (gui_button(ctx, on ? "Disconnect" : "Connect", 1)) {
         if (on) {
             gui_modem_close(a);
@@ -126,39 +132,40 @@ void gui_modem_tab(GuiApp *a, float height)
         }
     }
     gui_hint(ctx, where, on ? "Lets go of the serial port." : "Asks the modem who it is, then takes commands.");
+    gui_cell(ctx);
     if (gui_button(ctx, "Copy all", m->log.n > 0)) {
         gui_log_copy(&m->log);
     }
+    gui_cell(ctx);
     if (gui_button(ctx, "Clear", m->log.n > 0)) {
         gui_log_clear(&m->log);
     }
-    gui_log_view(a, "modem", &m->log, &m->shown, 1, line_color, height - 3.0f * ROW_H - 3.0f * gap);
+    ready_cells(ctx, cells);
+    gui_log_view(a, "modem", &m->log, &m->shown, 1, line_color,
+                 gui_left(a, gui_flow_height(ctx, GUI_ROW_H, cells, READY_MADE, 0) + GUI_ROW_H + ctx->style.window.spacing.y));
     ready_made(a, ready);
-    nk_layout_row_template_begin(ctx, ROW_H);
     if (m->ask[0]) {
-        nk_layout_row_template_push_dynamic(ctx);
-        nk_layout_row_template_push_static(ctx, 100);
-        nk_layout_row_template_push_static(ctx, 100);
-        nk_layout_row_template_end(ctx);
-        nk_labelf_colored(ctx, NK_TEXT_LEFT, gui_color(GUI_WARNING), "This may cost money or change the modem or its SIM card: %s", m->ask);
+        gui_flow(ctx, GUI_ROW_H, question, 3);
+        where = gui_cell(ctx);
+        nk_labelf_colored(ctx, NK_TEXT_LEFT, gui_color(GUI_WARNING), "May cost money or change something: %s", m->ask);
+        gui_hint(ctx, where, "This command may cost money, or change the modem or its SIM card. Send it all the same?");
+        gui_cell(ctx);
         if (nk_button_label(ctx, "Send it")) {
             send(a, m->ask, 1);
             m->ask[0] = 0;
         }
+        gui_cell(ctx);
         if (nk_button_label(ctx, "Do not")) {
             m->ask[0] = 0;
         }
         return;
     }
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, "Command", NK_TEXT_LEFT);
-    gui_hint(ctx, where,
-             "Such as AT+CSQ. End a text message's text with ^Z. What may cost money or change something is asked about first.");
-    typed = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->cmd, (int)sizeof m->cmd, nk_filter_default);
+    gui_fields(ctx, "Command",
+               "Such as AT+CSQ. End a text message's text with ^Z. What may cost money or change something is asked about first.",
+               command, 2);
+    gui_cell(ctx);
+    typed = nk_edit_string_zero_terminated(ctx, (nk_flags)NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->cmd, (int)sizeof m->cmd, nk_filter_default);
+    gui_cell(ctx);
     if ((gui_button(ctx, "Send", ready && m->cmd[0]) || ((typed & NK_EDIT_COMMITED) && ready)) && m->cmd[0]) {
         send(a, m->cmd, 0);
         m->cmd[0] = 0;

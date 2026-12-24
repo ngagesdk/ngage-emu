@@ -73,7 +73,10 @@ src/gui/         ngage-emu-gui, the front-end: a program of its own that starts
   pointview.c    the test points
   theme.*        the light and the dark colors
   readings.*     raw analogue readings in volts, kelvin and so on
+  layout.*       places for the widgets and panels, by Clay: panels in as many
+                 columns as fit, rows that go on in the next line
   nk.*           Nuklear and its SDL3 backend, fetched by CMake
+  clay.c         Clay, fetched by CMake
 tests/           CPU/MMU conformance programs (tests/asm, assembled into
                  tests/test_programs.h by tools/asm2c.sh)
 assets/frame.png 640x480 device bezel; the magenta area is the LCD

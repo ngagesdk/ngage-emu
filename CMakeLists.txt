@@ -98,16 +98,26 @@ elseif(MSVC)
 endif()
 
 # The front-end, ngage-emu-gui, draws its window with Nuklear and its SDL3
-# backend: headers only, fetched the same way and pinned to a release.
+# backend, and Clay works out where things go: headers only, fetched the same
+# way and pinned to a release.
 option(NGEMU_GUI "Build the front-end ngage-emu-gui" ON)
 set(NGEMU_NUKLEAR_TAG "v4.13.4" CACHE STRING "Nuklear git tag to fetch")
+set(NGEMU_CLAY_TAG "v0.14" CACHE STRING "Clay git tag to fetch")
 if(NGEMU_GUI)
   FetchContent_Declare(nuklear
     GIT_REPOSITORY https://github.com/Immediate-Mode-UI/Nuklear.git
     GIT_TAG        ${NGEMU_NUKLEAR_TAG}
     GIT_SHALLOW    TRUE
     GIT_PROGRESS   TRUE)
-  FetchContent_MakeAvailable(nuklear)
+  # SOURCE_SUBDIR: a folder that is not there, as Clay's own CMakeLists.txt
+  # only builds its examples.
+  FetchContent_Declare(clay
+    GIT_REPOSITORY https://github.com/nicbarker/clay.git
+    GIT_TAG        ${NGEMU_CLAY_TAG}
+    GIT_SHALLOW    TRUE
+    GIT_PROGRESS   TRUE
+    SOURCE_SUBDIR  none)
+  FetchContent_MakeAvailable(nuklear clay)
 endif()
 
 # Whole-program optimisation where the toolchain has it: the interpreter's
@@ -196,16 +206,16 @@ endif()
 
 # The front-end: a window that starts ngage-emu and talks to it.
 if(NGEMU_GUI)
-  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/modemview.c src/gui/msgname.c
-    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c src/frontend/atcmd.c)
+  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/layout.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/modemview.c src/gui/msgname.c
+    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c src/gui/clay.c src/frontend/atcmd.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
-  target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer)
+  target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer ${clay_SOURCE_DIR})
   target_link_libraries(ngage-emu-gui PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngage-emu-gui PRIVATE ${NGEMU_WARN})
   if(MSVC)
-    set_source_files_properties(src/gui/nk.c PROPERTIES COMPILE_OPTIONS "/W0")
+    set_source_files_properties(src/gui/nk.c src/gui/clay.c PROPERTIES COMPILE_OPTIONS "/W0")
   else()
-    set_source_files_properties(src/gui/nk.c PROPERTIES COMPILE_OPTIONS "-w")
+    set_source_files_properties(src/gui/nk.c src/gui/clay.c PROPERTIES COMPILE_OPTIONS "-w")
   endif()
 endif()
 

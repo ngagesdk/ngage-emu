@@ -3,6 +3,7 @@
 #define GUI_APP_H
 
 #include "client.h"
+#include "layout.h"
 #include "nk.h"
 #include "options.h"
 #include "theme.h"
@@ -22,7 +23,8 @@ enum
     GUI_TAB_FAULTS,
     GUI_TAB_MESSAGES,
     GUI_TAB_MODEM,
-    GUI_TAB_LOG
+    GUI_TAB_LOG,
+    GUI_TABS
 };
 
 /* The emulator's output; the oldest lines go first. */
@@ -39,7 +41,7 @@ typedef struct GuiMemory
     int virt;
     Uint32 addr; /* of the first row */
     char addr_text[12];
-    int rows;                       /* as many as fit */
+    int rows, cols;                 /* as many as fit */
     Uint32 shown_addr;              /* the last answer, */
     int shown_virt, shown_len;      /* kept to see what changes */
     Sint16 byte[NG_MON_MAX_MEM];    /* -1: cannot be read */
@@ -113,7 +115,9 @@ typedef struct GuiApp
     struct nk_context *ctx;
     struct nk_font *text_font, *mono_font;
     int tab;
-    int dark; /* the theme in use */
+    GuiPage page[GUI_TABS];
+    float bottom; /* of the room the tab has */
+    int dark;     /* the theme in use */
     GuiOptions opt;
 
     SDL_Process *process; /* the emulator started here, or NULL */
@@ -178,8 +182,27 @@ void gui_ui(GuiApp *a, int w, int h);
 void gui_hint(struct nk_context *ctx, struct nk_rect where, const char *text);
 
 int gui_button(struct nk_context *ctx, const char *label, int enabled);
-/* A label with its hint; the widget it belongs to comes next. */
+/* A label with its hint (or NULL); n fields are to come, each after a
+ * gui_cell. */
+void gui_fields(struct nk_context *ctx, const char *label, const char *hint, const GuiCell *fields, int n);
+/* The same for one field, which comes next without gui_cell. */
 void gui_row(struct nk_context *ctx, const char *label, const char *hint);
+/* One that need not be wide, such as a number's. */
+void gui_row_short(struct nk_context *ctx, const char *label, const char *hint);
+/* The height left in the tab for one more row, below: kept free after it. */
+float gui_left(const GuiApp *a, float below);
+
+/* A panel of a tab. */
+typedef struct GuiCard
+{
+    const char *title;
+    enum nk_collapse_states state; /* at first */
+    float weight;                  /* about how high it is */
+    void (*draw)(GuiApp *a, int arg);
+    int arg;
+} GuiCard;
+/* The panels in the room left, in columns at least min_w wide. */
+void gui_cards(GuiApp *a, const char *name, const GuiCard *cards, int n, float min_w, float below);
 /* Ends with nk_tree_pop, if not 0. */
 int gui_section(struct nk_context *ctx, const char *title, enum nk_collapse_states state);
 
@@ -191,26 +214,26 @@ void gui_log_view(GuiApp *a, const char *name, const GuiLog *l, unsigned *shown,
                   float height);
 
 /* msgview.c */
-void gui_messages_tab(GuiApp *a, float height);
+void gui_messages_tab(GuiApp *a);
 
 /* modemview.c */
-void gui_modem_tab(GuiApp *a, float height);
+void gui_modem_tab(GuiApp *a);
 void gui_modem_poll(GuiApp *a);
 void gui_modem_close(GuiApp *a);
 
 /* connview.c */
-void gui_conn_tab(GuiApp *a, float height);
+void gui_conn_tab(GuiApp *a);
 void gui_conn_poll(GuiApp *a);
 void gui_conn_close(GuiApp *a);
 
 /* pointview.c */
-void gui_points_tab(GuiApp *a, float height);
+void gui_points_tab(GuiApp *a);
 
 /* faultview.c */
-void gui_faults_tab(GuiApp *a, float height);
+void gui_faults_tab(GuiApp *a);
 
 /* memview.c */
-void gui_memory_tab(GuiApp *a, float height);
+void gui_memory_tab(GuiApp *a);
 void gui_memory_poll(GuiApp *a);
 
 /* ---- battview.c ---- */

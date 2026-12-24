@@ -4,8 +4,6 @@
  * and so on), so that both know the same values. */
 #include "app.h"
 
-#define ROW_H 26.0f
-
 enum
 {
     MODEM_AUTO,
@@ -163,22 +161,18 @@ void gui_conn_close(GuiApp *a)
 
 /* ---- the tab ---- */
 
-/* A label, a field, and one or two buttons' room. */
+/* A label, a field, which comes next, and one or two buttons, each after a
+ * gui_cell. */
 static void row(struct nk_context *ctx, const char *label, const char *hint, int buttons)
 {
-    struct nk_rect where;
-    int i;
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    for (i = 0; i < buttons; i++) {
-        nk_layout_row_template_push_static(ctx, 110);
-    }
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, label, NK_TEXT_LEFT);
-    gui_hint(ctx, where, hint);
+    /* With two buttons it is a choice of long words. */
+    const GuiCell cells[] = { { buttons > 1 ? 300.0f : 150.0f, GUI_GROW }, { 70, 0 }, { 80, 0 } };
+    gui_fields(ctx, label, hint, cells, buttons + 1);
+    gui_cell(ctx);
 }
+
+/* Is no command and no phone in the way? */
+static int ready(const GuiApp *a) { return !a->conn.tool && !a->process; }
 
 static void edit(struct nk_context *ctx, char *text, size_t cap)
 {
@@ -190,30 +184,33 @@ static void choice(struct nk_context *ctx, const char *const *items, int n, int 
     *chosen = nk_combo(ctx, items, n, *chosen, 24, nk_vec2(nk_widget_width(ctx), 200));
 }
 
-static void modem(GuiApp *a, int ready)
+static void modem(GuiApp *a, int arg)
 {
     static const char *const where[] = { "Look on USB serial ports at each start", "Never look", "On this port" };
     struct nk_context *ctx = a->ctx;
     GuiConn *c = &a->conn;
-    row(ctx, "GSM modem",
+    (void)arg;
+    row(ctx, "Where to look",
         "A modem, such as a SIM800C board, gives the phone its IMEI. It is not used for anything else yet: the phone's "
         "network stays the simulated one.",
         2);
     choice(ctx, where, (int)SDL_arraysize(where), &c->modem);
-    if (gui_button(ctx, "Keep", ready && (c->modem != MODEM_PORT || c->modem_port[0]))) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a) && (c->modem != MODEM_PORT || c->modem_port[0]))) {
         command(a, "modem", c->modem == MODEM_AUTO ? "auto" : c->modem == MODEM_OFF ? "off"
                                                                                     : c->modem_port);
     }
-    if (gui_button(ctx, "Look now", ready && !a->modem.tool)) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Look now", ready(a) && !a->modem.tool)) {
         command(a, "modem", NULL);
     }
     if (c->modem == MODEM_PORT) {
-        gui_row(ctx, "Port", "Such as COM5 or /dev/ttyUSB0. Look now lists them.");
+        gui_row_short(ctx, "Port", "Such as COM5 or /dev/ttyUSB0. Look now lists them.");
         edit(ctx, c->modem_port, sizeof c->modem_port);
     }
 }
 
-static void bluetooth(GuiApp *a, int ready)
+static void bluetooth(GuiApp *a, int arg)
 {
     static const char *const kinds[] = { "Off: a stand-in without radio", "This PC's own adapter, through WSL (Windows)",
                                          "The first USB adapter bound to WinUSB (Windows)", "Another controller",
@@ -222,9 +219,11 @@ static void bluetooth(GuiApp *a, int ready)
     static const char *const addrs[] = { "The same at each start", "A new one at each start" };
     struct nk_context *ctx = a->ctx;
     GuiConn *c = &a->conn;
+    (void)arg;
     row(ctx, "Controller", "What the phone's Bluetooth uses. The PC's own adapter is lent to the phone: Windows has no Bluetooth meanwhile.", 2);
     choice(ctx, kinds, (int)SDL_arraysize(kinds), &c->bt);
-    if (gui_button(ctx, "Keep", ready && (c->bt != BT_OTHER || c->bt_where[0]))) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a) && (c->bt != BT_OTHER || c->bt_where[0]))) {
         if (c->bt == BT_MODULE && c->bt_file[0]) {
             char s[GUI_PATH + 8];
             SDL_snprintf(s, sizeof s, "module:%s", c->bt_file);
@@ -233,7 +232,8 @@ static void bluetooth(GuiApp *a, int ready)
             command(a, "bluetooth", c->bt == BT_OTHER ? c->bt_where : names[c->bt]);
         }
     }
-    if (gui_button(ctx, "List them", ready)) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "List them", ready(a))) {
         command(a, "bluetooth", NULL);
     }
     if (c->bt == BT_OTHER) {
@@ -242,48 +242,56 @@ static void bluetooth(GuiApp *a, int ready)
     } else if (c->bt == BT_MODULE) {
         row(ctx, "Firmware from", "The phone's MCU file, such as nem440.3c1. Only needed once; empty: the kept one.", 1);
         edit(ctx, c->bt_file, sizeof c->bt_file);
+        gui_cell(ctx);
         if (nk_button_label(ctx, "Browse")) {
             gui_browse(a, c->bt_file, GUI_BROWSE_OPEN);
         }
     }
     row(ctx, "Phone's address", "12 hex digits. Do not use a real phone's. A host controller keeps its own address.", 1);
     edit(ctx, c->bt_addr, sizeof c->bt_addr);
-    if (gui_button(ctx, "Keep", ready && c->bt_addr[0])) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a) && c->bt_addr[0])) {
         command(a, "btaddr", c->bt_addr);
     }
     row(ctx, "Address is", "The address above, or one made up at each start.", 1);
     choice(ctx, addrs, 2, &c->bt_random);
-    if (gui_button(ctx, "Keep", ready)) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a))) {
         command(a, "btaddr", c->bt_random ? "random" : "fixed");
     }
 }
 
-static void network(GuiApp *a, int ready)
+static void network(GuiApp *a, int arg)
 {
-    static const char *const states[] = { "Off: the phone connects, but reaches nothing",
-                                          "On: this computer's network and the Internet" };
+    static const char *const states[] = { "Off: reaches nothing",
+                                          "On: the network and Internet" };
     struct nk_context *ctx = a->ctx;
     GuiConn *c = &a->conn;
+    (void)arg;
     row(ctx, "Data connection",
         "What the phone's GPRS reaches. When on, programs on the phone reach whatever this computer can, its local network too.", 1);
     choice(ctx, states, 2, &c->network);
-    if (gui_button(ctx, "Keep", ready)) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a))) {
         command(a, "network", c->network ? "on" : "off");
     }
 }
 
-static void identity(GuiApp *a, int ready)
+static void identity(GuiApp *a, int arg)
 {
     struct nk_context *ctx = a->ctx;
     GuiConn *c = &a->conn;
+    (void)arg;
     row(ctx, "IMEI", "15 digits; with 14, the check digit is added. Empty: none is kept, and a built-in one is used. A modem that is found comes first.", 1);
     edit(ctx, c->imei, sizeof c->imei);
-    if (gui_button(ctx, "Keep", ready && c->imei[0])) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a) && c->imei[0])) {
         command(a, "imei", c->imei);
     }
     row(ctx, "Card id (CID)", "32 hex digits. Empty: none is kept, and a built-in one is used.", 1);
     edit(ctx, c->cid, sizeof c->cid);
-    if (gui_button(ctx, "Keep", ready && c->cid[0])) {
+    gui_cell(ctx);
+    if (gui_button(ctx, "Keep", ready(a) && c->cid[0])) {
         command(a, "cid", c->cid);
     }
 }
@@ -294,49 +302,42 @@ static int overridden(const GuiOptions *o)
     return o->modem[0] || o->bluetooth[0] || o->network != GUI_NET_KEPT || o->imei[0] || o->cid[0];
 }
 
-void gui_conn_tab(GuiApp *a, float height)
+static void answer(GuiApp *a, int arg)
 {
     struct nk_context *ctx = a->ctx;
     GuiConn *c = &a->conn;
-    const int ready = !c->tool && !a->process;
+    (void)arg;
+    if (!c->doing[0]) {
+        gui_note(ctx, "What ngage-emu says when it looks for modems and controllers.", gui_color(GUI_MUTED));
+        return;
+    }
+    nk_layout_row_dynamic(ctx, GUI_ROW_H, 1);
+    nk_labelf(ctx, NK_TEXT_LEFT, "%s%s", c->doing, c->tool ? " ..." : "");
+    nk_layout_row_dynamic(ctx, 170, 1);
+    nk_edit_string_zero_terminated(ctx, NK_EDIT_BOX | NK_EDIT_READ_ONLY | NK_EDIT_SELECTABLE | NK_EDIT_CLIPBOARD, c->out,
+                                   (int)sizeof c->out, nk_filter_default);
+}
+
+void gui_conn_tab(GuiApp *a)
+{
+    static const GuiCard cards[] = {
+        { "GSM modem", NK_MAXIMIZED, 70, modem, 0 },
+        { "Bluetooth", NK_MAXIMIZED, 130, bluetooth, 0 },
+        { "Network", NK_MAXIMIZED, 70, network, 0 },
+        { "Phone and card identity", NK_MAXIMIZED, 100, identity, 0 },
+        { "Answer", NK_MAXIMIZED, 70, answer, 0 },
+    };
+    struct nk_context *ctx = a->ctx;
+    GuiConn *c = &a->conn;
     if (!c->tool && (!c->loaded || SDL_strcmp(c->loaded_dir, a->opt.data_dir) != 0)) {
         load(a);
     }
-    nk_layout_row_dynamic(ctx, height, 1);
-    if (!nk_group_begin(ctx, "connections", 0)) {
-        return;
-    }
-    nk_layout_row_dynamic(ctx, ROW_H, 1);
-    nk_label(ctx,
-             a->process ? "The phone is running: stop it to change these"
-                        : "Kept for every start. Keep stores a line; it counts from the next start on",
-             NK_TEXT_LEFT);
+    gui_note(ctx,
+             a->process ? "The phone is running: stop it to change these."
+                        : "Kept for every start. Keep stores a line; it counts from the next start on.",
+             gui_color(GUI_TEXT));
     if (overridden(&a->opt)) {
-        nk_label_colored(ctx, "Launch, Phone has other values for the next run; they come first", NK_TEXT_LEFT,
-                         gui_color(GUI_WARNING));
+        gui_note(ctx, "Launch, Phone has other values for the next run; they come first.", gui_color(GUI_WARNING));
     }
-    if (gui_section(ctx, "GSM modem", NK_MAXIMIZED)) {
-        modem(a, ready);
-        nk_tree_pop(ctx);
-    }
-    if (gui_section(ctx, "Bluetooth", NK_MAXIMIZED)) {
-        bluetooth(a, ready);
-        nk_tree_pop(ctx);
-    }
-    if (gui_section(ctx, "Network", NK_MAXIMIZED)) {
-        network(a, ready);
-        nk_tree_pop(ctx);
-    }
-    if (gui_section(ctx, "Phone and card identity", NK_MAXIMIZED)) {
-        identity(a, ready);
-        nk_tree_pop(ctx);
-    }
-    if (c->doing[0]) {
-        nk_layout_row_dynamic(ctx, ROW_H, 1);
-        nk_labelf(ctx, NK_TEXT_LEFT, "%s%s", c->doing, c->tool ? " ..." : "");
-        nk_layout_row_dynamic(ctx, 170, 1);
-        nk_edit_string_zero_terminated(ctx, NK_EDIT_BOX | NK_EDIT_READ_ONLY | NK_EDIT_SELECTABLE | NK_EDIT_CLIPBOARD, c->out,
-                                       (int)sizeof c->out, nk_filter_default);
-    }
-    nk_group_end(ctx);
+    gui_cards(a, "connections", cards, (int)SDL_arraysize(cards), 460, 0);
 }

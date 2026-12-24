@@ -3,8 +3,6 @@
 #include "app.h"
 #include "msgname.h"
 
-#define ROW_H 26.0f
-
 static int from_phone(const NgPnMsg *m) { return m->way == NG_PN_FROM_PHONE; }
 
 /* "12 34 ..."; how many characters. */
@@ -105,6 +103,8 @@ static int typed(const char *s, Uint8 *out, int cap)
     return half < 0 ? n : -1;
 }
 
+static const GuiCell send_cells[] = { { 170, GUI_GROW }, { 70, 0 } };
+
 static void send_row(GuiApp *a)
 {
     struct nk_context *ctx = a->ctx;
@@ -112,18 +112,13 @@ static void send_row(GuiApp *a)
     Uint8 data[NG_PN_BYTES];
     int n = typed(v->send, data, (int)sizeof data), fits = n >= (int)NG_PN_HEAD;
     char name[128] = "";
-    struct nk_rect where;
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, "Put in for the phone", NK_TEXT_LEFT);
-    gui_hint(ctx, where,
-             "The phone gets this as if its radio side had sent it. Bytes in hexadecimal, the header first; the length in bytes 5 "
-             "and 6 is made right. Click a message to have it here.");
+    gui_fields(ctx, "Put in for the phone",
+               "The phone gets this as if its radio side had sent it. Bytes in hexadecimal, the header first; the length in bytes 5 "
+               "and 6 is made right. Click a message to have it here.",
+               send_cells, 2);
+    gui_cell(ctx);
     nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, v->send, (int)sizeof v->send, nk_filter_default);
+    gui_cell(ctx);
     if (gui_button(ctx, "Send", fits && gui_live(a)) && gui_client_send(&a->client, data, n)) {
         gui_say(a, 0, "Sent to the phone");
     }
@@ -137,28 +132,26 @@ static void send_row(GuiApp *a)
                      NK_TEXT_LEFT, gui_color(n < 0 ? GUI_WARNING : GUI_MUTED));
 }
 
-static void level_row(GuiApp *a)
+/* The end of the row at the top. */
+static void level(GuiApp *a)
 {
     struct nk_context *ctx = a->ctx;
     GuiClient *c = &a->client;
     struct nk_rect where;
     int dbm = c->have_level ? c->level : NG_CELL_LEVEL;
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_static(ctx, 200);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, "Signal at the phone", NK_TEXT_LEFT);
+    where = gui_cell(ctx);
+    nk_label(ctx, "Signal", NK_TEXT_RIGHT);
     gui_hint(ctx, where, "How strongly the simulated network is received. The phone averages five reports, about 1.2 seconds of its time.");
+    gui_cell(ctx);
     nk_property_int(ctx, "#dBm", NG_CELL_LEVEL_MIN, &dbm, NG_CELL_LEVEL_MAX, 1, 0.5f);
     if (gui_live(a) && c->have_level && dbm != c->level) {
         gui_client_level(c, dbm);
     }
+    gui_cell(ctx);
     if (a->msgs.lost) {
-        nk_labelf_colored(ctx, NK_TEXT_RIGHT, gui_color(GUI_WARNING), "%u messages came too fast to be kept", a->msgs.lost);
+        nk_labelf_colored(ctx, NK_TEXT_LEFT, gui_color(GUI_WARNING), "%u lost: too fast", a->msgs.lost);
     } else {
-        nk_labelf(ctx, NK_TEXT_RIGHT, "%d shown of %d", a->msg_view.n, a->msgs.n);
+        nk_labelf(ctx, NK_TEXT_LEFT, "%d shown of %d", a->msg_view.n, a->msgs.n);
     }
 }
 
@@ -172,8 +165,9 @@ static void list(GuiApp *a, float height)
     char text[NG_PN_BYTES * 3 + 256];
     struct nk_list_view view;
     int i;
-    nk_layout_row_dynamic(ctx, height, 1);
+    /* No space between the lines, but after the last row. */
     nk_style_push_vec2(ctx, &ctx->style.window.spacing, nk_vec2(4, 0));
+    nk_layout_row_dynamic(ctx, height - 1.0f, 1);
     if (nk_list_view_begin(ctx, &view, "messages", NK_WINDOW_BORDER, line, v->n)) {
         nk_style_push_font(ctx, f);
         nk_layout_row_static(ctx, (float)line, (int)width, 1);
@@ -191,48 +185,52 @@ static void list(GuiApp *a, float height)
         nk_list_view_end(&view);
     }
     nk_style_pop_vec2(ctx);
+    nk_layout_row_dynamic(ctx, 1, 1);
     if (v->scroll) {
         gui_scroll_end(ctx, "messages", v->n * line, height);
         v->scroll = 0;
     }
 }
 
-void gui_messages_tab(GuiApp *a, float height)
+void gui_messages_tab(GuiApp *a)
 {
+    static const GuiCell label = { GUI_LABEL_W, 0 };
+    GuiCell cells[9] = { { 0, 0 }, { 0, 0 }, { 36, 0 }, { 110, 260 }, { 96, 0 }, { 60, 0 }, { 50, 0 }, { 120, 150 }, { 110, GUI_GROW } };
+    GuiCell last[3];
     struct nk_context *ctx = a->ctx;
     GuiMsgView *v = &a->msg_view;
-    const float gap = ctx->style.window.spacing.y;
     struct nk_rect where;
     nk_bool follow = v->follow, all = a->msgs.routine;
     pick(a);
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 150);
-    nk_layout_row_template_push_static(ctx, 190);
-    nk_layout_row_template_push_static(ctx, 40);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
+    cells[0] = gui_fit_check(ctx, "Follow the newest");
+    cells[1] = gui_fit_check(ctx, "Routine ones, too");
+    gui_flow(ctx, GUI_ROW_H, cells, 9);
+    where = gui_cell(ctx);
     nk_checkbox_label(ctx, "Follow the newest", &follow);
     gui_hint(ctx, where, "Turn this off to read further up while the phone runs.");
-    where = nk_widget_bounds(ctx);
+    where = gui_cell(ctx);
     nk_checkbox_label(ctx, "Routine ones, too", &all);
     gui_hint(ctx, where, "The network's broadcasts, paging blocks that call nobody, and signal reports: about 45 a second. They are kept from the moment this is on.");
+    gui_cell(ctx);
     nk_label(ctx, "Find", NK_TEXT_RIGHT);
-    where = nk_widget_bounds(ctx);
+    where = gui_cell(ctx);
     nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, v->filter, (int)sizeof v->filter, nk_filter_default);
     gui_hint(ctx, where, "Shows only the messages with this text, in the name or in the bytes.");
     v->follow = follow;
     a->msgs.routine = all;
+    gui_cell(ctx);
     if (gui_button(ctx, "Copy shown", v->n > 0)) {
         copy_shown(a);
     }
+    gui_cell(ctx);
     if (gui_button(ctx, "Clear", a->msgs.n > 0)) {
         gui_msgs_clear(&a->msgs);
         pick(a);
     }
-    level_row(a);
-    list(a, height - 3.0f * ROW_H - 20.0f - 4.0f * gap);
+    level(a);
+    last[0] = label;
+    last[1] = send_cells[0];
+    last[2] = send_cells[1];
+    list(a, gui_left(a, gui_flow_height(ctx, GUI_ROW_H, last, 3, 1) + 20.0f + ctx->style.window.spacing.y));
     send_row(a);
 }

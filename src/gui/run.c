@@ -299,7 +299,7 @@ void gui_run_poll(GuiApp *a)
             gui_client_regs(c);
             if (a->mem.rows > 0) {
                 a->mem.asked_virt = a->mem.virt;
-                gui_client_mem(c, a->mem.virt, a->mem.addr, a->mem.rows * 16);
+                gui_client_mem(c, a->mem.virt, a->mem.addr, a->mem.rows * a->mem.cols);
             }
         }
         a->next_poll = now + GUI_SAMPLE_MS;

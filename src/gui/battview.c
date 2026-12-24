@@ -109,9 +109,8 @@ static void state(GuiApp *a, const NgBattery *b)
     struct nk_context *ctx = a->ctx;
     char left[48] = "", s[160];
     const double net = b->load_ma - b->charging_ma;
-    nk_layout_row_dynamic(ctx, 20, 1);
     if (!gui_live(a)) {
-        nk_label(ctx, "The next start has this battery.", NK_TEXT_LEFT);
+        gui_note(ctx, "The next start has this battery.", gui_color(GUI_MUTED));
         return;
     }
     if (b->charging_ma > 0.0) {
@@ -126,12 +125,14 @@ static void state(GuiApp *a, const NgBattery *b)
     SDL_snprintf(s, sizeof s, "%d mAh, %d mV under %d mA (%d mV without a load)%s",
                  (int)(b->charge * b->capacity_mah + 0.5), (int)(b->mv + 0.5), (int)(b->load_ma + 0.5),
                  (int)(b->open_mv + 0.5), left);
-    nk_label(ctx, s, NK_TEXT_LEFT);
+    gui_note(ctx, s, gui_color(GUI_TEXT));
 }
 
 void gui_battery_view(GuiApp *a)
 {
     struct nk_context *ctx = a->ctx;
+    static const GuiCell charge[] = { { 100, GUI_GROW }, { 130, 0 } };
+    GuiCell plug[] = { { 0, 0 }, { 116, 160 }, { 160, 200 } };
     NgBattery b;
     struct nk_rect where;
     nk_bool on;
@@ -141,7 +142,7 @@ void gui_battery_view(GuiApp *a)
     nk_layout_row_dynamic(ctx, 26, 1);
     where = nk_widget_bounds(ctx);
     on = b.on != 0;
-    if (nk_checkbox_label(ctx, "Battery model: a Nokia BL-5C that runs down", &on)) {
+    if (nk_checkbox_label(ctx, "Model a Nokia BL-5C that runs down", &on)) {
         switch_model(a, on);
     }
     gui_hint(ctx, where,
@@ -149,16 +150,13 @@ void gui_battery_view(GuiApp *a)
     if (!b.on) {
         return;
     }
-    nk_layout_row_template_begin(ctx, 26);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 160);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
-    nk_label(ctx, "Charge", NK_TEXT_LEFT);
-    gui_hint(ctx, where, "What is left in it. Moving this changes the voltage at once. The phone's own meter follows late or not at all: its firmware does not expect a jump.");
+    gui_fields(ctx, "Charge",
+               "What is left in it. Moving this changes the voltage at once. The phone's own meter follows late or not at all: its firmware does not expect a jump.",
+               charge, 2);
     was = v = (int)(b.charge * 100.0 + 0.5);
+    gui_cell(ctx);
     nk_slider_int(ctx, 0, &v, 100, 1);
+    gui_cell(ctx);
     nk_property_int(ctx, "#Percent", 0, &v, 100, 1, 1.0f);
     if (v != was) {
         set(a, "charge", &a->opt.battery_charge, v);
@@ -171,7 +169,7 @@ void gui_battery_view(GuiApp *a)
         }
         gui_hint(ctx, where, "Takes the battery out and puts it in again, so that the meter shows this charge right after the start. As with any fault, what the phone saves in this run is then not kept, unless you chose to keep the damage.");
     }
-    gui_row(ctx, "Capacity", "A BL-5C has 1020 mAh; the one sold with the first N-Gage had 850.");
+    gui_row_short(ctx, "Capacity", "A BL-5C has 1020 mAh; the one sold with the first N-Gage had 850.");
     was = v = (int)b.capacity_mah;
     nk_property_int(ctx, "#mAh", 100, &v, 5000, 10, 2.0f);
     if (v != was) {
@@ -191,38 +189,37 @@ void gui_battery_view(GuiApp *a)
     if (i != chosen) {
         set(a, "load", &a->opt.battery_load, i == (int)SDL_arraysize(loads) - 1 ? 200 : loads[i].ma);
     } else if (chosen == (int)SDL_arraysize(loads) - 1) {
-        gui_row(ctx, "", NULL);
+        gui_row_short(ctx, "", NULL);
         v = was;
         nk_property_int(ctx, "#mA", 0, &v, 2000, 10, 2.0f);
         if (v != was) {
             set(a, "load", &a->opt.battery_load, v);
         }
     }
-    gui_row(ctx, "Speed", "The battery runs down and charges this many times as fast as the phone, so that an evening passes in minutes.");
+    gui_row_short(ctx, "Speed", "The battery runs down and charges this many times as fast as the phone, so that an evening passes in minutes.");
     was = v = b.speed;
     nk_property_int(ctx, "#times as fast", 1, &v, 1000, 1, 1.0f);
     if (v != was) {
         set(a, "speed", &a->opt.battery_speed, v);
     }
-    nk_layout_row_template_begin(ctx, 26);
-    nk_layout_row_template_push_static(ctx, 170);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
+    plug[0] = gui_fit_check(ctx, "Charger plugged in");
+    gui_flow(ctx, GUI_ROW_H, plug, 3);
+    where = gui_cell(ctx);
     on = b.charger != 0;
     if (nk_checkbox_label(ctx, "Charger plugged in", &on)) {
         set_charger(a, on);
     }
     gui_hint(ctx, where,
              "The phone's own firmware decides whether and how it charges. The original charger gives 5.7 V and 800 mA; the phone takes 5.3 to 9.5 V and 200 to 900 mA.");
+    gui_cell(ctx);
     was = v = (int)(b.charger_mv + 0.5);
-    nk_property_int(ctx, "#Charger, mV", 0, &v, 20000, 100, 10.0f);
+    nk_property_int(ctx, "#mV", 0, &v, 20000, 100, 10.0f);
     if (v != was) {
         set_volts(a, v);
     }
+    gui_cell(ctx);
     was = v = (int)(b.charger_ma + 0.5);
-    nk_property_int(ctx, "#at most, mA", 0, &v, 2000, 10, 2.0f);
+    nk_property_int(ctx, "#mA, at most", 0, &v, 2000, 10, 2.0f);
     if (v != was) {
         set(a, "limit", &a->opt.charger_ma, v);
     }

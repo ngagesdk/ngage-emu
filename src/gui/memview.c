@@ -1,7 +1,7 @@
 /* ngage-emu-gui: the memory tab, a hex view of the running phone. */
 #include "app.h"
 
-#define ROW       16
+#define ALIGN     16
 #define CHANGE_MS 1500u /* a byte that changed stays marked this long */
 
 enum
@@ -36,7 +36,7 @@ static const Place places[] = {
 static void go(GuiApp *a, int virt, Uint32 addr)
 {
     a->mem.virt = virt;
-    a->mem.addr = addr & ~(Uint32)(ROW - 1);
+    a->mem.addr = addr & ~(Uint32)(ALIGN - 1);
     SDL_snprintf(a->mem.addr_text, sizeof a->mem.addr_text, "%08X", (unsigned)addr);
     a->next_poll = 0;
 }
@@ -175,6 +175,13 @@ static void draw_text(struct nk_command_buffer *out, const struct nk_user_font *
     nk_draw_text(out, nk_rect(x, y, (float)len * f->height, f->height), s, len, f, nk_rgba(0, 0, 0, 0), color);
 }
 
+/* What so many bytes in a row take, with the box around them. */
+static float hex_width(const GuiApp *a, int cols)
+{
+    const struct nk_user_font *f = &a->mono_font->handle;
+    return f->width(f->userdata, f->height, "0", 1) * (float)(10 + cols * 4 + cols / 8) + 26.0f;
+}
+
 static void hex_view(GuiApp *a, float height)
 {
     struct nk_context *ctx = a->ctx;
@@ -186,6 +193,7 @@ static void hex_view(GuiApp *a, float height)
     const struct nk_color marked = gui_color(GUI_MARKED);
     struct nk_rect box;
     Uint64 now = SDL_GetTicks();
+    const int cols = m->cols;
     int row, col, over;
     nk_layout_row_dynamic(ctx, height, 1);
     if (!nk_widget(&box, ctx)) {
@@ -194,21 +202,21 @@ static void hex_view(GuiApp *a, float height)
     out = nk_window_get_canvas(ctx);
     over = nk_window_is_hovered(ctx) && nk_input_is_mouse_hovering_rect(in, box);
     nk_fill_rect(out, box, 4.0f, gui_color(GUI_FIELD));
-    m->rows = SDL_clamp((int)((box.h - 8.0f) / line), 1, (int)NG_MON_MAX_MEM / ROW);
+    m->rows = SDL_clamp((int)((box.h - 8.0f) / line), 1, (int)NG_MON_MAX_MEM / cols);
     if (over && in->mouse.scroll_delta.y != 0.0f) {
-        m->addr -= (Uint32)((Sint32)(in->mouse.scroll_delta.y * 3.0f) * ROW);
+        m->addr -= (Uint32)((Sint32)(in->mouse.scroll_delta.y * 3.0f) * cols);
         a->next_poll = 0;
     }
     for (row = 0; row < m->rows; row++) {
-        Uint32 base = m->addr + (Uint32)row * ROW;
+        Uint32 base = m->addr + (Uint32)(row * cols);
         float y = box.y + 4.0f + (float)row * line, x = box.x + 8.0f;
         char s[12];
         SDL_snprintf(s, sizeof s, "%08X", (unsigned)base);
         draw_text(out, f, x, y, s, 8, gui_color(GUI_ADDRESS));
-        for (col = 0; col < ROW; col++) {
+        for (col = 0; col < cols; col++) {
             Uint32 at = base + (Uint32)col;
             int v = byte_at(m, at);
-            float hx = x + cw * (float)(10 + col * 3 + col / 8), ax = x + cw * (float)(60 + col);
+            float hx = x + cw * (float)(10 + col * 3 + col / 8), ax = x + cw * (float)(10 + cols * 3 + cols / 8 + col);
             struct nk_rect hex = nk_rect(hx - cw * 0.5f, y - 2.0f, cw * 3.0f, line);
             struct nk_rect text = nk_rect(ax, y - 2.0f, cw, line);
             struct nk_color color = gui_color(GUI_TEXT);
@@ -258,14 +266,18 @@ static void describe(const GuiMemory *m, char *s, size_t cap)
     }
 }
 
+#define REGISTERS  18
+#define REGISTER_W 126.0f
+
+static int register_columns(float width) { return SDL_clamp((int)(width / REGISTER_W), 1, 6); }
+
 static void registers(GuiApp *a)
 {
-    static const char *const names[18] = { "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "SP", "LR", "PC", "CPSR", "SPSR" };
+    static const char *const names[REGISTERS] = { "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R10", "R11", "R12", "SP", "LR", "PC", "CPSR", "SPSR" };
     struct nk_context *ctx = a->ctx;
     int i;
-    nk_layout_row_dynamic(ctx, 20, 1);
-    nk_label(ctx, "Registers", NK_TEXT_CENTERED);
-    for (i = 0; i < 18; i++) {
+    nk_layout_row_dynamic(ctx, 20, register_columns(gui_width(ctx)));
+    for (i = 0; i < REGISTERS; i++) {
         char s[24];
         Uint32 v = a->client.reg[i];
         struct nk_rect where = nk_widget_bounds(ctx);
@@ -291,8 +303,56 @@ static void registers(GuiApp *a)
     }
 }
 
-void gui_memory_tab(GuiApp *a, float height)
+/* As many bytes in a row as there is room for, the registers next to them or,
+ * in a narrow window, below. */
+static void memory_and_registers(GuiApp *a, float height)
 {
+    struct nk_context *ctx = a->ctx;
+    const struct nk_vec2 gap = ctx->style.window.spacing, pad = ctx->style.window.group_padding;
+    const float width = gui_width(ctx), side = REGISTER_W + 2.0f * pad.x;
+    float below = 0.0f;
+    GuiCell cells[2];
+    int cols = 32, beside, short_of_room = 0;
+    while (cols > 8 && hex_width(a, cols) + gap.x + side > width) {
+        cols /= 2;
+    }
+    a->mem.cols = cols;
+    cells[0].min = cells[0].max = SDL_min(hex_width(a, cols), width);
+    beside = cells[0].min + gap.x + side <= width;
+    if (beside) {
+        /* The registers in as many columns as they need to be seen at once. */
+        const int fit = SDL_max((int)((height - 2.0f * pad.y) / (20.0f + gap.y)), 1);
+        cells[1].min = side;
+        cells[1].max = (REGISTER_W + gap.x) * (float)((REGISTERS + fit - 1) / fit) + 2.0f * pad.x;
+        short_of_room = cells[0].min + gap.x + cells[1].max > width;
+        gui_flow(ctx, height, cells, 2);
+    } else {
+        const int k = register_columns(width - 2.0f * pad.x);
+        below = (20.0f + gap.y) * (float)((REGISTERS + k - 1) / k) + 2.0f * pad.y;
+        cells[0].max = GUI_GROW;
+        height = SDL_max(height - below - gap.y, 80.0f);
+        gui_flow(ctx, height, cells, 1);
+    }
+    gui_cell(ctx);
+    if (nk_group_begin(ctx, "hex", NK_WINDOW_NO_SCROLLBAR)) {
+        hex_view(a, height - 2.0f * pad.y - gap.y);
+        nk_group_end(ctx);
+    }
+    if (beside) {
+        gui_cell(ctx);
+    } else {
+        nk_layout_row_dynamic(ctx, below, 1);
+    }
+    if (nk_group_begin(ctx, "registers", short_of_room ? 0 : NK_WINDOW_NO_SCROLLBAR)) {
+        registers(a);
+        nk_group_end(ctx);
+    }
+}
+
+void gui_memory_tab(GuiApp *a)
+{
+    static const GuiCell top[] = { { 74, 0 }, { 84, 0 }, { 60, 0 }, { 90, 0 }, { 40, 0 }, { 30, 0 }, { 30, 0 }, { 180, 280 } };
+    static const GuiCell value[] = { { 130, 0 }, { 170, 420 }, { 70, 0 }, { 170, GUI_GROW } };
     static const char *const formats[] = { "Bytes (hex)", "16-bit number", "32-bit number", "Text" };
     struct nk_context *ctx = a->ctx;
     GuiMemory *m = &a->mem;
@@ -302,22 +362,13 @@ void gui_memory_tab(GuiApp *a, float height)
     struct nk_rect where;
     char s[160];
 
-    nk_layout_row_template_begin(ctx, 26);
-    nk_layout_row_template_push_static(ctx, 80);
-    nk_layout_row_template_push_static(ctx, 90);
-    nk_layout_row_template_push_static(ctx, 60);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_push_static(ctx, 50);
-    nk_layout_row_template_push_static(ctx, 34);
-    nk_layout_row_template_push_static(ctx, 34);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_end(ctx);
-    where = nk_widget_bounds(ctx);
+    gui_flow(ctx, GUI_ROW_H, top, (int)SDL_arraysize(top));
+    where = gui_cell(ctx);
     if (nk_option_label(ctx, "Virtual", virt != 0)) {
         virt = 1;
     }
     gui_hint(ctx, where, "Addresses as the program that runs at that moment sees them.");
-    where = nk_widget_bounds(ctx);
+    where = gui_cell(ctx);
     if (nk_option_label(ctx, "Physical", !virt)) {
         virt = 0;
     }
@@ -327,18 +378,24 @@ void gui_memory_tab(GuiApp *a, float height)
         m->selected = 0;
         a->next_poll = 0;
     }
+    gui_cell(ctx);
     nk_label(ctx, "Address", NK_TEXT_RIGHT);
-    typed = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->addr_text,
+    gui_cell(ctx);
+    typed = nk_edit_string_zero_terminated(ctx, (nk_flags)NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->addr_text,
                                            (int)sizeof m->addr_text, nk_filter_hex);
+    gui_cell(ctx);
     if (nk_button_label(ctx, "Go") || (typed & NK_EDIT_COMMITED)) {
         go_select(a, m->virt, (Uint32)SDL_strtoul(m->addr_text, NULL, 16));
     }
+    gui_cell(ctx);
     if (nk_button_symbol(ctx, NK_SYMBOL_TRIANGLE_UP)) {
-        go(a, m->virt, m->addr - (Uint32)(m->rows * ROW));
+        go(a, m->virt, m->addr - (Uint32)(m->rows * m->cols));
     }
+    gui_cell(ctx);
     if (nk_button_symbol(ctx, NK_SYMBOL_TRIANGLE_DOWN)) {
-        go(a, m->virt, m->addr + (Uint32)(m->rows * ROW));
+        go(a, m->virt, m->addr + (Uint32)(m->rows * m->cols));
     }
+    gui_cell(ctx);
     if (nk_combo_begin_label(ctx, "Go to a known place", nk_vec2(300, 330))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         for (i = 0; i < (int)SDL_arraysize(places); i++) {
@@ -350,22 +407,7 @@ void gui_memory_tab(GuiApp *a, float height)
         nk_combo_end(ctx);
     }
 
-    /* The other rows and the space between all five. */
-    height -= 26.0f + 22.0f + 26.0f + 20.0f + 5.0f * ctx->style.window.spacing.y;
-    height = SDL_max(height, 80.0f);
-    nk_layout_row_template_begin(ctx, height);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 160);
-    nk_layout_row_template_end(ctx);
-    if (nk_group_begin(ctx, "hex", NK_WINDOW_NO_SCROLLBAR)) {
-        hex_view(a, height - 2.0f * ctx->style.window.group_padding.y - ctx->style.window.spacing.y);
-        nk_group_end(ctx);
-    }
-    if (nk_group_begin(ctx, "registers", 0)) {
-        registers(a);
-        nk_group_end(ctx);
-    }
-
+    memory_and_registers(a, gui_left(a, gui_flow_height(ctx, GUI_ROW_H, value, (int)SDL_arraysize(value), 0) + 22.0f + ctx->style.window.spacing.y));
     nk_layout_row_dynamic(ctx, 22, 1);
     if (!live) {
         nk_label(ctx, "Start the phone, or connect to a running one, to see its memory", NK_TEXT_LEFT);
@@ -373,20 +415,19 @@ void gui_memory_tab(GuiApp *a, float height)
         describe(m, s, sizeof s);
         nk_label(ctx, s, NK_TEXT_LEFT);
     } else {
-        nk_label(ctx, "Click a byte to select it. Bytes turn orange when they change; -- is neither RAM nor flash", NK_TEXT_LEFT);
+        nk_label(ctx, "Click a byte to select it. Orange: just changed; --: neither RAM nor flash", NK_TEXT_LEFT);
     }
-    nk_layout_row_template_begin(ctx, 26);
-    nk_layout_row_template_push_static(ctx, 140);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 80);
-    nk_layout_row_template_end(ctx);
+    gui_flow(ctx, GUI_ROW_H, value, (int)SDL_arraysize(value));
     can_write = live && m->selected && !m->writing;
+    gui_cell(ctx);
     m->format = nk_combo(ctx, formats, (int)SDL_arraysize(formats), m->format, 24, nk_vec2(160, 140));
-    typed = nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->value, (int)sizeof m->value,
+    gui_cell(ctx);
+    typed = nk_edit_string_zero_terminated(ctx, (nk_flags)NK_EDIT_FIELD | NK_EDIT_SIG_ENTER, m->value, (int)sizeof m->value,
                                            nk_filter_default);
+    gui_cell(ctx);
     if (gui_button(ctx, "Write", can_write) || ((typed & NK_EDIT_COMMITED) && can_write)) {
         write_value(a);
     }
-    nk_layout_row_dynamic(ctx, 20, 1);
+    gui_cell(ctx);
     nk_label(ctx, m->result, NK_TEXT_LEFT);
 }

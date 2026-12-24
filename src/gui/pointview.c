@@ -4,8 +4,6 @@
 #include "readings.h"
 #include "testpoint.h"
 
-#define ROW_H 24.0f
-
 /* The number with a comma after every third digit. */
 static void grouped(Uint64 v, char *out, size_t cap)
 {
@@ -36,7 +34,7 @@ static struct nk_color state_text(const GuiApp *a, int i, char *out, size_t cap)
         return gui_color(GUI_MUTED);
     }
     if (!p->known) {
-        SDL_strlcpy(out, ng_testpoint_dsp(i) ? "only with the audio DSP's own firmware (Launch tab)" : "not known", cap);
+        SDL_strlcpy(out, ng_testpoint_dsp(i) ? "needs the audio DSP's own firmware" : "not known", cap);
         return gui_color(GUI_MUTED);
     }
     switch (t->kind) {
@@ -88,66 +86,72 @@ static void copy_all(const GuiApp *a)
     SDL_free(all);
 }
 
-static void columns(struct nk_context *ctx)
-{
-    nk_layout_row_template_begin(ctx, ROW_H);
-    nk_layout_row_template_push_static(ctx, 44);
-    nk_layout_row_template_push_static(ctx, 260);
-    nk_layout_row_template_push_static(ctx, 270);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_end(ctx);
-}
-
 static void point(GuiApp *a, int i)
 {
+    static const GuiCell cells[] = { { 42, 0 }, { 230, 250 }, { 230, 250 }, { 170, GUI_GROW } };
     struct nk_context *ctx = a->ctx;
     const NgTestPoint *t = ng_testpoint(i);
     struct nk_rect where;
     char state[160];
     struct nk_color color = state_text(a, i, state, sizeof state);
-    columns(ctx);
-    where = nk_widget_bounds(ctx);
+    gui_flow_labelled(ctx, 22, cells, (int)SDL_arraysize(cells));
+    where = gui_cell(ctx);
     nk_labelf(ctx, NK_TEXT_LEFT, "J%03u", t->j);
     gui_hint(ctx, where, t->wiring);
-    where = nk_widget_bounds(ctx);
+    where = gui_cell(ctx);
     nk_label(ctx, t->signal, NK_TEXT_LEFT);
     gui_hint(ctx, where, t->wiring);
+    gui_cell(ctx);
     nk_label_colored(ctx, t->expect, NK_TEXT_LEFT, gui_color(GUI_MUTED));
+    where = gui_cell(ctx);
     nk_label_colored(ctx, state, NK_TEXT_LEFT, color);
+    if (gui_text_w(ctx, state) > where.w) {
+        gui_hint(ctx, where, state);
+    }
 }
 
-void gui_points_tab(GuiApp *a, float height)
+/* The points of one group, from the first on. */
+static void group(GuiApp *a, int first)
 {
+    const char *name = ng_testpoint(first)->group;
+    int i;
+    for (i = first; i < NG_TESTPOINTS && !SDL_strcmp(ng_testpoint(i)->group, name); i++) {
+        point(a, i);
+    }
+}
+
+void gui_points_tab(GuiApp *a)
+{
+    static const char note[] = "Each signal, what a phone that works shows, and what it is now";
+    static GuiCard cards[GUI_PANELS];
+    static int n;
     struct nk_context *ctx = a->ctx;
-    int i = 0;
-    nk_layout_row_template_begin(ctx, 26);
-    nk_layout_row_template_push_dynamic(ctx);
-    nk_layout_row_template_push_static(ctx, 100);
-    nk_layout_row_template_end(ctx);
-    nk_label(ctx, "Levels and traffic are the emulator's. Voltages are the supplies' nominal ones, not measured.", NK_TEXT_LEFT);
+    GuiCell cells[2];
+    struct nk_rect where;
+    int i;
+    for (i = 0; !n || (i && i < NG_TESTPOINTS); i++) {
+        const char *name = ng_testpoint(i)->group;
+        if (!n || SDL_strcmp(cards[n - 1].title, name) != 0) {
+            SDL_assert(n < GUI_PANELS);
+            cards[n].title = name;
+            cards[n].state = NK_MAXIMIZED;
+            cards[n].weight = 30.0f;
+            cards[n].draw = group;
+            cards[n++].arg = i;
+        }
+        cards[n - 1].weight += 26.0f;
+    }
+    cells[0] = gui_fit(ctx, note);
+    cells[1] = gui_fit(ctx, "Copy all");
+    gui_flow(ctx, GUI_ROW_H, cells, 2);
+    where = gui_cell(ctx);
+    nk_label(ctx, note, NK_TEXT_LEFT);
+    gui_hint(ctx, where,
+             "Levels and traffic are the emulator's. Voltages are the supplies' nominal ones, not measured. The audio DSP's points "
+             "need its own firmware: Launch, Phone.");
+    gui_cell(ctx);
     if (gui_button(ctx, "Copy all", 1)) {
         copy_all(a);
     }
-    nk_layout_row_dynamic(ctx, height - 26.0f - ctx->style.window.spacing.y, 1);
-    if (!nk_group_begin(ctx, "points", NK_WINDOW_BORDER)) {
-        return;
-    }
-    columns(ctx);
-    nk_label(ctx, "Point", NK_TEXT_LEFT);
-    nk_label(ctx, "Signal", NK_TEXT_LEFT);
-    nk_label(ctx, "Expected on a phone that works", NK_TEXT_LEFT);
-    nk_label(ctx, "Now", NK_TEXT_LEFT);
-    while (i < NG_TESTPOINTS) {
-        const char *group = ng_testpoint(i)->group;
-        int open = gui_section(ctx, group, NK_MAXIMIZED);
-        for (; i < NG_TESTPOINTS && !SDL_strcmp(ng_testpoint(i)->group, group); i++) {
-            if (open) {
-                point(a, i);
-            }
-        }
-        if (open) {
-            nk_tree_pop(ctx);
-        }
-    }
-    nk_group_end(ctx);
+    gui_cards(a, "points", cards, n, 710, 0);
 }
