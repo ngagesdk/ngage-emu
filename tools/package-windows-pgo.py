@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from package_notices import NOTICES
+from package_notices import DOCUMENTS, GUI_NOTICES, NOTICES
 
 
 def main():
@@ -31,11 +31,10 @@ def main():
         with zipfile.ZipFile(binary, "w", zipfile.ZIP_DEFLATED) as archive:
             for name in ("ngage-emu.exe", "ngage-emu-gui.exe"):
                 archive.write(build / name, name)
-            for name in ("README.md", "LICENSE.md"):
+            for name in DOCUMENTS:
                 archive.write(root / name, name)
-            for name, path in NOTICES.items():
+            for name, path in {**NOTICES, **GUI_NOTICES}.items():
                 archive.write(deps / path, "licenses/" + name)
-            archive.write(deps / "nuklear-src/LICENSE", "licenses/Nuklear.txt")  # the front-end
 
         subprocess.run(["git", "-C", str(root), "archive", "--format=zip", "--output=" + str(source), "HEAD"], check=True)
         aaru = deps / "aaruformat-src"

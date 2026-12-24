@@ -144,7 +144,7 @@ jobs:
           cp device/ngreset/out/build/ngage-release/SharedDataServer.exe "$card/System/Programs/"
           test -s "$card/System/Programs/SharedDataServer.exe" || { echo "::error::missing SharedDataServer.exe"; exit 1; }
           echo "With this file on the card, the next start wipes C:." > "$card/ngreset/armed.txt"
-          cp device/ngreset/README.md "$card/ngreset/"
+          cp device/ngreset/README.md LICENSE.md THIRD-PARTY-NOTICES.md "$card/ngreset/"
           info ngreset > "$card/ngreset/BUILD-INFO.txt"
           (cd "$card" && zip -r -9 -X ../ngreset.zip System ngreset)
           unzip -l dist/ngreset.zip
@@ -159,7 +159,7 @@ jobs:
           cp device/ngromdump/out/build/ngage-release/ngromdump.exe "$card/ngromdump/"
           test -s "$card/system/recogs/ngromdump.mdl" || { echo "::error::missing ngromdump.mdl"; exit 1; }
           test -s "$card/ngromdump/ngromdump.exe" || { echo "::error::missing ngromdump.exe"; exit 1; }
-          cp device/ngromdump/README.md "$card/ngromdump/"
+          cp device/ngromdump/README.md LICENSE.md THIRD-PARTY-NOTICES.md "$card/ngromdump/"
           info ngromdump > "$card/ngromdump/BUILD-INFO.txt"
           (cd "$card" && zip -r -9 -X ../ngromdump.zip system ngromdump ngpeek)
           unzip -l dist/ngromdump.zip
@@ -176,6 +176,7 @@ jobs:
               if [ -f "$f" ]; then cp "$f" "$out/"; fi
             done
             test -s "$out/${main[$p]}" || { echo "::error::missing $p/${main[$p]}"; exit 1; }
+            cp LICENSE.md THIRD-PARTY-NOTICES.md "dist/stage/$p/"
             info "$p" > "dist/stage/$p/BUILD-INFO.txt"
             (cd dist/stage && zip -r -9 -X "../$p.zip" "$p")
             unzip -l "dist/$p.zip"
@@ -223,8 +224,11 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          mkdir -p dist/stage/ngbox
-          cp out/pico/ngbox.uf2 docs/PICO-BOX.md dist/stage/ngbox/
+          mkdir -p dist/stage/ngbox/licenses
+          cp out/pico/ngbox.uf2 docs/PICO-BOX.md LICENSE.md THIRD-PARTY-NOTICES.md dist/stage/ngbox/
+          cp "$PICO_SDK_PATH/LICENSE.TXT" dist/stage/ngbox/licenses/Pico-SDK.txt
+          cp "$PICO_SDK_PATH/lib/tinyusb/LICENSE" dist/stage/ngbox/licenses/TinyUSB.txt
+          cp /usr/share/doc/libnewlib-arm-none-eabi/copyright dist/stage/ngbox/licenses/newlib.txt
           printf '%s\n' "ngbox, built by ngage-emu CI" \
             "commit:   $GITHUB_SHA" \
             "Pico SDK: $PICO_SDK_TAG" \

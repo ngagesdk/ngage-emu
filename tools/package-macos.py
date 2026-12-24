@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from package_notices import NOTICES
+from package_notices import DOCUMENTS, NOTICES
 
 APP = "ngage-emu.app"
 PROGRAM = "Contents/MacOS/ngage-emu"
@@ -43,7 +43,7 @@ def main():
         run("codesign", "--force", "--sign", "-", app)
         run("codesign", "--verify", "--strict", app)
 
-        for name in ("README.md", "LICENSE.md"):
+        for name in DOCUMENTS:
             shutil.copy(root / name, stage / name)
         (stage / "licenses").mkdir()
         for name, path in NOTICES.items():
