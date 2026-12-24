@@ -60,6 +60,11 @@ FetchContent_Declare(SDL3_net
   GIT_SHALLOW    TRUE
   GIT_PROGRESS   TRUE)
 FetchContent_MakeAvailable(SDL3_net)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # It takes over the C99 without extensions set above, with which glibc
+  # hides getaddrinfo from it.
+  target_compile_definitions(SDL3_net-static PRIVATE _GNU_SOURCE)
+endif()
 
 # Memory cards from AaruFormat images (a real card's blocks with its CID,
 # CSD and OCR), read with libaaruformat (LGPL 2.1), fetched the same way,
@@ -124,7 +129,8 @@ endif()
 # small helpers sit in several files and need inlining across them.
 include(CheckIPOSupported)
 check_ipo_supported(RESULT NGEMU_IPO OUTPUT NGEMU_IPO_MSG LANGUAGES C)
-if(NGEMU_IPO)
+option(NGEMU_FUZZ "Build the fuzzer ngfuzz (Clang on Linux)" OFF)
+if(NGEMU_IPO AND NOT NGEMU_FUZZ)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
   # GCC splits a large program into partitions and places the code of each
@@ -364,3 +370,24 @@ if(NGEMU_AARUFORMAT)
 endif()
 target_compile_options(ngsetup-tests PRIVATE ${NGEMU_WARN})
 add_test(NAME ngsetup-tests COMMAND ngsetup-tests)
+
+# Fuzzing with Clang's libFuzzer and its sanitizers (docs/BUILD.md, Fuzzing).
+# As tests, each part gets a short run with a fixed seed.
+if(NGEMU_FUZZ)
+  if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" OR MSVC)
+    message(FATAL_ERROR "NGEMU_FUZZ needs Clang on Linux")
+  endif()
+  get_target_property(NGEMU_CORE ngcore SOURCES)
+  add_executable(ngfuzz tests/fuzz/fuzz.c tests/fuzz/fuzz_net.c ${NGEMU_CORE}
+    src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c
+    src/frontend/gdbstub.c src/frontend/monitor.c src/frontend/atcmd.c)
+  target_include_directories(ngfuzz PRIVATE src/core src/frontend)
+  target_link_libraries(ngfuzz PRIVATE SDL3::SDL3-static SDL3_net::SDL3_net-static)
+  target_compile_options(ngfuzz PRIVATE ${NGEMU_WARN} -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
+  target_link_options(ngfuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+  foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509)
+    add_test(NAME ngfuzz-${part} COMMAND ngfuzz -seed=1 -runs=20000 -max_total_time=60 -timeout=30 -max_len=2048
+      -artifact_prefix=ngfuzz-${part}-)
+    set_tests_properties(ngfuzz-${part} PROPERTIES ENVIRONMENT "NGFUZZ=${part}")
+  endforeach()
+endif()

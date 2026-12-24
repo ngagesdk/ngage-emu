@@ -65,10 +65,60 @@ jobs:
             dist/ngage-emu-windows-x64-pgo-source.zip
           if-no-files-found: error
 
+  # The test programs on Linux: with GCC, and with Clang's address and
+  # undefined-behaviour sanitizers, there with the fuzzers too, which give the
+  # code that reads files, packets and the phone's own accesses made-up input
+  # (docs/BUILD.md, Fuzzing). The seed is fixed; the input that made one fail
+  # is kept.
+  linux-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            options: -DCMAKE_BUILD_TYPE=Debug
+          - name: sanitizers
+            options: >-
+              -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DNGEMU_FUZZ=ON
+              '-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined'
+              '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined'
+    name: linux-tests (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # Without a window system: the tests do not open a window.
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja -DSDL_UNIX_CONSOLE_BUILD=ON ${{ matrix.options }}
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ngage-emu-fuzz-findings-${{ matrix.name }}
+          path: build/ngfuzz-*-*
+          if-no-files-found: ignore
+
+  # The tests on Apple silicon, which the job below cannot run.
+  macos-arm64-tests:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, build and test
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+
   # One application for Apple silicon and Intel Macs. libaaruformat builds for
   # one processor at a time, so each gets a build of its own; lipo joins the
   # two programs. Apple silicon runs the Intel one too, through Rosetta; an
-  # Intel runner cannot run the one for Apple silicon, so its tests are left out.
+  # Intel runner cannot run the one for Apple silicon, whose tests the job above
+  # runs.
   macos:
     runs-on: macos-26-intel
     steps:
@@ -80,7 +130,7 @@ jobs:
             cmake -S . -B "build-$arch" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="$arch"
             cmake --build "build-$arch"
             if [ "$(uname -m)-$arch" = x86_64-arm64 ]; then
-              echo '::notice::The arm64 tests were not run: this runner is an Intel Mac'
+              echo '::notice::The arm64 tests run in macos-arm64-tests: this runner is an Intel Mac'
             else
               ctest --test-dir "build-$arch" --output-on-failure
             fi
@@ -126,6 +176,16 @@ jobs:
           for p in ngbench ngfill ngpeek ngreset ngromdump; do
             cmake --preset ngage-release -S "device/$p"
             cmake --build "device/$p/out/build/ngage-release"
+          done
+      # They run on the phone; here each must assemble into a bench.txt.
+      - name: Assemble the ngbench test lists
+        run: |
+          set -euo pipefail
+          for t in device/ngbench/tests/*.txt; do
+            if grep -q ' :: ' "$t"; then
+              echo "$t"
+              python3 device/ngbench/tests/mkbench.py "$t" "$RUNNER_TEMP/bench.txt"
+            fi
           done
       - name: Package
         run: |
@@ -243,7 +303,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [windows-pgo, macos, device, ngbox]
+    needs: [windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
       contents: write

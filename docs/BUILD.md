@@ -40,6 +40,25 @@ cmake --build build
 
 With Visual Studio's generator, add `-T ClangCL` and build with `--config Release`.
 
+## Fuzzing
+
+With Clang on Linux, `NGEMU_FUZZ` builds `ngfuzz` ([tests/fuzz](../tests/fuzz)), which gives the parts that read files, packets, commands and the phone's own accesses made-up input:
+
+```sh
+cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DNGEMU_FUZZ=ON
+cmake --build build-fuzz
+ctest --test-dir build-fuzz
+```
+
+As a test, each part gets a short run with a fixed seed. For a longer one, name the part in `NGFUZZ` and give a folder that keeps the inputs found:
+
+```sh
+mkdir -p corpus-asic
+NGFUZZ=asic build-fuzz/ngfuzz -max_len=2048 -max_total_time=600 corpus-asic
+```
+
+An input that fails is written to a file; `NGFUZZ=asic build-fuzz/ngfuzz <file>` runs it again. Without `NGFUZZ`, it lists the parts.
+
 ## macOS build
 
 The standard build makes the application `build/ngage-emu.app`, which runs on macOS 11 or newer. Xcode's command line tools provide the compiler. To use the command line, run the program inside it:
