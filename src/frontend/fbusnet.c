@@ -14,6 +14,7 @@ struct NgFbusNet
     unsigned out_n;
     u8 in[512]; /* for the phone, not yet taken */
     unsigned in_n;
+    int greeted; /* the client has sent something */
 };
 
 static void from_phone(void *ctx, u8 byte)
@@ -22,6 +23,20 @@ static void from_phone(void *ctx, u8 byte)
     if (n->out_n < sizeof n->out) {
         n->out[n->out_n++] = byte;
     }
+}
+
+/* Whether a client's first bytes are a browser's request: a web page can have
+ * one sent to a local port, and it must not reach the phone. */
+static int is_http(const u8 *p, unsigned n)
+{
+    static const char *const verb[] = { "GET ", "POST", "HEAD", "PUT ", "OPTI", "DELE", "PATC" };
+    unsigned i;
+    for (i = 0; n >= 4 && i < sizeof verb / sizeof *verb; i++) {
+        if (!memcmp(p, verb[i], 4)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 NgFbusNet *ng_fbusnet_open(NgAsic *asic, int port)
@@ -79,6 +94,7 @@ void ng_fbusnet_poll(NgFbusNet *n)
         NET_StreamSocket *c = NULL;
         if (NET_AcceptClient(n->server, &c) && c) {
             n->client = c;
+            n->greeted = 0;
             ng_log(NG_LOG_INFO, "fbus: a program is connected");
         }
     }
@@ -94,7 +110,11 @@ void ng_fbusnet_poll(NgFbusNet *n)
     }
     if (got == 0 && n->in_n < sizeof n->in) {
         got = NET_ReadFromStreamSocket(n->client, n->in + n->in_n, (int)(sizeof n->in - n->in_n));
-        if (got > 0) {
+        if (got > 0 && !n->greeted && is_http(n->in, (unsigned)got)) {
+            ng_log(NG_LOG_WARN, "fbus: what connected is a web browser");
+            got = -1;
+        } else if (got > 0) {
+            n->greeted = 1;
             n->in_n += (unsigned)got;
         }
     }

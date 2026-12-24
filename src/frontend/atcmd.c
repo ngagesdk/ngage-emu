@@ -6,6 +6,10 @@
 
 #define LINE_MAX_LEN 256
 
+/* The longest answer a command gets here. A device that sends without end is
+ * no modem, and the search for one has to go on. */
+#define ANSWER_MAX 8192
+
 static NgAtTrace *g_trace;
 static void *g_trace_ctx;
 
@@ -95,7 +99,7 @@ static int drain(const NgAtLink *l)
 int ng_at_command(const NgAtLink *l, const char *cmd, char *text, int cap, int timeout_ms)
 {
     char line[LINE_MAX_LEN], buf[64], out[LINE_MAX_LEN + 1];
-    int len = 0, n, i, r;
+    int len = 0, total = 0, n, i, r;
     size_t cmd_len = strlen(cmd);
 
     if (text && cap > 0) {
@@ -115,7 +119,7 @@ int ng_at_command(const NgAtLink *l, const char *cmd, char *text, int cap, int t
         if (n < 0) {
             return NG_AT_IO;
         }
-        if (!n) {
+        if (!n || (total += n) > ANSWER_MAX) {
             return NG_AT_TIMEOUT;
         }
         for (i = 0; i < n; i++) {

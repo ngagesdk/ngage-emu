@@ -121,6 +121,9 @@ static void resume(GdbStub *g, int step)
 {
     ArmCpu *c = g->cpu;
     int i;
+    if (!(c->cpsr & PSR_T)) {
+        c->next_pc &= ~3u; /* the debugger may have written either register */
+    }
     c->dbg_skip = 0;
     for (i = 0; i < c->nbp; i++) {
         if (c->bp[i] == c->next_pc) {
@@ -187,7 +190,7 @@ static void do_memwrite(GdbStub *g, char *p, size_t plen, int binary)
         return;
     }
     colon++;
-    if (binary ? (size_t)(p + plen - colon) < len : (size_t)(p + plen - colon) < 2 * len) {
+    if (binary ? (size_t)(p + plen - colon) < len : (size_t)(p + plen - colon) / 2 < len) {
         reply(g, "E01");
         return;
     }
@@ -327,7 +330,7 @@ static void packet(GdbStub *g, char *p, size_t plen)
         do_memread(g, p + 1);
     } else if (p[0] == 'M' || p[0] == 'X') {
         do_memwrite(g, p, plen, p[0] == 'X');
-    } else if ((p[0] == 'Z' || p[0] == 'z') && (p[1] == '0' || p[1] == '1')) {
+    } else if ((p[0] == 'Z' || p[0] == 'z') && (p[1] == '0' || p[1] == '1') && p[2] == ',') {
         unsigned long addr = 0, kind = 4;
         (void)hex_pair(p + 3, &addr, &kind);
         if (p[0] == 'Z') {

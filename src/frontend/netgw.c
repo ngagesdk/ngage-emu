@@ -50,6 +50,7 @@
 #define RTO_MAX   60000000u
 #define TRIES     7u
 #define LINGER_US 5000000u
+#define CLOSE_US  120000000u /* for the phone to close its side after the host */
 
 #define UDP_MAX     16u
 #define UDP_PEERS   8u
@@ -404,6 +405,7 @@ static void tcp_acked(NgNetGw *g, Tcp *t, u32 ack)
         t->una += t->n + 1u;
         t->n = 0;
         t->fin_sent = 2;
+        t->heard = g->now;
     } else {
         SDL_memmove(t->buf, t->buf + k, t->n - k);
         t->n -= k;
@@ -600,6 +602,8 @@ static void tcp_poll(NgNetGw *g, Tcp *t)
     }
     if (t->fin_in && t->fin_sent == 2 && !t->ack) {
         tcp_free(t);
+    } else if (!t->fin_in && t->fin_sent == 2 && !t->s && g->now - t->heard > CLOSE_US) {
+        tcp_reset(g, t); /* a program that never closes would use up the slots */
     }
 }
 

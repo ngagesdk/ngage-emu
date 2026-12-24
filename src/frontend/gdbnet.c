@@ -12,6 +12,7 @@ struct GdbNet
     int wait; /* hold the target until the first debugger continues it */
     int app_wait;
     int port;
+    int greeted; /* the client has sent something */
 };
 
 static void net_send(void *ctx, const u8 *data, size_t len)
@@ -88,6 +89,7 @@ void gdbnet_poll(GdbNet *n)
         NET_StreamSocket *c = NULL;
         if (NET_AcceptClient(n->server, &c) && c) {
             n->client = c;
+            n->greeted = 0;
             if (!n->app_wait) {
                 n->wait = 0;
                 gdb_attach(&n->stub);
@@ -100,6 +102,14 @@ void gdbnet_poll(GdbNet *n)
         return;
     }
     while ((got = NET_ReadFromStreamSocket(n->client, buf, (int)sizeof buf)) > 0) {
+        /* A web page can have a browser send text to a local port. GDB
+           begins with an acknowledgement, a packet or Ctrl-C. */
+        if (!n->greeted && buf[0] != '+' && buf[0] != '-' && buf[0] != '$' && buf[0] != 0x03) {
+            ng_log(NG_LOG_WARN, "gdb: what connected is no debugger");
+            got = -1;
+            break;
+        }
+        n->greeted = 1;
         gdb_input(&n->stub, buf, (size_t)got);
         if (!n->client || !n->stub.attached) {
             break;

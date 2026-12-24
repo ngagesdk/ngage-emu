@@ -108,6 +108,10 @@ void test_gdb(void)
     CHECK_EQ("gdb: unmapped read is an error", has("$E14#"), 1);
     packet("P1=78563412");
     CHECK_EQ("gdb: register write", c->r[1], 0x12345678u);
+    packet("M20,80000000:00");
+    CHECK_EQ("gdb: more announced than sent", has("$E01#"), 1);
+    packet("Z0");
+    CHECK_EQ("gdb: breakpoint without an address", c->nbp, 0);
     packet("p1");
     CHECK_EQ("gdb: register read", has("$78563412#"), 1);
 

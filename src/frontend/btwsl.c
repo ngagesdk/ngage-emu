@@ -168,17 +168,44 @@ static SDL_Process *start_process(const char *const *args, int with_stdin)
     return p;
 }
 
+/* The full name of a program in a folder of the search path, for args[0]
+ * (free with SDL_free); NULL if there is none. A bare name would let Windows
+ * take a program of that name from the current folder first, which may be one
+ * that came with a game. */
+static char *on_path(const char *name)
+{
+    const char *p = SDL_getenv("PATH");
+    while (p && *p) {
+        const char *end = SDL_strchr(p, ';');
+        size_t n = end ? (size_t)(end - p) : SDL_strlen(p);
+        SDL_PathInfo info;
+        char *full = NULL;
+        if (n > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') &&
+            SDL_asprintf(&full, "%.*s\\%s", (int)n, p, name) >= 0) {
+            if (SDL_GetPathInfo(full, &info) && info.type == SDL_PATHTYPE_FILE) {
+                return full;
+            }
+            SDL_free(full);
+        }
+        p = end ? end + 1 : NULL;
+    }
+    return NULL;
+}
+
 /* Runs usbipd with these arguments. Returns its output (free with
  * SDL_free), or NULL when it is not installed. */
 static char *usbipd(const char *a, const char *b, const char *c, const char *d, int *code)
 {
-    static const char *const where[] = { "C:\\Program Files\\usbipd-win\\usbipd.exe", "usbipd.exe" };
-    char *text = NULL;
+    const char *where[2] = { "C:\\Program Files\\usbipd-win\\usbipd.exe", NULL };
+    char *found = NULL, *text = NULL;
     size_t i, n;
     *code = -1;
     for (i = 0; i < SDL_arraysize(where) && !text; i++) {
         const char *args[6];
         SDL_Process *p;
+        if (i == 1 && !(where[i] = found = on_path("usbipd.exe"))) {
+            break;
+        }
         args[0] = where[i];
         args[1] = a;
         args[2] = b;
@@ -191,6 +218,7 @@ static char *usbipd(const char *a, const char *b, const char *c, const char *d, 
             SDL_DestroyProcess(p);
         }
     }
+    SDL_free(found);
     return text;
 }
 
@@ -283,11 +311,11 @@ static int feed(SDL_IOStream *in, const void *data, size_t n)
 
 NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errlen)
 {
-    static const char *const args[] = { "wsl.exe", "-u", "root", "-e", "sh", "-s", NULL };
+    const char *args[] = { NULL, "-u", "root", "-e", "sh", "-s", NULL };
     NgUsbipdDevice d;
     NgBtWsl *w;
     SDL_IOStream *in;
-    char port[32];
+    char port[32], *wsl;
     int fed;
     if (!find_device(busid, ids, &d, err, errlen)) {
         return NULL;
@@ -300,7 +328,9 @@ NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errle
     SDL_strlcpy(w->busid, d.busid, sizeof w->busid);
     ng_log(NG_LOG_INFO, "bt: starting WSL for the Bluetooth controller");
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "WSL_UTF8", "1", true);
-    w->linux_side = start_process(args, 1);
+    args[0] = wsl = on_path("wsl.exe");
+    w->linux_side = wsl ? start_process(args, 1) : NULL;
+    SDL_free(wsl);
     if (!w->linux_side) {
         SDL_snprintf(err, errlen, "WSL is not installed (wsl --install)");
         SDL_free(w);

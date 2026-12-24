@@ -179,6 +179,35 @@ static void test_commands(void)
     CHECK("sync gives up", ng_at_sync(&l, 3, 100), 0);
 }
 
+/* A device that never stops sending is given up on. */
+static int babble_read(void *ctx, void *buf, int cap, int timeout_ms)
+{
+    int *calls = (int *)ctx;
+    (void)timeout_ms;
+    if (++*calls > 100000) {
+        return -1;
+    }
+    memset(buf, 'x', (size_t)cap);
+    return cap;
+}
+
+static int babble_write(void *ctx, const void *buf, int n)
+{
+    (void)ctx;
+    (void)buf;
+    return n;
+}
+
+static void test_babble(void)
+{
+    int calls = 0;
+    NgAtLink l;
+    l.ctx = &calls;
+    l.write = babble_write;
+    l.read = babble_read;
+    CHECK("at endless answer", ng_at_command(&l, "AT", NULL, 0, 10), NG_AT_TIMEOUT);
+}
+
 static void test_imei_parse(void)
 {
     char imei[NG_IMEI_DIGITS + 1];
@@ -312,6 +341,7 @@ void test_modem(int *checks, int *failures)
     g_checks = checks;
     g_failures = failures;
     test_commands();
+    test_babble();
     test_imei_parse();
     test_identify();
     test_console();

@@ -307,6 +307,8 @@ static int usb_find(UsbFound *out, int max)
     return n;
 }
 
+#define USB_SEND_MS 5000u
+
 /* Opens a WinUSB device; returns 1 when it is a Bluetooth controller. */
 static int usb_open(NgBtHostLink *l, const WCHAR *path)
 {
@@ -337,6 +339,10 @@ static int usb_open(NgBtHostLink *l, const WCHAR *path)
         }
     }
     if (l->ep_event && l->ep_acl_in && l->ep_acl_out) {
+        /* The phone waits while a packet goes out: not for ever, should the
+           controller stop taking them (the control pipe has 5 s already). */
+        ULONG ms = USB_SEND_MS;
+        (void)WinUsb_SetPipePolicy(l->usb, l->ep_acl_out, PIPE_TRANSFER_TIMEOUT, sizeof ms, &ms);
         return 1;
     }
     WinUsb_Free(l->usb);
@@ -366,6 +372,9 @@ static int usb_send(void *ctx, const u8 *pkt, unsigned len)
     }
     SDL_memset(&ov, 0, sizeof ov);
     ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent) {
+        return 0; /* without it a transfer cannot be waited for */
+    }
     if (pkt[0] == NG_HCI_COMMAND) {
         WINUSB_SETUP_PACKET setup;
         setup.RequestType = 0x20; /* class request to the interface's device */
@@ -465,6 +474,19 @@ static int open_usb(NgBtHostLink *l, const char *spec, char *err, int errlen)
     }
     for (k = 0; k < 2; k++) {
         l->ov[k].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    }
+    if (!l->ov[0].hEvent || !l->ov[1].hEvent) {
+        for (k = 0; k < 2; k++) {
+            if (l->ov[k].hEvent) {
+                CloseHandle(l->ov[k].hEvent);
+            }
+        }
+        WinUsb_Free(l->usb);
+        CloseHandle(l->file);
+        l->usb = NULL;
+        l->file = INVALID_HANDLE_VALUE;
+        SDL_snprintf(err, errlen, "out of memory");
+        return 0;
     }
     l->kind = LINK_USB;
     l->host.send = usb_send;
