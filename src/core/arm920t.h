@@ -87,10 +87,16 @@ typedef struct ArmCp15
 
 typedef struct ArmFastPage
 {
-    u64 gen;  /* NgBus.gen when filled; 0 = empty */
-    u32 key;  /* virtual page | 1 for user-mode permissions */
-    u32 pa;   /* physical page */
-    u8 *host; /* host memory for the page, or NULL: use the bus */
+    u64 gen; /* NgBus.gen when filled; 0 = empty */
+    u32 key; /* virtual page | 1 for user-mode permissions */
+    u32 pa;  /* physical page */
+    /* host memory for the page, or NULL: use the bus; wr in the table of
+     * the writes, rd in the others */
+    union
+    {
+        const u8 *rd;
+        u8 *wr;
+    } host;
     const NgRegion *region;
     int attr; /* ARM_MEM_CACHED | ARM_MEM_BUFFERED, as the control register allows */
 } ArmFastPage;

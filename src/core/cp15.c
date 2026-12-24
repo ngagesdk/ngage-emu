@@ -320,7 +320,7 @@ int arm_poke(ArmCpu *c, u32 va, u32 value, int size)
     if (!peek_pa(c, va, &pa)) {
         return 0;
     }
-    p = ng_bus_direct(c->bus, pa, 1, &avail, &r);
+    p = ng_bus_direct_write(c->bus, pa, &avail, &r);
     if (!p || avail < (u32)size) {
         return 0;
     }

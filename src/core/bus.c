@@ -125,9 +125,9 @@ static void charge(NgBus *bus, NgRegion *r, u32 addr, int *cycles)
 
 const NgRegion *ng_bus_region(NgBus *bus, u32 addr) { return find(bus, addr); }
 
-u8 *ng_bus_direct(NgBus *bus, u32 addr, int write, u32 *avail, const NgRegion **region)
+const u8 *ng_bus_direct_read(NgBus *bus, u32 addr, u32 *avail, const NgRegion **region)
 {
-    NgRegion *r = find(bus, addr);
+    const NgRegion *r = find(bus, addr);
     u32 off;
     *region = r;
     if (!r) {
@@ -135,17 +135,23 @@ u8 *ng_bus_direct(NgBus *bus, u32 addr, int write, u32 *avail, const NgRegion **
     }
     off = addr - r->base;
     if (r->mem) {
-        if (write && !r->writable) {
-            return NULL;
-        }
         *avail = r->size - off;
         return ng_stuck_clear_of(&r->stuck, off, avail) ? r->mem + off : NULL;
     }
-    if (write || !r->io_direct) {
+    return r->io_direct ? r->io_direct(r->io_ctx, off, avail) : NULL;
+}
+
+u8 *ng_bus_direct_write(NgBus *bus, u32 addr, u32 *avail, const NgRegion **region)
+{
+    const NgRegion *r = find(bus, addr);
+    u32 off;
+    *region = r;
+    if (!r || !r->mem || !r->writable) {
         return NULL;
     }
-    /* Reads only: the pointer is not written through. */
-    return (u8 *)r->io_direct(r->io_ctx, off, avail);
+    off = addr - r->base;
+    *avail = r->size - off;
+    return ng_stuck_clear_of(&r->stuck, off, avail) ? r->mem + off : NULL;
 }
 
 static void fault(NgBus *bus, u32 addr, int write, int size, u32 value)
@@ -251,7 +257,7 @@ int ng_bus_peek(NgBus *bus, u32 addr, int size, u32 *out)
 {
     const NgRegion *r;
     u32 avail = 0;
-    const u8 *p = ng_bus_direct(bus, addr, 0, &avail, &r);
+    const u8 *p = ng_bus_direct_read(bus, addr, &avail, &r);
     if (r && r->mem && r->stuck.n && addr - r->base + (u32)size <= r->size) {
         u32 off = addr - r->base, v = 0;
         int i;

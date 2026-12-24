@@ -189,20 +189,20 @@ static void fast_fill(ArmCpu *c, ArmFastPage *t, u32 va, int user, u32 pa, int w
 {
     ArmFastPage *e = fast_entry(t, va);
     u32 avail = 0, page = pa & ~0x3FFu;
-    u8 *host = ng_bus_direct(c->bus, page, write, &avail, &e->region);
-    if (!host || avail < 0x400u) {
-        host = NULL;
+    if (write) {
+        u8 *host = ng_bus_direct_write(c->bus, page, &avail, &e->region);
+        e->host.wr = avail < 0x400u ? NULL : host;
+    } else {
+        const u8 *host = ng_bus_direct_read(c->bus, page, &avail, &e->region);
+        /* Not the on-chip ROM's page: arm_run emulates its routines before
+         * a fetch, and only off the inline fetch path. */
+        int routines = t == c->fast_fetch && (va & ~0xFFFu) == 0x58000000u;
+        e->host.rd = avail < 0x400u || routines ? NULL : host;
     }
     e->attr = attr;
-    if (t == c->fast_fetch && (va & ~0xFFFu) == 0x58000000u) {
-        /* The on-chip ROM's page: arm_run emulates its routines before
-         * a fetch, and only off the inline fetch path. */
-        host = NULL;
-    }
     e->gen = c->bus->gen;
     e->key = fast_key(va, user);
     e->pa = page;
-    e->host = host;
 }
 
 static void fast_forget(ArmFastPage *t, u32 va)
@@ -852,9 +852,9 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
     e = fast_entry(c->fast_read, va);
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
-        if (e->host) {
+        if (e->host.rd) {
             mem_read_cost(c, e->region, va, pa, size, e->attr);
-            return loaded(c, rd_host(e->host + (pa & 0x3FFu), size));
+            return loaded(c, rd_host(e->host.rd + (pa & 0x3FFu), size));
         }
         attr = e->attr;
     } else {
@@ -896,7 +896,7 @@ static void prefetch_ahead(ArmCpu *c)
     for (i = 1; i <= 2; i++) {
         u32 va = c->pc + i * step, ifsr = c->cp15.ifsr;
         ArmFastPage *e = fast_entry(c->fast_fetch, va);
-        if (e->gen == c->bus->gen && e->host && (e->attr & ARM_MEM_CACHED) &&
+        if (e->gen == c->bus->gen && e->host.rd && (e->attr & ARM_MEM_CACHED) &&
             e->key == fast_key(va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
             (void)fetch(c, va, (int)step, &insn);
         }
@@ -925,10 +925,10 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
     e = fast_entry(c->fast_write, va);
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
-        if (e->host) {
+        if (e->host.wr) {
             dcache_write(c, e->region, va, pa, size, e->attr);
             c->st_end = mem_now(c);
-            wr_host(e->host + (pa & 0x3FFu), value, size);
+            wr_host(e->host.wr + (pa & 0x3FFu), value, size);
             return;
         }
         attr = e->attr;
@@ -967,8 +967,8 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
     const NgRegion *r;
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = e->pa | (va & 0x3FFu);
-        if (e->host) {
-            const u8 *p = e->host + (pa & 0x3FFu);
+        if (e->host.rd) {
+            const u8 *p = e->host.rd + (pa & 0x3FFu);
             if (e->attr & ARM_MEM_CACHED) {
                 p = icache_fetch(c, e->region, va, pa, p) + (pa & 15u);
             } else {
@@ -1293,10 +1293,10 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
              * looked for only off this path. */
             u32 va = c->pc;
             ArmFastPage *e = fast_entry(c->fast_fetch, va);
-            if (e->host && e->gen == c->bus->gen &&
+            if (e->host.rd && e->gen == c->bus->gen &&
                 e->key == fast_key(va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
                 u32 pa = e->pa | (va & 0x3FFu);
-                const u8 *p = e->host + (pa & 0x3FFu);
+                const u8 *p = e->host.rd + (pa & 0x3FFu);
                 if (e->attr & ARM_MEM_CACHED) {
                     p = icache_fetch(c, e->region, va, pa, p) + (pa & 15u);
                 } else {

@@ -190,7 +190,7 @@ static int poke_physical(NgBus *bus, u32 addr, u32 v)
 {
     const NgRegion *r;
     u32 avail = 0;
-    u8 *p = ng_bus_direct(bus, addr, 1, &avail, &r);
+    u8 *p = ng_bus_direct_write(bus, addr, &avail, &r);
     if (!p || !avail) {
         return 0;
     }

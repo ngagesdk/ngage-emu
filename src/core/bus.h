@@ -122,9 +122,11 @@ void ng_bus_unhandled(NgBus *bus, const char *dev, u32 addr, int write, int size
 
 /* Fast paths. Host memory that reads at physical `addr` return, with
  * *avail bytes from there, or NULL when reads there must go through
- * ng_bus_read. With `write`, only writable RAM qualifies. *region receives
- * the region at addr (NULL if none). Valid until NgBus.gen moves. */
-u8 *ng_bus_direct(NgBus *bus, u32 addr, int write, u32 *avail, const NgRegion **region);
+ * ng_bus_read. *region receives the region at addr (NULL if none). Valid
+ * until NgBus.gen moves. */
+const u8 *ng_bus_direct_read(NgBus *bus, u32 addr, u32 *avail, const NgRegion **region);
+/* The same for writes, for which only writable RAM qualifies. */
+u8 *ng_bus_direct_write(NgBus *bus, u32 addr, u32 *avail, const NgRegion **region);
 
 /* The region at physical addr, or NULL. */
 const NgRegion *ng_bus_region(NgBus *bus, u32 addr);
