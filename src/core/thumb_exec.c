@@ -634,3 +634,4 @@ static void (*const thumb_fn[32])(ArmCpu *c, u32 i) = {
 };
 
 void arm_exec_thumb(ArmCpu *c, u32 i) { thumb_fn[(i >> 11) & 31u](c, i); }
+ArmHandler arm_thumb_handler_of(u32 i) { return thumb_fn[(i >> 11) & 31u]; }

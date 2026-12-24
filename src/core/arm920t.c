@@ -1,5 +1,6 @@
 /* ngage-emu: ARM920T core: state, modes, exceptions, memory path, run loop. */
 #include "arm920t.h"
+#include "arm_jit.h"
 #include "log.h"
 #include "timing.h"
 
@@ -237,7 +238,6 @@ static void part_changed(void *ctx, const void *device, u32 off, u32 size, const
     ArmCpu *c = (ArmCpu *)ctx;
     ArmFastPage *t[3];
     int i, k, n;
-    NG_UNUSED(host);
     t[0] = c->fast_fetch;
     t[1] = c->fast_read;
     t[2] = c->fast_write;
@@ -252,11 +252,17 @@ static void part_changed(void *ctx, const void *device, u32 off, u32 size, const
             }
         }
     }
+    if (c->jit) {
+        arm_jit_host_gone(c, host, size);
+    }
 }
 
 void arm_fast_drop(ArmCpu *c, int fetch, u32 mva, u32 mask)
 {
     u32 pages = (~mask >> 10) + 1u, n;
+    if (c->jit) {
+        arm_jit_page_gone(c, fetch, mva, mask);
+    }
     if (pages > 64u) {
         /* A section, say: look through the tables instead. */
         if (fetch) {
@@ -615,6 +621,9 @@ static inline void dcache_read(ArmCpu *c, const NgRegion *r, u32 va, u32 pa)
         if (dirty) {
             m->dirty--;
         }
+        if (c->jit) {
+            arm_jit_dline_gone(c, *t & ~15u);
+        }
         *t = (mva & ~15u) | 1u;
         line_fill(c, r, pa, dirty, 0);
     }
@@ -707,6 +716,9 @@ static inline const u8 *icache_fetch(ArmCpu *c, const NgRegion *r, u32 va, u32 p
         line = m->idata[set][way];
         t[way] = 0;
         m->iline = 0; /* it may be the line replaced */
+        if (c->jit) {
+            arm_jit_line_filled(c, set, way);
+        }
         if (r) {
             line_fill(c, r, pa, 0, 1);
         }
@@ -739,6 +751,9 @@ void arm_icache_drop(ArmCpu *c, u32 mva)
     for (i = 0; i < 2; i++) {
         if (m->itag[set][i] == tag) {
             m->itag[set][i] = 0;
+            if (c->jit) {
+                arm_jit_line_filled(c, set, i);
+            }
         }
     }
     m->iline = 0;
@@ -750,7 +765,7 @@ static int fetch_attr(const ArmCpu *c, u8 cb)
     return ((c->cp15.control & CR_I) && (!(c->cp15.control & CR_M) || (cb & 2))) ? ARM_MEM_CACHED : 0;
 }
 
-static const ArmFastPage *fetch_page(ArmCpu *c, u32 va, int user)
+const ArmFastPage *arm_fetch_page(ArmCpu *c, u32 va, int user)
 {
     const ArmFastPage *e = fast_entry(c->fast_fetch, va, user);
     u32 mask;
@@ -760,9 +775,17 @@ static const ArmFastPage *fetch_page(ArmCpu *c, u32 va, int user)
         if (!cp15_translate(c, va, 2, user, &pa, &cb)) { /* a hit: no cost */
             c->miss_fetch++;
             fast_fill(c, c->fast_fetch, va, user, pa, 0, fetch_attr(c, cb));
+            if (c->jit && e->host.rd && (e->attr & ARM_MEM_CACHED)) {
+                arm_jit_page_back(c, va, user, mask);
+            }
         }
     }
     return e->host.rd && e->gen == c->bus->gen && e->key == fast_key(va, user) && (e->attr & ARM_MEM_CACHED) ? e : NULL;
+}
+
+void arm_fetch_line(ArmCpu *c, const ArmFastPage *e, u32 va)
+{
+    (void)icache_fetch(c, e->region, va, e->pa | (va & 0x3FFu), e->host.rd + (va & 0x3FFu));
 }
 
 static void mem_read_cost(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size, int attr)
@@ -775,12 +798,20 @@ static void mem_read_cost(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size
 }
 
 /* A clean of D-cache line *t: its cycles. */
-static int dcache_clean(ArmMem *m, u32 *t, int invalidate)
+static int dcache_clean(ArmCpu *c, u32 *t, int invalidate)
 {
+    ArmMem *m = &c->mem;
     int cyc = 8; /* [DEV] */
     if ((*t & 3u) == 3u) {
         m->dirty--;
         cyc += MEM_CLEAN_DIRTY;
+    }
+    if (c->jit) {
+        if (invalidate) {
+            arm_jit_dline_gone(c, *t & ~15u);
+        } else {
+            arm_jit_dline_clean(c, *t & ~15u);
+        }
     }
     *t = invalidate ? 0u : (*t & ~2u);
     return cyc;
@@ -795,6 +826,9 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
     case 0x50: /* invalidate I-cache [DEV] 24.5 with the refill the next
                 * instruction needs */
         memset(m->itag, 0, sizeof m->itag);
+        if (c->jit) {
+            arm_jit_lines_gone(c);
+        }
         m->iline = 0;
         return 6;
     case 0x51: /* invalidate I-cache line (MVA) [HYP] 5 */
@@ -802,11 +836,20 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
         return 5;
     case 0x60: /* invalidate D-cache [HYP] as the I-cache's */
         memset(m->dtag, 0, sizeof m->dtag);
+        if (c->jit) {
+            arm_jit_dlines_gone(c);
+        }
         m->dirty = 0;
         return 5;
     case 0x70: /* invalidate both [HYP] */
         memset(m->itag, 0, sizeof m->itag);
+        if (c->jit) {
+            arm_jit_lines_gone(c);
+        }
         memset(m->dtag, 0, sizeof m->dtag);
+        if (c->jit) {
+            arm_jit_dlines_gone(c);
+        }
         m->iline = 0;
         m->dirty = 0;
         return 5;
@@ -818,6 +861,9 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
                 m->dirty--;
             }
             *t = 0;
+            if (c->jit) {
+                arm_jit_dline_gone(c, mva);
+            }
         }
         return 5;
     case 0xA0: /* clean the whole D-cache (TI) [DEV] 8, and 8 a dirty line */
@@ -828,6 +874,9 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
             m->dtag[set][1] &= ~2u;
         }
         m->dirty = 0;
+        if (c->jit) {
+            arm_jit_dlines_clean(c);
+        }
         return cyc;
     }
     case 0xA1: /* clean D-cache line (MVA) [DEV] */
@@ -836,10 +885,10 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
         if (way < 0) {
             return 8;
         }
-        return dcache_clean(m, &m->dtag[(mva >> 4) & (ARM_DC_SETS - 1u)][way], opc2 == 1 && crm == 14);
+        return dcache_clean(c, &m->dtag[(mva >> 4) & (ARM_DC_SETS - 1u)][way], opc2 == 1 && crm == 14);
     case 0xA2: /* clean D-cache line (index: set 11:4, way 31) [HYP] */
     case 0xE2: /* clean and invalidate D-cache line (index) [DEV] */
-        return dcache_clean(m, &m->dtag[(v >> 4) & (ARM_DC_SETS - 1u)][v >> 31], crm == 14);
+        return dcache_clean(c, &m->dtag[(v >> 4) & (ARM_DC_SETS - 1u)][v >> 31], crm == 14);
     case 0xA4: /* drain the write buffer [DEV] at least 5 */
     {
         /* [DEV] waits until the buffer has started its last write, not
@@ -904,6 +953,9 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host.rd) {
             mem_read_cost(c, e->region, va, pa, size, e->attr);
+            if (c->jit && (e->attr & ARM_MEM_CACHED)) {
+                arm_jit_dline_read(c, va, user, e->host.rd + (va & 0x3FFu));
+            }
             return loaded(c, rd_host(e->host.rd + (pa & 0x3FFu), size));
         }
         attr = e->attr;
@@ -945,7 +997,7 @@ static void prefetch_ahead(ArmCpu *c)
     ArmStop stop = c->stop;
     for (i = 1; i <= 2; i++) {
         u32 va = c->pc + i * step, ifsr = c->cp15.ifsr;
-        if (fetch_page(c, va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
+        if (arm_fetch_page(c, va, (c->cpsr & 0x1Fu) == ARM_MODE_USR)) {
             (void)fetch(c, va, (int)step, &insn);
         }
         c->cp15.ifsr = ifsr;
@@ -976,6 +1028,9 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
         if (e->host.wr) {
             dcache_write(c, e->region, va, pa, size, e->attr);
             c->st_end = mem_now(c);
+            if (c->jit && e->attr == (ARM_MEM_CACHED | ARM_MEM_BUFFERED) && dcache_way(&c->mem, mem_mva(c, va)) >= 0) {
+                arm_jit_dline_dirty(c, va, user, e->host.wr + (va & 0x3FFu));
+            }
             wr_host(e->host.wr + (pa & 0x3FFu), value, size);
             return;
         }
@@ -1035,6 +1090,9 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
         }
         attr = fetch_attr(c, cb);
         fast_fill(c, c->fast_fetch, va, user, pa, 0, attr);
+        if (c->jit && e->host.rd && attr) {
+            arm_jit_page_back(c, va, user, cp15_itlb_mask(c, va));
+        }
     }
     r = ng_bus_region(c->bus, pa);
     if (attr & ARM_MEM_CACHED) {
@@ -1088,10 +1146,16 @@ void arm_reset(ArmCpu *c)
     u32 bp[ARM_MAX_BP];
     int nbp = c->nbp, dbg = c->dbg, app_wait = c->dbg_app_wait;
     ArmFault fault = c->fault;
+    struct JitState *jit = c->jit;
     memcpy(bp, c->bp, sizeof bp);
     memset(c, 0, sizeof *c);
     memcpy(c->bp, bp, sizeof bp);
     c->fault = fault;
+    c->jit = jit;
+    if (jit) {
+        arm_jit_dlines_gone(c);
+        arm_jit_lines_gone(c);
+    }
     c->nbp = nbp;
     c->dbg = dbg;
     c->dbg_app_wait = app_wait;
@@ -1279,6 +1343,13 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
             c->abort = 0;
         }
 
+        if (c->jit && arm_jit_run(c, end)) {
+            if (c->stop) {
+                break;
+            }
+            continue;
+        }
+
         if (c->dbg | c->dbg_step) {
             int hit = 0, i;
             if (c->dbg_step == 2) {
@@ -1442,8 +1513,9 @@ void arm_dump(const ArmCpu *c)
         ng_log(NG_LOG_INFO, "r%-2d=%08X r%-2d=%08X r%-2d=%08X r%-2d=%08X",
                i, c->r[i], i + 1, c->r[i + 1], i + 2, c->r[i + 2], i + 3, c->r[i + 3]);
     }
-    ng_log(NG_LOG_INFO, "pc=%08X cpsr=%08X spsr=%08X cycles=%llu",
-           c->pc, c->cpsr, c->spsr, (unsigned long long)c->cycles);
+    /* pc: of the last instruction the interpreter ran, here or for the JIT. */
+    ng_log(NG_LOG_INFO, "pc=%08X next=%08X cpsr=%08X spsr=%08X cycles=%llu",
+           c->pc, c->next_pc, c->cpsr, c->spsr, (unsigned long long)c->cycles);
     ng_log(NG_LOG_INFO, "cp15: ctrl=%08X ttb=%08X dacr=%08X dfsr=%08X ifsr=%08X far=%08X pid=%08X",
            c->cp15.control, c->cp15.ttb, c->cp15.dacr, c->cp15.dfsr,
            c->cp15.ifsr, c->cp15.far, c->cp15.fcse_pid);

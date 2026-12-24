@@ -43,5 +43,6 @@ void test_tone(void);
 void test_cell(void);
 void test_btmod(void);
 void test_gdb(void);
+void test_jit(void);
 
 #endif

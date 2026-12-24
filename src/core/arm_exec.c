@@ -962,6 +962,8 @@ void arm_exec_arm_full(ArmCpu *c, u32 i)
     exec_arm_full(c, i);
 }
 
+ArmHandler arm_handler_of(u32 i) { return arm_handler[((i >> 16) & 0xFF0u) | ((i >> 4) & 0xFu)]; }
+
 void arm_exec_arm(ArmCpu *c, u32 i)
 {
     if (!arm_cond(c->cpsr, i >> 28)) {

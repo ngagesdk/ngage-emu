@@ -293,10 +293,23 @@ typedef struct ArmCpu
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;
     ArmFault fault;
-    u64 idle_skipped; /* cycles the idle skip counted instead of running */
+    u64 idle_skipped;     /* cycles the idle skip counted instead of running */
+    struct JitState *jit; /* the JIT's memory; NULL: interpreter */
 } ArmCpu;
 
+/* How arm_run executes instructions. All give the same state in the same
+ * cycle; the plain interpreter is the reference for the others. */
+typedef enum
+{
+    ARM_ENGINE_INTERPRETER = 0,
+    ARM_ENGINE_JIT /* machine code made from the I-cache's lines (arm_block.c) */
+} ArmEngine;
+
 void arm_init(ArmCpu *cpu, NgBus *bus);
+/* Chooses the engine, any time between two arm_run calls after arm_init; a
+ * reset keeps it. Returns 0, and leaves the interpreter, if there is no JIT
+ * for the host or it gets no memory for machine code. */
+int arm_set_engine(ArmCpu *cpu, ArmEngine engine);
 void arm_reset(ArmCpu *cpu);
 /* Run until at least `cycles` have elapsed or the CPU stops. */
 ArmStop arm_run(ArmCpu *cpu, u64 cycles);
@@ -382,11 +395,22 @@ static inline void arm_loaded_reg(ArmCpu *c, int reg, int latency)
 /* Fills the ARM decoder's table (arm_exec.c); arm_init calls it. */
 void arm_decode_init(void);
 void arm_exec_arm(ArmCpu *cpu, u32 insn);
+typedef void (*ArmHandler)(ArmCpu *cpu, u32 insn);
+/* What arm_exec_arm calls for insn once its condition holds, and what
+ * arm_exec_thumb calls. */
+ArmHandler arm_handler_of(u32 insn);
+ArmHandler arm_thumb_handler_of(u32 insn);
 /* The same without the table, for the tests. */
 void arm_exec_arm_full(ArmCpu *cpu, u32 insn);
 void arm_exec_thumb(ArmCpu *cpu, u32 insn);
 /* The same without the copies, for the tests. */
 void arm_exec_thumb_full(ArmCpu *cpu, u32 insn);
+
+/* For arm_block.c: the fetch fast path's entry for va if the I-TLB holds its
+ * page, and it is cacheable and has host memory, else NULL; and the I-cache
+ * line with va, filled first if need be (the cost goes to insn_cycles). */
+const ArmFastPage *arm_fetch_page(ArmCpu *cpu, u32 va, int user);
+void arm_fetch_line(ArmCpu *cpu, const ArmFastPage *e, u32 va);
 
 /* cp15.c */
 void cp15_reset(ArmCpu *cpu);

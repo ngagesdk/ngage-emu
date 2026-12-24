@@ -67,6 +67,7 @@ int main(void)
     test_monitor();
     test_fault();
     test_battery();
+    test_jit();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

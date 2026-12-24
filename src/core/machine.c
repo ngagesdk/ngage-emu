@@ -261,6 +261,7 @@ void ng_machine_free(NgMachine *m)
         ng_flash_free(&m->flash[i]);
     }
     ng_adsp_free(&m->adsp);
+    arm_set_engine(&m->cpu, ARM_ENGINE_INTERPRETER);
     free(m->rom);
     free(m->sdram);
     m->rom = NULL;
