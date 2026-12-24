@@ -2945,9 +2945,10 @@ static void advance(NgAsic *a, u64 now)
             t->frac %= bus_div(a);
         }
         if (t->prescaler) {
-            t->pre_left += ticks;
-            ticks = t->pre_left / (t->prescaler + 1u);
-            t->pre_left %= t->prescaler + 1u;
+            u64 per = (u64)t->prescaler + 1u;
+            ticks += t->pre_left;
+            t->pre_left = (u32)(ticks % per);
+            ticks /= per;
         }
         if (t->mode == 1) {
             u32 old = t->counter;
