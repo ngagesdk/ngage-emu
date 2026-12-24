@@ -65,6 +65,7 @@ static void copy_shown(GuiApp *a)
 {
     const GuiMsgView *v = &a->msg_view;
     char text[NG_PN_BYTES * 3 + 256];
+    const char *shown;
     SDL_IOStream *io = SDL_IOFromDynamicMem();
     int i;
     for (i = 0; io && i < v->n; i++) {
@@ -74,7 +75,8 @@ static void copy_shown(GuiApp *a)
     }
     if (io) {
         SDL_WriteU8(io, 0);
-        SDL_SetClipboardText((const char *)SDL_GetPointerProperty(SDL_GetIOProperties(io), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, ""));
+        shown = (const char *)SDL_GetPointerProperty(SDL_GetIOProperties(io), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, NULL);
+        SDL_SetClipboardText(shown ? shown : "");
         SDL_CloseIO(io);
     }
 }

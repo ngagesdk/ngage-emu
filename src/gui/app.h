@@ -160,7 +160,7 @@ void gui_browse(GuiApp *a, char *field, int kind);
 /* run.c */
 /* Starts args in the background, its output to be read, on the data folder
  * chosen; NULL and SDL's error if it cannot. talk: it takes input. */
-SDL_Process *gui_spawn(const GuiApp *a, char *const *args, int talk);
+SDL_Process *gui_spawn(const GuiApp *a, char **args, int talk);
 void gui_start(GuiApp *a);
 /* Connects to an emulator started elsewhere. */
 void gui_attach(GuiApp *a);

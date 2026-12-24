@@ -46,7 +46,7 @@ static int read_register(void *ctx, int tag, u8 reg[16], int *fixed)
         return 0;
     }
     memcpy(reg, buf, 16);
-    crc = (u8)(ng_crc7(reg, 15) << 1 | 1u);
+    crc = ng_crc7_byte(reg, 15);
     *fixed = reg[15] != crc;
     reg[15] = crc;
     return 1;

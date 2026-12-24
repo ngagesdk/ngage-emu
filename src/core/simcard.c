@@ -99,9 +99,11 @@ static const NgSimFile *find(u16 id)
     return NULL;
 }
 
+/* The contents of a file that is in files[]. */
 static u8 *contents(NgSimCard *c, u16 id)
 {
-    return c->store + find(id)->off;
+    const NgSimFile *f = find(id);
+    return c->store + (f ? f->off : 0);
 }
 
 /* Digits into TS 51.011 BCD with swapped nibbles. */

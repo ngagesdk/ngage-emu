@@ -153,7 +153,7 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     reg_bits(c, 28, 26, 2);                   /* R2W_FACTOR 4 */
     reg_bits(c, 25, 22, len);                 /* WRITE_BL_LEN, the same */
     reg_bits(c, 12, 12, read_only ? 1u : 0u); /* TMP_WRITE_PROTECT */
-    c[15] = (u8)(ng_crc7(c, 15) << 1 | 1u);
+    c[15] = ng_crc7_byte(c, 15);
 }
 
 /* Bits hi..lo of a 128-bit register held most significant byte first. */
@@ -189,7 +189,7 @@ void ng_mmc_card_registers(NgMmc *m, const u8 csd[16], u32 ocr, int read_only)
         memcpy(m->csd, csd, 16);
         if (read_only && !ng_mmc_csd_protected(m->csd)) {
             reg_bits(m->csd, 12, 12, 1u);
-            m->csd[15] = (u8)(ng_crc7(m->csd, 15) << 1 | 1u);
+            m->csd[15] = ng_crc7_byte(m->csd, 15);
         }
         n = ng_mmc_csd_blocks(m->csd);
         m->blocks = n < m->data_blocks ? n : m->data_blocks;
@@ -600,7 +600,7 @@ int ng_mmc_card_command(NgMmc *m, unsigned idx, u32 arg, u8 out[17], u64 now)
             out[2] = (u8)(w >> 16);
             out[3] = (u8)(w >> 8);
             out[4] = (u8)w;
-            out[5] = idx == 1 ? 0xFFu : (u8)(ng_crc7(out, 5) << 1 | 1u);
+            out[5] = idx == 1 ? 0xFFu : ng_crc7_byte(out, 5);
             len = 6;
         }
     }

@@ -37,14 +37,14 @@ void gui_modem_poll(GuiApp *a)
 static void start(GuiApp *a)
 {
     GuiModem *m = &a->modem;
-    char *args[5];
+    char *args[5], verb[] = "modem", console[] = "console";
     if (!a->opt.emulator[0] || !SDL_GetPathInfo(a->opt.emulator, NULL)) {
         gui_say(a, 1, "Choose the ngage-emu program under Launch, Files");
         return;
     }
     args[0] = a->opt.emulator;
-    args[1] = "modem";
-    args[2] = "console";
+    args[1] = verb;
+    args[2] = console;
     args[3] = m->port[0] ? m->port : NULL;
     args[4] = NULL;
     m->tool = gui_spawn(a, args, 1);

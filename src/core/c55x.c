@@ -121,6 +121,7 @@ struct C55xFast
 
 /* ---- stopping ---- */
 
+NG_PRINTF(3, 4)
 static int stop(C55x *c, C55xStop code, const char *fmt, ...)
 {
     va_list ap;
@@ -175,6 +176,9 @@ u32 c55x_xar(const C55x *c, int n)
 #define ST1 (c->mmr[C55X_ST1])
 #define ST2 (c->mmr[C55X_ST2])
 #define ST3 (c->mmr[C55X_ST3])
+
+/* The 40 bits of an accumulator. */
+#define M40MASK ((u64)0xFFFFFFFFFFull)
 
 /* The ACOVx flag of accumulator n [TRM 2.10.1.1]. */
 static u16 acov_bit(int n)
@@ -635,7 +639,7 @@ static int pop(C55x *c, int sys, u16 *v)
  * return address to RETA. */
 static int call(C55x *c, u32 ret, u32 target)
 {
-    if (!push(c, 1, (u16)(((u16)c->cfct << 8) | ((c->reta >> 16) & 0xFF))) ||
+    if (!push(c, 1, (u16)(((u32)c->cfct << 8) | ((c->reta >> 16) & 0xFF))) ||
         !push(c, 0, (u16)c->reta)) {
         return 0;
     }
@@ -808,7 +812,7 @@ static void set_carry(C55x *c, int v)
 static s64 d_sum(C55x *c, int acc, s64 a, s64 b, int sub)
 {
     int m40 = (ST1 & C55X_ST1_M40) != 0;
-    u64 m = m40 ? 0xFFFFFFFFFFull : 0xFFFFFFFFull;
+    u64 m = m40 ? M40MASK : 0xFFFFFFFFull;
     u64 ua = (u64)a & m, ub = (u64)b & m;
     set_carry(c, sub ? ua >= ub : ua + ub > m);
     return d_limit(c, acc, sub ? a - b : a + b, m40, 0);
@@ -817,7 +821,7 @@ static s64 d_sum(C55x *c, int acc, s64 a, s64 b, int sub)
 /* acc = a + b (or a - b) */
 static void d_addsub(C55x *c, int acc, s64 a, s64 b, int sub)
 {
-    set_ac(c, acc, (u64)d_sum(c, acc, a, b, sub) & 0xFFFFFFFFFFull);
+    set_ac(c, acc, (u64)d_sum(c, acc, a, b, sub) & M40MASK);
 }
 
 /* A 16-bit register as a D-unit operand: sign extended under SXMD. */
@@ -1482,7 +1486,8 @@ static int i_mov_k16_dst(C55x *c, Insn *in)
     int d = in->b[3] >> 4;
     u16 k = imm16(in, 1);
     if (d < 4) {
-        set_ac(c, d, (u64)(s64)(s16)k & 0xFFFFFFFFFFull);
+        s64 v = (s16)k;
+        set_ac(c, d, (u64)v & M40MASK);
     } else {
         set_r16(c, d, k);
     }
@@ -1508,7 +1513,7 @@ static int i_mov_src_dst(C55x *c, Insn *in)
 {
     int s = in->b[1] >> 4, d = in->b[1] & 0xF;
     if (d < 4) {
-        set_ac(c, d, (u64)d_src(c, s) & 0xFFFFFFFFFFull);
+        set_ac(c, d, (u64)d_src(c, s) & M40MASK);
     } else {
         set_r16(c, d, get_r16(c, s));
     }
@@ -1567,7 +1572,7 @@ static int i_mov_smem_dst(C55x *c, Insn *in)
         return 0;
     }
     if (d < 4) {
-        set_ac(c, d, (u64)d_ext16(c, v) & 0xFFFFFFFFFFull);
+        set_ac(c, d, (u64)d_ext16(c, v) & M40MASK);
     } else {
         set_r16(c, d, v);
     }
@@ -1651,7 +1656,6 @@ static int i_retcc(C55x *c, Insn *in)
 /* ---- more D-unit and A-unit helpers ---- */
 
 #define ST3_SATA (1u << 5)
-#define M40MASK  0xFFFFFFFFFFull
 
 /* A-unit 16-bit add/subtract: overflow at bit 15, saturated under SATA
  * [ISA ADD]. */
@@ -2045,7 +2049,7 @@ static int i_subc(C55x *c, Insn *in)
     }
     x = sx40(c55x_ac(c, src));
     m = d_ext16(c, v) * 32768;
-    r = sx40((u64)(x - m) & 0xFFFFFFFFFFull);
+    r = sx40((u64)(x - m) & M40MASK);
     if (((u64)x & 0xFFFFFFFFull) >= ((u64)m & 0xFFFFFFFFull)) {
         ST0 |= C55X_ST0_CARRY;
     } else {
@@ -2054,7 +2058,7 @@ static int i_subc(C55x *c, Insn *in)
     if (r != (s64)(s32)r) {
         ST0 |= acov_bit(dst);
     }
-    set_ac(c, dst, (r >= 0 ? (u64)r * 2u + 1u : (u64)x * 2u) & 0xFFFFFFFFFFull);
+    set_ac(c, dst, (r >= 0 ? (u64)r * 2u + 1u : (u64)x * 2u) & M40MASK);
     return 1;
 }
 
@@ -2178,12 +2182,13 @@ static int i_mov_lmem_x(C55x *c, Insn *in)
 static int i_mov_lmem_ac(C55x *c, Insn *in)
 {
     u32 a, v;
+    s64 ext;
     int io;
     if (!smem_ea(c, in, 2, &a, &io) || !rd32(c, a, io, &v)) {
         return 0;
     }
-    set_ac(c, (in->b[2] >> 4) & 3,
-           (ST1 & C55X_ST1_SXMD) ? (u64)(s64)(s32)v & M40MASK : (u64)v);
+    ext = (ST1 & C55X_ST1_SXMD) ? (s64)(s32)v : (s64)v;
+    set_ac(c, (in->b[2] >> 4) & 3, (u64)ext & M40MASK);
     return 1;
 }
 

@@ -1,5 +1,7 @@
 #include "monitor.h"
 
+#include "log.h"
+
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,7 @@ void ng_mon_detach(NgMonitor *mon)
     mon->paused = 0;
 }
 
+NG_PRINTF(2, 3)
 static void reply(NgMonitor *mon, const char *fmt, ...)
 {
     char buf[2048];

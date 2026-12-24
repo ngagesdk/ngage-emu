@@ -216,11 +216,6 @@ static const u16 fw_quad[21][21] = {
     { 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x0000 },
 };
 
-static u32 le32(const u8 *p)
-{
-    return p[0] | (p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
-}
-
 static u16 fw_mask(u32 h)
 {
     u16 v = fw_const;
@@ -242,16 +237,16 @@ static u16 fw_mask(u32 h)
 int ng_fw_decode(u8 *image, char *err, int errlen)
 {
     const u8 *h = image + FW_CODED_AT;
-    u32 start = le32(h), end = le32(h + 4), a;
+    u32 start = ng_rd32le(h), end = ng_rd32le(h + 4), a;
     if (start == 0xFFFFFFFFu) {
         return 0; /* no coded area */
     }
     if (start != FW_CODED_START || end <= start || end > FW_CODED_END || (end & 0xFFFu) ||
-        (le32(h + 8) != FW_KEY_ID_PPM && le32(h + 8) != FW_KEY_ID_MCU)) {
+        (ng_rd32le(h + 8) != FW_KEY_ID_PPM && ng_rd32le(h + 8) != FW_KEY_ID_MCU)) {
         snprintf(err, (size_t)errlen, "the ROM's coded area (%08lX-%08lX, key id %08lX) is not one this "
                                       "emulator can decode",
                  (unsigned long)start, (unsigned long)end,
-                 (unsigned long)le32(h + 8));
+                 (unsigned long)ng_rd32le(h + 8));
         return -1;
     }
     for (a = start; a < end; a += 2) {

@@ -16,6 +16,18 @@ typedef void (*NgLogSink)(NgLogLevel level, const char *msg);
 void ng_log_set_sink(NgLogSink sink);
 void ng_log_set_level(NgLogLevel level);
 int ng_log_enabled(NgLogLevel level);
+
+/* A function that takes a printf format as argument fmt and what goes in it
+ * from argument args on, for the compiler to check its callers. */
+#if defined(__MINGW32__) && !defined(__clang__)
+#define NG_PRINTF(fmt, args) __attribute__((format(gnu_printf, fmt, args)))
+#elif defined(__GNUC__) || defined(__clang__)
+#define NG_PRINTF(fmt, args) __attribute__((format(printf, fmt, args)))
+#else
+#define NG_PRINTF(fmt, args)
+#endif
+
+NG_PRINTF(2, 3)
 void ng_log(NgLogLevel level, const char *fmt, ...);
 
 #endif

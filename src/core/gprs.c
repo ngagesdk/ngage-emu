@@ -141,7 +141,7 @@ static int llc_queue(NgGprs *g, const u8 *head, u32 hn, const u8 *info, u32 n)
 static void llc_ui(NgGprs *g, u32 sapi, const u8 *info, u32 n)
 {
     u8 h[3];
-    u16 nu = g->vu[sapi & 15u];
+    u32 nu = g->vu[sapi & 15u];
     h[0] = (u8)(0x40u | sapi);
     h[1] = (u8)(0xC0u | nu >> 6);
     h[2] = (u8)(nu << 2 | 1u); /* not ciphered, whole frame protected */

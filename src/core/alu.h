@@ -6,7 +6,7 @@
 
 /* Bodies the compiler copies into each caller, so that arguments
  * that are constants there fold away. */
-#if defined(__GNUC__)
+#if defined(__GNUC__) || defined(__clang__)
 #define NG_ALWAYS_INLINE static inline __attribute__((always_inline))
 #elif defined(_MSC_VER)
 #define NG_ALWAYS_INLINE static __forceinline

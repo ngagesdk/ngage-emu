@@ -282,7 +282,7 @@ typedef struct DirPos
 /* Entry i of the directory at cluster dir (0: the root). With grow, a
    directory that ends before it gets another cluster. NULL past the end
    or when the card is full. */
-static u8 *dir_entry(NgFat *f, u32 dir, u32 i, int grow, DirPos *pos)
+static u8 *dir_entry(const NgFat *f, u32 dir, u32 i, NgFat *grow, DirPos *pos)
 {
     u32 per = cluster_bytes(f) / DIRENT;
     if (!dir) {
@@ -298,10 +298,10 @@ static u8 *dir_entry(NgFat *f, u32 dir, u32 i, int grow, DirPos *pos)
     while (i - pos->first >= per) {
         u32 next = fat_get(f, pos->cluster);
         if (!cluster_ok(f, next)) {
-            if (!grow || !(next = alloc_cluster(f))) {
+            if (!grow || !(next = alloc_cluster(grow))) {
                 return NULL;
             }
-            fat_set(f, pos->cluster, next);
+            fat_set(grow, pos->cluster, next);
         }
         pos->cluster = next;
         pos->first += per;
@@ -382,10 +382,10 @@ typedef struct DirIter
 } DirIter;
 
 /* The next named entry (no volume label, no "." or ".."); 0 at the end. */
-static int dir_next(NgFat *f, DirIter *it)
+static int dir_next(const NgFat *f, DirIter *it)
 {
     u8 *e;
-    while ((e = dir_entry(f, it->dir, it->i, 0, &it->pos)) != NULL) {
+    while ((e = dir_entry(f, it->dir, it->i, NULL, &it->pos)) != NULL) {
         it->i++;
         if (!e[0]) {
             return 0;
@@ -480,7 +480,7 @@ static int sfn_taken(NgFat *f, u32 dir, const u8 *sfn)
     DirPos pos = { 0, 0 };
     u32 i;
     u8 *e;
-    for (i = 0; (e = dir_entry(f, dir, i, 0, &pos)) != NULL && e[0]; i++) {
+    for (i = 0; (e = dir_entry(f, dir, i, NULL, &pos)) != NULL && e[0]; i++) {
         if (e[0] != 0xE5 && e[11] != ATTR_LFN && !memcmp(e, sfn, 11)) {
             return 1;
         }
@@ -516,7 +516,7 @@ static u32 free_tail(NgFat *f, u32 dir, const u8 *base, int b, const u8 *ext)
     u32 i, tail;
     u8 *e;
     memset(used, 0, sizeof used);
-    for (i = 0; (e = dir_entry(f, dir, i, 0, &pos)) != NULL && e[0]; i++) {
+    for (i = 0; (e = dir_entry(f, dir, i, NULL, &pos)) != NULL && e[0]; i++) {
         char num[8];
         int at, k, len, keep;
         if (e[0] == 0xE5 || e[11] == ATTR_LFN || memcmp(e + 8, ext, 3)) {
@@ -641,7 +641,7 @@ static u8 *dir_add(NgFat *f, u32 dir, const u16 *name, int n, u8 attr, u32 clust
     slots = plain ? 1 : (n + 12) / 13 + 1;
     /* a run of free entries */
     for (i = 0;; i++) {
-        e = dir_entry(f, dir, i, 1, &pos);
+        e = dir_entry(f, dir, i, f, &pos);
         if (!e) {
             return NULL;
         }
@@ -660,18 +660,18 @@ static u8 *dir_add(NgFat *f, u32 dir, const u16 *name, int n, u8 attr, u32 clust
     for (k = slots - 1; k >= 1; k--) {
         static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
         int c;
-        e = dir_entry(f, dir, first + (u32)(slots - 1 - k), 0, &pos);
+        e = dir_entry(f, dir, first + (u32)(slots - 1 - k), NULL, &pos);
         memset(e, 0, DIRENT);
         e[0] = (u8)(k | (k == slots - 1 ? 0x40 : 0));
         e[11] = ATTR_LFN;
         e[13] = sum;
         for (c = 0; c < 13; c++) {
-            int pos = (k - 1) * 13 + c;
-            wr16(e + at[c], pos < n ? name[pos] : pos == n ? 0u
-                                                           : 0xFFFFu);
+            int at_name = (k - 1) * 13 + c;
+            wr16(e + at[c], at_name < n ? name[at_name] : at_name == n ? 0u
+                                                                       : 0xFFFFu);
         }
     }
-    e = dir_entry(f, dir, first + (u32)slots - 1u, 0, &pos);
+    e = dir_entry(f, dir, first + (u32)slots - 1u, NULL, &pos);
     memset(e, 0, DIRENT);
     memcpy(e, sfn, 11);
     e[11] = attr;
@@ -829,9 +829,7 @@ static int walk_dir(Walk *w, u32 dir, size_t len, int depth)
     }
     memset(&it, 0, sizeof it);
     it.dir = dir;
-    /* dir_next does not change the card: the cast only shares code with
-       the writers. */
-    while (dir_next((NgFat *)w->f, &it)) {
+    while (dir_next(w->f, &it)) {
         NgFatEntry e;
         char name[3 * (MAX_NAME + 13) + 1];
         size_t n;

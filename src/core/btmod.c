@@ -265,7 +265,7 @@ static void standin_command(NgBtModule *b, const u8 *in, unsigned len)
     /* Return parameters of the commands BT start-up reads [HYP values]. */
     static const u8 version[] = { 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00 };
     static const u8 features[] = { 0xFF, 0xFF, 0x0F, 0x00, 0x08, 0x08, 0x00, 0x00 };
-    static const u8 buffers[] = { (u8)NG_BT_ACL_MAX, NG_BT_ACL_MAX >> 8, 0x40, 0x08, 0x00, 0x08, 0x00 };
+    static const u8 buffers[] = { NG_BT_ACL_MAX & 0xFF, NG_BT_ACL_MAX >> 8, 0x40, 0x08, 0x00, 0x08, 0x00 };
     static const u8 bdaddr[] = { 0x01, 0x00, 0x00, 0xE0, 0x00, 0x00 };
     const u8 *ret = NULL;
     unsigned n = 0, op, i, ret_len = 0;
@@ -372,7 +372,7 @@ static void bridge_command(NgBtModule *b, u16 op, const u8 *params, unsigned n)
  * more until it has answered (an Intel 8087:0A2B loses them). */
 static int setup_next(NgBtModule *b)
 {
-    static const u8 host_buffers[] = { (u8)NG_BT_ACL_MAX, NG_BT_ACL_MAX >> 8, 0x40, 8, 0, 8, 0 };
+    static const u8 host_buffers[] = { NG_BT_ACL_MAX & 0xFF, NG_BT_ACL_MAX >> 8, 0x40, 8, 0, 8, 0 };
     /* what the module's firmware calls itself after a reset; the phone gives
      * it its own name on seeing that, and none to a controller without one */
     static const u8 name[248] = "Nokia 3650";
@@ -425,8 +425,8 @@ static int bridge_event(NgBtModule *b, u8 *pkt, unsigned len)
     if (op == OP_READ_BUFFER_SIZE && pkt[1] == EV_COMMAND_COMPLETE && len >= 10 && !pkt[6]) {
         unsigned acl = pkt[7] | ((unsigned)pkt[8] << 8);
         if (acl > NG_BT_ACL_MAX) {
-            pkt[7] = (u8)NG_BT_ACL_MAX;
-            pkt[8] = (u8)(NG_BT_ACL_MAX >> 8);
+            pkt[7] = NG_BT_ACL_MAX & 0xFF;
+            pkt[8] = NG_BT_ACL_MAX >> 8;
         }
     }
     if (!b->n_pending || b->pending[0] != op) {

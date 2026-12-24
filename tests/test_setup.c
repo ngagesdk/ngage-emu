@@ -49,6 +49,7 @@ static bool test_message_box(SDL_MessageBoxFlags flags, const char *title, const
 #define SDL_ShowOpenFolderDialog test_folder_dialog
 #define SDL_ShowSimpleMessageBox test_message_box
 #define main                     ngage_program_main
+int ngage_program_main(int argc, char **argv);
 #include "main.c"
 #undef main
 
@@ -80,13 +81,15 @@ int main(void)
     char nested[1200], nested_path[1300], flash[1200], changes[1200], adsp[1200], imei[1200], missing[1200];
     char modem[1200], btaddr[1200];
     u8 addr[6], again[6];
-    char *no_args[] = { "ngage-emu", NULL };
-    char *help[] = { "ngage-emu", "--help", NULL };
-    char *headless[] = { "--headless", "--fresh", "--cycles", "1" };
+    char arg_name[] = "ngage-emu", arg_help[] = "--help", arg_headless[] = "--headless", arg_fresh[] = "--fresh";
+    char arg_cycles[] = "--cycles", arg_1[] = "1", arg_writable[] = "--mmc-writable";
+    char *no_args[] = { arg_name, NULL };
+    char *help[] = { arg_name, arg_help, NULL };
+    char *headless[] = { arg_headless, arg_fresh, arg_cycles, arg_1 };
     char *graphical[] = { missing };
-    char *writable[] = { "--headless", "--mmc-writable" };
+    char *writable[] = { arg_headless, arg_writable };
     char *folder[] = { input };
-    u8 rom[256] = { 0 };
+    u8 rom[256] = { 0 }, new_audio[] = { 'n', 'e', 'w' };
     Input audio = { 0 };
     size_t size;
     void *data;
@@ -163,8 +166,8 @@ int main(void)
     CHECK("create saved changes", SDL_SaveFile(changes, "kept", 4));
     CHECK("create audio image for replacement", SDL_SaveFile(adsp, "old", 3));
     audio.path = "audio fixture";
-    audio.data = (u8 *)"new";
-    audio.size = 3;
+    audio.data = new_audio;
+    audio.size = sizeof new_audio;
     CHECK("replace audio image", install_adsp(&audio) == 0);
     data = SDL_LoadFile(adsp, &size);
     CHECK("new audio image installed", data && size == 3 && !memcmp(data, "new", 3));

@@ -154,11 +154,11 @@ static const char SCRIPT_TAIL[] =
     "echo @done\n"
     "exit 0\n";
 
-static SDL_Process *start_process(const char *const *args, int with_stdin)
+static SDL_Process *start_process(const char **args, int with_stdin)
 {
     SDL_PropertiesID props = SDL_CreateProperties();
     SDL_Process *p;
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDIN_NUMBER,
                           with_stdin ? SDL_PROCESS_STDIO_APP : SDL_PROCESS_STDIO_NULL);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
@@ -228,18 +228,18 @@ static int find_device(const char *busid, const char *ids, NgUsbipdDevice *d, ch
     int code, ok;
     char *state = usbipd("state", NULL, NULL, NULL, &code);
     if (!state || code) {
-        SDL_snprintf(err, errlen, "usbipd-win is not installed (https://github.com/dorssel/usbipd-win)");
+        SDL_snprintf(err, (size_t)errlen, "usbipd-win is not installed (https://github.com/dorssel/usbipd-win)");
         SDL_free(state);
         return 0;
     }
     ok = ng_btwsl_pick(state, busid, ids, d);
     SDL_free(state);
     if (!ok) {
-        SDL_snprintf(err, errlen, "usbipd has no %s%s", *busid ? "device at bus id " : "Bluetooth controller", busid);
+        SDL_snprintf(err, (size_t)errlen, "usbipd has no %s%s", *busid ? "device at bus id " : "Bluetooth controller", busid);
         return 0;
     }
     if (!d->shared) {
-        SDL_snprintf(err, errlen, "allow it once, in a terminal run as administrator: usbipd bind --busid %s",
+        SDL_snprintf(err, (size_t)errlen, "allow it once, in a terminal run as administrator: usbipd bind --busid %s",
                      d->busid);
         return 0;
     }
@@ -263,7 +263,7 @@ static int wait_line(NgBtWsl *w, const char *want, Uint64 ms, char *err, int err
         char ch;
         if (SDL_ReadIO(out, &ch, 1) != 1) {
             if (SDL_GetIOStatus(out) != SDL_IO_STATUS_NOT_READY) {
-                SDL_snprintf(err, errlen, "WSL ended: %s", last[0] ? last : "no message (is a Linux installed in it?)");
+                SDL_snprintf(err, (size_t)errlen, "WSL ended: %s", last[0] ? last : "no message (is a Linux installed in it?)");
                 return 0;
             }
             SDL_Delay(20);
@@ -279,7 +279,7 @@ static int wait_line(NgBtWsl *w, const char *want, Uint64 ms, char *err, int err
         w->n = 0;
         ng_log(NG_LOG_DEBUG, "bt: WSL: %s", w->line);
         if (!SDL_strncmp(w->line, "@error ", 7)) {
-            SDL_snprintf(err, errlen, "%s%s%s", w->line + 7, last[0] ? ": " : "", last);
+            SDL_snprintf(err, (size_t)errlen, "%s%s%s", w->line + 7, last[0] ? ": " : "", last);
             return 0;
         }
         if (SDL_strstr(w->line, want)) {
@@ -287,7 +287,7 @@ static int wait_line(NgBtWsl *w, const char *want, Uint64 ms, char *err, int err
         }
         SDL_strlcpy(last, w->line, sizeof last);
     }
-    SDL_snprintf(err, errlen, "WSL does not answer");
+    SDL_snprintf(err, (size_t)errlen, "WSL does not answer");
     return 0;
 }
 
@@ -322,7 +322,7 @@ NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errle
     }
     w = (NgBtWsl *)SDL_calloc(1, sizeof *w);
     if (!w) {
-        SDL_snprintf(err, errlen, "out of memory");
+        SDL_snprintf(err, (size_t)errlen, "out of memory");
         return NULL;
     }
     SDL_strlcpy(w->busid, d.busid, sizeof w->busid);
@@ -332,7 +332,7 @@ NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errle
     w->linux_side = wsl ? start_process(args, 1) : NULL;
     SDL_free(wsl);
     if (!w->linux_side) {
-        SDL_snprintf(err, errlen, "WSL is not installed (wsl --install)");
+        SDL_snprintf(err, (size_t)errlen, "WSL is not installed (wsl --install)");
         SDL_free(w);
         return NULL;
     }
@@ -344,7 +344,7 @@ NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errle
     if (!fed) {
         /* what it says matters more than that it stopped reading */
         if (wait_line(w, "@modules", 2000, err, errlen)) {
-            SDL_snprintf(err, errlen, "WSL does not take the program");
+            SDL_snprintf(err, (size_t)errlen, "WSL does not take the program");
         }
         ng_btwsl_stop(w);
         return NULL;
@@ -360,7 +360,7 @@ NgBtWsl *ng_btwsl_start(const char *busid, const char *ids, char *err, int errle
         ng_log(NG_LOG_INFO, "bt: lending the Bluetooth controller to WSL: Windows has no Bluetooth until the end");
         text = usbipd("attach", "--wsl", "--busid", w->busid, &code);
         if (!text || code) {
-            SDL_snprintf(err, errlen, "usbipd attach failed: %s", text ? text : "it does not start");
+            SDL_snprintf(err, (size_t)errlen, "usbipd attach failed: %s", text ? text : "it does not start");
             SDL_free(text);
             ng_btwsl_stop(w);
             return NULL;
@@ -402,7 +402,7 @@ int ng_btwsl_check(const char *busid, const char *ids, char *err, int errlen)
 {
     (void)busid;
     (void)ids;
-    SDL_snprintf(err, errlen, "wsl is for Windows; on Linux use hciN");
+    SDL_snprintf(err, (size_t)errlen, "wsl is for Windows; on Linux use hciN");
     return 0;
 }
 

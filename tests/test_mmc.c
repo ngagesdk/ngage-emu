@@ -198,7 +198,7 @@ static void test_mmc_data(void)
         ng_mmc_reset(&p);
         ng_mmc_insert(&p, card, 1024, cid, 1);
         CHECK_EQ("mmc csd write-protected", bits(p.csd, 12, 12), 1);
-        CHECK_EQ("mmc csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
+        CHECK_EQ("mmc csd protected crc", p.csd[15], ng_crc7_byte(p.csd, 15));
         CHECK_EQ("mmc protected flag", p.read_only, 1);
         /* GD1DRV.ldd's sorting (mmc.h): a ROM card, as a retail game card. */
         CHECK_EQ("mmc protected: rom card", ng_mmc_csd_ccc(p.csd) & 0x214u, 0x004u);
@@ -219,16 +219,16 @@ static void test_mmc_data(void)
         CHECK_EQ("mmc csd kept", memcmp(p.csd, real, 16), 0);
         real[6] = (u8)(real[6] & ~3u); /* C_SIZE 2047 -> 1023 + its low bits */
         real[7] = 0x3F;
-        real[15] = (u8)(ng_crc7(real, 15) << 1 | 1u);
+        real[15] = ng_crc7_byte(real, 15);
         ng_mmc_card_registers(&p, real, 0, 0);
         CHECK_EQ("mmc real csd size", p.blocks, ng_mmc_csd_blocks(real) < 1024u ? ng_mmc_csd_blocks(real) : 1024u);
         CHECK_EQ("mmc real csd writable", p.read_only, 0);
         ng_mmc_card_registers(&p, real, 0, 1);
         CHECK_EQ("mmc real csd made protected", ng_mmc_csd_protected(p.csd), 1);
-        CHECK_EQ("mmc real csd protected crc", p.csd[15], (ng_crc7(p.csd, 15) << 1) | 1u);
+        CHECK_EQ("mmc real csd protected crc", p.csd[15], ng_crc7_byte(p.csd, 15));
         CHECK_EQ("mmc real csd read-only", p.read_only, 1);
         real[14] |= 0x20; /* PERM_WRITE_PROTECT */
-        real[15] = (u8)(ng_crc7(real, 15) << 1 | 1u);
+        real[15] = ng_crc7_byte(real, 15);
         ng_mmc_card_registers(&p, real, 0, 0);
         CHECK_EQ("mmc perm protected", p.read_only, 1);
         CHECK_EQ("mmc perm csd unchanged", memcmp(p.csd, real, 16), 0);

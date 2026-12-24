@@ -24,6 +24,8 @@ u8 ng_crc7(const u8 *p, int n)
     return crc;
 }
 
+u8 ng_crc7_byte(const u8 *p, int n) { return (u8)((u32)ng_crc7(p, n) << 1 | 1u); }
+
 static int hexval(char c)
 {
     if (c >= '0' && c <= '9') {
@@ -64,7 +66,7 @@ int ng_cid_parse(const char *text, u8 out[NG_CID_BYTES], char *err, int errlen)
         }
         n++;
     }
-    want = (u8)((ng_crc7(out, 15) << 1) | 1);
+    want = ng_crc7_byte(out, 15);
     if (n == 30) {
         out[15] = want;
     } else if (n == 32) {
@@ -107,7 +109,7 @@ int ng_cid_from_name(const char *name, u8 out[NG_CID_BYTES])
             cid[4 * w + i] = (u8)(v >> (24 - 8 * i));
         }
     }
-    crc = (u8)((ng_crc7(cid, 15) << 1) | 1);
+    crc = ng_crc7_byte(cid, 15);
     ok = cid[15] == crc;
     cid[15] = crc;
     memcpy(out, cid, sizeof cid);

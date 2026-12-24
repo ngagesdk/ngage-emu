@@ -215,7 +215,7 @@ static int reads_program_status(NgFlash *f, u32 off)
 static u16 program_status(NgFlash *f)
 {
     f->toggle ^= 0x0040u;
-    return (u16)((~f->prog_data & 0x0080u) | (f->toggle & 0x0040u) | dq5(f, f->prog_end));
+    return (u16)((~(u32)f->prog_data & 0x0080u) | (f->toggle & 0x0040u) | dq5(f, f->prog_end));
 }
 
 /* [DS] Status word read from the erasing bank ("Write Operation Status",

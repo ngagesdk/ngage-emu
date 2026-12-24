@@ -8,7 +8,7 @@
 static void grouped(Uint64 v, char *out, size_t cap)
 {
     char s[24];
-    int n = SDL_snprintf(s, sizeof s, "%" SDL_PRIu64, v), i;
+    int n = (int)SDL_strlen(SDL_ulltoa(v, s, 10)), i;
     size_t k = 0;
     for (i = 0; i < n && k + 2 < cap; i++) {
         if (i && (n - i) % 3 == 0) {

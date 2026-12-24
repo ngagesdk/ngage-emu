@@ -40,7 +40,7 @@ static int ieq(const char *a, const char *b)
     return *a == *b;
 }
 
-static char *dup(const char *s, size_t n)
+static char *copy_str(const char *s, size_t n)
 {
     char *d = (char *)malloc(n + 1);
     if (d) {
@@ -77,7 +77,7 @@ static int add(NgCard *c, const char *path, size_t len, u8 *data, u32 size, int 
     }
     f = &c->files[c->n];
     memset(f, 0, sizeof *f);
-    if (!(f->path = dup(path, len))) {
+    if (!(f->path = copy_str(path, len))) {
         free(data);
         return 0;
     }
@@ -313,7 +313,7 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
     SDL_PathInfo pi;
     memset(c, 0, sizeof *c);
     if (!path) {
-        c->source = dup("empty temporary card", strlen("empty temporary card"));
+        c->source = copy_str("empty temporary card", strlen("empty temporary card"));
         if (!c->source) {
             snprintf(err, (size_t)errlen, "out of memory creating an empty card");
             return 0;
@@ -324,7 +324,7 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
         snprintf(err, (size_t)errlen, "%s does not exist", path);
         return 0;
     }
-    if (!(c->source = dup(path, strlen(path)))) {
+    if (!(c->source = copy_str(path, strlen(path)))) {
         snprintf(err, (size_t)errlen, "out of memory reading %s", path);
         return 0;
     }
@@ -506,7 +506,7 @@ int ng_card_stage_app(NgCard *c, const char *app, const char *recognizer, char *
         stem[namelen] = 0;
         memcpy(directory, path, dirlen);
         directory[dirlen] = 0;
-        hostdir = name == app ? dup("./", 2) : dup(app, (size_t)(name - app));
+        hostdir = name == app ? copy_str("./", 2) : copy_str(app, (size_t)(name - app));
         if (!hostdir) {
             snprintf(err, (size_t)errlen, "out of memory finding application resources");
             return 0;

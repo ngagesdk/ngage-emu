@@ -135,7 +135,7 @@ void ng_ecp_apply(u8 cid[16], const u8 token[NG_ECP_TOKEN], int genuine)
     if (!genuine) {
         cid[9] = NG_ECP_PRV;
     }
-    cid[15] = (u8)((ng_crc7(cid, 15) << 1) | 1u);
+    cid[15] = ng_crc7_byte(cid, 15);
 }
 
 int ng_ecp_matches(const u8 cid[16], const u8 token[NG_ECP_TOKEN])

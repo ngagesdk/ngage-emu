@@ -82,6 +82,13 @@ void gui_row_short(struct nk_context *ctx, const char *label, const char *hint)
     gui_cell(ctx);
 }
 
+/* For Nuklear (nk.h): str has NK_MAX_NUMBER_BUFFER bytes. */
+char *gui_dtoa(char *str, double d)
+{
+    SDL_snprintf(str, NK_MAX_NUMBER_BUFFER, "%.17g", d);
+    return str;
+}
+
 float gui_left(const GuiApp *a, float below)
 {
     const struct nk_panel *l = a->ctx->current->layout;
@@ -92,7 +99,7 @@ void gui_cards(GuiApp *a, const char *name, const GuiCard *cards, int n, float m
 {
     struct nk_context *ctx = a->ctx;
     GuiPage *p = &a->page[a->tab];
-    float weight[GUI_PANELS];
+    float weight[GUI_PANELS] = { 0 };
     int i;
     for (i = 0; i < n; i++) {
         weight[i] = cards[i].state == NK_MAXIMIZED ? cards[i].weight : 40.0f;

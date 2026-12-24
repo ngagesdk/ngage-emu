@@ -245,7 +245,7 @@ static void l2_uplink(NgCell *c, const u8 *f)
             c->vr = (u8)((c->vr + 1u) & 7u);
             l3_uplink(c, f + 3, n);
             if (c->dl_n == sent) {
-                l2_queue(c, 0x01, (u8)(c->vr << 5 | 0x01u), NULL, 0); /* RR */
+                l2_queue(c, 0x01, (u8)((u32)c->vr << 5 | 0x01u), NULL, 0); /* RR */
             }
         }
     } else if ((ctl & 3u) == 1u) { /* RR, RNR, REJ */
@@ -391,7 +391,7 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
         int ok = c->sync_arfcn == NG_CELL_ARFCN;
         pl[0] = 0x40;
         pl[1] = 0;
-        pl[2] = ok ? 0u : 1u;
+        pl[2] = ok ? 0 : 1;
         pl[3] = (u8)(fn >> 16);
         pl[4] = (u8)(fn >> 8);
         pl[5] = (u8)fn;

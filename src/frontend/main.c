@@ -666,10 +666,10 @@ static u8 *load_bt_firmware(const char *file, u32 *n, char *err, int errlen)
     *n = 0;
     if (!data) {
         if (file) {
-            SDL_snprintf(err, errlen, "cannot read %s: %s", file, SDL_GetError());
+            SDL_snprintf(err, (size_t)errlen, "cannot read %s: %s", file, SDL_GetError());
         } else {
-            SDL_snprintf(err, errlen, "its firmware is not kept yet: give the MCU file once, "
-                                      "ngage-emu bluetooth module:<path of nem440.3c1>");
+            SDL_snprintf(err, (size_t)errlen, "its firmware is not kept yet: give the MCU file once, "
+                                              "ngage-emu bluetooth module:<path of nem440.3c1>");
         }
         return NULL;
     }
@@ -679,7 +679,7 @@ static u8 *load_bt_firmware(const char *file, u32 *n, char *err, int errlen)
     }
     fw = (u8 *)malloc(NG_BT_FW_MAX);
     if (!fw) {
-        SDL_snprintf(err, errlen, "out of memory");
+        SDL_snprintf(err, (size_t)errlen, "out of memory");
     } else if (file) {
         *n = ng_fw_bt_firmware(data, size, fw);
     } else if (size <= NG_BT_FW_MAX) {
@@ -688,7 +688,7 @@ static u8 *load_bt_firmware(const char *file, u32 *n, char *err, int errlen)
     }
     SDL_free(data);
     if (fw && !*n) {
-        SDL_snprintf(err, errlen, "no Bluetooth module firmware in %s", file ? file : BT_FW_FILE);
+        SDL_snprintf(err, (size_t)errlen, "no Bluetooth module firmware in %s", file ? file : BT_FW_FILE);
         free(fw);
         fw = NULL;
     }
@@ -717,11 +717,11 @@ static NgBtCpu *open_bt_module(const char *file, char *err, int errlen)
     u8 *fw = load_bt_firmware(file, &n, err, errlen);
     NgBtCpu *b = fw ? (NgBtCpu *)malloc(sizeof *b) : NULL;
     if (b && !ng_btcpu_init(b, fw, n)) {
-        SDL_snprintf(err, errlen, "its firmware does not fit the module's flash");
+        SDL_snprintf(err, (size_t)errlen, "its firmware does not fit the module's flash");
         free(b);
         b = NULL;
     } else if (fw && !b) {
-        SDL_snprintf(err, errlen, "out of memory");
+        SDL_snprintf(err, (size_t)errlen, "out of memory");
     }
     free(fw);
     if (b) {
@@ -2289,7 +2289,7 @@ static int cmd_run(int argc, char **argv)
                 ng_log(NG_LOG_INFO, "nokia.dat: the card's manufacturer is %02X", (unsigned)mid);
             }
             cid[0] = mid;
-            cid[15] = (u8)((ng_crc7(cid, 15) << 1) | 1u);
+            cid[15] = ng_crc7_byte(cid, 15);
         }
     }
 

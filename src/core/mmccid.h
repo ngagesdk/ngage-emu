@@ -25,6 +25,9 @@ extern const u8 ng_cid_default[NG_CID_BYTES];
 
 /* CRC7 (x^7 + x^3 + 1) of n bytes, as the card computes it. */
 u8 ng_crc7(const u8 *p, int n);
+/* The byte a register or a response ends with: the CRC7 of the n bytes
+ * before it, and a 1 bit. */
+u8 ng_crc7_byte(const u8 *p, int n);
 
 /* Parses 32 hex digits (or 30: the CRC byte is added). Spaces, dashes and
  * colons are ignored. Returns 1, or 0 with a reason in err. */

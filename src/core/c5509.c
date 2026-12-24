@@ -326,7 +326,7 @@ static void wd_count(NgC5509 *p, u64 now)
         p->reg[WDTIM] = (u16)(p->reg[WDPRD] - done);
         if (!(p->reg[WDTCR2] & WD_PREMD)) {
             u16 psc = (u16)(tick - 1u - part);
-            p->reg[WDTCR] = (u16)((p->reg[WDTCR] & ~0x03C0u) | (psc << 6));
+            p->reg[WDTCR] = (u16)((p->reg[WDTCR] & ~0x03C0u) | ((u32)psc << 6));
         }
     }
 }
@@ -558,6 +558,7 @@ static u16 dma_base(int ch)
     return (u16)(0x0C00u + 0x20u * (unsigned)ch);
 }
 
+NG_PRINTF(3, 4)
 static int dma_fail(NgC5509 *p, int ch, const char *fmt, ...)
 {
     C5509Dma *d = &p->dma[ch];
@@ -707,16 +708,20 @@ static int dma_access(NgC5509 *p, int ch, int port, u32 a, u16 *v, int write, u6
  * from the element's last byte. */
 static u32 dma_next(u32 a, int mode, int size, s16 ei, s16 fi, int frame_end, u32 mask)
 {
+    s32 step;
     switch (mode) {
     case 0:
         return a;
     case 1:
         return (a + (u32)size) & mask;
     case 2:
-        return (u32)(a + (u32)size - 1 + (u32)(s32)ei) & mask;
+        step = size - 1 + ei;
+        break;
     default:
-        return (u32)(a + (u32)size - 1 + (u32)(s32)(frame_end ? fi : ei)) & mask;
+        step = size - 1 + (frame_end ? fi : ei);
+        break;
     }
+    return (a + (u32)step) & mask;
 }
 
 static void dma_element(NgC5509 *p, int ch)
@@ -1399,7 +1404,7 @@ static void mmc_finish(NgC5509 *p, int n)
             } else {
                 w >>= 8; /* bits 7-0 go to the low half of MMCRSP5 */
             }
-            p->reg[b + MMC_RSP0 + 7 - i] = w;
+            p->reg[b + MMC_RSP0 + 7u - (unsigned)i] = w;
         }
     }
     mmc_raise(p, n, p->mmc_st[n]);

@@ -108,6 +108,7 @@ struct NgBtHostLink
     UCHAR iface, ep_event, ep_acl_in, ep_acl_out;
     OVERLAPPED ov[2];
     u8 rd[2][1024];
+    u8 wr[NG_BT_PKT_MAX]; /* the packet going out: WinUSB takes no const data */
     int reading[2];
 #elif defined(__linux__)
     int fd;
@@ -145,18 +146,18 @@ static int open_tcp(NgBtHostLink *l, const char *spec, char *err, int errlen)
     int port;
     if (!colon || colon == spec || (size_t)(colon - spec) >= sizeof host || (port = SDL_atoi(colon + 1)) <= 0 ||
         port > 65535) {
-        SDL_snprintf(err, errlen, "give tcp:HOST:PORT");
+        SDL_snprintf(err, (size_t)errlen, "give tcp:HOST:PORT");
         return 0;
     }
     SDL_memcpy(host, spec, (size_t)(colon - spec));
     host[colon - spec] = 0;
     if (!NET_Init()) {
-        SDL_snprintf(err, errlen, "SDL_net: %s", SDL_GetError());
+        SDL_snprintf(err, (size_t)errlen, "SDL_net: %s", SDL_GetError());
         return 0;
     }
     addr = NET_ResolveHostname(host);
     if (!addr || NET_WaitUntilResolved(addr, 3000) != NET_SUCCESS) {
-        SDL_snprintf(err, errlen, "cannot resolve %s", host);
+        SDL_snprintf(err, (size_t)errlen, "cannot resolve %s", host);
         if (addr) {
             NET_UnrefAddress(addr);
         }
@@ -166,7 +167,7 @@ static int open_tcp(NgBtHostLink *l, const char *spec, char *err, int errlen)
     l->tcp = NET_CreateClient(addr, (Uint16)port, 0);
     NET_UnrefAddress(addr);
     if (!l->tcp || NET_WaitUntilConnected(l->tcp, 3000) != NET_SUCCESS) {
-        SDL_snprintf(err, errlen, "cannot connect to %s: %s", spec, SDL_GetError());
+        SDL_snprintf(err, (size_t)errlen, "cannot connect to %s: %s", spec, SDL_GetError());
         if (l->tcp) {
             NET_DestroyStreamSocket(l->tcp);
             l->tcp = NULL;
@@ -370,6 +371,10 @@ static int usb_send(void *ctx, const u8 *pkt, unsigned len)
     if (len < 2) {
         return 1;
     }
+    if (len - 1u > sizeof l->wr) {
+        return 0;
+    }
+    SDL_memcpy(l->wr, pkt + 1, len - 1u);
     SDL_memset(&ov, 0, sizeof ov);
     ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!ov.hEvent) {
@@ -382,13 +387,13 @@ static int usb_send(void *ctx, const u8 *pkt, unsigned len)
         setup.Value = 0;
         setup.Index = l->iface;
         setup.Length = (USHORT)(len - 1u);
-        return usb_finish(l, WinUsb_ControlTransfer(l->usb, setup, (PUCHAR)(pkt + 1), len - 1u, NULL, &ov), &ov);
+        return usb_finish(l, WinUsb_ControlTransfer(l->usb, setup, l->wr, len - 1u, NULL, &ov), &ov);
     }
     if (pkt[0] != NG_HCI_ACL) {
         CloseHandle(ov.hEvent);
         return 1; /* SCO is on the isochronous interface, not used */
     }
-    return usb_finish(l, WinUsb_WritePipe(l->usb, l->ep_acl_out, (PUCHAR)(pkt + 1), len - 1u, NULL, &ov), &ov);
+    return usb_finish(l, WinUsb_WritePipe(l->usb, l->ep_acl_out, l->wr, len - 1u, NULL, &ov), &ov);
 }
 
 /* Collects what pipe k has read, and starts its next read. Returns 0 when
@@ -453,7 +458,7 @@ static int open_usb(NgBtHostLink *l, const char *spec, char *err, int errlen)
     unsigned vid = 0, pid = 0;
     int n, i, k;
     if (*spec && SDL_sscanf(spec, ":%4x:%4x", &vid, &pid) != 2) {
-        SDL_snprintf(err, errlen, "give usb or usb:VVVV:PPPP (hexadecimal vendor and product id)");
+        SDL_snprintf(err, (size_t)errlen, "give usb or usb:VVVV:PPPP (hexadecimal vendor and product id)");
         return 0;
     }
     n = usb_find(found, 16);
@@ -466,7 +471,7 @@ static int open_usb(NgBtHostLink *l, const char *spec, char *err, int errlen)
         }
     }
     if (i == n) {
-        SDL_snprintf(err, errlen,
+        SDL_snprintf(err, (size_t)errlen,
                      "no USB Bluetooth controller bound to WinUSB%s (bind one with Zadig; Windows can then "
                      "no longer use it)",
                      *spec ? " with that id" : "");
@@ -485,7 +490,7 @@ static int open_usb(NgBtHostLink *l, const char *spec, char *err, int errlen)
         CloseHandle(l->file);
         l->usb = NULL;
         l->file = INVALID_HANDLE_VALUE;
-        SDL_snprintf(err, errlen, "out of memory");
+        SDL_snprintf(err, (size_t)errlen, "out of memory");
         return 0;
     }
     l->kind = LINK_USB;
@@ -630,7 +635,7 @@ static int hci_recv(void *ctx, u8 *buf, unsigned cap)
     NgBtHostLink *l = (NgBtHostLink *)ctx;
     ssize_t n = read(l->fd, buf, cap);
     if (n < 0) {
-        return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? 0 : -1;
+        return errno == EAGAIN || errno == EINTR ? 0 : -1;
     }
     return n == 0 ? -1 : (int)n;
 }
@@ -641,7 +646,7 @@ static int open_hci(NgBtHostLink *l, const char *spec, char *err, int errlen)
     int dev = SDL_atoi(spec);
     l->fd = socket(NG_AF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, NG_BTPROTO_HCI);
     if (l->fd < 0) {
-        SDL_snprintf(err, errlen, "no Bluetooth sockets: %s", strerror(errno));
+        SDL_snprintf(err, (size_t)errlen, "no Bluetooth sockets: %s", strerror(errno));
         return 0;
     }
     SDL_memset(&a, 0, sizeof a);
@@ -649,8 +654,8 @@ static int open_hci(NgBtHostLink *l, const char *spec, char *err, int errlen)
     a.hci_dev = (unsigned short)dev;
     a.hci_channel = NG_HCI_CHANNEL_USR;
     if (bind(l->fd, (struct sockaddr *)&a, sizeof a) < 0) {
-        SDL_snprintf(err, errlen, "cannot take hci%d: %s (it must be down: \"btmgmt -i hci%d power off\" or "
-                                  "\"hciconfig hci%d down\"; the emulator needs CAP_NET_ADMIN)",
+        SDL_snprintf(err, (size_t)errlen, "cannot take hci%d: %s (it must be down: \"btmgmt -i hci%d power off\" or "
+                                          "\"hciconfig hci%d down\"; the emulator needs CAP_NET_ADMIN)",
                      dev, strerror(errno), dev, dev);
         close(l->fd);
         return 0;
@@ -731,7 +736,7 @@ NgBtHostLink *ng_bthost_open(const char *where, char *err, int errlen)
     }
     l = (NgBtHostLink *)SDL_calloc(1, sizeof *l);
     if (!l) {
-        SDL_snprintf(err, errlen, "out of memory");
+        SDL_snprintf(err, (size_t)errlen, "out of memory");
         return NULL;
     }
     l->host.ctx = l;
@@ -744,16 +749,16 @@ NgBtHostLink *ng_bthost_open(const char *where, char *err, int errlen)
 #ifdef _WIN32
         ok = open_usb(l, where + 3, err, errlen);
 #else
-        SDL_snprintf(err, errlen, "USB controllers are reached through WinUSB on Windows; on Linux use hciN");
+        SDL_snprintf(err, (size_t)errlen, "USB controllers are reached through WinUSB on Windows; on Linux use hciN");
 #endif
     } else if (!SDL_strncasecmp(where, "hci", 3) && where[3] >= '0' && where[3] <= '9') {
 #ifdef __linux__
         ok = open_hci(l, where + 3, err, errlen);
 #else
-        SDL_snprintf(err, errlen, "hciN is for Linux; on Windows use usb");
+        SDL_snprintf(err, (size_t)errlen, "hciN is for Linux; on Windows use usb");
 #endif
     } else {
-        SDL_snprintf(err, errlen, "give off, wsl, wsl:BUSID, usb, usb:VVVV:PPPP, hciN or tcp:HOST:PORT");
+        SDL_snprintf(err, (size_t)errlen, "give off, wsl, wsl:BUSID, usb, usb:VVVV:PPPP, hciN or tcp:HOST:PORT");
     }
     if (!ok) {
         SDL_free(l);
@@ -768,14 +773,14 @@ int ng_bthost_check(const char *where, char *name, int namelen, char *err, int e
     NgBtHostLink *l;
     if (wsl_busid(where)) {
         wsl_ids(ids, (int)sizeof ids);
-        SDL_snprintf(name, namelen, "the PC's own controller, lent to WSL while the emulator runs");
+        SDL_snprintf(name, (size_t)namelen, "the PC's own controller, lent to WSL while the emulator runs");
         return ng_btwsl_check(wsl_busid(where), ids, err, errlen);
     }
     l = ng_bthost_open(where, err, errlen);
     if (!l) {
         return 0;
     }
-    SDL_snprintf(name, namelen, "%s", l->name);
+    SDL_snprintf(name, (size_t)namelen, "%s", l->name);
     ng_bthost_close(l);
     return 1;
 }

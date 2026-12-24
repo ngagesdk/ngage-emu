@@ -547,8 +547,8 @@ static u16 loop_bit(u16 in, unsigned to, unsigned from, u16 latch)
  * GENIO 1, right 2, down 10, select 11, left 13 (all port A), active low,
  * and their group 3 bits 5, 7, 1, 2 and 3. [HYP] Interrupts are raised
  * when a line goes low: the matrix one when an enabled row does. */
-#define KP_D(n)      (1u << (n))        /* port D pin n */
-#define KP_E(n)      (1u << (5u + (n))) /* port E pin n */
+#define KP_D(n)      (1u << (n))       /* port D pin n */
+#define KP_E(n)      (1u << (5 + (n))) /* port E pin n */
 #define KP_G19       (1u << 11)
 #define KP_ROWS      0x07E0u
 #define KP_PORT_D    0x150400u
@@ -639,7 +639,7 @@ static u16 kp_port_levels(const NgAsic *a, int p)
 {
     u32 low = kp_lines_low(a);
     u16 drive = a->port_mode[p][0];
-    u16 lv = (u16)((a->port_data[p] & drive) | (0xFFu & ~drive));
+    u16 lv = (u16)((a->port_data[p] & drive) | (0xFFu & ~(u32)drive));
     int n;
     for (n = 0; n < (p ? 6 : 5); n++) {
         if (low & (p ? KP_E(n) : KP_D(n))) {
@@ -710,7 +710,7 @@ static void kp_write(NgAsic *a, u32 off, u16 v)
         u8 *m = &a->port_mode[p][r == 2 ? 0 : r == 4 ? 1
                                           : r == 8   ? 2
                                                      : 3];
-        *m = (u8)((*m | (v & 0xFFu)) & ~(v >> 8));
+        *m = (u8)((*m | (v & 0xFFu)) & ~((u32)v >> 8));
     }
     kp_update(a);
 }
@@ -2883,7 +2883,7 @@ static int slow_read_cycles(const NgAsic *a)
 /* A timer's served flag, and its interrupt source, which follows it. */
 static void timer_serve(NgAsic *a, int n, int on)
 {
-    a->timer[n].served = on;
+    a->timer[n].served = on ? 1u : 0u;
     ng_asic_set_source(a, n, on);
 }
 
@@ -3710,7 +3710,7 @@ static u32 periph_read(void *ctx, u32 off, int size)
     }
     if (size == 2 && off == SBUS + 0x02) {
         if (a->cpu->cycles < a->sbus_busy) {
-            return a->sbus_cmd & (u16)~SBUS_DONE; /* still under way */
+            return a->sbus_cmd & ~SBUS_DONE; /* still under way */
         }
         return a->sbus_cmd;
     }
@@ -3747,7 +3747,7 @@ static u32 onchip_read(void *ctx, u32 off, int size)
         return 0xFFFFFFFFu;
     }
     for (i = size - 1; i >= 0; i--) {
-        v = (v << 8) | a->sram[(o + i) & (NG_SRAM_SIZE - 1)];
+        v = (v << 8) | a->sram[(u32)(o + i) & (NG_SRAM_SIZE - 1)];
     }
     return v;
 }
@@ -3761,7 +3761,7 @@ static void onchip_write(void *ctx, u32 off, u32 v, int size)
         return;
     }
     for (i = 0; i < size; i++) {
-        a->sram[(o + i) & (NG_SRAM_SIZE - 1)] = (u8)(v >> (8 * i));
+        a->sram[(u32)(o + i) & (NG_SRAM_SIZE - 1)] = (u8)(v >> (8 * i));
     }
 }
 

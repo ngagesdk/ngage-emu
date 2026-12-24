@@ -103,7 +103,7 @@ static const char *last_error(const GuiApp *a)
     return NULL;
 }
 
-SDL_Process *gui_spawn(const GuiApp *a, char *const *args, int talk)
+SDL_Process *gui_spawn(const GuiApp *a, char **args, int talk)
 {
     SDL_Environment *env = SDL_CreateEnvironment(true);
     SDL_PropertiesID props = SDL_CreateProperties();
@@ -111,7 +111,7 @@ SDL_Process *gui_spawn(const GuiApp *a, char *const *args, int talk)
     if (env && a->opt.data_dir[0]) {
         SDL_SetEnvironmentVariable(env, "NGAGE_EMU_DATA", a->opt.data_dir, true);
     }
-    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, (void *)args);
+    SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, args);
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ENVIRONMENT_POINTER, env);
     SDL_SetNumberProperty(props, SDL_PROP_PROCESS_CREATE_STDOUT_NUMBER, SDL_PROCESS_STDIO_APP);
     if (talk) {

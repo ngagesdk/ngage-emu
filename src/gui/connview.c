@@ -89,7 +89,7 @@ static void load(GuiApp *a)
 static void command(GuiApp *a, const char *name, const char *value)
 {
     GuiConn *c = &a->conn;
-    char *args[4];
+    char *args[4], verb[32], arg[GUI_PATH + 32];
     if (c->tool) {
         return;
     }
@@ -98,8 +98,10 @@ static void command(GuiApp *a, const char *name, const char *value)
         return;
     }
     args[0] = a->opt.emulator;
-    args[1] = (char *)name;
-    args[2] = value && value[0] ? (char *)value : NULL;
+    SDL_strlcpy(verb, name, sizeof verb);
+    SDL_strlcpy(arg, value ? value : "", sizeof arg);
+    args[1] = verb;
+    args[2] = arg[0] ? arg : NULL;
     args[3] = NULL;
     c->out[0] = 0;
     c->tool = gui_spawn(a, args, 0);
@@ -314,7 +316,7 @@ static void answer(GuiApp *a, int arg)
     nk_layout_row_dynamic(ctx, GUI_ROW_H, 1);
     nk_labelf(ctx, NK_TEXT_LEFT, "%s%s", c->doing, c->tool ? " ..." : "");
     nk_layout_row_dynamic(ctx, 170, 1);
-    nk_edit_string_zero_terminated(ctx, NK_EDIT_BOX | NK_EDIT_READ_ONLY | NK_EDIT_SELECTABLE | NK_EDIT_CLIPBOARD, c->out,
+    nk_edit_string_zero_terminated(ctx, (nk_flags)NK_EDIT_BOX | NK_EDIT_READ_ONLY | NK_EDIT_SELECTABLE | NK_EDIT_CLIPBOARD, c->out,
                                    (int)sizeof c->out, nk_filter_default);
 }
 

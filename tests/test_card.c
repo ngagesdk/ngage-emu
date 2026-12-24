@@ -1320,7 +1320,7 @@ static void test_ecp(void)
     CHECK("ecp default differs", ng_ecp_matches(cid, t_one), 0);
     ng_ecp_apply(cid, t_one, 0);
     CHECK("ecp applied", ng_ecp_matches(cid, t_one), 1);
-    CHECK("ecp crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
+    CHECK("ecp crc", cid[15], ng_crc7_byte(cid, 15));
     CHECK("ecp mid kept", cid[0], ng_cid_default[0]);
     CHECK("ecp revision", cid[9], 0x01);
     CHECK("ecp serial kept", memcmp(cid + 10, ng_cid_default + 10, 4), 0);
@@ -1329,7 +1329,7 @@ static void test_ecp(void)
     cid[9] = 0x23;
     ng_ecp_apply(cid, t_one, 1);
     CHECK("ecp genuine revision kept", cid[9], 0x23);
-    CHECK("ecp genuine crc", cid[15], (ng_crc7(cid, 15) << 1) | 1);
+    CHECK("ecp genuine crc", cid[15], ng_crc7_byte(cid, 15));
 
     /* Glimmerati: nc.dat decrypted with its cwivenc.dat gives these bytes,
        whose token is bytes 1-8 of a real Glimmerati card's CID. */

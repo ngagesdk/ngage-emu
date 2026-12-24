@@ -48,7 +48,7 @@ typedef struct FakeModem
 static void say(FakeModem *f, const char *s)
 {
     size_t n = strlen(s);
-    if (f->out_n + n < sizeof f->out) {
+    if ((size_t)f->out_n + n < sizeof f->out) {
         memcpy(f->out + f->out_n, s, n);
         f->out_n += (int)n;
     }

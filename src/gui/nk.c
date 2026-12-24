@@ -1,5 +1,5 @@
-/* The code of Nuklear and of its SDL3 renderer backend (nk.h); built
- * without warnings, since none of it is ours. */
+/* The code of Nuklear and of its SDL3 renderer backend (nk.h). None of it is
+ * ours, so it is built like the other dependencies, without our warnings. */
 #include <SDL3/SDL.h>
 
 #define STBTT_ifloor(x)  ((int)SDL_floor(x))
@@ -26,10 +26,3 @@
 #define NK_IMPLEMENTATION
 #define NK_SDL3_RENDERER_IMPLEMENTATION
 #include "nk.h"
-
-/* str has NK_MAX_NUMBER_BUFFER bytes. */
-char *gui_dtoa(char *str, double d)
-{
-    SDL_snprintf(str, NK_MAX_NUMBER_BUFFER, "%.17g", d);
-    return str;
-}

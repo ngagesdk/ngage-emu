@@ -190,7 +190,7 @@ u16 ng_btcpu_link_read(NgBtCpu *b, u32 reg)
             R(0x784) = (u16)(R(0x784) + 2u);
             R(0x798) = R(0x798) > 2u ? (u16)(R(0x798) - 2u) : 0u;
             if (!R(0x798)) {
-                b->ph_status &= (u16)~0x0010u;
+                b->ph_status = (u16)(b->ph_status & ~0x0010u);
                 ic_latch(b, IC_TXDONE);
             }
         }
@@ -200,15 +200,15 @@ u16 ng_btcpu_link_read(NgBtCpu *b, u32 reg)
         break;
     case 6:
         v = b->ph_status;
-        b->ph_status &= (u16)((v & 0x0100u) ? ~0x0100u : ~0x0004u);
+        b->ph_status = (u16)(v & ~((v & 0x0100u) ? 0x0100u : 0x0004u));
         break;
     case 8:
         v = b->ph_hdr;
-        b->ph_status &= (u16)~0x0040u;
+        b->ph_status = (u16)(b->ph_status & ~0x0040u);
         break;
     case 9:
         v = b->ph_reason;
-        b->ph_status &= (u16)~0x0080u;
+        b->ph_status = (u16)(b->ph_status & ~0x0080u);
         break;
     default:
         break;
@@ -320,7 +320,7 @@ static void io_write(void *ctx, u32 off, u32 v, int size)
     /* [HYP] the serial link at 0x608C0 (the radio's?): writing +16h
      * starts a transfer, bit 0 there is busy; it finishes at once */
     if (off == 0x8D6u) {
-        b->io[i] &= (u16)~1u;
+        b->io[i] = (u16)(b->io[i] & ~1u);
     }
     /* [HYP] 0x60500 bit 5: the firmware's software reset (its fatal
      * handler 0xEFE0, which HCI_Reset also goes through, and 0xD4D8) */
