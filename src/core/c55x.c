@@ -1,4 +1,5 @@
 #include "c55x.h"
+#include "alu.h"
 #include "c55x_int.h"
 #include "log.h"
 
@@ -6,6 +7,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Rare paths kept out of their callers, whose registers they would cost. */
+#if defined(__GNUC__) || defined(__clang__)
+#define NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define NOINLINE __declspec(noinline)
+#else
+#define NOINLINE
+#endif
 
 /* ---- the opcode table [ISA Table 6-1] ---- */
 
@@ -30,21 +40,40 @@ static const C55xOp ops[] = {
 typedef struct Insn Insn;
 typedef int (*Handler)(C55x *c, Insn *in);
 
-/* One decoded instruction. */
+/* The longest opcode, without operand extension. */
+#define OP_BYTES 6
+
+/* One decoded instruction, in half a cache line: a pair fills one. */
 struct Insn
 {
-    const C55xOp *op;
     Handler fn;
-    u32 pc;           /* its byte address */
-    u32 next;         /* the address after it, or after the pair it is in */
-    u32 ext;          /* the Smem operand's extension (k16, K16 or k23) */
-    s16 smem;         /* the AAAAAAAI byte, or -1 */
-    u8 len;           /* opcode + extension + qualifier bytes */
-    u8 mmap;          /* mmap() qualifier */
-    u8 port;          /* readport()/writeport() qualifier */
-    u8 circ;          /* .LR/.CR qualifier: 0 as ST2_55 says, or CIRC_* */
-    u8 dual;          /* one half of a soft-dual pair: dual AR addressing */
-    u8 b[INSN_BYTES]; /* bytes from pc on */
+    u32 pc;         /* its byte address */
+    u32 next;       /* the address after it, or after the pair it is in */
+    u32 ext;        /* the Smem operand's extension (k16, K16 or k23) */
+    s16 smem;       /* the AAAAAAAI byte, or -1 */
+    u16 row;        /* its row in ops[] */
+    u8 len;         /* opcode + extension + qualifier bytes */
+    u8 mmap : 1;    /* mmap() qualifier */
+    u8 port : 1;    /* readport()/writeport() qualifier */
+    u8 circ : 2;    /* .LR/.CR qualifier: 0 as ST2_55 says, or CIRC_* */
+    u8 dual : 1;    /* one half of a soft-dual pair: dual AR addressing */
+    u8 ea : 3;      /* EA_* */
+    u8 b[OP_BYTES]; /* bytes from pc on */
+};
+
+static const C55xOp *op_of(const Insn *in)
+{
+    return &ops[in->row];
+}
+
+/* Insn.ea: Smem operands without a qualifier smem_ea has a short way for. */
+enum
+{
+    EA_OTHER = 0,
+    EA_SP,    /* direct, from SP under CPL */
+    EA_AR,    /* *ARn */
+    EA_AR_K,  /* *ARn(#K16) */
+    EA_AR_MOD /* *ARn+, *ARn- */
 };
 
 enum
@@ -56,23 +85,28 @@ enum
 /* What runs in one step: an instruction or a parallel pair. */
 typedef struct Slot
 {
-    u32 pc;   /* its byte address, C55X_NO_PC for none */
-    u32 end;  /* the address after it */
-    u8 pair;  /* PAIR_* */
-    u8 early; /* the register (4-15) a loads before b reads it, see order_pair */
     Insn a, b;
 } Slot;
+
+/* A step's address, and what is to know before running it. */
+typedef struct Tag
+{
+    u32 pc;   /* its byte address, C55X_NO_PC for none */
+    u8 pair;  /* PAIR_* */
+    u8 early; /* the register (4-15) a loads before b reads it, see set_pair */
+} Tag;
 
 enum
 {
     PAIR_NONE = 0,
     PAIR_BOTH, /* b runs in parallel with a */
+    PAIR_LOW,  /* the same, and a writes_low */
     PAIR_XCC   /* b is an XCC (9Eh) that controls a */
 };
 
 /* The decode cache, by the address of the step. The firmware's code is
  * 1.4 MB, what it runs at a time far smaller. */
-#define SLOTS 8192u
+#define SLOTS 32768u
 /* Bytes before a word a step that includes it can start at: two
  * instructions and the byte looked at after each. */
 #define SLOT_SPAN (2 * INSN_BYTES)
@@ -80,6 +114,7 @@ enum
 struct C55xFast
 {
     Slot slot[SLOTS];
+    Tag tag[SLOTS];
     u8 mark[C55X_RAM_WORDS];
     C55xIdle *idle;
 };
@@ -102,7 +137,7 @@ static int stop(C55x *c, C55xStop code, const char *fmt, ...)
 
 static int unmodelled(C55x *c, Insn *in, const char *what)
 {
-    return stop(c, C55X_STOP_UNMODELLED, "%s not modelled (%s)", what, in->op ? in->op->syn : "?");
+    return stop(c, C55X_STOP_UNMODELLED, "%s not modelled (%s)", what, op_of(in)->syn);
 }
 
 /* ---- registers ---- */
@@ -377,9 +412,9 @@ static void forget_code(C55x *c, u32 a)
 {
     u32 pc = a + 2, n = pc < SLOT_SPAN + 2 ? pc : SLOT_SPAN + 2;
     while (n--) {
-        Slot *s = &c->fast->slot[slot_index(--pc)];
-        if (s->pc == pc) {
-            s->pc = C55X_NO_PC;
+        Tag *t = &c->fast->tag[slot_index(--pc)];
+        if (t->pc == pc) {
+            t->pc = C55X_NO_PC;
         }
     }
 }
@@ -483,7 +518,7 @@ static int pbyte(C55x *c, u32 a, u8 *v)
     return 0;
 }
 
-static int rd(C55x *c, u32 a, int io, u16 *v)
+static NOINLINE int slow_rd(C55x *c, u32 a, int io, u16 *v)
 {
     if (io) {
         if (c->logging) {
@@ -510,7 +545,17 @@ static int rd(C55x *c, u32 a, int io, u16 *v)
     return 1;
 }
 
-static int wr(C55x *c, u32 a, int io, u16 v)
+NG_ALWAYS_INLINE int rd(C55x *c, u32 a, int io, u16 *v)
+{
+    u32 w = a & 0x7FFFFF;
+    if (is_ram(w) && !(io | c->logging)) {
+        *v = c->ram[w];
+        return 1;
+    }
+    return slow_rd(c, a, io, v);
+}
+
+static NOINLINE int slow_wr(C55x *c, u32 a, int io, u16 v)
 {
     if (io) {
         if (c->logging) {
@@ -537,6 +582,16 @@ static int wr(C55x *c, u32 a, int io, u16 v)
                     (unsigned)v, (unsigned)a);
     }
     return 1;
+}
+
+NG_ALWAYS_INLINE int wr(C55x *c, u32 a, int io, u16 v)
+{
+    u32 w = a & 0x7FFFFF;
+    if (is_ram(w) && c->mark && !(io | c->logging | c->mark[w])) {
+        c->ram[w] = v;
+        return 1;
+    }
+    return slow_wr(c, a, io, v);
 }
 
 /* Long words (Lmem) [TRM 3.3]: the most significant word at the given
@@ -660,7 +715,7 @@ void c55x_raise(C55x *c, int k)
     }
 }
 
-static int take_interrupt(C55x *c)
+static NOINLINE int take_interrupt(C55x *c)
 {
     u32 pend = ((u32)(c->mmr[C55X_IFR1] & c->mmr[C55X_IER1] & 0x7FF) << 16) |
                (u32)(c->mmr[C55X_IFR0] & c->mmr[C55X_IER0] & 0xFFFC);
@@ -891,7 +946,7 @@ typedef struct
 
 /* ARn (n = 0-7) or CDP (8). Its linear/circular bit in ST2_55 yields to a
  * .LR or .CR qualifier. */
-static int get_ptr(C55x *c, const Insn *in, int n, Ptr *p)
+NG_ALWAYS_INLINE int get_ptr(C55x *c, const Insn *in, int n, Ptr *p)
 {
     p->reg = &c->mmr[n == 8 ? C55X_CDP : C55X_AR0 + n];
     p->base = 0;
@@ -907,7 +962,7 @@ static int get_ptr(C55x *c, const Insn *in, int n, Ptr *p)
         }
         if (!p->size) {
             return stop(c, C55X_STOP_UNMODELLED, "a circular buffer of size 0 not modelled (%s)",
-                        in->op->syn);
+                        op_of(in)->syn);
         }
     }
     return 1;
@@ -915,7 +970,7 @@ static int get_ptr(C55x *c, const Insn *in, int n, Ptr *p)
 
 /* The pointer moved by d. In a circular buffer of R words the N low bits
  * (the smallest N with 2^N > R) go round it and the others stay. */
-static u16 ptr_plus(const Ptr *p, s32 d)
+NG_ALWAYS_INLINE u16 ptr_plus(const Ptr *p, s32 d)
 {
     u32 mask;
     s32 i;
@@ -937,7 +992,7 @@ static u16 ptr_plus(const Ptr *p, s32 d)
 }
 
 /* Where the pointer moved by d points, without its main data page. */
-static u16 ptr_at(const Ptr *p, s32 d)
+NG_ALWAYS_INLINE u16 ptr_at(const Ptr *p, s32 d)
 {
     return (u16)(p->base + ptr_plus(p, d));
 }
@@ -961,7 +1016,7 @@ static u16 ptr_reversed(const Ptr *p, u16 d, int sub)
 
 /* The address of the instruction's Smem (words = 1) or Lmem (words = 2)
  * operand, with the pointer modification done. */
-static int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
+static NOINLINE int other_smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
 {
     int s = in->smem;
     Ptr p;
@@ -1084,6 +1139,27 @@ static int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
     }
 }
 
+/* The same; the common operands go the short way. */
+NG_ALWAYS_INLINE int smem_ea(C55x *c, Insn *in, int words, u32 *addr, int *io)
+{
+    if (in->ea == EA_SP && (ST1 & C55X_ST1_CPL)) {
+        *addr = ((u32)c->mmr[C55X_SPH] << 16) | (u16)(c->mmr[C55X_SP] + (in->smem >> 1));
+        *io = 0;
+        return 1;
+    }
+    if (in->ea >= EA_AR && !((ST2 >> (in->smem >> 5)) & 1)) {
+        int n = in->smem >> 5;
+        u16 *reg = &c->mmr[C55X_AR0 + n];
+        *addr = ((u32)c->arh[n] << 16) | (u16)(*reg + (in->ea == EA_AR_K ? in->ext : 0));
+        if (in->ea == EA_AR_MOD) {
+            *reg = (u16)(*reg + ((in->smem & 0x1F) == 3 ? words : -words));
+        }
+        *io = 0;
+        return 1;
+    }
+    return other_smem_ea(c, in, words, addr, io);
+}
+
 static int smem_rd(C55x *c, Insn *in, u16 *v)
 {
     u32 a;
@@ -1134,7 +1210,7 @@ static int find_op(Insn *in)
     for (i = first[in->b[0]]; i < first[in->b[0] + 1]; i++) {
         const C55xOp *op = &ops[by_first[i]];
         if ((w & op->mask) == op->val) {
-            in->op = op;
+            in->row = (u16)by_first[i];
             in->fn = handler_of[by_first[i]] ? handler_of[by_first[i]] : i_unmodelled;
             return 1;
         }
@@ -1142,14 +1218,33 @@ static int find_op(Insn *in)
     return 0;
 }
 
+static void set_ea(Insn *in)
+{
+    int s = in->smem;
+    in->ea = EA_OTHER;
+    if (s < 0 || in->mmap || in->port || in->circ) {
+        return;
+    }
+    if (!(s & 1)) {
+        in->ea = EA_SP;
+    } else if ((s & 0x1F) == 1) {
+        in->ea = EA_AR;
+    } else if ((s & 0x1F) == 0x0D) {
+        in->ea = EA_AR_K;
+    } else if ((s & 0x1F) == 3 || (s & 0x1F) == 5) {
+        in->ea = EA_AR_MOD;
+    }
+}
+
 static int decode(C55x *c, u32 pc, Insn *in)
 {
     int k, nb;
+    u8 b[INSN_BYTES] = { 0 };
     memset(in, 0, sizeof *in);
     in->pc = pc;
     in->smem = -1;
     for (k = 0; k < INSN_BYTES; k++) {
-        if (!pbyte(c, pc + (u32)k, &in->b[k])) {
+        if (!pbyte(c, pc + (u32)k, &b[k])) {
             if (k == 0) {
                 return stop(c, C55X_STOP_BUS, "fetch from %06X outside the modelled memory",
                             (unsigned)pc);
@@ -1157,23 +1252,24 @@ static int decode(C55x *c, u32 pc, Insn *in)
             break; /* the rest reads 0; an instruction that needs it stops below */
         }
     }
+    memcpy(in->b, b, sizeof in->b);
     if (!find_op(in)) {
         return stop(c, C55X_STOP_UNMODELLED, "undefined opcode %02X %02X %02X at %06X",
                     in->b[0], in->b[1], in->b[2], (unsigned)pc);
     }
-    nb = in->op->bytes;
+    nb = op_of(in)->bytes;
     in->len = (u8)nb;
-    if (in->op->smem >= 0) {
+    if (op_of(in)->smem >= 0) {
         int e;
-        in->smem = in->b[in->op->smem / 8];
+        in->smem = in->b[op_of(in)->smem / 8];
         e = ext_bytes(in->smem);
         for (k = 0; k < e; k++) {
-            in->ext = (in->ext << 8) | in->b[nb + k];
+            in->ext = (in->ext << 8) | b[nb + k];
         }
         in->len = (u8)(in->len + e);
     }
     if (in->len < INSN_BYTES) {
-        u8 q = in->b[in->len];
+        u8 q = b[in->len];
         if (q == 0x98) {
             in->mmap = 1;
             in->len++;
@@ -1186,6 +1282,7 @@ static int decode(C55x *c, u32 pc, Insn *in)
         }
     }
     in->next = (pc + (u32)in->len) & 0xFFFFFF;
+    set_ea(in);
     return 1;
 }
 
@@ -1230,10 +1327,10 @@ static int decode_dual(C55x *c, u32 pc, Insn *x, Insn *y)
     for (k = 2; k < 6; k++) {
         x->b[k] = b[at + k - 2];
     }
-    if (!find_op(x) || x->op->smem != 8) {
+    if (!find_op(x) || op_of(x)->smem != 8) {
         return 0;
     }
-    x->len = (u8)x->op->bytes;
+    x->len = (u8)op_of(x)->bytes;
     at += x->len - 2;
     if (modify) {
         y->smem = -1;
@@ -1252,26 +1349,28 @@ static int decode_dual(C55x *c, u32 pc, Insn *x, Insn *y)
         for (k = 2; k < 6; k++) {
             y->b[k] = b[at + k - 2];
         }
-        if (!find_op(y) || y->op->smem != 8) {
+        if (!find_op(y) || op_of(y)->smem != 8) {
             return 0;
         }
-        y->len = (u8)y->op->bytes;
+        y->len = (u8)op_of(y)->bytes;
         at += y->len - 2;
     }
     x->next = y->next = (pc + (u32)at) & 0xFFFFFF;
+    set_ea(x);
+    set_ea(y);
     return 1;
 }
 
 /* Whether an instruction writes its memory operand: the last one named. */
 static int stores(const Insn *in)
 {
-    const char *last = strrchr(in->op->syn, ',');
-    return (last && strstr(last, "mem")) || !strncmp(in->op->syn, "POP", 3);
+    const char *last = strrchr(op_of(in)->syn, ',');
+    return (last && strstr(last, "mem")) || !strncmp(op_of(in)->syn, "POP", 3);
 }
 
 static int par_bit(const Insn *in)
 {
-    int p = in->op->par;
+    int p = op_of(in)->par;
     return p >= 0 && ((in->b[p / 8] >> (7 - p % 8)) & 1);
 }
 
@@ -1636,71 +1735,84 @@ static s64 ac_cmp(C55x *c, int n, int uns)
 
 /* ---- Xmem/Ymem (dual AR indirect) [ISA Table 6-2, MMM] ---- */
 
-static int xmem_ea(C55x *c, Insn *in, int n, int mod, int words, u32 *addr)
+/* What an MMM field adds to ARn after its use: words (1, 2), T0 (3, 5) or
+ * T1 (4, 6), negated in 2, 5 and 6. 7 is *ARn(T0), which adds nothing. */
+NG_ALWAYS_INLINE s32 xmem_step(const C55x *c, int mod, int words)
+{
+    static const s8 of_words[8] = { 0, 1, -1 }, of_t0[8] = { 0, 0, 0, 1, 0, -1 },
+                    of_t1[8] = { 0, 0, 0, 0, 1, 0, -1 };
+    s32 t0 = (s16)c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
+    s32 t1 = (s16)c->mmr[C55X_T0 + 1];
+    return words * of_words[mod] + t0 * of_t0[mod] + t1 * of_t1[mod];
+}
+
+/* The address of ARn as mod says, and the register after it. */
+NG_ALWAYS_INLINE int circular_xmem(C55x *c, Insn *in, int n, int mod, int words, u32 *addr,
+                                   u16 *after)
 {
     s16 t0 = (s16)c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
-    s16 t1 = (s16)c->mmr[C55X_T0 + 1];
-    u32 hi = (u32)c->arh[n] << 16;
     Ptr p;
     if (!get_ptr(c, in, n, &p)) {
         return 0;
     }
-    *addr = hi | ptr_at(&p, 0);
-    switch (mod) {
-    case 0:
-        break;
-    case 1:
-        *p.reg = ptr_plus(&p, words);
-        break;
-    case 2:
-        *p.reg = ptr_plus(&p, -words);
-        break;
-    case 3:
-        *p.reg = ptr_plus(&p, t0);
-        break;
-    case 4:
-        *p.reg = ptr_plus(&p, t1);
-        break;
-    case 5:
-        *p.reg = ptr_plus(&p, -t0);
-        break;
-    case 6:
-        *p.reg = ptr_plus(&p, -t1);
-        break;
-    default:
-        *addr = hi | ptr_at(&p, t0);
-        break;
+    *addr = ((u32)c->arh[n] << 16) | ptr_at(&p, mod == 7 ? t0 : 0);
+    *after = ptr_plus(&p, xmem_step(c, mod, words));
+    return 1;
+}
+
+/* xy_ea with a circular pointer. */
+static NOINLINE int circular_xy_ea(C55x *c, Insn *in, int words, u32 *xa, u32 *ya)
+{
+    int x = in->b[1] >> 5, xm = (in->b[1] >> 2) & 7;
+    int y = ((in->b[1] & 3) << 1) | (in->b[2] >> 7), ym = (in->b[2] >> 4) & 7;
+    u16 *ar = &c->mmr[C55X_AR0], x0 = ar[x], x1, y1;
+    if (!circular_xmem(c, in, x, xm, words, xa, &x1) ||
+        !circular_xmem(c, in, y, ym, words, ya, &y1)) {
+        return 0;
+    }
+    ar[y] = y1;
+    if (x1 != x0) {
+        ar[x] = x1;
     }
     return 1;
 }
 
 /* The X and Y operands of an 8xh instruction: XXXMMMYY YMMMxxxx. Both
  * addresses come from the registers as they were before the instruction. */
-static int xy_ea(C55x *c, Insn *in, int words, u32 *xa, u32 *ya)
+NG_ALWAYS_INLINE int xy_ea(C55x *c, Insn *in, int words, u32 *xa, u32 *ya)
 {
     int x = in->b[1] >> 5, xm = (in->b[1] >> 2) & 7;
     int y = ((in->b[1] & 3) << 1) | (in->b[2] >> 7), ym = (in->b[2] >> 4) & 7;
-    u16 *ar = &c->mmr[C55X_AR0], old = ar[x], after;
-    if (!xmem_ea(c, in, x, xm, words, xa)) {
-        return 0;
+    u16 *ar = &c->mmr[C55X_AR0], x0 = ar[x], y0 = ar[y], t0, dx, dy;
+    if (in->circ | (ST2 & ((1u << x) | (1u << y)))) {
+        return circular_xy_ea(c, in, words, xa, ya);
     }
-    after = ar[x];
-    ar[x] = old;
-    if (!xmem_ea(c, in, y, ym, words, ya)) {
-        return 0;
-    }
-    if (after != old) {
-        ar[x] = after;
+    t0 = c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
+    dx = (u16)xmem_step(c, xm, words);
+    dy = (u16)xmem_step(c, ym, words);
+    *xa = ((u32)c->arh[x] << 16) | (u16)(x0 + (xm == 7 ? t0 : 0));
+    *ya = ((u32)c->arh[y] << 16) | (u16)(y0 + (ym == 7 ? t0 : 0));
+    ar[y] = (u16)(y0 + dy);
+    if (dx) { /* one register for both: Xmem's change stays */
+        ar[x] = (u16)(x0 + dx);
     }
     return 1;
 }
 
 /* The coefficient operand Cmem: *CDP, *CDP+, *CDP-, *(CDP + T0) (AR0 for
  * T0 under C54CM) [ISA Table 6-2, mm]. */
-static int cmem_ea(C55x *c, Insn *in, int words, u32 *addr)
+NG_ALWAYS_INLINE int cmem_ea(C55x *c, Insn *in, int words, u32 *addr)
 {
     int mm = in->b[2] & 3;
     Ptr p;
+    if (!(in->circ | (ST2 & C55X_ST2_CDPLC))) {
+        u16 *reg = &c->mmr[C55X_CDP], t0 = c->mmr[ST1 & C55X_ST1_C54CM ? C55X_AR0 : C55X_T0];
+        *addr = ((u32)c->mmr[C55X_CDPH] << 16) | *reg;
+        *reg = (u16)(*reg + (mm == 3 ? t0 : mm == 1 ? words
+                                        : mm        ? -words
+                                                    : 0));
+        return 1;
+    }
     if (!get_ptr(c, in, 8, &p)) {
         return 0;
     }
@@ -3363,7 +3475,7 @@ enum
     MU_MAC16
 };
 
-static s64 mac_unit(C55x *c, int op, int n, s64 p, int rnd, int m40)
+NG_ALWAYS_INLINE s64 mac_unit(C55x *c, int op, int n, s64 p, int rnd, int m40)
 {
     s64 acc = op == MU_MPY ? 0 : acc40(c, n);
     if (op == MU_MAC16) {
@@ -3377,36 +3489,51 @@ static s64 mac_unit(C55x *c, int op, int n, s64 p, int rnd, int m40)
  * unsigned, the second Cmem, and the first DD is ACx [IMG: the 32 x 32-bit
  * multiplies at 021079-02108D, whose low words are the unsigned ones, only
  * work this way]. */
-static int i_dual_mac(C55x *c, Insn *in)
+NG_ALWAYS_INLINE int dual_mac(C55x *c, Insn *in, int x_op, int y_op)
 {
-    static const u8 unit[4][4][2] = {
-        { { MU_MPY, MU_MPY }, { MU_MAC, MU_MPY }, { MU_MAS, MU_MPY }, { MU_NONE, MU_MPY } },
-        { { MU_MAC, MU_MAC }, { MU_MAS, MU_MAC }, { MU_MAC16, MU_MAC }, { MU_NONE, MU_MAC } },
-        { { MU_MAS, MU_MAC16 }, { MU_NONE, MU_MAC16 }, { MU_MPY, MU_MAC16 }, { MU_MAC16, MU_MAC16 } },
-        { { MU_NONE, MU_MAS }, { MU_MAS, MU_MAS }, { 0, 0 }, { 0, 0 } },
-    };
-    const u8 *u = unit[in->b[0] - 0x82][(in->b[2] >> 2) & 3];
     int b = in->b[3], x_acc = (b >> 4) & 3, y_acc = (b >> 2) & 3, rnd = b & 1;
     int m40 = (b & 2) || (ST1 & C55X_ST1_M40);
     u32 xa, ya, ca;
     u16 x = 0, y, k;
     s32 kv;
     s64 rx = 0, ry;
-    if (!xy_ea(c, in, 1, &xa, &ya) || !cmem_ea(c, in, 1, &ca) || (u[0] && !rd(c, xa, 0, &x)) ||
+    if (!xy_ea(c, in, 1, &xa, &ya) || !cmem_ea(c, in, 1, &ca) || (x_op && !rd(c, xa, 0, &x)) ||
         !rd(c, ya, 0, &y) || !rd(c, ca, 0, &k)) {
         return 0;
     }
     kv = b & 0x40 ? (s32)k : (s16)k;
-    if (u[0]) {
-        rx = mac_unit(c, u[0], x_acc, mul17(c, b & 0x80 ? (s32)x : (s16)x, kv), rnd, m40);
+    if (x_op) {
+        rx = mac_unit(c, x_op, x_acc, mul17(c, b & 0x80 ? (s32)x : (s16)x, kv), rnd, m40);
     }
-    ry = mac_unit(c, u[1], y_acc, mul17(c, b & 0x80 ? (s32)y : (s16)y, kv), rnd, m40);
-    if (u[0]) {
+    ry = mac_unit(c, y_op, y_acc, mul17(c, b & 0x80 ? (s32)y : (s16)y, kv), rnd, m40);
+    if (x_op) {
         put_acc(c, x_acc, rx);
     }
     put_acc(c, y_acc, ry);
     return 1;
 }
+
+/* One function for each pair of operations: dual_ACx_ACy, "none" for
+ * AMAR Xmem. */
+#define DUAL_MAC(name, x_op, y_op)          \
+    static int name(C55x *c, Insn *in)      \
+    {                                       \
+        return dual_mac(c, in, x_op, y_op); \
+    }
+DUAL_MAC(dual_mpy_mpy, MU_MPY, MU_MPY)
+DUAL_MAC(dual_mac_mpy, MU_MAC, MU_MPY)
+DUAL_MAC(dual_mas_mpy, MU_MAS, MU_MPY)
+DUAL_MAC(dual_none_mpy, MU_NONE, MU_MPY)
+DUAL_MAC(dual_mac_mac, MU_MAC, MU_MAC)
+DUAL_MAC(dual_mas_mac, MU_MAS, MU_MAC)
+DUAL_MAC(dual_mac16_mac, MU_MAC16, MU_MAC)
+DUAL_MAC(dual_none_mac, MU_NONE, MU_MAC)
+DUAL_MAC(dual_mas_mac16, MU_MAS, MU_MAC16)
+DUAL_MAC(dual_none_mac16, MU_NONE, MU_MAC16)
+DUAL_MAC(dual_mpy_mac16, MU_MPY, MU_MAC16)
+DUAL_MAC(dual_mac16_mac16, MU_MAC16, MU_MAC16)
+DUAL_MAC(dual_none_mas, MU_NONE, MU_MAS)
+DUAL_MAC(dual_mas_mas, MU_MAS, MU_MAS)
 
 /* AMAR Xmem, Ymem, Cmem */
 static int i_amar_xyc(C55x *c, Insn *in)
@@ -4169,20 +4296,20 @@ static const HandlerOf handlers[] = {
     { "10000001XXXMMMYYYMMM00DD", i_81 },
     { "10000001XXXMMMYYYMMM01DD", i_81 },
     { "10000001XXXMMMYYYMMM10DD", i_81 },
-    { "10000010XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
-    { "10000010XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
-    { "10000010XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
-    { "10000010XXXMMMYYYMMM11mmuuxxDDg%", i_dual_mac },
-    { "10000011XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
-    { "10000011XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
-    { "10000011XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
-    { "10000011XXXMMMYYYMMM11mmuuxxDDg%", i_dual_mac },
-    { "10000100XXXMMMYYYMMM00mmuuDDDDg%", i_dual_mac },
-    { "10000100XXXMMMYYYMMM01mmuuxxDDg%", i_dual_mac },
-    { "10000100XXXMMMYYYMMM10mmuuDDDDg%", i_dual_mac },
-    { "10000100XXXMMMYYYMMM11mmuuDDDDg%", i_dual_mac },
-    { "10000101XXXMMMYYYMMM00mmuuxxDDg%", i_dual_mac },
-    { "10000101XXXMMMYYYMMM01mmuuDDDDg%", i_dual_mac },
+    { "10000010XXXMMMYYYMMM00mmuuDDDDg%", dual_mpy_mpy },
+    { "10000010XXXMMMYYYMMM01mmuuDDDDg%", dual_mac_mpy },
+    { "10000010XXXMMMYYYMMM10mmuuDDDDg%", dual_mas_mpy },
+    { "10000010XXXMMMYYYMMM11mmuuxxDDg%", dual_none_mpy },
+    { "10000011XXXMMMYYYMMM00mmuuDDDDg%", dual_mac_mac },
+    { "10000011XXXMMMYYYMMM01mmuuDDDDg%", dual_mas_mac },
+    { "10000011XXXMMMYYYMMM10mmuuDDDDg%", dual_mac16_mac },
+    { "10000011XXXMMMYYYMMM11mmuuxxDDg%", dual_none_mac },
+    { "10000100XXXMMMYYYMMM00mmuuDDDDg%", dual_mas_mac16 },
+    { "10000100XXXMMMYYYMMM01mmuuxxDDg%", dual_none_mac16 },
+    { "10000100XXXMMMYYYMMM10mmuuDDDDg%", dual_mpy_mac16 },
+    { "10000100XXXMMMYYYMMM11mmuuDDDDg%", dual_mac16_mac16 },
+    { "10000101XXXMMMYYYMMM00mmuuxxDDg%", dual_none_mas },
+    { "10000101XXXMMMYYYMMM01mmuuDDDDg%", dual_mas_mas },
     { "10000101XXXMMMYYYMMM10mmxxxxxxxx", i_amar_xyc },
     { "10000101XXXMMMYYYMMM11mmDDx0DDU%", i_firs },
     { "10000101XXXMMMYYYMMM11mmDDx1DDU%", i_firs },
@@ -4383,7 +4510,7 @@ static int quiet_decode(C55x *c, u32 pc, Insn *in)
 {
     int saved = c->stopped, ok;
     c->stopped = C55X_STOP_UNMODELLED; /* stop() then keeps why as it is */
-    ok = decode(c, pc, in) && in->op;
+    ok = decode(c, pc, in);
     c->stopped = saved;
     return ok;
 }
@@ -4392,7 +4519,7 @@ static int quiet_decode(C55x *c, u32 pc, Insn *in)
  * (pointer modifications, and the address-unit instructions). */
 static int address_phase(C55x *c, Insn *in)
 {
-    const char *syn = in->op->syn;
+    const char *syn = op_of(in)->syn;
     u32 a;
     int io;
     if (!strncmp(syn, "AADD", 4) || !strncmp(syn, "ASUB", 4) || !strncmp(syn, "AMOV", 4) ||
@@ -4422,7 +4549,7 @@ static int run_or_skip(C55x *c, Insn *in, int skip)
 
 /* The block-repeat loops at the end of an instruction (pair) from start to
  * end [ISA RPTB]. */
-static void block_repeat(C55x *c, u32 start, u32 end)
+NG_ALWAYS_INLINE void block_repeat(C55x *c, u32 start, u32 end)
 {
     int k;
     u32 rsa, rea;
@@ -4454,26 +4581,38 @@ static void block_repeat(C55x *c, u32 start, u32 end)
     }
 }
 
-/* The CPU registers, for run_pair. */
+/* The CPU registers, for run_pair, as whole words of 64 bits. */
+#define REG_WORDS (C55X_MMRS / 4)
+/* Those with ST0, ST1, the accumulators, ARn, Tn, CDP and DP. */
+#define LOW_WORDS (C55X_BK47 / 4)
+
 typedef struct
 {
-    u16 mmr[C55X_MMRS];
-    u8 arh[8];
-    u32 pc;
+    u64 mmr[REG_WORDS];
+    u64 arh;
 } Regs;
 
-static void save_regs(const C55x *c, Regs *r)
+NG_ALWAYS_INLINE void save_regs(const C55x *c, Regs *r, int words)
 {
-    memcpy(r->mmr, c->mmr, sizeof r->mmr);
-    memcpy(r->arh, c->arh, sizeof r->arh);
-    r->pc = c->pc;
+    int i;
+    for (i = 0; i < words; i++) {
+        memcpy(&r->mmr[i], &c->mmr[4 * i], 8);
+    }
+    memcpy(&r->arh, c->arh, 8);
+}
+
+/* v with each bit b changed from before as b has it. */
+NG_ALWAYS_INLINE u64 merged(u64 v, u64 b, u64 before)
+{
+    u64 mask = b ^ before;
+    return (v & ~mask) | (b & mask);
 }
 
 /* Whether an instruction uses TAx register tax (4-15, as FDDD names it) in
  * the address phase: as a pointer or an index of a memory operand. */
 static int addresses_with(const Insn *in, int tax)
 {
-    const char *syn = in->op->syn;
+    const char *syn = op_of(in)->syn;
     int xmem = strstr(syn, "Xmem") != NULL;
     if (in->fn == i_xcc && !(in->b[1] & 0x80)) {
         return 1; /* its condition is tested in the address phase */
@@ -4498,12 +4637,32 @@ static int address_phase_reg(const Insn *in)
     return in->fn == i_amov_d16 ? in->b[3] >> 4 : -1;
 }
 
+/* Whether an instruction changes no register from BK47 on but through a
+ * memory address. */
+static int writes_low(const Insn *in)
+{
+    static const Handler low[] = {
+        i_mov_ac_lmem, i_mov_lmem_ac, i_addsub_lmem, i_mov_smem_dst, i_mov_src_smem,
+        i_mov_xy, i_mpym, i_aadd, i_amov_d16, i_smem_shiftw, i_store_shifted, i_mov_hi_smem,
+        i_mov_uns_smem, i_addsub_smem, i_addsub_rr, i_addsub_k4, i_addsub_k16, i_mov_k4_dst,
+        i_btst, i_sft_tx, i_sft_acc, i_sft1, i_abs, i_neg, i_cmp_rr, i_logic_rr,
+        i_logic_smem, i_logic_k8, i_acc_shiftw
+    };
+    size_t i;
+    for (i = 0; i < sizeof low / sizeof low[0]; i++) {
+        if (in->fn == low[i]) {
+            return !in->mmap;
+        }
+    }
+    return 0;
+}
+
 /* A pair's order, when one of the two is AADD, AMOV or ASUB: it is done in
  * the address phase [ISA], so the other finds its result where it reads the
  * register as data [IMG: the MP3 decoder's ASUB #40h, AR4 || PSH AR3, AR4
  * at 033A88 must push the AR4 after it]. Memory addresses are made in the
  * same phase, from the registers as they were. */
-static void order_pair(Slot *s)
+static void set_pair(Slot *s, Tag *t)
 {
     int d;
     if (address_phase_reg(&s->a) < 4 && address_phase_reg(&s->b) >= 4) {
@@ -4512,38 +4671,67 @@ static void order_pair(Slot *s)
         s->b = a;
     }
     d = address_phase_reg(&s->a);
-    s->early = (u8)(d >= 4 && address_phase_reg(&s->b) < 0 && !addresses_with(&s->b, d) ? d : 0);
+    t->pair = writes_low(&s->a) ? PAIR_LOW : PAIR_BOTH;
+    t->early = (u8)(d >= 4 && address_phase_reg(&s->b) < 0 && !addresses_with(&s->b, d) ? d : 0);
 }
 
 /* The second instruction of a pair: both read their register operands
  * before either writes [SPRU371F 1.4, the pipeline's read and write
  * phases], so it runs on the registers as they were before the pair (with
- * the one early names already loaded, see order_pair), and
+ * the one early names already loaded, see set_pair), and
  * then each bit takes the second's value where it changed it, else the
  * first's. Memory is shared: a memory operand the first writes and the
  * second reads is not modelled [HYP: no program does that]. */
-static int run_pair(C55x *c, Insn *b, int skip, int early, Regs *before)
+NG_ALWAYS_INLINE int run_second(C55x *c, Insn *b, int skip, int early, Regs *before, int words)
 {
     Regs after_a;
+    u64 v;
     int i, ok;
-    save_regs(c, &after_a);
+    save_regs(c, &after_a, words);
     if (early) {
         int r = early < 8 ? C55X_T0 + early - 4 : C55X_AR0 + early - 8;
-        before->mmr[r] = after_a.mmr[r];
+        memcpy((u8 *)before->mmr + 2 * r, &c->mmr[r], 2);
     }
-    memcpy(c->mmr, before->mmr, sizeof c->mmr);
-    memcpy(c->arh, before->arh, sizeof c->arh);
-    c->pc = after_a.pc;
+    for (i = 0; i < words; i++) {
+        memcpy(&c->mmr[4 * i], &before->mmr[i], 8);
+    }
+    memcpy(c->arh, &before->arh, 8);
+    c->insn_pc = b->pc;
     ok = run_or_skip(c, b, skip);
-    for (i = 0; i < C55X_MMRS; i++) {
-        u16 mask = (u16)(c->mmr[i] ^ before->mmr[i]);
-        c->mmr[i] = (u16)((after_a.mmr[i] & ~mask) | (c->mmr[i] & mask));
+    for (i = 0; i < words; i++) {
+        memcpy(&v, &c->mmr[4 * i], 8);
+        v = merged(after_a.mmr[i], v, before->mmr[i]);
+        memcpy(&c->mmr[4 * i], &v, 8);
     }
-    for (i = 0; i < 8; i++) {
-        u8 mask = (u8)(c->arh[i] ^ before->arh[i]);
-        c->arh[i] = (u8)((after_a.arh[i] & ~mask) | (c->arh[i] & mask));
-    }
+    memcpy(&v, c->arh, 8);
+    v = merged(after_a.arh, v, before->arh);
+    memcpy(c->arh, &v, 8);
     return ok; /* pc: the first's, unless the second branched */
+}
+
+/* A pair of two that run, in the pipeline's order. */
+static NOINLINE int run_pair(C55x *c, Slot *s, int early)
+{
+    Regs before;
+    save_regs(c, &before, REG_WORDS);
+    return s->a.fn(c, &s->a) && run_second(c, &s->b, 0, early, &before, REG_WORDS);
+}
+
+/* The same when the first writes_low: the others need no keeping. */
+static NOINLINE int run_low_pair(C55x *c, Slot *s, int early)
+{
+    Regs before;
+    save_regs(c, &before, LOW_WORDS);
+    return s->a.fn(c, &s->a) && run_second(c, &s->b, 0, early, &before, LOW_WORDS);
+}
+
+/* The same when one or both are skipped. */
+static NOINLINE int run_skipped_pair(C55x *c, Slot *s, int skip, int early)
+{
+    Regs before;
+    save_regs(c, &before, REG_WORDS);
+    return run_or_skip(c, &s->a, skip) &&
+           run_second(c, &s->b, skip, early, &before, REG_WORDS);
 }
 
 static void note_jump(C55x *c, u32 from, u32 to)
@@ -4553,13 +4741,13 @@ static void note_jump(C55x *c, u32 from, u32 to)
     c->jump_n++;
 }
 
-/* Decodes the instruction or pair at pc into s. */
-static int decode_step(C55x *c, u32 pc, Slot *s)
+/* Decodes the instruction or pair at pc into s and t; a.next is then the
+ * address after it. */
+static int decode_step(C55x *c, u32 pc, Slot *s, Tag *t)
 {
-    u32 end;
-    s->pc = C55X_NO_PC;
-    s->pair = PAIR_NONE;
-    s->early = 0;
+    t->pc = C55X_NO_PC;
+    t->pair = PAIR_NONE;
+    t->early = 0;
     if (decode_dual(c, pc, &s->a, &s->b)) {
         /* both read memory before either writes it: the one that loads, if
          * one does, goes first */
@@ -4568,47 +4756,35 @@ static int decode_step(C55x *c, u32 pc, Slot *s)
             s->a = s->b;
             s->b = a;
         }
-        s->pair = PAIR_BOTH;
-        order_pair(s);
-        s->pc = pc;
-        s->end = s->a.next;
+        set_pair(s, t);
+        t->pc = pc;
         return 1;
     }
     if (!decode(c, pc, &s->a)) {
         return 0;
     }
-    end = s->a.next;
-    if (quiet_decode(c, end, &s->b) && pairs_with(&s->a, &s->b)) {
-        end = s->b.next;
-        s->a.next = end;
+    if (quiet_decode(c, s->a.next, &s->b) && pairs_with(&s->a, &s->b)) {
+        s->a.next = s->b.next;
         if (s->b.b[0] == 0x9E) {
-            s->pair = PAIR_XCC;
+            t->pair = PAIR_XCC;
         } else if (s->b.fn != i_nop) { /* a NOP in parallel does nothing */
-            s->pair = PAIR_BOTH;
-            order_pair(s);
+            set_pair(s, t);
         }
     }
-    s->pc = pc;
-    s->end = end;
+    t->pc = pc;
     return 1;
 }
 
-/* The step at pc, from the cache where there is one, else in tmp. */
-static Slot *find_step(C55x *c, u32 pc, Slot *tmp)
+/* Decodes the step at pc into s and t, its place in the cache where there
+ * is one. */
+static NOINLINE int new_step(C55x *c, u32 pc, Slot *s, Tag *t)
 {
-    Slot *s = tmp;
-    if (c->fast) {
-        s = &c->fast->slot[slot_index(pc)];
-        if (s->pc == pc) {
-            return s;
-        }
-    }
-    if (!decode_step(c, pc, s)) {
-        return NULL;
+    if (!decode_step(c, pc, s, t)) {
+        return 0;
     }
     if (c->fast && pc < C55X_RAM_WORDS * 2) {
         /* every byte that decided how it decodes */
-        u32 a = pc / 2, last = (s->end + INSN_BYTES) / 2;
+        u32 a = pc / 2, last = (s->a.next + INSN_BYTES) / 2;
         for (; a <= last && a < C55X_RAM_WORDS; a++) {
             if (c->mark[a] & MARK_OWN) {
                 c55x_idle_drop(c); /* a loop must not write code */
@@ -4616,16 +4792,15 @@ static Slot *find_step(C55x *c, u32 pc, Slot *tmp)
             c->mark[a] |= MARK_CODE;
         }
     }
-    return s;
+    return 1;
 }
 
 /* A step with a pair, a skip or a single repeat. */
-static int complex_step(C55x *c, Slot *s, u32 start)
+static NOINLINE int complex_step(C55x *c, Slot *s, const Tag *tag, u32 start)
 {
-    Regs before;
     Insn *a = &s->a, *b = &s->b;
-    int paired = s->pair == PAIR_BOTH, skip, ok, repeated;
-    u32 end = s->end;
+    int paired = tag->pair == PAIR_BOTH || tag->pair == PAIR_LOW, skip, ok, repeated;
+    u32 end = a->next;
     if (c->rpt_state == 1) {
         c->rpt_state = 2;
     }
@@ -4645,7 +4820,7 @@ static int complex_step(C55x *c, Slot *s, u32 start)
             skip = 1;
         }
     }
-    if (s->pair == PAIR_XCC) { /* instruction || XCC: the XCC decides */
+    if (tag->pair == PAIR_XCC) { /* instruction || XCC: the XCC decides */
         int t = cond(c, b, b->b[1] & 0x7F, &ok);
         if (!ok) {
             c->pc = start;
@@ -4655,13 +4830,12 @@ static int complex_step(C55x *c, Slot *s, u32 start)
             skip = (b->b[1] & 0x80) ? 2 : 1;
         }
     }
-    if (paired) {
-        save_regs(c, &before);
-    }
-    ok = run_or_skip(c, a, skip);
-    if (ok && paired) {
-        c->insn_pc = b->pc;
-        ok = run_pair(c, b, skip, s->early, &before);
+    if (!paired) {
+        ok = run_or_skip(c, a, skip);
+    } else if (skip) {
+        ok = run_skipped_pair(c, s, skip, tag->early);
+    } else {
+        ok = tag->pair == PAIR_LOW ? run_low_pair(c, s, tag->early) : run_pair(c, s, tag->early);
     }
     if (!ok) {
         c->pc = start;
@@ -4683,24 +4857,25 @@ static int complex_step(C55x *c, Slot *s, u32 start)
     return 1;
 }
 
-static int step(C55x *c)
+/* The step at start, decoded as s and tag. */
+NG_ALWAYS_INLINE int run_step(C55x *c, Slot *s, const Tag *tag, u32 start)
 {
-    Slot tmp, *s;
-    u32 start = c->pc, end;
+    u32 end = s->a.next;
+    int ok;
     c->insn_pc = start;
-    s = find_step(c, start, &tmp);
-    if (!s) {
-        return 0;
-    }
-    end = s->end;
     c->pc = end;
     /* [HYP] one cycle an instruction (pair): the pipeline is not modelled
      * (but see run_pair for the order of reads and writes). */
     c->cycles++;
-    if (s->pair | c->rpt_state | c->skip) {
-        return complex_step(c, s, start);
+    if ((tag->pair != PAIR_NONE) | c->rpt_state | c->skip) {
+        if (tag->pair != PAIR_LOW || (c->rpt_state | c->skip)) {
+            return complex_step(c, s, tag, start);
+        }
+        ok = run_low_pair(c, s, tag->early);
+    } else {
+        ok = s->a.fn(c, &s->a);
     }
-    if (!s->a.fn(c, &s->a)) {
+    if (!ok) {
         c->pc = start;
         return 0;
     }
@@ -4711,6 +4886,30 @@ static int step(C55x *c)
         block_repeat(c, start, end);
     }
     return 1;
+}
+
+static NOINLINE int uncached_step(C55x *c)
+{
+    Slot s;
+    Tag t;
+    c->insn_pc = c->pc;
+    return new_step(c, c->pc, &s, &t) && run_step(c, &s, &t, c->pc);
+}
+
+NG_ALWAYS_INLINE int step(C55x *c)
+{
+    u32 pc = c->pc, i = slot_index(pc);
+    struct C55xFast *f = c->fast;
+    if (!f) {
+        return uncached_step(c);
+    }
+    if (f->tag[i].pc != pc) {
+        c->insn_pc = pc;
+        if (!new_step(c, pc, &f->slot[i], &f->tag[i])) {
+            return 0;
+        }
+    }
+    return run_step(c, &f->slot[i], &f->tag[i], pc);
 }
 
 int c55x_step(C55x *c)
@@ -4729,44 +4928,77 @@ void c55x_log_jumps(const C55x *c)
 
 int c55x_interrupt_waits(const C55x *c)
 {
-    return (c->mmr[C55X_IFR0] & c->mmr[C55X_IER0] & 0xFFFC) ||
-           (c->mmr[C55X_IFR1] & c->mmr[C55X_IER1] & 0x7FF);
+    return ((c->mmr[C55X_IFR0] & c->mmr[C55X_IER0] & 0xFFFC) |
+            (c->mmr[C55X_IFR1] & c->mmr[C55X_IER1] & 0x7FF)) != 0;
+}
+
+/* What there is to do before the next step but to run it: an interrupt, the
+ * idle loop. 0 to run the step then, 1 to look again, -1 to end the run. */
+static NOINLINE int between_steps(C55x *c, u64 end)
+{
+    if (c55x_interrupt_waits(c)) {
+        u32 at;
+        if (c->idling) {
+            c55x_settle(c);
+        } else if (c->recording) {
+            c55x_idle_drop(c);
+        }
+        at = c->pc;
+        if (!take_interrupt(c)) {
+            return -1;
+        }
+        if (c->pc != at) {
+            note_jump(c, at, c->pc); /* an interrupt */
+        }
+        return 0;
+    }
+    if (c->idling) {
+        c55x_idle_skip(c, end);
+        return -1;
+    }
+    if (c->pc == c->watch && c55x_idle_resume(c)) {
+        return 1;
+    }
+    if (c->cycles >= c->idle_next) {
+        c55x_idle_record(c, end);
+        if (c->yield) {
+            c->yield = 0;
+            return -1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+/* The cycle up to which only between_steps' other reasons can stop the
+ * steps. */
+static u64 steps_end(const C55x *c, u64 end)
+{
+    return c->idle_next < end ? c->idle_next : end;
 }
 
 C55xStop c55x_run(C55x *c, u64 budget)
 {
-    u64 end = c->cycles + budget;
+    u64 end = c->cycles + budget, until = steps_end(c, end);
     if (c->stopped) {
         return (C55xStop)c->stopped;
     }
-    while (!c->stopped && c->cycles < end) {
-        if (c55x_interrupt_waits(c)) {
-            u32 at;
-            if (c->idling) {
-                c55x_settle(c);
-            } else if (c->recording) {
-                c55x_idle_drop(c);
-            }
-            at = c->pc;
-            if (!take_interrupt(c)) {
+    for (;;) {
+        if ((c->cycles >= until) | c55x_interrupt_waits(c) | c->idling | (c->pc == c->watch)) {
+            int what;
+            if (c->stopped || c->cycles >= end) {
                 break;
             }
-            if (c->pc != at) {
-                note_jump(c, at, c->pc); /* an interrupt */
+            what = between_steps(c, end);
+            until = steps_end(c, end);
+            if (what > 0) {
+                continue;
             }
-        } else if (c->idling) {
-            c55x_idle_skip(c, end);
-            break;
-        } else if (c->pc == c->watch && c55x_idle_resume(c)) {
-            continue;
-        } else if (c->cycles >= c->idle_next) {
-            c55x_idle_record(c, end);
-            if (c->yield) {
-                c->yield = 0;
+            if (what < 0) {
                 break;
             }
-            continue;
         }
+        /* a step that stops the core returns 0 */
         if (!step(c)) {
             break;
         }
@@ -4796,7 +5028,7 @@ struct C55xFast *c55x_fast(C55x *c, struct C55xFast *f)
     c->fast = f;
     c->mark = f->mark;
     for (i = 0; i < SLOTS; i++) {
-        f->slot[i].pc = C55X_NO_PC;
+        f->tag[i].pc = C55X_NO_PC;
     }
     c55x_idle_drop(c);
     c->idle_next = c->cycles;
@@ -4829,7 +5061,7 @@ C55xIdle *c55x_idle_of(const C55x *c)
  * bit pattern (A: the Smem byte, its extension as "ext"): " [A=63 k=1FF8]". */
 static int disasm_fields(const Insn *in, char *out, int cap)
 {
-    const char *bits = in->op->bits;
+    const char *bits = op_of(in)->bits;
     char seen[16];
     int nseen = 0, n = 0, i;
     if (cap < 4) {
@@ -4855,7 +5087,7 @@ static int disasm_fields(const Insn *in, char *out, int cap)
             return cap - 1;
         }
     }
-    if (in->smem >= 0 && in->len > in->op->bytes) {
+    if (in->smem >= 0 && in->len > op_of(in)->bytes) {
         n += snprintf(out + n, (size_t)(cap - n), "%sext=%X", n ? " " : " [", (unsigned)in->ext);
     }
     if (n && n < cap - 1) {
@@ -4891,7 +5123,7 @@ int c55x_disasm(C55x *c, u32 pc, char *out, int cap)
         out[n] = ' ';
     }
     for (i = 0; i < count && n < cap - 1; i++) {
-        n += snprintf(out + n, (size_t)(cap - n), "%s%s%s%s", i ? " || " : "", in[i].op->syn,
+        n += snprintf(out + n, (size_t)(cap - n), "%s%s%s%s", i ? " || " : "", op_of(&in[i])->syn,
                       in[i].mmap ? " (mmap)" : "", in[i].port ? " (port)" : "");
         n += disasm_fields(&in[i], out + n, cap - n);
     }

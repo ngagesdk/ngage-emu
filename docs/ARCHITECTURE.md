@@ -151,7 +151,15 @@ the same result, the same data and the same cycles as the full path:
   starts from the host's).
 - The audio DSP's core (c55x.c) decodes an instruction or parallel pair
   once and keeps it by address; a write to a RAM word that holds decoded
-  code, or to the flash, drops what it decoded there.
+  code, or to the flash, drops what it decoded there. While music plays
+  the core has real work and little to skip, so its paths are written for
+  that: a pair saves only the registers its first half can change, the
+  common address modes and each kind of dual multiply have their own code,
+  and the C5509's timers and serial port slots are worked out only when due
+  or read. 240 million DSP cycles of MP3 decoding, replayed from a
+  snapshot, take 3.6 s instead of 6.2 s (i5-8250U) and end in the same
+  registers, memory and sound. The whole phone needs 21.9 s for 23.1 s of
+  music on that laptop, just faster than real time.
 - The audio DSP's firmware never executes IDLE: with nothing to do it goes
   round a loop of some 45000 instructions. c55x_idle.c finds such a loop by
   recording registers and memory accesses until all of them repeat, then

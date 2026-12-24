@@ -80,6 +80,7 @@ typedef struct NgC5509
     u32 i2c_cnt;        /* bytes left */
     u64 i2c_done;       /* cycle the current step ends */
     u64 timer_at[2];    /* cycle up to which each timer's PSC and TIM are counted */
+    u64 timer_due[2];   /* cycle of its next TINT, U64 max for none; 0: not known */
     u32 irq;            /* interrupt vectors raised since c5509_take_irqs */
     C5509Dma dma[6];
     /* McBSP transmit shift registers */
@@ -99,6 +100,7 @@ typedef struct NgC5509
     u8 xsr_slot[3];    /* the shift register's word: its place in the frame */
     u8 rx_fs_on[3];    /* the receiver takes words at the frame syncs */
     u64 rslot[3];      /* the next receive slot */
+    u64 rslot_end[3];  /* the cycle its last bit is in; 0: not known */
     /* McBSP receive: words arriving on DR, in time order */
     u64 rx_at[C5509_RXQ];
     u16 rx_word[C5509_RXQ];

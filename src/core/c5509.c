@@ -167,6 +167,7 @@ static void clkmd_update(NgC5509 *p, u64 now)
     if (p->lock_at && now >= p->lock_at) {
         p->reg[CLKMD] |= CLKMD_LOCK;
         p->lock_at = 0;
+        memset(p->rslot_end, 0, sizeof p->rslot_end);
     }
 }
 
@@ -965,6 +966,7 @@ void c5509_mcbsp_frames(NgC5509 *p, int n, u32 bclk_hz, u32 bclks, u64 at)
     p->fs_at[n] = at;
     p->xslot[n] = 0;
     p->rx_fs_on[n] = 0;
+    p->rslot_end[n] = 0;
     p->clkx_hz[n] = p->fs_bclks[n] ? bclk_hz : 0;
     if (p->xsr_full[n] && fs_drives(p, n, 0)) {
         fs_tx_slot(p, n, at);
@@ -1117,15 +1119,25 @@ static void fs_rx_check(NgC5509 *p, u64 now)
         int on = fs_drives(p, n, 1) && (p->reg[mcbsp_base(n) + 5] & 1);
         if (on && !p->rx_fs_on[n]) {
             p->rslot[n] = fs_slot_after(p, n, 1, now);
+            p->rslot_end[n] = 0;
         }
         p->rx_fs_on[n] = (u8)on;
     }
 }
 
+static u64 fs_rx_due(NgC5509 *p, int n)
+{
+    if (!p->rslot_end[n]) {
+        p->rslot_end[n] = fs_slot_end(p, n, 1, p->rslot[n]);
+    }
+    return p->rslot_end[n];
+}
+
 static void fs_rx_run(NgC5509 *p, int n)
 {
-    mcbsp_rx_word(p, n, 0, fs_slot_end(p, n, 1, p->rslot[n]));
+    mcbsp_rx_word(p, n, 0, fs_rx_due(p, n));
     p->rslot[n]++;
+    p->rslot_end[n] = 0;
 }
 
 /* What McBSP n would do that is not modelled: a receiver on its own
@@ -1183,7 +1195,7 @@ static void dma_write(NgC5509 *p, u16 port, u16 old, u64 now)
 /* The next McBSP, I2C or DMA event: its cycle (U64 max for none) and
  * *what: 0 a word received, 1 a word shifted out, 2 a DMA element, 3 an
  * I2C step, 4-6 a word McBSP 0-2 receives in a frame slot. */
-static u64 event_at(const NgC5509 *p, int *what)
+static u64 event_at(NgC5509 *p, int *what)
 {
     u64 at = ~(u64)0;
     int n, ch = dma_next_channel(p);
@@ -1206,8 +1218,8 @@ static u64 event_at(const NgC5509 *p, int *what)
         *what = 3;
     }
     for (n = 0; n < 3; n++) {
-        if (p->rx_fs_on[n] && fs_slot_end(p, n, 1, p->rslot[n]) < at) {
-            at = fs_slot_end(p, n, 1, p->rslot[n]);
+        if (p->rx_fs_on[n] && fs_rx_due(p, n) < at) {
+            at = fs_rx_due(p, n);
             *what = 4 + n;
         }
     }
@@ -1533,9 +1545,12 @@ u64 c5509_sync(NgC5509 *p, u64 now)
     int t;
     clkmd_update(p, now);
     for (t = 0; t < 2; t++) {
-        timer_count(p, t, now);
-        if (timer_running(p, t) && timer_left(p, t) < next) {
-            next = timer_left(p, t);
+        if (p->timer_due[t] <= now) {
+            timer_count(p, t, now);
+            p->timer_due[t] = timer_running(p, t) ? now + timer_left(p, t) : ~(u64)0;
+        }
+        if (p->timer_due[t] != ~(u64)0 && p->timer_due[t] - now < next) {
+            next = p->timer_due[t] - now;
         }
     }
     mcbsp_tx_clock(p, now);
@@ -1561,7 +1576,9 @@ u64 c5509_sync(NgC5509 *p, u64 now)
             dma_element(p, dma_next_channel(p));
         }
     }
-    wd_count(p, now);
+    if (wd_running(p) && now >= p->wd_due) {
+        wd_count(p, now); /* else a read brings them up to date */
+    }
     if (wd_running(p) && p->wd_due - now < next) {
         next = p->wd_due - now;
     }
@@ -1661,6 +1678,9 @@ int c5509_write(NgC5509 *p, u16 port, u16 v, u64 now, char *why, int whylen)
     if (per == C5509_NONE) {
         return C5509_NO_REGISTER;
     }
+    if (per == C5509_CLKGEN || per == C5509_MCBSP) {
+        memset(p->rslot_end, 0, sizeof p->rslot_end); /* they may move the slots */
+    }
     if (!modelled(per) || (per == C5509_CLKGEN && port != CLKMD)) {
         p->reg[port] = v;
         return refuse(why, whylen, "write", port);
@@ -1686,6 +1706,7 @@ int c5509_write(NgC5509 *p, u16 port, u16 v, u64 now, char *why, int whylen)
     if (per == C5509_TIMER) {
         int t = port >= 0x2400;
         timer_count(p, t, now);
+        p->timer_due[t] = 0;
         return timer_write(p, t, port & 3, v, why, whylen);
     }
     old = p->reg[port];
