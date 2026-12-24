@@ -35,6 +35,7 @@ Most tests write nothing to hardware but the kernel's spare timers. The
 exceptions: `clock.txt` writes the CPU's DPLL and the clock register, up to
 an overclock of 156 MHz, and puts them back; `adc.txt` and `volt.txt` start conversions, and
 `volt.txt` writes UEM register 0x09 as the firmware does;
+`hold.txt` keeps such clocks for up to 30 seconds;
 `dma2.txt` starts DMA channels; `periph.txt` writes registers with the values
 they hold. The tests run in kernel mode with
 interrupts off: a test that faults (an unaligned access: CP15 control A is
@@ -72,11 +73,19 @@ changes itself. The body may use r0-r12, not sp or lr. llvm-mc leaves a BL
 to a label for the linker, so write one as a `.word`; `mkbench.py` refuses
 code that needs relocating.
 
+A test whose name begins with `hold` is another kind. Its setup runs once,
+then the program stays at what that set up for `copies` milliseconds in user
+mode with interrupts on, and then its body runs, which has to put everything
+back. `iters` 1 keeps the CPU busy meanwhile, writing and checking 64 KB of RAM
+and summing 128 KB of flash; 0 leaves it idle. No file is written in between.
+The `H` line has the rounds, those with an error in RAM or flash, and the
+kernel's ticks.
+
 `tests/cpu.txt` to `cpu8.txt` are the tests behind the measurements in
 docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
 misses, `cpu12` memory without the caches, `periph` peripheral writes, `clock` what follows the
-CPU's clock, `adc` and `volt` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
+CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
 A read of timer 5 takes 153 us: wait for a number of reads, never for one value of its counter.
 
 ## In the emulator

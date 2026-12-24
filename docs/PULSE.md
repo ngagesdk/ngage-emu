@@ -90,6 +90,22 @@ settings on Michael's NEM-4 (V4.03), without Pulse itself [DEV]. HARDWARE.md,
   are, so it speeds up with the CPU.
 - A change of clock takes 20 to 28 us until the DPLL has locked.
 
+`device/ngbench/tests/hold.txt` then kept presets 10 to 15 for longer, with
+interrupts on, the charger plugged in and no memory card in use [DEV]. Each ran
+30 seconds busy, checking RAM and flash, and 10 seconds idle without an error,
+a restart or a lost connection. 220 changes of clock in Pulse's order at each
+preset, without waiting for the DPLL's lock, did no harm either. So these clocks
+alone do not make this phone unstable, though it was seen to be under Pulse
+at some speeds. Not tried yet: the memory card in use meanwhile, writes to the
+flash, sound, a game.
+
+One thing did fail: a test left bit 27 of the clock register clear, and the
+memory card was gone ("drive not ready") from then on. Setting the bit
+again (0x22118480 to 0x2A118480) did not bring it back [DEV]. That the bit is
+the cause is likely, not proven. Presets 10 and 15 clear it for a moment at
+every change, before they set it again, so [HYP] a card transfer under way
+then may fail.
+
 Timer 0 is the only timer Pulse corrects. Under presets 4-9 and 11-14 the
 event timer (timer 1) and the busy wait (timer 2) run fast by the timer
 column / 26 MHz, up to 44 %, so [HYP] short waits and timeouts end early.

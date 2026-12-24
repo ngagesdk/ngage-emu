@@ -37,6 +37,14 @@
 // timer ticks; with the CPU at 104 MHz a tick is 4 cycles. results.txt has,
 // for each test, the six tick counts and the registers and CPSR after the
 // single iteration.
+//
+// A test whose name begins with "hold" is another kind: its setup is run once,
+// as a job of its own, then the program keeps the phone at whatever that set
+// up for `copies` milliseconds in user mode, with interrupts on, and then
+// its body is run. `iters` 1 keeps the CPU busy meanwhile, checking RAM and
+// flash; 0 leaves it idle. The program writes no file in between. The H line
+// has the rounds of checks, the errors in RAM and in flash and the kernel's
+// ticks.
 #include <e32base.h>
 #include <e32std.h>
 #include <e32svr.h>
@@ -309,6 +317,109 @@ static TUint32 Ticks(TUint32 aT0, TUint32 aT1, TUint32 aPeriod)
     return aT0 >= aT1 ? aT0 - aT1 : aT0 + aPeriod - aT1;
 }
 
+struct THold
+{
+    TUint32 iRounds, iRamErrors, iRomErrors, iTicks;
+};
+
+static TUint32 RomSum()
+{
+    const TUint32 *p = (const TUint32 *)0x50100000;
+    TUint32 s = 0;
+    for (TInt i = 0; i < 0x8000; i++) {
+        s = ((s << 5) | (s >> 27)) + p[i];
+    }
+    return s;
+}
+
+static TUint32 Next(TUint32 aV)
+{
+    aV ^= aV << 13;
+    aV ^= aV >> 17;
+    return aV ^ (aV << 5);
+}
+
+// What the CPU does while a test holds.
+static void Hold(TUint32 aMs, TBool aBusy, TUint32 *aRam, TUint32 aSum, THold &aH)
+{
+    TUint32 start = User::TickCount(), ticks = aMs * 64 / 1000, seed = 0x5A91;
+    Mem::FillZ(&aH, sizeof aH);
+    while (User::TickCount() - start < ticks) {
+        if (!aBusy) {
+            User::After(100000);
+            continue;
+        }
+        const TInt words = 0x4000;
+        TUint32 v = seed;
+        TInt i;
+        for (i = 0; i < words; i++) {
+            aRam[i] = v = Next(v);
+        }
+        v = seed;
+        for (i = 0; i < words; i++) {
+            v = Next(v);
+            if (aRam[i] != v) {
+                aH.iRamErrors++;
+            }
+        }
+        seed = v;
+        if (RomSum() != aSum) {
+            aH.iRomErrors++;
+        }
+        aH.iRounds++;
+    }
+    aH.iTicks = User::TickCount() - start;
+}
+
+// Runs a "hold" test: both jobs use the same place in the table, so that the
+// driver's file is not written again between them.
+static TInt RunHold(TTest &aT, TUint8 *aBase, TInt aIndex, TUint32 *aCode, TUint32 *aEnd, TInt &aWords)
+{
+    NgBenchHeader *h = (NgBenchHeader *)aBase;
+    TUint32 first = aIndex * KJobsPerTest;
+    NgBenchJob *jb = (NgBenchJob *)(aBase + NGBENCH_JOBS) + first;
+    NgBenchCtx *ctx = (NgBenchCtx *)(aBase + NGBENCH_CTX) + aIndex;
+    TUint32 ms = aT.iCopies, *loop, sum = RomSum();
+    TTest *on = new TTest;
+    THold held;
+    if (!on) {
+        return KErrNoMemory;
+    }
+    *on = aT;
+    Mem::Copy(on->iBody, aT.iSetup, aT.iNSetup * 4);
+    on->iNBody = aT.iNSetup;
+    on->iNSetup = 0;
+    on->iCopies = 1;
+    aT.iNSetup = 0;
+    aT.iCopies = 1;
+    TInt n = Generate(*on, aCode, aEnd, loop);
+    delete on;
+    aWords = (n + 7) & ~7;
+    TInt m = n ? Generate(aT, aCode + aWords, aEnd, loop) : 0;
+    if (!m) {
+        return KErrOverflow;
+    }
+    User::IMB_Range(aCode, aCode + aWords + m);
+    Mem::FillZ(ctx, sizeof *ctx);
+    Mem::Copy(ctx->in, aT.iReg, sizeof ctx->in);
+    Mem::FillZ(jb, sizeof *jb);
+    jb->code = (TUint32)aCode;
+    jb->ctx = (TUint32)ctx;
+    jb->iters = 1;
+    h->count = first + 1;
+    TInt r = RunJobs((TUint32)aBase, first, 1);
+    if (r != KErrNone) {
+        return r;
+    }
+    Hold(ms, aT.iIters != 0, (TUint32 *)(aBase + NGBENCH_BUF + 0x8000), sum, held);
+    jb->code = (TUint32)(aCode + aWords);
+    r = RunJobs((TUint32)aBase, first, 1);
+    aWords += m;
+    Log(_L8("H %S rounds %d ram %d rom %d ticks %d"), &aT.iName, held.iRounds, held.iRamErrors, held.iRomErrors,
+        held.iTicks);
+    return r;
+}
+
 static TInt Run()
 {
     RFile f;
@@ -370,6 +481,18 @@ static TInt Run()
             all.Inc();
         }
         if (!ParseLine(line, *t, (TUint32)(base + NGBENCH_BUF))) {
+            continue;
+        }
+        if (t->iName.Left(4) == _L8("hold")) {
+            TInt used = 0;
+            Log(_L8("running %S (%d ms; if the phone restarts now, this is the culprit)"), &t->iName, t->iCopies);
+            r = RunHold(*t, base, tests, code, codeEnd, used);
+            if (r != KErrNone) {
+                Log(_L8("%S: %d"), &t->iName, r);
+                break;
+            }
+            code += (used + 7) & ~7;
+            tests++;
             continue;
         }
         TUint32 *loop = 0;
