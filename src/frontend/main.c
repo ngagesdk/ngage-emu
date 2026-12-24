@@ -174,6 +174,9 @@ static void usage(void)
             "                   game's check) and its answers\n"
             "  --no-idle-skip   run every pass of the phone's idle loop (the run is the\n"
             "                   same, only slower; for checking)\n"
+            "  --interpreter    run the phone's code with the interpreter instead of\n"
+            "                   translating it to machine code (the run is the same, only\n"
+            "                   slower; for checking)\n"
             "  --lenient        raise external aborts on unmapped accesses instead of stopping\n"
             "  --adsp-stand-in  let a stand-in answer for the audio DSP instead of its\n"
             "                   installed firmware (no music then)\n"
@@ -1945,7 +1948,7 @@ static int cmd_run(int argc, char **argv)
     char imei[NG_IMEI_DIGITS + 1], err[256], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
     int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_stand_in = 0, writable = 0, ecp,
-           from_name = 0, idle_skip = 1, trace_mmcif = 0;
+           from_name = 0, idle_skip = 1, interpreter = 0, trace_mmcif = 0;
     u8 token[NG_ECP_TOKEN];
     NgCard card;
     const NgCardFile *nokia_dat;
@@ -1971,6 +1974,8 @@ static int cmd_run(int argc, char **argv)
             lenient = 1;
         } else if (!strcmp(argv[i], "--no-idle-skip")) {
             idle_skip = 0;
+        } else if (!strcmp(argv[i], "--interpreter")) {
+            interpreter = 1;
         } else if (!strcmp(argv[i], "--profile")) {
             opt.profile = 1;
         } else if (!strcmp(argv[i], "--gdb") || !strcmp(argv[i], "--gdb-wait") ||
@@ -2375,6 +2380,9 @@ static int cmd_run(int argc, char **argv)
         m->cpu.idle_pc = 0;
     }
     m->cpu.strict = !lenient;
+    if (!interpreter && !arm_set_engine(&m->cpu, ARM_ENGINE_JIT)) {
+        ng_log(NG_LOG_INFO, "no machine code on this computer: the interpreter runs the phone's code");
+    }
     if (trace) {
         ng_log_set_level(NG_LOG_TRACE);
     } else if (verbose) {

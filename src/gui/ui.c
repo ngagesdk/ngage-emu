@@ -279,6 +279,7 @@ static void debug_options(GuiApp *a, int arg)
         { "Report where the time went", &o->profile, "In the log, when the run ends." },
         { "Run on after bad memory accesses", &o->lenient, "Gives the phone an external abort instead of stopping the emulation." },
         { "Run every idle pass", &o->no_idle_skip, "The run is the same, only slower. For checking the emulator." },
+        { "Use the interpreter", &o->interpreter, "Instead of machine code. The run is the same, only slower. For checking the emulator." },
     };
     (void)arg;
     choice_row(ctx, "GDB server", gdbs, (int)SDL_arraysize(gdbs), &o->gdb, "For gdb, VS Code or Visual Studio.");

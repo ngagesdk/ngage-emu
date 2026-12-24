@@ -103,6 +103,12 @@ static void test_options(void)
     o.adsp_stand_in = 1;
     check_command("gui: stand-in for the audio DSP", &o, "ngage-emu run --adsp-stand-in --monitor 2347");
 
+    /* the interpreter */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    o.interpreter = 1;
+    check_command("gui: interpreter", &o, "ngage-emu run --interpreter --monitor 2347");
+
     /* another CPU speed */
     gui_options_default(&o);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);

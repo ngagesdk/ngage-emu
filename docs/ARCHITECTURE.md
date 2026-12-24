@@ -35,10 +35,18 @@ provenance. Nothing unknown is ever silently answered with zero.
 ## Source layout
 
 ```
-src/core/        emulation core: portable C99, no SDL, no OS headers
+src/core/        emulation core: portable C99, no SDL, no OS headers but in
+                 arm_jit_mem.c
   arm920t.*      CPU state, modes, exceptions, memory path, run loop
   arm_exec.c     ARM instruction set
   thumb_exec.c   Thumb instruction set
+  arm_block.c    the JIT's front half: finds blocks of code, works out their
+                 cycles, keeps and drops them
+  arm_jit.h      what the JIT's parts share
+  arm_jit_make.c lays out a block's machine code, the same for every host
+  arm_jit_x64.c  makes x86-64 instructions
+  arm_jit_a64.c  makes AArch64 instructions
+  arm_jit_mem.c  asks the system for memory that code can run in
   alu.h          barrel shifter, flags, condition codes
   cp15.c         system control coprocessor, MMU, TLBs
   timing.h       cycle costs, each tagged [TRM] or [CAL]
@@ -107,8 +115,11 @@ does not follow.
 
 ## Speed
 
-The CPU is a plain interpreter; speed comes only from shortcuts that give
-the same result, the same data and the same cycles as the full path:
+The phone's code runs in one of two engines: an interpreter, which is the
+reference, and a JIT, which translates it to machine code (below). Both take
+the same cycles to the last one. Speed comes only from shortcuts that give
+the same result, the same data and the same cycles as the full path. In the
+interpreter:
 
 - Fetches, loads and stores each remember, per 1 KB virtual page, what the
   last successful translation gave: the physical page, whether the access
@@ -175,6 +186,46 @@ the same result, the same data and the same cycles as the full path:
 
 A full boot with a scripted key sequence, hashed (registers, cycles, SDRAM,
 screen, flash) every 25M cycles, matches the plain path exactly.
+
+### The JIT
+
+On x86-64 and AArch64 the phone's code is translated to machine code, block
+by block. `--interpreter` turns that off; on other computers, and while
+tracing, debugging or injecting a processor fault, the interpreter runs.
+The first 6 billion cycles of a boot take 8.2 s instead of the
+interpreter's 24 s (i5-8250U).
+
+- A block starts at any instruction and goes on, across I-cache lines, to a
+  branch that is always taken, the end of the 1 KB page, or an instruction
+  that is left to the interpreter: coprocessor and status register accesses,
+  SWI, everything that can change mode or mapping.
+- The I-cache holds real contents, so a block belongs to a line's address
+  and its 16 bytes, not to an address in memory. Code runs only while the
+  I-cache holds that very line and the I-TLB translates its page, which the
+  code checks at the start of every line. So self-modifying code needs no
+  watching: a line that was filled again with other bytes is another line,
+  and code that the phone changed without cleaning its caches runs stale, as
+  on the phone.
+- Cycles are worked out when the block is made, load-use interlocks
+  included; what an earlier block left pending (load results, a store right
+  before) is part of what a block is found by. Only the multiplier's early
+  end is added as the code runs.
+- A block begins only if the whole of it fits before the cycle at which the
+  engine has to stop (the next timer, interrupt or device event); if not, the
+  interpreter runs those instructions one at a time. So no event comes later
+  than in the interpreter.
+- Loads and stores are machine code only where they hit the D-cache and
+  the line is plain RAM or flash, a store only to a line that is dirty
+  already. Everything else (a miss, the write buffer, a device, an abort)
+  calls the interpreter's own handler for that instruction, and the block
+  goes on after it if nothing changed that it depends on.
+- Blocks jump straight to each other once both exist. An indirect jump
+  looks its target up in a table.
+
+The JIT is checked against the interpreter in two ways. `ngcore-tests` runs
+random ARM and Thumb programs in both, in slices of random length, and
+compares registers, flags, memory and cycles. `nglockstep` (BUILD.md) runs the
+whole phone twice, side by side, and compares after every slice.
 
 ## Milestones
 

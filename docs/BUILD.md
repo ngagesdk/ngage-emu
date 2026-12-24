@@ -29,6 +29,17 @@ ctest --test-dir build -C Release
 
 A debug build is much slower.
 
+## Comparing the two engines
+
+`nglockstep` runs the installed firmware twice, side by side, once with the interpreter and once with the JIT, and stops at the first difference in a register, a cycle, the caches, the memory, the flash or the screen:
+
+```sh
+cmake --build build --target nglockstep
+build/nglockstep <data folder>/FLASH.BIN --adsp <data folder>/ADSP.USB --cycles 6000000000
+```
+
+`--slice N` sets how often it compares (after 1 to N cycles, at random), `--press C KEY` holds a key from cycle C, and `--time` runs one engine alone and tells its speed. Run it without arguments for all options.
+
 ## Windows clang-cl build
 
 clang-cl is generally faster than MSVC `cl`. Install the `C++ Clang tools for Windows` Visual Studio component, open a developer prompt, and run:

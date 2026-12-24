@@ -178,6 +178,7 @@ Common options include:
 --lenient
 --adsp-stand-in
 --no-idle-skip
+--interpreter
 --profile
 --trace-mmcif
 --monitor [PORT]
@@ -615,6 +616,8 @@ Reinstalling main firmware replaces the saved flash image, flash changes, and ol
 ## Profiling
 
 `--profile` prints emulation timing, idle time, host timing, slow-path frequency, device register activity, and sampled hot code when the run ends. It is useful for diagnosing slow games.
+
+The phone's code is translated to machine code as it runs (x86-64 and AArch64). `--interpreter` runs it with the slower interpreter instead; the phone behaves the same, to the cycle, so it is only for checking the emulator.
 
 `--verbose` enables additional device logs. `--trace` enables general trace output. `--trace-mmcif` logs memory-card interface requests and replies.
 

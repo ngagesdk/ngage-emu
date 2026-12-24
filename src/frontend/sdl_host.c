@@ -132,8 +132,8 @@ static void prof_print(const NgMachine *m);
 #define PROF_STR2(x) #x
 #define PROF_STR(x)  PROF_STR2(x)
 
-/* The compiler and the kind of build, which decide much of the speed. */
-static void prof_build(void)
+/* The compiler, the kind of build and the engine, which decide much of the speed. */
+static void prof_build(int jit)
 {
     const char *opt;
 #if defined(__clang__) && defined(_MSC_VER)
@@ -158,6 +158,7 @@ static void prof_build(void)
 #else
     printf("  build: %s, %s\n", cc, opt);
 #endif
+    printf("  engine: %s\n", jit ? "machine code" : "interpreter");
 }
 
 static void prof_report(const NgMachine *m)
@@ -188,7 +189,7 @@ static void prof_print(const NgMachine *m)
     if (prof.emu_ns > 0.0) {
         printf("  speed: %.0f%% of the phone over the run\n", prof.emu_ns * 100.0 / (double)wall);
     }
-    prof_build();
+    prof_build(m->cpu.jit != NULL);
     {
         /* Cycles the idle skip counted instead of running cost next to
          * nothing: the rest is what the emulation really ran. */

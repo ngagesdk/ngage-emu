@@ -54,6 +54,7 @@ static const Field fields[] = {
     NUMBER(profile, 0, 1),
     NUMBER(lenient, 0, 1),
     NUMBER(no_idle_skip, 0, 1),
+    NUMBER(interpreter, 0, 1),
     NUMBER(gdb, GUI_GDB_OFF, GUI_GDB_APP),
     NUMBER(gdb_port, 1, 65535),
     NUMBER(fbus, 0, 1),
@@ -415,6 +416,7 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_flag(&a, "--profile", o->profile);
     add_flag(&a, "--lenient", o->lenient);
     add_flag(&a, "--no-idle-skip", o->no_idle_skip);
+    add_flag(&a, "--interpreter", o->interpreter);
     add_text(&a, "--wav", o->wav);
     add_text(&a, "--screenshot", o->screenshot);
     if (o->gdb != GUI_GDB_OFF) {
