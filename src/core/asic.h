@@ -228,6 +228,7 @@ typedef struct NgAsic
     /* Stand-in for the DSP's side of the MDI mailboxes, see asic.c. */
     u64 dsp_hello_at; /* cycle of the DSP's first message; 0: none due */
     u32 dsp_m2d_msgs; /* MCU-to-DSP messages taken */
+    u8 dsp_taking;    /* they are being taken: not again from inside that */
     /* DevSound's sample stream to the DSP (resource 0xE8, asic.c) */
     u8 pcm_open, pcm_run, pcm_asked;
     u8 pcm_obj, pcm_dsp_obj; /* ENOS's object that opened it; the DSP's */

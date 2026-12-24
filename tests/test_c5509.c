@@ -466,6 +466,9 @@ void test_c5509(void)
     c5509_read(p, 0x6C00, 0, &v, why, sizeof why);
     CHECK_EQ("EBSR = 0003h", v, 0x0003);
     CHECK_EQ("register name", c5509_name(0x0C01)[4], 'C'); /* DMA_CCR0 */
+    p->reg[0x1C00] = 0x2013;                               /* locked, multiplier 0 */
+    CHECK_EQ("a multiplier of 0 does not stop the clock", c5509_cpu_hz(p) != 0, 1);
+    c5509_reset(p);
     CHECK_EQ("no register", c5509_read(p, 0x5000, 0, &v, why, sizeof why), C5509_NO_REGISTER);
 
     /* the PLL: x5 from 12 MHz, locked 100 us of the 12 MHz input later */

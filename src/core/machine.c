@@ -213,6 +213,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     m->sdram = (u8 *)calloc(1, SDRAM_SIZE);
     if (!m->sdram) {
         free(m->rom);
+        m->rom = NULL;
         return 0;
     }
     for (i = 0; i < NG_FLASH_CHIPS; i++) {

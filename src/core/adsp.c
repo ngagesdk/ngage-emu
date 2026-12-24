@@ -451,7 +451,7 @@ int ng_adsp_boot(NgAdsp *d, char *err, int errlen)
         if (addr == 0xFFFFFFFFu) {
             break; /* erased flash ends it */
         }
-        if (count > C55X_RAM_WORDS || addr + count > C55X_RAM_WORDS || addr < C55X_MMRS ||
+        if (count > C55X_RAM_WORDS || addr > C55X_RAM_WORDS - count || addr < C55X_MMRS ||
             at + 8 + count * 2 > NG_ADSP_FLASH_SIZE) {
             snprintf(err, (size_t)errlen, "load table block at %X (%X words to %X) is not in RAM",
                      (unsigned)at, (unsigned)count, (unsigned)addr);

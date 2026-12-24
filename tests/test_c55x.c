@@ -526,6 +526,18 @@ void test_c55x(void)
         ng_adsp_free(&d);
     }
 
+    /* a load table block whose end wraps past 2^32 is not in RAM */
+    {
+        static const u8 word[2] = { 0x12, 0x34 };
+        static u8 file[0x2000];
+        char err[160];
+        memset(file, 0xFF, sizeof file);
+        put_block(file, put_block(file, NG_ADSP_TABLE, 0x80, word, 2), 0xFFFFFFFEu, prog6, 8);
+        memset(&d, 0, sizeof d);
+        CHECK_EQ("load table block that wraps", ng_adsp_load(&d, file, sizeof file) && ng_adsp_boot(&d, err, (int)sizeof err), 0);
+        ng_adsp_free(&d);
+    }
+
     /* strict mode */
     CHECK_EQ("read outside the memory stops", boot_and_run(&d, bad_read, sizeof bad_read, 0x1005),
              C55X_STOP_BUS);

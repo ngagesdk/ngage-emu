@@ -1853,10 +1853,11 @@ static void ds_request(NgAsic *a)
 /* A DevSound request from the phone (frame b, n bytes). */
 static void ds_take(NgAsic *a, const u8 *b, u32 n)
 {
-    u8 id = b[9];
+    u8 id;
     if (n < 10) {
         return;
     }
+    id = b[9];
     a->pcm_obj = b[7];
     a->pcm_dsp_obj = b[6];
     switch (id) {
@@ -1924,6 +1925,24 @@ static void ds_advance(NgAsic *a, u64 now)
     }
 }
 
+/* Logs a frame ENOS has put in the MCU-to-DSP ring. */
+static void dsp_log(NgAsic *a, const u8 *b, u32 n, u32 len)
+{
+    static const char d[] = "0123456789ABCDEF";
+    char hex[3 * 256 + 1];
+    u32 i;
+    if (!ng_log_enabled(NG_LOG_DEBUG)) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        hex[3 * i] = d[b[i] >> 4];
+        hex[3 * i + 1] = d[b[i] & 15];
+        hex[3 * i + 2] = ' ';
+    }
+    hex[n ? 3 * n - 1 : 0] = 0;
+    ng_log(NG_LOG_DEBUG, "dsp: from MCU (%u bytes, frame %u): %s", (unsigned)(len + 6), (unsigned)ng_cell_fn(&a->cell), hex);
+}
+
 /* Takes what ENOS has put in the MCU-to-DSP ring, logging each frame. */
 static void dsp_take(NgAsic *a)
 {
@@ -1950,17 +1969,7 @@ static void dsp_take(NgAsic *a)
             b[n++] = (u8)(v >> 8);
             b[n++] = (u8)v;
         }
-        {
-            char hex[3 * sizeof b + 1];
-            for (i = 0; i < n; i++) {
-                static const char d[] = "0123456789ABCDEF";
-                hex[3 * i] = d[b[i] >> 4];
-                hex[3 * i + 1] = d[b[i] & 15];
-                hex[3 * i + 2] = ' ';
-            }
-            hex[n ? 3 * n - 1 : 0] = 0;
-            ng_log(NG_LOG_DEBUG, "dsp: from MCU (%u bytes, frame %u): %s", (unsigned)(len + 6), (unsigned)ng_cell_fn(&a->cell), hex);
-        }
+        dsp_log(a, b, n, len);
         dsp_record(a, NG_PN_FROM_PHONE, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
         a->dsp_m2d_msgs++;
         r = (r + words) % MDI_RING_WORDS;
@@ -1975,7 +1984,7 @@ static void dsp_take(NgAsic *a)
         if (n >= 14 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 1) {
             ds_volume(a, b[12], b[13]);
         }
-        if (b[3] == PN_RES_DEVSOUND) {
+        if (n >= 10 && b[3] == PN_RES_DEVSOUND) {
             ds_take(a, b, n);
         }
         if (n >= 10 && b[3] == PN_RES_CELL && len >= 4) {
@@ -2017,8 +2026,13 @@ static void dsp_advance(NgAsic *a, u64 now)
         ng_log(NG_LOG_INFO, "dsp: registers as PhoNet device %02X (stand-in)", PN_DEV_DSP);
         dsp_send(a, hello, sizeof hello);
     }
-    if (mdi_get(a, MDI_M2D_WRITE) != mdi_get(a, MDI_M2D_READ)) {
+    /* Taking a message can read memory for the phone (the samples of
+       DS_DATA). An address there that is a register's brings the ASIC up to
+       date and comes back here with the message not yet marked as taken. */
+    if (!a->dsp_taking && mdi_get(a, MDI_M2D_WRITE) != mdi_get(a, MDI_M2D_READ)) {
+        a->dsp_taking = 1;
         dsp_take(a);
+        a->dsp_taking = 0;
     }
     ds_advance(a, now);
     if ((a->grp_en[2] & MDI_D2M_BIT) && now >= ng_cell_next(&a->cell)) {
@@ -2114,6 +2128,9 @@ static void pn_log(const char *who, const char *what, const u8 *f, u32 n)
     static const char d[] = "0123456789ABCDEF";
     char hex[3 * 64 + 4];
     u32 i, m = n < 64 ? n : 64;
+    if (!ng_log_enabled(NG_LOG_DEBUG)) {
+        return;
+    }
     for (i = 0; i < m; i++) {
         hex[3 * i] = d[f[i] >> 4];
         hex[3 * i + 1] = d[f[i] & 15];
@@ -2641,13 +2658,17 @@ static void sim_advance(NgAsic *a, u64 now)
         a->sim_bytes++;
         if (a->sim_tx_n) { /* a byte to the card */
             u8 b = a->sim_tx[0];
-            int n;
             memmove(a->sim_tx, a->sim_tx + 1, (size_t)--a->sim_tx_n);
-            if (a->sim_out_pos == a->sim_out_n) {
-                a->sim_out_n = a->sim_out_pos = 0;
+            if (a->sim_out_pos) {
+                a->sim_out_n -= a->sim_out_pos;
+                memmove(a->sim_out, a->sim_out + a->sim_out_pos, (size_t)a->sim_out_n);
+                a->sim_out_pos = 0;
             }
-            n = a->sim_mute ? 0 : ng_simcard_byte(&a->sim, b, a->sim_out + a->sim_out_n);
-            a->sim_out_n += n;
+            /* [HYP] A card that still has that much to say does not hear
+               the phone: both use the one line. */
+            if (!a->sim_mute && a->sim_out_n + NG_SIM_MAX_OUT <= (int)sizeof a->sim_out) {
+                a->sim_out_n += ng_simcard_byte(&a->sim, b, a->sim_out + a->sim_out_n);
+            }
             if (a->sim_tx_n == 1) {
                 /* The last byte written starts out on the line: the FIFO
                    wants more, with a character's time to refill it. */
@@ -2889,13 +2910,16 @@ u64 ng_asic_next_event(const NgAsic *a)
         if (t->mode == 1 && (s32)t->counter >= 0) {
             left = t->counter + 1u;
         } else if (t->mode == 2 && (t->counter || t->reload)) {
-            left = t->counter + 1u;
+            left = (u64)t->counter + 1u;
         } else {
             continue; /* reload 0: expiring every tick, already pending */
         }
         /* input ticks, after what the prescaler has counted already */
         left = left * (t->prescaler + 1u) - t->pre_left;
         if (n == TIMER_SLOW) {
+            if (left > (u64)1 << 36) {
+                left = (u64)1 << 36; /* more overflows; an early look does no harm */
+            }
             need = left * a->cpu_hz; /* in tick*cpu_hz units */
             need = need > a->frame_frac ? need - a->frame_frac : 0;
             at = a->now + (need + TIMER_SLOW_HZ - 1) / TIMER_SLOW_HZ;
@@ -3746,7 +3770,7 @@ static int rom_hle(ArmCpu *c, void *ctx, u32 off)
         break;
     }
     /* Return as a Thumb "bx lr": the vectors are all Thumb (lr bit 0 set). */
-    c->next_pc = lr & ~1u;
+    c->next_pc = lr & 1u ? lr & ~1u : lr & ~3u;
     if (lr & 1u) {
         arm_set_cpsr(c, c->cpsr | PSR_T);
     } else {

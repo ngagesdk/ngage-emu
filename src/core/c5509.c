@@ -154,6 +154,9 @@ u32 c5509_cpu_hz(const NgC5509 *p)
     u16 m = p->reg[CLKMD];
     if (m & CLKMD_LOCK) {
         u32 mult = (m >> 7) & 0x1F, div = ((m >> 5) & 3) + 1;
+        if (!mult) {
+            mult = 1; /* [HYP] TI allows 2 to 31; a stopped clock would hang the emulator */
+        }
         return (u32)((u64)C5509_CLKIN_HZ * mult / div);
     }
     return C5509_CLKIN_HZ / bypass_div(m);

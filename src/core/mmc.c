@@ -60,6 +60,9 @@
 /* [HYP] How long the card takes to program what it was sent. */
 #define PROG_CYCLES 20000u
 
+/* 2 GB, the most byte addresses reach on a card. */
+#define MAX_BLOCKS 0x400000u
+
 /* R1 card status error bits. */
 #define CS_OUT_OF_RANGE 0x80000000u
 #define CS_WP_VIOLATION 0x04000000u
@@ -104,22 +107,30 @@ static void reg_bits(u8 *r, int hi, int lo, u32 v)
 
 void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_only)
 {
-    u32 mult = 0, size = blocks;
+    u32 mult = 0, len = 9, size = blocks;
     u8 *c = m->csd;
     /* Capacity = (C_SIZE + 1) x 2^(C_SIZE_MULT + 2) blocks, C_SIZE up to
-       4095 and C_SIZE_MULT up to 7. */
+       4095 and C_SIZE_MULT up to 7, which is 1 GB of 512-byte blocks: a
+       2 GB card gives its size in blocks of 1024 (READ_BL_LEN 10). */
     while (size > 4096u && mult < 7u) {
         size >>= 1;
         mult++;
     }
     size >>= 2;
+    if (size > 4096u) {
+        size >>= 1;
+        len = 10;
+    }
+    if (size > 4096u) {
+        size = 4096u; /* byte addresses go no further than 2 GB */
+    }
     m->present = 1;
     m->state = ST_IDLE;
     m->ext_read = 0;
     m->data = data;
     m->data_blocks = blocks;
     m->ocr = 0x80FF8000u;
-    m->blocks = (size << (mult + 2));
+    m->blocks = size << (mult + 2 + len - 9u);
     m->read_only = read_only;
     memcpy(m->cid, cid, 16);
     memset(c, 0, 16);
@@ -132,7 +143,7 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
      * retail game card is: classes 0 and 2, no block write (the phone's
      * GD1DRV.ldd tells games a ROM card by that, see mmc.h). */
     reg_bits(c, 95, 84, read_only ? NG_MMC_CCC_ROM : 0x0F5u);
-    reg_bits(c, 83, 80, 9);                   /* READ_BL_LEN 512 */
+    reg_bits(c, 83, 80, len);                 /* READ_BL_LEN 512 or 1024 */
     reg_bits(c, 79, 79, 1);                   /* READ_BL_PARTIAL */
     reg_bits(c, 73, 62, size - 1);            /* C_SIZE */
     reg_bits(c, 61, 50, 0xFFF);               /* VDD currents: the most */
@@ -140,7 +151,7 @@ void ng_mmc_insert(NgMmc *m, u8 *data, u32 blocks, const u8 cid[16], int read_on
     reg_bits(c, 46, 37, 0x3FF);               /* ERASE_GRP_SIZE, _MULT */
     reg_bits(c, 36, 32, 0x1F);                /* WP_GRP_SIZE */
     reg_bits(c, 28, 26, 2);                   /* R2W_FACTOR 4 */
-    reg_bits(c, 25, 22, 9);                   /* WRITE_BL_LEN 512 */
+    reg_bits(c, 25, 22, len);                 /* WRITE_BL_LEN, the same */
     reg_bits(c, 12, 12, read_only ? 1u : 0u); /* TMP_WRITE_PROTECT */
     c[15] = (u8)(ng_crc7(c, 15) << 1 | 1u);
 }
@@ -182,6 +193,9 @@ void ng_mmc_card_registers(NgMmc *m, const u8 csd[16], u32 ocr, int read_only)
         }
         n = ng_mmc_csd_blocks(m->csd);
         m->blocks = n < m->data_blocks ? n : m->data_blocks;
+        if (m->blocks > MAX_BLOCKS) {
+            m->blocks = MAX_BLOCKS;
+        }
         m->read_only = ng_mmc_csd_protected(m->csd);
     }
     if (ocr) {
@@ -210,6 +224,10 @@ static void data_end(NgMmc *m)
     }
 }
 
+/* Bytes the card has. A transfer ends there also when it began at an address
+ * that is no multiple of four. */
+static u32 card_bytes(const NgMmc *m) { return m->blocks * NG_MMC_BLOCK; }
+
 /* [HYP] The data port gives the card's bytes four at a time, the first
  * in the low byte, so that a DMA copy to memory keeps their order. */
 static u32 data_read(NgMmc *m)
@@ -219,12 +237,12 @@ static u32 data_read(NgMmc *m)
     if (m->data_dir != NG_MMC_READ || !m->data_left) {
         return 0;
     }
-    for (i = 0; i < 4 && m->data_left; i++) {
+    for (i = 0; i < 4 && m->data_left && m->data_addr < card_bytes(m); i++) {
         v |= (u32)m->data[m->data_addr++] << (8 * i);
         m->data_left--;
         m->bytes_read++;
     }
-    if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
+    if (m->data_addr >= card_bytes(m)) {
         data_end(m); /* the end of the card */
     } else if (!m->data_left) {
         /* A multiple-block read stays open for the next block; after its
@@ -246,12 +264,12 @@ static void data_write(NgMmc *m, u32 v, u64 now)
     if (m->data_dir != NG_MMC_WRITE || !m->data_left) {
         return;
     }
-    for (i = 0; i < 4 && m->data_left; i++) {
+    for (i = 0; i < 4 && m->data_left && m->data_addr < card_bytes(m); i++) {
         m->data[m->data_addr++] = (u8)(v >> (8 * i));
         m->data_left--;
         m->bytes_written++;
     }
-    if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
+    if (m->data_addr >= card_bytes(m)) {
         m->data_left = 0;
         m->multi = 0;
     }
@@ -477,7 +495,7 @@ static int card_command(NgMmc *m, unsigned idx, u32 arg, u64 now)
             put_word(m, card_status(m) | 0x00400000u); /* ILLEGAL_COMMAND */
             return 1;
         }
-        if (arg >= m->blocks * NG_MMC_BLOCK) {
+        if (arg >= card_bytes(m)) {
             put_word(m, card_status(m) | CS_OUT_OF_RANGE);
             return 1;
         }

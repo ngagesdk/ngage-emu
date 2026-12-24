@@ -244,6 +244,55 @@ static void test_mmc_data(void)
     CHECK_EQ("mmc protected no data", ng_mmc_data_ready(&m, NG_MMC_WRITE), 0);
 }
 
+/* A block that starts at an unaligned address ends with the card. */
+static void test_mmc_end(void)
+{
+    static u8 card[1024 * 512 + 4];
+    static const u8 cid[16] = { 0 };
+    const u32 size = 1024 * 512;
+    NgMmc m;
+    u32 i;
+    u64 t = 1000;
+    memset(card, 0x5A, sizeof card);
+    ng_mmc_reset(&m);
+    ng_mmc_insert(&m, card, 1024, cid, 0);
+    command(&m, 0, 0, 0x00, t += 5000);
+    command(&m, 1, 0x80008000u, 0x48, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    command(&m, 2, 0, 0x0C, t += 5000);
+    for (i = 0; i < 4; i++) {
+        (void)ng_mmc_read(&m, 0x20);
+    }
+    command(&m, 3, 0x00010000u, 0x04, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    command(&m, 7, 0x00010000u, 0x04, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    data_command(&m, 17, size - 1, 512, 0x20, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    CHECK_EQ("mmc last byte alone", ng_mmc_read(&m, 0x24), 0x5A);
+    CHECK_EQ("mmc read ends there", ng_mmc_data_ready(&m, NG_MMC_READ), 0);
+    data_command(&m, 24, size - 1, 512, 0x14, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    ng_mmc_write(&m, 0x24, 0x11223344u, t);
+    CHECK_EQ("mmc last byte written", card[size - 1], 0x44);
+    CHECK_EQ("mmc nothing after the card", card[size], 0x5A);
+}
+
+/* The CSD of cards up to 2 GB gives their size. */
+static void test_mmc_sizes(void)
+{
+    static u8 none[512];
+    static const u8 cid[16] = { 0 };
+    NgMmc m;
+    u32 blocks;
+    for (blocks = 65536u; blocks <= 4194304u; blocks *= 2u) {
+        ng_mmc_reset(&m);
+        ng_mmc_insert(&m, none, blocks, cid, 0);
+        CHECK_EQ("mmc size", m.blocks, blocks);
+        CHECK_EQ("mmc size in the csd", ng_mmc_csd_blocks(m.csd), blocks);
+    }
+}
+
 void test_mmc(void)
 {
     NgMmc m;
@@ -299,4 +348,6 @@ void test_mmc(void)
     st = command(&m, 9, 0x00020000u, 0x0C, 25000);
     CHECK_EQ("mmc cmd9 wrong rca", st & 0x148u, 0x40);
     test_mmc_data();
+    test_mmc_end();
+    test_mmc_sizes();
 }

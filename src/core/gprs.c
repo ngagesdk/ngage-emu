@@ -87,6 +87,9 @@ static void log_hex(const char *what, const u8 *p, u32 n)
     static const char digit[] = "0123456789ABCDEF";
     char hex[3 * 80 + 1];
     u32 k;
+    if (!ng_log_enabled(NG_LOG_DEBUG)) {
+        return;
+    }
     for (k = 0; k < n && k < 80u; k++) {
         hex[3u * k] = digit[p[k] >> 4];
         hex[3u * k + 1u] = digit[p[k] & 15u];
