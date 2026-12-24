@@ -326,10 +326,17 @@ static inline void wr_host(u8 *p, u32 v, int size)
  * physical address bits 23:22, each with its own open row (stores and the
  * page directory's uncached reads did not disturb each other's rows).
  *
- * Flash [DEV]: a line fill takes 46; [HYP] an uncached access cost_n,
- * cost_s when sequential.
+ * Flash [DEV]: a line fill takes 46, an uncached word read 27, a halfword
+ * or byte 24, sequential or not (cpu12.txt).
  *
- * The peripheral bus [DEV]: accesses start on a tick of the 26 MHz clock
+ * Fetches without the I-cache [DEV: cpu12.txt]: one uncached read an
+ * instruction, and two more for each jump, which drops the two instructions
+ * already fetched.
+ *
+ * The CPU's clock changes none of these cycle counts [DEV: clock.txt].
+ *
+ * The peripheral bus [DEV]: accesses start on a tick of its clock, the
+ * CPU's divided by 4 at stock speed (asic.c, bus_div),
  * and take a number of ticks by block (the region's or io_ticks); a write
  * keeps the bus busy past one more edge. */
 #define MEM_LINE_FILL_SDRAM 20  /* [DEV] 21.2 with the LDR's own cycle */
@@ -343,6 +350,8 @@ static inline void wr_host(u8 *p, u32 v, int size)
 #define MEM_SDRAM_WRITE     610 /* [DEV] word store drain, 1/100 cycles */
 #define MEM_SDRAM_WRITE_SUB 508 /* [DEV] byte or halfword, 1/100 cycles */
 #define MEM_SDRAM_ROW_WRITE 11  /* [DEV] row change on a write */
+#define MEM_FLASH_READ      27  /* [DEV] uncached word; 28.4 with the LDR */
+#define MEM_FLASH_READ_SUB  24  /* [DEV] uncached byte or halfword */
 #define MEM_CLEAN_DIRTY     7   /* [DEV] a clean operation writing a line back */
 
 static inline u64 mem_now(const ArmCpu *c) { return c->cycles + (u64)c->insn_cycles; }
@@ -398,8 +407,9 @@ static u64 io_access(ArmCpu *c, const NgRegion *r, u32 pa, int write, u64 from)
     /* [DEV] a read's data reaches the core a cycle before the access's
      * last edge (a load and 8 NOPs repeat every 10 ticks of on-chip RAM),
      * and the bus then rests a tick (back-to-back loads and each word of
-     * an LDM take 9) */
-    m->io_free = end + tick;
+     * an LDM take 9). With the bus at a third of the CPU's clock it rests
+     * two; at a quarter to a sixth, one (clock.txt, mem_*) */
+    m->io_free = end + tick * (m->tick_fp == 3u * 256u ? 2u : 1u);
     return end - 1u > from ? end - 1u : from + 1u;
 }
 
@@ -465,6 +475,12 @@ static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
     case NG_MEM_TICKS:
         mem_stall_until(c, io_access(c, r, pa, 0, mem_now(c)));
         break;
+    case NG_MEM_FLASH:
+        c->insn_cycles += size == 4 ? MEM_FLASH_READ : MEM_FLASH_READ_SUB;
+        if (r->uses) {
+            ++*r->uses;
+        }
+        break;
     default:
         ng_bus_charge(c->bus, pa, r->cost_n, r->cost_s, &c->insn_cycles);
         if (r->uses) {
@@ -472,6 +488,17 @@ static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
         }
         break;
     }
+}
+
+/* An instruction fetch without the I-cache. */
+static void uncached_fetch(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size)
+{
+    if (va != c->fetch_next) {
+        uncached_read(c, r, pa, size);
+        uncached_read(c, r, pa, size);
+    }
+    c->fetch_next = va + (u32)size;
+    uncached_read(c, r, pa, size);
 }
 
 /* An unbuffered write to r: waits for the write buffer, then the access. */
@@ -775,13 +802,7 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
     }
 }
 
-void arm_set_clock(ArmCpu *c, u32 hz)
-{
-    c->mem.tick_fp = (u32)(((u64)hz * 256u + 13000000u) / 26000000u);
-    if (!c->mem.tick_fp) {
-        c->mem.tick_fp = 1;
-    }
-}
+void arm_set_clock(ArmCpu *c, u32 bus_div) { c->mem.tick_fp = bus_div * 256u; }
 
 /* ---- memory access ---- */
 
@@ -943,7 +964,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
             if (e->attr & ARM_MEM_CACHED) {
                 p = icache_fetch(c, e->region, va, pa, p) + (pa & 15u);
             } else {
-                uncached_read(c, e->region, pa, size);
+                uncached_fetch(c, e->region, va, pa, size);
             }
             *out = (e->attr & ARM_MEM_CACHED) ? rd_host(p, size) : fetched(c, rd_host(p, size));
             return 1;
@@ -966,7 +987,7 @@ static int fetch(ArmCpu *c, u32 va, int size, u32 *out)
         *out = line ? rd_host(line + (pa & 15u), size) : 0;
     } else {
         if (r) {
-            uncached_read(c, r, pa, size);
+            uncached_fetch(c, r, va, pa, size);
         }
         *out = fetched(c, ng_bus_read(c->bus, pa, size, NULL));
     }
@@ -1032,7 +1053,8 @@ void arm_reset(ArmCpu *c)
     c->lfsr = 0xACE1u;
     c->st_pc = 1u;
     c->mrc_pc = 1u;
-    arm_set_clock(c, 26000000u); /* the reference clock until the DPLL locks */
+    c->fetch_next = 1u;
+    arm_set_clock(c, 1); /* the ASIC sets it */
     /* Registers other than CPSR are UNPREDICTABLE after reset; zero them
      * so runs are deterministic. CPSR: SVC, IRQ and FIQ masked, ARM. */
     c->cpsr = ARM_MODE_SVC | PSR_I | PSR_F;
@@ -1108,7 +1130,7 @@ static void idle_state(const ArmCpu *c, ArmIdleState *s)
     memcpy(s->fiq_r8_12, c->fiq_r8_12, sizeof s->fiq_r8_12);
     s->last_addr = c->bus->last_addr;
     /* Memory timing: the write buffer's and the peripheral bus's work in
-     * hand, and the 26 MHz phase when the pass used that bus. The caches'
+     * hand, and the bus's phase when the pass used that bus. The caches'
      * tags are left out: a pass leaves the lines it uses in the cache, so
      * the next pass hits them, but a cache line another pass would
      * evict (two lines of the pass in one set) makes the skip charge the
@@ -1270,7 +1292,7 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 if (e->attr & ARM_MEM_CACHED) {
                     p = icache_fetch(c, e->region, va, pa, p) + (pa & 15u);
                 } else {
-                    uncached_read(c, e->region, pa, thumb ? 2 : 4);
+                    uncached_fetch(c, e->region, va, pa, thumb ? 2 : 4);
                 }
                 insn = rd_host(p, thumb ? 2 : 4);
                 if (!(e->attr & ARM_MEM_CACHED)) {

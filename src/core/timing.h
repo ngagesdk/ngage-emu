@@ -29,11 +29,9 @@
 #define T_MSR_CTRL 3     /* [DEV] MSR writing the control field */
 #define T_MSR_SPSR 3     /* [DEV] MSR to the SPSR, flags or control */
 #define T_MRC      1     /* [DEV] MRC p15; its result as a word load's \
-                          * (T_LOAD_LAT); back-to-back MRCs take 2 each */
-#define T_MRC_MMU 2      /* [DEV] MRC of the MMU's registers (c2 translation \
-                          * table base, c5 fault status; [HYP] c3, c6 and    \
-                          * c13 alike) */
-#define T_MCR 5          /* [DEV] MCR p15 (domain access control, drain \
+                          * (T_LOAD_LAT); to the same register back to back 2 each */
+#define T_WALK_PAGE 2    /* [DEV] a page-table walk of two levels, beyond its reads */
+#define T_MCR       5    /* [DEV] MCR p15 (domain access control, drain \
                           * write buffer) */
 #define T_EXCEPTION 3    /* [TRM] exception entry refill */
 #define T_MUL_BASE  2    /* [DEV] MUL/MLA: 2 + early-termination steps      \

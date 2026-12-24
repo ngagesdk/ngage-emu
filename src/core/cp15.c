@@ -163,6 +163,7 @@ static u32 walk(ArmCpu *c, u32 mva, ArmTlbEntry *e)
         break;
     }
     l2 = walk_read(c, l2addr, &ok);
+    c->insn_cycles += T_WALK_PAGE;
     if (!ok) {
         return 0xE | (dom << 4); /* external abort on 2nd-level walk */
     }

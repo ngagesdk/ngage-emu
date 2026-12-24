@@ -80,7 +80,7 @@ static void setup(void)
     c->cp15.ttb = RAM_PA + TTB_OFF;
     c->cp15.dacr = 3;
     c->cp15.control |= 0x1005u; /* MMU, D-cache, I-cache */
-    arm_set_clock(c, 104000000u);
+    arm_set_clock(c, 4);
     ng_bus_changed(&rig.bus);
     /* Walk every section once, so the TLB holds them, then start from
      * empty caches, an empty write buffer and closed rows. */

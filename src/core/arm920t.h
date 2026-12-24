@@ -126,7 +126,7 @@ typedef struct ArmMem
     u64 wb_issue;             /* when the last write left the buffer for memory */
     u32 row[ARM_SDRAM_BANKS]; /* SDRAM row open in each bank | 1; 0 = none */
     u64 io_free;              /* the peripheral bus is free from this cycle */
-    u32 tick_fp;              /* CPU cycles per 26 MHz tick, x 256 */
+    u32 tick_fp;              /* CPU cycles per tick of the peripheral bus, x 256 */
 } ArmMem;
 
 /* The idle skip (arm920t.c): what the CPU looked like when it last came
@@ -142,7 +142,7 @@ typedef struct ArmIdleState
     u32 last_addr; /* NgBus.last_addr */
     int irq_line, fiq_line, wfi;
     /* Memory timing: the write buffer's and the peripheral bus's work
-     * still to do, and where in a 26 MHz tick the pass began if it used
+     * still to do, and where in a bus tick the pass began if it used
      * that bus (the caches' tags are left out: see idle_state). */
     u64 wb_left, io_left;
     u32 io_phase;
@@ -237,10 +237,12 @@ typedef struct ArmCpu
      * the cycle a load right after a store loses [DEV]. */
     u32 st_pc;
     u64 st_end;
-    /* The last MRC p15 likewise: the next MRC right after it waits a
-     * cycle [DEV]. */
+    /* The last MRC p15 likewise: the next one to the same register right
+     * after it waits a cycle [DEV]. */
     u32 mrc_pc;
+    int mrc_rd;
     u64 mrc_end;
+    u32 fetch_next; /* the address after the last fetch without the I-cache */
 
     ArmFastPage fast_fetch[ARM_FAST_PAGES];
     ArmFastPage fast_read[ARM_FAST_PAGES];
@@ -290,8 +292,8 @@ ArmStop arm_run(ArmCpu *cpu, u64 cycles);
 void arm_set_irq(ArmCpu *cpu, int level);
 void arm_set_fiq(ArmCpu *cpu, int level);
 void arm_dump(const ArmCpu *cpu);
-/* The core clock, for the 26 MHz peripheral bus's timing. */
-void arm_set_clock(ArmCpu *cpu, u32 hz);
+/* CPU cycles per tick of the peripheral bus. */
+void arm_set_clock(ArmCpu *cpu, u32 bus_div);
 
 /* ---- internal interface shared by the core's source files ---- */
 void arm_set_cpsr(ArmCpu *cpu, u32 value);

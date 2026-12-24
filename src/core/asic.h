@@ -127,6 +127,9 @@ typedef struct NgAsic
     u32 clk_08;               /* 0x120008 */
     u32 clk_34, clk_38;       /* 0x120034 / 0x120038 */
     u32 dpll[NG_DPLLS];       /* 0x148000, 0x149000, 0x14A000 */
+    u64 dpll_lock_at;         /* CPU cycle the CPU's DPLL locks at; 0: it is not locking */
+    u32 dpll_hz;              /* the CPU's clock from then on */
+    u64 adc_ready;            /* CPU cycle the UEM's ADC has its result at */
     u32 cpu_hz;               /* CPU clock the DPLL gives */
     u32 plain[NG_PLAIN_REGS]; /* storage registers, see asic.c */
     /* Display interface at 0x121200, see asic.c. */

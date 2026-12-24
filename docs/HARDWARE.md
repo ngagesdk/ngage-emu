@@ -30,13 +30,14 @@ comes from; the ROM findings are also tagged in the source.
 | DPLLs | three identical: MCU (up to 104 MHz), DSP (up to 117 MHz), accessory interfaces | manual |
 | SDRAM interface | 104 MHz | manual |
 | Flash interface | 104 / 3 MHz, burst | manual |
+| Peripheral bus and timers 0-4 | the MCU clock / (bits 15-19 of 0x0C120014 / 0x0C120018 + 1): 104 / 4 = 26 MHz ("The CPU's clock and what follows it") | device |
 | MMC | 8.66 MHz for data; slower while the card is identified. Programmable: bits 7-10 of 0x0C120014 / 0x0C120018, 0x480 for data and 0x580 for identification, the only two settings the firmware uses (see ACCURACY.md) | manual, ROM, device |
 | SIM | 3.25 MHz | manual |
 | Sleep clock | 32.768 kHz from UEM, to UPP_WD2, Bluetooth, the current sensor and the FM radio chip | manual |
 | Accessory DPLL (0x0C14A000) | reads 0x2C02 on a phone: bypass, so 26 MHz. The MMC's 8.66 MHz is a third of that, but that it comes from here is a guess | device |
 
 The emulator starts the ARM at 26 MHz and paces it by `cpu_hz`, which the
-guest's DPLL programming will set once that register is decoded.
+guest's DPLL programming sets.
 
 ## Service manual issue 2 cross-check
 
@@ -489,7 +490,7 @@ Instruction timings with every access hitting the caches (cycles):
 | MSR CPSR flags | 1 | |
 | MSR CPSR control | 3 | |
 | MSR SPSR (flags or control) | 3 | |
-| MRC p15 | 1 | result latency 1; back-to-back MRCs take 2 each. Of c2 (TTB) and c5 (FSR) 2 cycles, back-to-back too |
+| MRC p15, any register | 1 | result latency 1; an MRC right after another to the same register waits a cycle more (round 11) |
 | MCR p15: DACR, drain write buffer | 5 | a drain waits until the buffer has started its last write (below) |
 | MCR p15: clean D-cache entry | 8 | a dirty one 15 |
 | MCR p15: clean and invalidate D entry by index (c7, c14, 2) | 8 | dirty 15 |
@@ -532,9 +533,10 @@ while stores after a load of the same line cost 1 cycle.
 | Chip revision 0x0C14B000 | 44 (11 ticks) | |
 | DPLLs 0x0C148000 / 0x0C149000, interrupt groups 0x0C150000, 0x0C115000 | 52 (13 ticks) | |
 
-Every uncached peripheral read is a whole number of 26 MHz ticks, so the
-peripheral bus runs on the 26 MHz reference whatever the core clock; the
-costs in ns are 308 (8 ticks) to 500 (13 ticks).
+Every uncached peripheral read is a whole number of ticks of the peripheral
+bus's clock, 26 MHz at stock speed. That clock is the CPU's, divided by 4,
+and not the 26 MHz reference as first thought here ("The CPU's clock and
+what follows it"). The costs in ns are 308 (8 ticks) to 500 (13 ticks).
 
 ### Memory system (rounds 4 to 8)
 
@@ -624,9 +626,11 @@ source away on that read: the kernel's tick and event timer were lost and
 Symbian stopped at the white Nokia screen as soon as FBUS traffic kept ENOS
 awake [run]. [ROM] The kernel's handlers of timers 0 and 1 (0x503225C0,
 0x50322AC0) and of DMA channel 0 (through 0x50324BC8) start by writing 0 to
-the timer's or channel's +08; [HYP] that takes the source away. It leaves a
-timer's readable served flag as it is [DEV]. `timers2.txt` (t2_ack) tests
-it.
+the timer's or channel's +08. For a channel, [HYP] that takes the source
+away. For a timer [DEV: `timers2.txt`, `timers3.txt`] the source is its
+served flag, +08 itself, and what a write there does depends on the mode;
+see "Timers (ngbench)". Writes to the controller's +10 do nothing. A source
+that is not enabled does not show in +10, and shows again when it is.
 
 ### DMA controller and LCD interface (ngbench)
 
@@ -651,6 +655,14 @@ the channel setting register and the LCD interface's +00 and +04 [DEV]:
 The emulator now reads these the same way: the card channel's registers
 match the phone's word for word after a transfer. The LCD channel ends
 where the last screen update ended, which differs from run to run.
+
+`dma2.txt` tried copies from SDRAM to SDRAM on the free channels [DEV]. On
+channels 2 to 5 nothing moved: +14 and +20 read 0 afterwards, and the
+transfer never ended, or ended at once with +04 = 0 or 2. On channel 6 +14
+and +20 moved on by 0x40 and the count ran out after 791 ticks of 26 MHz,
+but the destination was unchanged. [OPEN] What those channels are for, and
+whether any can copy memory; the emulator copies on all of them, which no
+firmware has been seen to ask for.
 
 ### Memory controller and interrupt groups (ngbench)
 
@@ -908,6 +920,30 @@ the energy management server (above). The Twister's own status
 bytes (f3, d3, 9400ff, a372 and the rest, FLASHING.md) say nothing of
 the supply voltage or current that UFS shows.
 
+**With ngbench** [DEV]. `adc.txt` ran on the NEM-4 with its own battery and
+the charger (5.7 V) connected. Register 0x19 (0x39 on the bus) always reads
+0. Right after a channel is written the result register reads 0; the next
+read, about 27 us later, has the value with bit 13 set, and so have all
+later ones. The emulator does the same, with [HYP] 40 us from the write.
+
+| UEM | Raw | | UEM | Raw |
+|---|---|---|---|---|
+| 0 | 40 | | 8 | 434 |
+| 1 | 334 | | 9 | 365 (5.7 V by ENOS's 15.64 mV a step: the charger) |
+| 2 | 1016 | | 10 | 1 |
+| 3 | 1021 | | 11 | 13 |
+| 4 | 659 | | 12 | 13 |
+| 5 | 296 | | 13 | 1018 |
+| 6 | 461 (BSI) | | 14 | 279 |
+| 7 | 490 | | 15 | 79 |
+
+In an earlier run, which wrote 0 to the control register's low bits instead
+of the 0x5A4 it should have, channels 0, 5, 7, 8, 14 and 15 read 21, 6, 527,
+538, 530 and 2, the others much the same. [OPEN] Channel 12 is the battery's
+voltage for ENOS, which reads several hundred there, but 13 here: ENOS must
+set up something that the test does not. So the test says nothing about VBAT,
+and the emulator keeps its value.
+
 Regulator outputs (page A-5: VCOREA, VAUD, VAUX2, VADSP, VMEMA, VHPA) are
 not ADC inputs. A tool can only check them indirectly, by whether the
 parts they feed answer: DSP and cellular servers (ngflash diag's normal
@@ -932,7 +968,9 @@ ngbench running and no charger [DEV]:
 
 With ENOS's formula, (0x95 / 0x8F - 0.5) x 2200 mA, that is about +120 mA.
 The emulator now reads 0x0442, 1437 and 795 there and starts 0x85, 0x8E and
-0x97 with the phone's values. What it measures, and why the phone needs it to
+0x97 with the phone's values. Read again with the charger connected, 0x95
+gave 887-893, 0x8F 1440 and 0x8E 0x9A05, the rest as above: about +255 mA by
+the formula. What it measures, and why the phone needs it to
 charge, is in [Charging](#charging).
 
 Which start-up self-tests can stop the phone. ENOS's self-test table
@@ -1072,22 +1110,105 @@ interrupts off and timed against timer 0 [DEV]:
 
 | What | Measured |
 | --- | --- |
-| Rate in modes 1 and 2 | 26 MHz / (prescaler + 1): prescalers 0, 1, 2, 3, 7 and 15 give ratios 1, 2, 3, 4, 8 and 16 to timer 0, to the tick over 250000 ticks |
+| Rate in modes 1 and 2 | 26 MHz at stock speed / (prescaler + 1): prescalers 0, 1, 2, 3, 7 and 15 give ratios 1, 2, 3, 4, 8 and 16 to timer 0, to the tick over 250000 ticks. Timers 1 and 4 run at the same rate |
 | Mode 0 | the counter holds (1000 written, 1000 read 2048 ticks later) |
 | Mode 1 | counts down through 0 and on (1000, then -1060 2048 ticks later) |
 | Mode 2 | shows 0 for a tick, then loads the reload value: a period of reload + 1 (995 with reload 500, then 443 after 2055 ticks and 360 after 2087 more) |
-| Served (+08) | set by the timer on expiry, with interrupts off; cleared by a counter write while the timer runs (modes 1 and 2), not in mode 0; writes to +08 change nothing |
+| Served (+08) | set by the timer on expiry, with interrupts off; cleared by a counter write while the timer runs (modes 1 and 2), not in mode 0, and by starting mode 1 with a count of 0 or more |
+| Writing +08 | mode 2: the flag takes bit 0 of the value. Mode 0: 1 sets it, 0 does nothing. Mode 1: does nothing, whether or not the count has run out |
+| Interrupt | the source's pending bit is the flag, however it was set: a 1 written to a timer that never expired raises it |
+| Mode 2 with reload 0 | expires at once and again on every tick; the interrupt stays pending |
 | Register widths | mode 2 bits (0xFF reads 3), prescaler 12 bits (0xFFF) |
-| +00, +14, +1C | `0x64`, `0xFFFFFFFF`, `0xFFFFFFFF` in all six timers |
+| +00, +14, +1C | `0x64`, `0xFFFFFFFF`, `0xFFFFFFFF` in all six timers. In a later session +00 read 0x55555555 in timers 1 and 4 [OPEN] |
 | State on a running phone | timer 1 mode 0; timer 2 mode 0, served 1; timer 3 mode 0, counter 164, reload 390; timer 4 mode 2, served 1, counter and reload 0 |
 
 Timer 5 counts at 32768 Hz in mode 1 (above), so its input differs. Timer 3
 is used by something outside the kernel's timer code: after a test left its
-reload changed, the phone restarted. The kernel's handlers write 0 (timer 0)
-or 1 (timers 1, 4) to +08, which changes nothing that can be read back
-[ROM][DEV]. The emulator raises a timer's interrupt at the underflow, the
+reload changed, the phone restarted. [ROM] The kernel's tick handler writes 0
+to timer 0's +08, which in mode 2 ends its interrupt; the handlers of timers
+1 and 4 write 1. Timer 1's interrupt ends with its next deadline, a count
+written in mode 1; timer 4's handler disables the source. The emulator
+follows all of the table. It raises a timer's interrupt at the underflow, the
 tick after 0: with it at 0 the kernel's start-up waits on its event timer
 (timer 1) never end.
+
+**Timer 5 is slow to read** [DEV]: a read of any of its registers (+04, +08,
++0C, +10, +18) takes 5 of its own ticks, 153 us, and ends on one. The first
+version of `clock.txt` waited for one exact value of its counter, missed it
+for that reason and hung the phone until it restarted.
+
+### The CPU's clock and what follows it (ngbench)
+
+`device/ngbench/tests/clock.txt` set the MCU DPLL and bits 15-19 of the clock
+register to stock values, to lower ones and to Pulse's (PULSE.md), and timed
+the rest against timer 5, whose 32768 Hz does not depend on them [DEV]:
+
+| MCU clock, MHz | Bits 15-19 | Timer 0, MHz | MCU clock / (bits + 1) |
+| --- | --- | --- | --- |
+| 104 | 2 | 34.67 | 34.67 |
+| 104 | 3 (stock) | 26.00 | 26 |
+| 104 | 4 | 20.80 | 20.8 |
+| 104 | 5 | 17.33 | 17.33 |
+| 78 | 3 | 19.50 | 19.5 |
+| 117 | 3 | 29.25 | 29.25 |
+| 130 | 3 | 32.50 | 32.5 |
+| 130 | 4 | 26.00 | 26 |
+| 136.5 | 3 | 34.12 | 34.125 |
+| 143 | 4 | 28.60 | 28.6 |
+| 147.33 | 4 | 29.47 | 29.47 |
+| 149.5 | 4 | 29.90 | 29.9 |
+| 156 | 4 | 31.20 | 31.2 |
+| 156 | 5 | 26.00 | 26 |
+
+- **Timers 0-4 and the peripheral bus run at the MCU's clock / (bits 15-19 +
+  1).** They look like fixed 26 MHz only because the stock setting makes
+  them so. An overclocked CPU makes the kernel's tick run fast unless the
+  timer's reload or the divider changes too.
+- The CPU's own clock is 26 MHz x M / D as decoded from the DPLL value, at
+  every setting: a loop of 4 cycles took 4 cycles.
+- Memory takes the same number of CPU cycles at every clock and divider:
+  about 14.3 for an uncached SDRAM word, 21.2 and 47 for cache line fills
+  from SDRAM and flash. So the clocks of SDRAM and flash follow the MCU's,
+  and bits 15-19 are not the flash clock's divider, as was guessed here.
+- Peripheral reads take the same ticks of the bus at dividers 4 to 6: timers
+  8, on-chip RAM 9. At divider 3 it is one more, 9 and 10. The DPLL's
+  register varies: 13 ticks at the stock setting and 136.5 / 4, 15 at 104 / 3,
+  11 at 104 / 6 and 156 / 6, 12 at the others. [HYP] It is on a clock of its
+  own. The emulator takes 13 always, 14 at divider 3.
+- After a write to the DPLL its lock bit came at once on none of the
+  settings. The lock_* tests count the timer ticks lost over a write: if the
+  CPU runs at 26 MHz until the lock [HYP], it takes 11 us at 26 MHz x 4,
+  written again, and 20 to 28 us for Pulse's values, whose reference is
+  divided by 3 or 4. The emulator runs at 26 MHz for 11 us or 24 us.
+
+The phone ran every setting up to 156 MHz without a fault, for a few
+milliseconds each with interrupts off. That says nothing about running at
+them for long, or warm.
+
+### CPU, round 11 (ngbench)
+
+`cpu11.txt` and `cpu12.txt` [DEV]:
+
+| What | Phone | Emulator |
+| --- | --- | --- |
+| MRC of c0, c1, c2, c3, c5, c6, c9, c13 | 1 cycle; 1 more right after an MRC to the same register | the same |
+| D-TLB miss, page mapping | 50.2 cycles with the entry's invalidation | 50.0 |
+| D-TLB miss, section | 48.1 | 48.0 |
+| I-TLB miss, page mapping | 53.1 | 53.0 |
+| D-TLB victim | moves on by one with each miss | the same |
+| I-TLB victim | over eight misses 0x34, 08, 11, 25, 2E, 02, 0B, 1F: steps of 20 and 9 [OPEN] | by one |
+| Unaligned LDR, LDM, STR, SWP, Thumb, with alignment checking off | words are taken from the aligned address and an LDR's or SWP's rotated | the same, all results |
+| Flash without the D-cache | 28.4 cycles a word, 25.4 a halfword or byte; in sequence and by LDM no faster, so no bursts | the same (was 24 and 9) |
+| SDRAM without the D-cache | 14.2 a word, 13.3 a halfword, 14 a byte | 14.2, 13.2, 13.2 |
+| Fetches without the I-cache | an uncached read an instruction, and two more for each jump: the two instructions behind it were fetched | the same; a loop that changes between ARM and Thumb is 7 % too fast |
+
+A call of a kernel routine in flash with both caches on takes 1.4 cycles
+longer on the phone than in the emulator [OPEN].
+
+`periph.txt`: writes to timers, the interrupt controller, the clock register,
+the DMA setting and the latch at 0x0C150030, alone, with other instructions
+and with a read behind them. All 21 match the emulator to 0.1 cycle: a
+write takes two ticks less than a read of the same block, as assumed.
 
 ## Registers found in the ROM, not read on a phone yet
 
@@ -1143,7 +1264,8 @@ bits never have to clear.
 The set-up also says how the TLBs pick a victim: it writes victim 61 to the
 I-TLB lockdown register and 56 to the D-TLB's (leaving the base), then takes
 the misses for its pages one by one. That only keeps the pages together if
-every miss moves the victim on by one. cpu11.txt tests it.
+every miss moves the victim on by one. On a phone the D-TLB's does and the
+I-TLB's does not ("CPU, round 11").
 
 **Others:**
 
@@ -1161,19 +1283,6 @@ every miss moves the victim on by one. cpu11.txt tests it.
 phone without touching the words whose reading changes something;
 `gaps.txt` reads the space between them, where a read may restart the phone.
 Neither has been run on a phone yet.
-
-### Tests waiting for a phone
-
-Written and run in the emulator, not on a phone yet:
-
-| Test file | Question |
-| --- | --- |
-| `cpu11.txt` | MRC of each register alone and back to back; cost of a TLB miss; how the TLB victim moves; unaligned accesses with alignment checking off |
-| `cpu12.txt` | flash and SDRAM without the D-cache or I-cache |
-| `timers2.txt` | the rates of timers 1 and 4; a mode-2 timer with reload 0 |
-| `periph.txt` | how long peripheral writes take |
-| `adc.txt` | all UEM ADC channels on a battery, and the conversion time |
-| `dma2.txt` | memory-to-memory DMA: units, steps, the meaning of +04, +10, +1C and +28, duration |
 
 ## Injected faults
 

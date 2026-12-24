@@ -491,7 +491,7 @@ static void chip_reset(NgBtCpu *b, u16 cause)
     b->io[0x252 / 2] = 0x137; /* [HYP] as the firmware sets it */
     b->io[0x508 / 2] = cause;
     arm_reset(&b->cpu);
-    arm_set_clock(&b->cpu, NG_BTCPU_HZ);
+    arm_set_clock(&b->cpu, 1);
     arm_write_pc(&b->cpu, 0);
 }
 

@@ -95,10 +95,11 @@ window's work never takes time from the emulation.
 
 The CPU clock is **not** a constant. On the N-Gage it is produced by a DPLL
 from the 26 MHz VCXO reference that software can reprogram (this is what Pulse
-does, see PULSE.md), and memory wait states are set by memory-controller
-registers. Both will be modelled from the guest-written registers, so an
-overclocked CPU runs faster relative to timers and memory exactly as on the
-device.
+does, see PULSE.md). The peripheral bus and timers 0-4 run at that clock over
+a divider in the clock control register, and memory accesses take the same
+number of CPU cycles at any clock, both as measured on a phone (HARDWARE.md,
+"The CPU's clock and what follows it"). Only the 32 kHz clock, with timer 5,
+does not follow.
 
 ## Speed
 
