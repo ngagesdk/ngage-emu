@@ -915,6 +915,7 @@ static void print_info(const NgRomInfo *ri)
 typedef struct
 {
     const char *path;
+    char *own_path; /* path again when it is to be freed, or NULL */
     u8 *data;
     size_t size;
     NgFwInfo fw;
@@ -930,12 +931,13 @@ static int add_input(Input *in, int *n, const char *path, int quiet)
         return 0;
     }
     in[*n].path = path;
+    in[*n].own_path = NULL;
     in[*n].data = (u8 *)SDL_LoadFile(path, &in[*n].size);
     if (!in[*n].data) {
         if (!quiet) {
             fprintf(stderr, "cannot read %s: %s\n", path, SDL_GetError());
         }
-        return quiet;
+        return 0;
     }
     (*n)++;
     return 1;
@@ -945,6 +947,7 @@ static void free_inputs(Input *in, int n)
 {
     while (n--) {
         SDL_free(in[n].data);
+        SDL_free(in[n].own_path);
     }
 }
 
@@ -1239,6 +1242,7 @@ static int cmd_install(int argc, char **argv, int require_main)
                 SDL_free(path);
                 continue;
             }
+            in[n - 1].own_path = path;
             if (!have_adsp && is_adsp(&in[n - 1])) {
                 adsp = in[--n];
                 have_adsp = 1;
@@ -1313,21 +1317,10 @@ static int cmd_install(int argc, char **argv, int require_main)
         }
     }
 done:
-    if (names) {
-        for (i = 0; i < n; i++) {
-            SDL_free((void *)in[i].path);
-        }
-        if (have_adsp) {
-            SDL_free((void *)adsp.path);
-        }
-        if (have_rom) {
-            SDL_free((void *)rom.path);
-        }
-        SDL_free(names);
-    }
+    SDL_free(names);
     free_inputs(in, n);
-    SDL_free(adsp.data);
-    SDL_free(rom.data);
+    free_inputs(&adsp, 1);
+    free_inputs(&rom, 1);
     return code;
 }
 
