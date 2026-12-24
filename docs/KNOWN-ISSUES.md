@@ -54,7 +54,8 @@ the memory card.
 hardware, whatever its state. It runs in place of a program that the
 start-up looks for on the card before the ROM. It replaces ngrescue, a
 recognizer that moved files from a full C: to the card and never ran in the
-case above. ngreset has only run in the emulator so far.
+case above. ngreset works in the emulator, and it cured a real phone with
+V3.30 that was stuck in a boot loop.
 
 ## Formatting a memory card takes minutes
 

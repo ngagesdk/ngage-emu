@@ -84,7 +84,7 @@ ngage-emu run card --mmc-writable
 
 ## Tested
 
-Emulator only (December 2026), NEM-4 V4.03. The phone reached the time
+Emulator (December 2026), NEM-4 V4.03. The phone reached the time
 prompt of its first start with:
 
 - C: erased, and C: with every third block damaged;
@@ -95,5 +95,8 @@ prompt of its first start with:
   then put back in.
 
 With the card used up the phone starts as usual. With a write-protected card
-the loader took the ROM's program and C: was left alone. Not yet run on a
-real phone, and not tried with other firmware versions or on the QD.
+the loader took the ROM's program and C: was left alone.
+
+On a real phone (2026-12-24): a NEM-4 with V3.30 (28-08-2003) that was stuck
+in a boot loop starts again after the wipe. What had put it in the loop is
+not known. Not tried on the QD.
