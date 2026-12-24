@@ -331,6 +331,9 @@ static void put_le(Uint8 *p, Uint32 v, int n)
 }
 
 /* The 44-byte header of a 16-bit mono PCM WAV file of data bytes. */
+/* A WAV file's sizes are 32 bits: about a day of sound, then no more. */
+#define WAV_MAX 0xFFFF0000u
+
 static void wav_header(Uint8 *h, Uint32 data)
 {
     SDL_memcpy(h, "RIFF\0\0\0\0WAVEfmt ", 16);
@@ -387,7 +390,7 @@ static void sound_pump(Sound *snd, NgMachine *m)
             }
             SDL_PutAudioStreamData(snd->play, buf, n * (int)sizeof buf[0]);
         }
-        if (snd->wav) {
+        if (snd->wav && snd->wav_bytes < WAV_MAX) {
             Uint8 le[2 * SDL_arraysize(buf)];
             int i;
             for (i = 0; i < n; i++) {
@@ -733,6 +736,13 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
     }
     SDL_SetDefaultTextureScaleMode(ren, SDL_SCALEMODE_NEAREST);
     tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB4444, SDL_TEXTUREACCESS_STREAMING, NG_LCD_W, NG_LCD_H);
+    if (!tex) {
+        ng_log(NG_LOG_ERROR, "phone screen: %s", SDL_GetError());
+        SDL_DestroyRenderer(ren);
+        SDL_DestroyWindow(win);
+        SDL_Quit();
+        return 1;
+    }
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     frame = lcd ? NULL : load_frame(ren, &screen);
     if (lcd) {

@@ -244,6 +244,27 @@ static char *setting_path(const char *file)
     return path;
 }
 
+/* Writes a file of the data directory next to the old one and then puts it
+ * in its place: a full disk or a crash halfway leaves the old one, which for
+ * the kept flash changes is all the phone has saved. */
+static int save_file(const char *path, const void *data, size_t size)
+{
+    char *part = NULL;
+    int ok;
+    if (SDL_asprintf(&part, "%s.new", path) < 0) {
+        return 0;
+    }
+    ok = SDL_SaveFile(part, data, size) && SDL_RenamePath(part, path);
+    if (!ok) {
+        char why[256];
+        SDL_strlcpy(why, SDL_GetError(), sizeof why);
+        SDL_RemovePath(part);
+        SDL_SetError("%s", why);
+    }
+    SDL_free(part);
+    return ok;
+}
+
 /* Reads a kept setting's first line into text; 0 if there is none. */
 static int load_setting(const char *file, char *text, size_t cap)
 {
@@ -265,7 +286,7 @@ static int save_setting(const char *file, const char *value)
     char *path = setting_path(file), *line = NULL;
     int ok;
     SDL_asprintf(&line, "%s\n", value);
-    ok = path && line && SDL_SaveFile(path, line, strlen(line));
+    ok = path && line && save_file(path, line, strlen(line));
     if (!ok) {
         fprintf(stderr, "cannot write %s: %s\n", path ? path : "(data directory)", SDL_GetError());
     }
@@ -354,7 +375,7 @@ static int cmd_imei(const char *value)
     }
     path = imei_path();
     SDL_snprintf(line, sizeof line, "%s\n", imei);
-    if (!path || !SDL_SaveFile(path, line, strlen(line))) {
+    if (!path || !save_file(path, line, strlen(line))) {
         fprintf(stderr, "cannot write %s: %s\n", path ? path : "(data directory)", SDL_GetError());
         SDL_free(path);
         return 1;
@@ -1014,7 +1035,7 @@ static void warn_firmware_replacement(void)
 static int save_installed(const char *file, const void *data, size_t size, char **where)
 {
     char *path = data_path(file);
-    if (!path || !SDL_SaveFile(path, data, size)) {
+    if (!path || !save_file(path, data, size)) {
         fprintf(stderr, "cannot write %s: %s\n", path ? path : "(data directory)", SDL_GetError());
         SDL_free(path);
         return 0;
@@ -1867,7 +1888,7 @@ static void save_flash_changes(NgMachine *m, const u8 *installed)
     }
     if (n == head) {
         SDL_RemovePath(path);
-    } else if (!SDL_SaveFile(path, out, n)) {
+    } else if (!save_file(path, out, n)) {
         fprintf(stderr, "cannot write %s: %s\n", path, SDL_GetError());
     } else {
         ng_log(NG_LOG_INFO, "flash changes kept in %s: %lu blocks", path,
