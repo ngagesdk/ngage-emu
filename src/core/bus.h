@@ -97,8 +97,9 @@ typedef struct NgBus
     /* Moves on with everything that may change the machine as the CPU
      * runs: every device register access (a device takes back a read
      * that changes nothing with ng_bus_no_effect), every write, every
-     * fault, and the CPU's stores, exceptions, coprocessor writes and
-     * hooks (arm920t.c). The CPU's idle skip compares it. */
+     * fault, and the CPU's stores, cache line fills, exceptions,
+     * coprocessor writes and hooks (arm920t.c). The CPU's idle skip
+     * compares it. */
     u64 effects;
 } NgBus;
 

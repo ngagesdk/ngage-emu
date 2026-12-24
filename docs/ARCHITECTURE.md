@@ -135,20 +135,20 @@ the same result, the same data and the same cycles as the full path:
 - Each table entry holds the handler itself: one indirect call per ARM
   instruction. Thumb has one decoder copy per value of bits 15-11, each
   with those bits as constants, also reached by one indirect call.
-- Idle skip: ENOS waits for interrupts in a loop that reads the
-  interrupt controller's six status registers (`0x514AF5C8`). When the CPU
-  comes to that PC twice within one run slice in the same state
-  (registers, PSRs, interrupt lines, pending load latencies, the bus's
-  last address, `NgBus.gen`) and nothing between could have changed the
-  machine (`NgBus.effects`: no store, exception, fault, coprocessor write,
-  hook, or device access other than a read the device marks as changing
-  nothing), every later pass is the same pass. The passes that end before
-  the slice does are counted instead of run. Devices change only between
-  slices, so the result is the same, cycle for cycle. `--no-idle-skip`
-  runs every pass; a boot to the home screen, the Memory screen through
-  the menus, and a run with the audio DSP's firmware end in the same registers,
-  cycles, screen and flash both ways (with the clock pinned, since it
-  starts from the host's).
+- Idle skip: ENOS waits for interrupts in a loop that reads the interrupt
+  controller's six status registers (`0x514AF5C8`). When the CPU comes to
+  that PC twice within one run slice in the same state (registers, PSRs,
+  interrupt lines, pending load latencies, the bus's last address,
+  `NgBus.gen`) and nothing between could have changed the machine
+  (`NgBus.effects`: no store, exception, fault, coprocessor write, hook,
+  cache line fill, or device access other than a read the device marks as
+  changing nothing), every later pass is the same pass. The passes that end
+  before the slice does are counted instead of run. Devices change only
+  between slices, so the result is the same, cycle for cycle.
+  `--no-idle-skip` runs every pass; a boot to the home screen, the Memory
+  screen through the menus, and a run with the audio DSP's firmware end in
+  the same registers, cycles, screen and flash both ways (with the clock
+  pinned, since it starts from the host's).
 - The audio DSP's core (c55x.c) decodes an instruction or parallel pair
   once and keeps it by address; a write to a RAM word that holds decoded
   code, or to the flash, drops what it decoded there. While music plays

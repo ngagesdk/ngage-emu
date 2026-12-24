@@ -533,6 +533,7 @@ int arm_walk_cost(ArmCpu *c, u32 pa)
 static void line_fill(ArmCpu *c, const NgRegion *r, u32 pa, int victim_dirty, int insn)
 {
     wb_wait(c);
+    c->bus->effects++; /* the next pass of the idle loop is quicker */
     if (victim_dirty) {
         c->insn_cycles += MEM_WRITE_BACK;
     }
@@ -1138,14 +1139,12 @@ static void idle_state(const ArmCpu *c, ArmIdleState *s)
     memcpy(s->fiq_r8_12, c->fiq_r8_12, sizeof s->fiq_r8_12);
     s->last_addr = c->bus->last_addr;
     /* Memory timing: the write buffer's and the peripheral bus's work in
-     * hand, and the bus's phase when the pass used that bus. The caches'
-     * tags are left out: a pass leaves the lines it uses in the cache, so
-     * the next pass hits them, but a cache line another pass would
-     * evict (two lines of the pass in one set) makes the skip charge the
-     * same misses again, which is what running it would do too unless
-     * the random victims fell otherwise. */
+     * hand, the SDRAM's open rows, and the bus's phase when the pass used
+     * that bus. The caches' tags need no comparing: a line filled in the
+     * pass counts as an effect (line_fill), and hits change nothing. */
     s->wb_left = c->mem.wb_last > c->cycles ? c->mem.wb_last - c->cycles : 0;
     s->io_left = c->mem.io_free > c->cycles ? c->mem.io_free - c->cycles : 0;
+    memcpy(s->row, c->mem.row, sizeof s->row);
     s->io_phase = c->io_used ? (u32)((c->cycles * 256u) % c->mem.tick_fp) : 0;
     s->irq_line = c->irq_line;
     s->fiq_line = c->fiq_line;

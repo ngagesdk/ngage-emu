@@ -148,9 +148,11 @@ typedef struct ArmIdleState
     u32 last_addr; /* NgBus.last_addr */
     int irq_line, fiq_line, wfi;
     /* Memory timing: the write buffer's and the peripheral bus's work
-     * still to do, and where in a bus tick the pass began if it used
-     * that bus (the caches' tags are left out: see idle_state). */
+     * still to do, the open rows, and where in a bus tick the pass began
+     * if it used that bus (the caches' tags are left out: see
+     * idle_state). */
     u64 wb_left, io_left;
+    u32 row[ARM_SDRAM_BANKS];
     u32 io_phase;
 } ArmIdleState;
 

@@ -138,20 +138,31 @@ static void idle_rig(IdleRig *r, u32 idle_pc, int pure)
 }
 
 /* Runs both rigs through the same budgets, the register turning non-zero
- * between two runs, and checks that they stay the same cycle for cycle. */
-static void idle_case(const char *name, u32 idle_pc, int pure, int skips)
+ * between two runs, and checks that they stay the same cycle for cycle.
+ * misses: with the I-cache on, and without the loop's first line in it at
+ * the start of each run, so that one pass is slower than the next; the runs
+ * then start all over the loop. */
+static void idle_case(const char *name, u32 idle_pc, int pure, int misses, int skips)
 {
     static IdleRig a, b;
     static const u64 budget[] = { 3, 1000, 4567, 100000, 77, 250000 };
     char what[80];
-    int i, same = 1;
+    int i, runs = misses ? 64 : 6, same = 1;
     idle_rig(&a, idle_pc, pure);
     idle_rig(&b, 0, pure);
-    for (i = 0; i < 8; i++) {
-        u64 n = i < 6 ? budget[i] : 1000;
+    if (misses) {
+        a.cpu.cp15.control |= CR_I;
+        b.cpu.cp15.control |= CR_I;
+    }
+    for (i = 0; i < runs + 2; i++) {
+        u64 n = i < 6 ? budget[i] : 1000u + (u32)i;
         int k;
-        if (i == 6) {
+        if (i == runs) {
             a.value = b.value = 5;
+        }
+        if (misses) {
+            memset(a.cpu.mem.itag[0], 0, sizeof a.cpu.mem.itag[0]);
+            memset(b.cpu.mem.itag[0], 0, sizeof b.cpu.mem.itag[0]);
         }
         arm_run(&a.cpu, n);
         arm_run(&b.cpu, n);
@@ -173,10 +184,11 @@ static void idle_case(const char *name, u32 idle_pc, int pure, int skips)
 
 static void idle_skip(void)
 {
-    idle_case("idle skip", 0x08, 1, 1);
-    idle_case("idle skip, load pending", 0x0C, 1, 1);
-    idle_case("idle skip, read with an effect", 0x08, 0, 0);
-    idle_case("idle skip, pc outside the loop", 0x18, 1, 0);
+    idle_case("idle skip", 0x08, 1, 0, 1);
+    idle_case("idle skip, load pending", 0x0C, 1, 0, 1);
+    idle_case("idle skip, read with an effect", 0x08, 0, 0, 0);
+    idle_case("idle skip, pc outside the loop", 0x18, 1, 0, 0);
+    idle_case("idle skip, a cache miss in one pass", 0x14, 1, 1, 1);
 }
 
 /* --- decoding by table -------------------------------------------------- */
