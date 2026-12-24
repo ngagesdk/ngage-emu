@@ -40,6 +40,10 @@ cmake --build build
 
 With Visual Studio's generator, add `-T ClangCL` and build with `--config Release`.
 
+## Warnings
+
+The code of this project is built with strict warnings (`NGEMU_WARN` in `CMakeLists.txt`) and gives none with clang-cl, MSVC, GCC and Clang. Fix a new warning at its cause instead of turning it off. The dependencies are built without these flags, and their headers are system headers.
+
 ## Fuzzing
 
 With Clang on Linux, `NGEMU_FUZZ` builds `ngfuzz` ([tests/fuzz](../tests/fuzz)), which gives the parts that read files, packets, commands and the phone's own accesses made-up input:

@@ -86,21 +86,36 @@ if(NGEMU_AARUFORMAT)
     # Two fixes for building it with cl and clang-cl (see the script).
     PATCH_COMMAND  ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/aaruformat-windows.cmake)
   FetchContent_MakeAvailable(aaruformat)
-  # Its headers are someone else's: no warnings from them in ours.
-  set_target_properties(aaruformat PROPERTIES SYSTEM ON)
 endif()
 
 if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
   message(STATUS "Note: built with clang-cl instead of cl, the emulator runs about a third faster (README, Build)")
 endif()
+# Warnings for our own code; it compiles without any, so fix a new one at its
+# cause. The dependencies' headers are system headers: no warnings from them.
+set(NGEMU_WARN_STRICT -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wstrict-prototypes
+  -Wmissing-prototypes -Wold-style-definition -Wundef -Wpointer-arith -Wcast-qual -Wwrite-strings
+  -Wformat=2 -Wnull-dereference -Wdouble-promotion)
 if(MSVC AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
   # clang-cl: MSVC's options (its -Wall would mean every warning there is).
-  set(NGEMU_WARN /W4 -Wno-unused-parameter)
+  set(NGEMU_WARN /W4 ${NGEMU_WARN_STRICT})
 elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  set(NGEMU_WARN -Wall -Wextra -pedantic -Wno-unused-parameter)
+  set(NGEMU_WARN -Wall -Wextra ${NGEMU_WARN_STRICT})
+  if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    list(APPEND NGEMU_WARN -Wduplicated-cond -Wduplicated-branches -Wlogical-op)
+  endif()
 elseif(MSVC)
-  set(NGEMU_WARN /W4 /wd4100)
+  set(NGEMU_WARN /W4)
 endif()
+foreach(lib SDL3-static SDL3_Headers SDL3_net-static aaruformat)
+  if(TARGET ${lib})
+    # Not the target property SYSTEM, which needs CMake 3.25.
+    get_target_property(dirs ${lib} INTERFACE_INCLUDE_DIRECTORIES)
+    if(dirs)
+      set_property(TARGET ${lib} APPEND PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${dirs})
+    endif()
+  endif()
+endforeach()
 
 # The front-end, ngage-emu-gui, draws its window with Nuklear and its SDL3
 # backend, and Clay works out where things go: headers only, fetched the same
@@ -184,6 +199,12 @@ file(CONFIGURE OUTPUT generated/bthci_src.h
 set_source_files_properties(src/frontend/btwsl.c PROPERTIES INCLUDE_DIRECTORIES
   ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Compiled here only to see its warnings.
+  add_library(bthci OBJECT tools/bthci.c)
+  target_compile_options(bthci PRIVATE ${NGEMU_WARN})
+endif()
+
 # Command-line frontend with the SDL3 backend.
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c src/frontend/aaruimg.c
@@ -213,17 +234,15 @@ endif()
 
 # The front-end: a window that starts ngage-emu and talks to it.
 if(NGEMU_GUI)
+  # The code of Nuklear and Clay, apart from ours: built without our warnings.
+  add_library(ngguilibs STATIC src/gui/nk.c src/gui/clay.c)
+  target_include_directories(ngguilibs SYSTEM PUBLIC ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer ${clay_SOURCE_DIR})
+  target_link_libraries(ngguilibs PUBLIC SDL3::SDL3-static)
   add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/layout.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/modemview.c src/gui/msgname.c
-    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/nk.c src/gui/clay.c src/frontend/atcmd.c)
+    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/frontend/atcmd.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
-  target_include_directories(ngage-emu-gui SYSTEM PRIVATE ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer ${clay_SOURCE_DIR})
-  target_link_libraries(ngage-emu-gui PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
+  target_link_libraries(ngage-emu-gui PRIVATE ngcore ngguilibs SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngage-emu-gui PRIVATE ${NGEMU_WARN})
-  if(MSVC)
-    set_source_files_properties(src/gui/nk.c src/gui/clay.c PROPERTIES COMPILE_OPTIONS "/W0")
-  else()
-    set_source_files_properties(src/gui/nk.c src/gui/clay.c PROPERTIES COMPILE_OPTIONS "-w")
-  endif()
 endif()
 
 # Profile-guided optimisation (README, "A faster build"): configure with
