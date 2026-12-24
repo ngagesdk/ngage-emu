@@ -432,7 +432,7 @@ static SDL_EnumerationResult SDLCALL stage_companion(void *ctx, const char *dirn
 int ng_card_stage_app(NgCard *c, const char *app, const char *recognizer, char *err, int errlen)
 {
     const char *name = app, *p, *ext;
-    char path[256], request[256];
+    char path[256], request[sizeof path + 3];
     const char *paths[3];
     u8 *data;
     int i, j, n;
@@ -461,7 +461,7 @@ int ng_card_stage_app(NgCard *c, const char *app, const char *recognizer, char *
     } else {
         n = snprintf(path, sizeof path, "system/programs/%s", name);
     }
-    if (n < 0 || (size_t)n >= sizeof path || (size_t)n + 4u >= sizeof request) {
+    if (n < 0 || (size_t)n + 4u >= sizeof path) {
         snprintf(err, (size_t)errlen, "--app filename is too long");
         return 0;
     }

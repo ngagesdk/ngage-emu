@@ -508,7 +508,7 @@ C55xStop ng_adsp_run(NgAdsp *d, u64 budget)
         int k;
         if (d->io->failed) {
             c->stopped = C55X_STOP_UNMODELLED;
-            snprintf(c->why, sizeof c->why, "cycle %llu: %s", (unsigned long long)c->cycles,
+            snprintf(c->why, sizeof c->why, "cycle %llu: %.131s", (unsigned long long)c->cycles,
                      d->io->why);
             break;
         }
