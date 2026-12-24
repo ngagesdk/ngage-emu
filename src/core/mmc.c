@@ -222,6 +222,7 @@ static u32 data_read(NgMmc *m)
     for (i = 0; i < 4 && m->data_left; i++) {
         v |= (u32)m->data[m->data_addr++] << (8 * i);
         m->data_left--;
+        m->bytes_read++;
     }
     if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
         data_end(m); /* the end of the card */
@@ -248,6 +249,7 @@ static void data_write(NgMmc *m, u32 v, u64 now)
     for (i = 0; i < 4 && m->data_left; i++) {
         m->data[m->data_addr++] = (u8)(v >> (8 * i));
         m->data_left--;
+        m->bytes_written++;
     }
     if (m->data_addr >= m->blocks * NG_MMC_BLOCK) {
         m->data_left = 0;
@@ -525,6 +527,7 @@ void ng_mmc_advance(NgMmc *m, u64 now)
         return;
     }
     m->done_at = 0;
+    m->commands++;
     m->status &= ~ST_CMD_BUSY;
     m->resp_n = m->resp_i = 0;
     m->r2_tail_done = 0;
@@ -549,6 +552,7 @@ int ng_mmc_card_command(NgMmc *m, unsigned idx, u32 arg, u8 out[17], u64 now)
     int keep_n = m->resp_n, keep_i = m->resp_i, len = 0, i;
     memcpy(keep, m->resp, sizeof keep);
     m->ext_read = 0; /* a command ends the other host's read */
+    m->ext_commands++;
     if (idx >= 24 && idx <= 27) {
         return 0; /* [HYP] not from the DSP: refused as if no card answered */
     }
@@ -594,6 +598,7 @@ int ng_mmc_card_read(NgMmc *m, u8 *out, int n)
     for (i = 0; i < n && m->ext_read && m->ext_addr < m->blocks * NG_MMC_BLOCK; i++) {
         out[i] = m->data[m->ext_addr++];
     }
+    m->ext_bytes += (u64)i;
     return i;
 }
 

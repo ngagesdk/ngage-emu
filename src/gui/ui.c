@@ -706,7 +706,7 @@ static void top_bar(GuiApp *a)
 
 void gui_ui(GuiApp *a, int w, int h)
 {
-    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Faults", "Messages", "Modem", "Log" };
+    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Test points", "Faults", "Messages", "Modem", "Log" };
     struct nk_context *ctx = a->ctx;
     float height;
     int i;
@@ -738,6 +738,9 @@ void gui_ui(GuiApp *a, int w, int h)
             break;
         case GUI_TAB_VOLTAGES:
             voltages_tab(a, height);
+            break;
+        case GUI_TAB_POINTS:
+            gui_points_tab(a, height);
             break;
         case GUI_TAB_FAULTS:
             gui_faults_tab(a, height);

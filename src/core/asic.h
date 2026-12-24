@@ -97,6 +97,11 @@ typedef struct NgSense
     int charge_switch;              /* set by the UEM: 0 open to NG_CHARGE_ON closed */
 } NgSense;
 
+/* The SIM card's pins, as the UEM drives them. */
+#define NG_SIM_PIN_RESET 1u /* released */
+#define NG_SIM_PIN_CLOCK 2u /* it runs, at NG_SIM_CLK_HZ */
+#define NG_SIM_CLK_HZ    3250000u
+
 typedef struct NgAsic
 {
     NgBus *bus;
@@ -194,6 +199,7 @@ typedef struct NgAsic
     u16 kp_low;         /* key lines that read low at the last update */
     /* General-purpose pins at 0x120C00, see asic.c. */
     u32 gpio_out, gpio_input, gpio_in, gpio_cfg; /* gpio_input: 1 = input */
+    u64 adsp_sent, adsp_got;                     /* bytes to and from the audio DSP, for testpoint.h */
     /* Stand-in for the audio DSP on the serial port at 0x150500, see asic.c. */
     u8 uart_rx[16];            /* receive FIFO */
     u8 uart_rx_wp, uart_rx_rp; /* its write and read positions */
@@ -234,7 +240,9 @@ typedef struct NgAsic
     NgMmc mmc;               /* MMC host controller 0x120600, see mmc.h */
     /* SIM interface and card, see asic.c */
     NgSimCard sim;
-    int sim_on; /* card powered and out of reset */
+    int sim_on;    /* card powered and out of reset */
+    u8 sim_pins;   /* NG_SIM_PIN_ */
+    u64 sim_bytes; /* over its data line, both ways, for testpoint.h */
     u16 sim_reg[NG_SIM_REGS];
     u16 sim_status;
     int sim_rx_want; /* receive count: +08 plus one, then 16 */
@@ -263,6 +271,14 @@ void ng_asic_sense_defaults(NgSense *s);
 void ng_asic_reset(NgAsic *a);
 /* The keys held (NG_KEY_BIT mask), as the host reports them. */
 void ng_asic_set_keys(NgAsic *a, u32 keys);
+
+/* The levels of pins, for testpoint.h: 0 low, 1 high. */
+int ng_asic_genio(const NgAsic *a, int pin); /* 0 to 31 */
+int ng_asic_gpio(const NgAsic *a, int bit);  /* bit of the register, 0 to 31 */
+int ng_asic_key_row(const NgAsic *a, int n);
+int ng_asic_key_column(const NgAsic *a, int n);
+/* Does the current sensor ask for the processor? */
+int ng_asic_zocus_asks(const NgAsic *a);
 
 /* A device raises or lowers interrupt source `id` (0..95). */
 void ng_asic_set_source(NgAsic *a, int id, int level);

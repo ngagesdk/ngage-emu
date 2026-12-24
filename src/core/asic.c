@@ -191,7 +191,13 @@
  *                  idle levels [CAL]; which pins follow the latch is
  *                  not known yet.
  *         +0E/+10  A/B direction, +12/+14 A/B configuration: storage
- *                  (phone: 0xD371 / 0xEE37, 0xD3F1 / 0xEFFF)
+ *                  (phone: 0xD371 / 0xEE37, 0xD3F1 / 0xEFFF).
+ *                  Direction 1 = output, unlike the pins at +120C00
+ *                  [DEV, SCH]: on the phone the bits of what only the
+ *                  UPP drives (display reset 4, amplifier 8, card
+ *                  supply 12 and 15, supplies 14, 16 and 25, flash write
+ *                  protect 17, 18 and 27) are 1, the keys' (1, 2, 10,
+ *                  11, 13 and 28) are 0
  *         +00      written by the MBUS and self-test code below: storage
  *     +15021C..+150239       MBUS, Nokia's one-wire accessory bus [ROM:
  *                            ENOS Hw_mbus.c, flash 0x1B9C80-0x1BA020; its
@@ -710,6 +716,20 @@ static u16 genio_input(const NgAsic *a, int port)
     return in;
 }
 
+/* A pin's own level: what it drives, or what its input reads. */
+int ng_asic_genio(const NgAsic *a, int pin)
+{
+    int port = pin >> 4;
+    u16 out = a->genio_dir[port];
+    return (((a->genio_latch[port] & out) | (genio_input(a, port) & ~out)) >> (pin & 15)) & 1;
+}
+
+int ng_asic_key_row(const NgAsic *a, int n) { return (kp_port_levels(a, 1) >> n) & 1; }
+
+/* [SCH] Column 5 is UPP pin GPIO30. [ROM] ekeyb.dll has it at bit 19 of the
+ * register: the register's bits do not have the pins' numbers. */
+int ng_asic_key_column(const NgAsic *a, int n) { return n < 5 ? (kp_port_levels(a, 0) >> n) & 1 : ng_asic_gpio(a, 19); }
+
 static u32 sbus_index(u16 cmd)
 {
     return (cmd & 0xFFu) | ((cmd >> 1) & 0x100u);
@@ -1081,13 +1101,15 @@ static void charge_write(NgAsic *a, u32 reg, u32 was)
 
 static void update_lines(NgAsic *a);
 
+int ng_asic_zocus_asks(const NgAsic *a)
+{
+    return (a->sbus_regs[ZOCUS_INT] & ~a->sbus_regs[ZOCUS_MASK] & ZOCUS_INT_DONE) && !a->sbus_fault[ZOCUS_INT >> 5];
+}
+
 static void zocus_irq(NgAsic *a)
 {
     u32 bit = 1u << (ZOCUS_SOURCE & 31), *level = &a->level[ZOCUS_SOURCE >> 5];
-    u32 on = (a->sbus_regs[ZOCUS_INT] & ~a->sbus_regs[ZOCUS_MASK] & ZOCUS_INT_DONE) ? bit : 0;
-    if (a->sbus_fault[ZOCUS_INT >> 5]) {
-        on = 0;
-    }
+    u32 on = ng_asic_zocus_asks(a) ? bit : 0;
     if ((*level & bit) != on) {
         *level ^= bit;
         update_lines(a);
@@ -2122,6 +2144,7 @@ static void adsp_frame(NgAsic *a, const u8 *f, u32 n)
 static void adsp_take_byte(NgAsic *a, u8 c)
 {
     u32 need;
+    a->adsp_sent++;
     if (a->adsp_real) {
         /* the line carries it to the real DSP, one byte time each */
         u64 t = a->cpu->cycles > a->link_free_at ? a->cpu->cycles : a->link_free_at;
@@ -2266,6 +2289,7 @@ static void adsp_advance(NgAsic *a, u64 now)
         }
         a->uart_rx[a->uart_rx_wp] = a->adsp_out[a->adsp_out_pos++];
         a->uart_rx_wp = next;
+        a->adsp_got++;
         grp_raise(a, 1, UART_RX_EVENT);
         a->adsp_byte_at += (u64)a->cpu_hz / 1000000u * UART_BYTE_NS / 1000u;
         if (a->adsp_out_pos == a->adsp_out_len) {
@@ -2465,7 +2489,6 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v)
 #define SIM_ST_RX      0x0010u
 #define SIM_GROUP      0
 #define SIM_GROUP_BIT  0x0004u
-#define SIM_CLK_HZ     3250000u
 #define SIM_CHAR_CLKS  (12u * 372u)
 #define SIM_RX_BLOCK   16
 #define UEM_SIM_CTRL   0x28u
@@ -2475,7 +2498,7 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v)
 
 static u64 sim_char_cycles(const NgAsic *a)
 {
-    return (u64)a->cpu_hz * SIM_CHAR_CLKS / SIM_CLK_HZ;
+    return (u64)a->cpu_hz * SIM_CHAR_CLKS / NG_SIM_CLK_HZ;
 }
 
 static void sim_irq(NgAsic *a)
@@ -2517,6 +2540,7 @@ static void sim_uem(NgAsic *a, u32 v)
     if ((v & UEM_SIM_CMD) != UEM_SIM_PINS) {
         return;
     }
+    a->sim_pins = (u8)(v & (NG_SIM_PIN_RESET | NG_SIM_PIN_CLOCK));
     on = (v & UEM_SIM_ON) == UEM_SIM_ON;
     if (on == a->sim_on) {
         return;
@@ -2551,6 +2575,7 @@ static void sim_advance(NgAsic *a, u64 now)
     while (a->sim_next_at && now >= a->sim_next_at) {
         u64 at = a->sim_next_at;
         a->sim_next_at = 0;
+        a->sim_bytes++;
         if (a->sim_tx_n) { /* a byte to the card */
             u8 b = a->sim_tx[0];
             int n;
@@ -2887,6 +2912,8 @@ static u32 gpio_levels(const NgAsic *a)
     }
     return (a->gpio_out & ~a->gpio_input) | (in & a->gpio_input);
 }
+
+int ng_asic_gpio(const NgAsic *a, int bit) { return (int)((gpio_levels(a) >> bit) & 1u); }
 
 /* --- display panel ---------------------------------------------------- */
 

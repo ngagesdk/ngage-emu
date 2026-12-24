@@ -289,6 +289,9 @@ void gui_run_poll(GuiApp *a)
         if (a->tab == GUI_TAB_VOLTAGES) {
             gui_client_ask_battery(c);
         }
+        if (a->tab == GUI_TAB_POINTS) {
+            gui_client_points(c);
+        }
         if (a->tab == GUI_TAB_FAULTS) {
             gui_client_faults(c);
         }

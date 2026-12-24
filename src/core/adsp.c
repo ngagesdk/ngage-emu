@@ -166,6 +166,7 @@ static int ext_read(void *ctx, u32 w, u16 *v)
     if (!in_flash(w)) {
         return 0;
     }
+    d->flash_reads++;
     if (d->flash_cmd == 0x90 && (w == FLASH_WORD || w == FLASH_WORD + 1)) {
         *v = (u16)(w == FLASH_WORD ? FLASH_MAKER : FLASH_DEVICE);
         return 1;
@@ -189,6 +190,7 @@ static int ext_write(void *ctx, u32 w, u16 v)
     if (!in_flash(w)) {
         return 0;
     }
+    d->flash_writes++;
     if (d->flash_cmd == 0x40) {
         /* the word to program: flash bits only go from 1 to 0 */
         u32 o = (w - FLASH_WORD) * 2u;
@@ -318,6 +320,7 @@ static void codec_dac(NgAdsp *d, int slot, u32 w)
 {
     const u16 *r = d->codec;
     s32 v;
+    d->dac_words++;
     if (!d->codec_bclks) {
         return;
     }

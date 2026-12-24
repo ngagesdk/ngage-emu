@@ -18,6 +18,7 @@ enum
     GUI_TAB_CONN,
     GUI_TAB_MEMORY,
     GUI_TAB_VOLTAGES,
+    GUI_TAB_POINTS,
     GUI_TAB_FAULTS,
     GUI_TAB_MESSAGES,
     GUI_TAB_MODEM,
@@ -201,6 +202,9 @@ void gui_modem_close(GuiApp *a);
 void gui_conn_tab(GuiApp *a, float height);
 void gui_conn_poll(GuiApp *a);
 void gui_conn_close(GuiApp *a);
+
+/* pointview.c */
+void gui_points_tab(GuiApp *a, float height);
 
 /* faultview.c */
 void gui_faults_tab(GuiApp *a, float height);

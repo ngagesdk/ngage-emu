@@ -86,7 +86,7 @@ ngage-emu run <folder-or-zip>         # memory card made from a folder or zip
 ngage-emu run <card.aaruf>            # AaruFormat memory card image
 ```
 
-`ngage-emu-gui` is a front-end with a window: it starts the emulator with the options chosen there, and shows and changes the running phone's memory, voltages and other sensor readings. It also sets the modem, Bluetooth and network connections, can inject hardware faults, shows the messages between the phone and its radio side, and has a console for a GSM modem. See [Front-end](docs/USAGE.md#front-end).
+`ngage-emu-gui` is a front-end with a window: it starts the emulator with the options chosen there, and shows and changes the running phone's memory, voltages and other sensor readings. It shows the state of the service manual's test points. It also sets the modem, Bluetooth and network connections, can inject hardware faults, shows the messages between the phone and its radio side, and has a console for a GSM modem. See [Front-end](docs/USAGE.md#front-end).
 
 See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on macOS, the command is `ngage-emu.app/Contents/MacOS/ngage-emu`), controls, applications, memory cards, sound, GDB, and troubleshooting.
 

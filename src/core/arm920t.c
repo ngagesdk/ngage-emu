@@ -467,6 +467,9 @@ static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
         break;
     default:
         ng_bus_charge(c->bus, pa, r->cost_n, r->cost_s, &c->insn_cycles);
+        if (r->uses) {
+            ++*r->uses;
+        }
         break;
     }
 }
@@ -505,6 +508,9 @@ static void line_fill(ArmCpu *c, const NgRegion *r, u32 pa, int victim_dirty, in
         break;
     case NG_MEM_FLASH:
         c->insn_cycles += insn ? MEM_IFILL_FLASH : MEM_LINE_FILL_FLASH;
+        if (r->uses) {
+            ++*r->uses;
+        }
         break;
     default:
     {

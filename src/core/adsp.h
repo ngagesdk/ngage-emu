@@ -58,9 +58,12 @@ typedef struct NgAdsp
     u8 *flash; /* NG_ADSP_FLASH_SIZE bytes, NULL without an image */
     u16 *ram;  /* C55X_RAM_WORDS, after ng_adsp_boot */
     C55x cpu;
-    NgC5509 *io;               /* the peripherals, after ng_adsp_boot */
-    int io_log;                /* log every I/O access (NG_LOG_INFO) */
-    int flash_cmd;             /* the flash chip's mode: 0xFF read array */
+    NgC5509 *io;   /* the peripherals, after ng_adsp_boot */
+    int io_log;    /* log every I/O access (NG_LOG_INFO) */
+    int flash_cmd; /* the flash chip's mode: 0xFF read array */
+    /* For testpoint.h: words the DSP has read and written as data (the code
+     * it runs from the flash is not counted), and sent to the codec. */
+    u64 flash_reads, flash_writes, dac_words;
     NgAdspDiscovery *discover; /* set by the caller to discover; owned by it */
     u64 link_free_at;          /* cycle McBSP1's receiver is free for the next byte */
     int link_warned;           /* a bad word or a dropped byte was logged */

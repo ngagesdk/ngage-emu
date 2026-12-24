@@ -346,6 +346,23 @@ static void test_client(void)
     UNTIL(client.asked_n == 0);
     CHECK("gui: missed ones", msgs.lost, 300 - NG_PN_MSGS);
 
+    /* test points */
+    gui_client_points(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: test points", client.have_points, 1);
+    for (i = 0; ng_testpoint(i)->j != 113; i++) {
+    }
+    CHECK("gui: a quiet one", client.point[i].known && client.point[i].rate == 0.0, 1);
+    m->asic.lcd_words += 1000;
+    m->asic.clock32k += 32768;
+    gui_client_points(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: its rate", client.point[i].value == 1000 && client.point[i].rate == 1000.0, 1);
+    m->asic.lcd_words = 3; /* the phone has started again */
+    gui_client_points(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: its rate starts again", client.point[i].value == 3 && client.point[i].rate == 0.0, 1);
+
     /* memory */
     gui_client_poke(&client, 0, RAM_PA + 1, data, 3);
     serial = client.mem_serial;

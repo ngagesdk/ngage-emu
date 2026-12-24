@@ -53,6 +53,9 @@ typedef struct NgFlash
         int what;   /* NG_FLASH_LOCKED, NG_FLASH_FAILS */
     } bad[NG_FLASH_BAD_MAX];
     int bad_n;
+    /* How often the chip was used since its reset, for testpoint.h: the CPU's
+     * line fills and uncached reads, and writes. */
+    u64 reads, writes;
 } NgFlash;
 
 /* Maps the part at `base` with room for 8 MB; `array` may be shorter (the

@@ -3,6 +3,7 @@
 #include "monitor.h"
 #include "test.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +38,91 @@ static const char *say(const char *line)
 static void check_line(const char *line, const char *want)
 {
     CHECK_EQ(line, strncmp(say(line), want, strlen(want)), 0);
+}
+
+/* The state of test point j as "points" gives it: a number, -1 for none,
+ * -2 when it is missing. */
+static long point(unsigned j)
+{
+    char name[16];
+    const char *s;
+    snprintf(name, sizeof name, " %u=", j);
+    s = strstr(say("points\n"), name);
+    if (!s) {
+        return -2;
+    }
+    s += strlen(name);
+    return *s == '-' ? -1 : strtol(s, NULL, 10);
+}
+
+/* The service manual's test points. */
+static void test_points(NgMachine *m)
+{
+    int i, k, twice = 0, split = 0;
+    for (i = 0; i < NG_TESTPOINTS; i++) {
+        const NgTestPoint *t = ng_testpoint(i);
+        u64 v;
+        for (k = 0; k < i; k++) {
+            twice += ng_testpoint(k)->j == t->j;
+            split += !strcmp(ng_testpoint(k)->group, t->group) && strcmp(ng_testpoint(i - 1)->group, t->group);
+        }
+        if (t->kind == NG_TP_NONE) {
+            CHECK_EQ("points: none has no state, but a reason", !ng_testpoint_read(m, i, &v) && t->high, 1);
+        } else {
+            CHECK_EQ(t->signal, ng_testpoint_read(m, i, &v), !ng_testpoint_dsp(i));
+            CHECK_EQ("points: a count has a unit", t->kind != NG_TP_BUS || t->high, 1);
+        }
+    }
+    CHECK_EQ("points: each once", twice, 0);
+    CHECK_EQ("points: groups in one piece", split, 0);
+    check_line("points\n", "ok points ticks=0 398=");
+
+    CHECK_EQ("points: battery", point(398), m->asic.sense.adc[NG_ADC_VBAT]);
+    CHECK_EQ("points: phone on", point(904), 1);
+    m->asic.power_off = 1;
+    CHECK_EQ("points: phone off", point(904), 0);
+    m->asic.power_off = 0;
+
+    /* GENIO25 as an output, driven high and low */
+    m->asic.genio_dir[1] = 0x200u;
+    m->asic.genio_latch[1] = 0x200u;
+    CHECK_EQ("points: VAUD on", point(901), 1);
+    m->asic.genio_latch[1] = 0;
+    CHECK_EQ("points: VAUD off", point(901), 0);
+
+    /* the joystick pulls its line low; a key joins its row to its column */
+    CHECK_EQ("points: up not pressed", point(181), 1);
+    ng_asic_set_keys(&m->asic, NG_KEY_BIT(NG_KEY_UP));
+    CHECK_EQ("points: up pressed", point(181), 0);
+    ng_asic_set_keys(&m->asic, 0);
+    m->asic.port_mode[0][0] = 0x1Fu; /* columns 0-4 driven low, as when idle */
+    CHECK_EQ("points: column 2", point(177), 0);
+    CHECK_EQ("points: row 3", point(119), 1);
+    ng_asic_set_keys(&m->asic, NG_KEY_BIT(NG_KEY_1));
+    CHECK_EQ("points: row 3 with 1 held", point(119), 0);
+    CHECK_EQ("points: row 4 with 1 held", point(175), 1);
+    ng_asic_set_keys(&m->asic, 0);
+    m->asic.gpio_input = ~0x80000u;
+    CHECK_EQ("points: column 5 driven low", point(116), 0);
+
+    /* clocks and counts */
+    CHECK_EQ("points: SIM clock stands", point(405), 0);
+    m->asic.sim_pins = NG_SIM_PIN_CLOCK;
+    CHECK_EQ("points: SIM clock runs", point(405), NG_SIM_CLK_HZ);
+    CHECK_EQ("points: SIM card held", point(406), 0);
+    m->asic.lcd_words = 5;
+    CHECK_EQ("points: display", point(113), 5);
+    CHECK_EQ("points: not the stand-in's", point(560), -1);
+    m->adsp_real = 1;
+    m->adsp.dac_words = 7;
+    CHECK_EQ("points: sound", point(560), 7);
+    m->adsp_real = 0;
+    m->asic.mmc.bytes_written = 512;
+    m->asic.mmc.ext_bytes = 100;
+    CHECK_EQ("points: card data at the processor", point(593), 512);
+    CHECK_EQ("points: card data at the card", point(914), 612);
+    ng_asic_reset(&m->asic);
+    CHECK_EQ("points: counts start again", point(914), 0);
 }
 
 void test_monitor(void)
@@ -161,6 +247,8 @@ void test_monitor(void)
     check_line("level -46\n", "err ");
     check_line("level -111\n", "err ");
     CHECK_EQ("monitor: still recorded after a reset", m->asic.pn_log == &mon.pn, 1);
+
+    test_points(m);
 
     /* running and not */
     check_line("pause\n", "ok status state=paused ");

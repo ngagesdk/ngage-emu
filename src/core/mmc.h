@@ -77,6 +77,9 @@ typedef struct NgMmc
     /* a read the audio DSP's controller started: the next byte's address */
     u32 ext_addr;
     int ext_read;
+    /* how much went over the bus, and by the DSP's controller, for testpoint.h */
+    u64 commands, bytes_read, bytes_written;
+    u64 ext_commands, ext_bytes;
 } NgMmc;
 
 #define NG_MMC_READ  1

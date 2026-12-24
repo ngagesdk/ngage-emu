@@ -72,6 +72,7 @@ front-end does not slow it down.
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
 | Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. The [battery model](#battery) is switched on and set here. While no phone runs, the next one starts with what is set here |
+| Test points | The test points of the service manual's troubleshooting guide with what each carries at that moment, see [Test points](#test-points) |
 | Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
 | Messages | What the phone's operating system and its radio side say to each other, with a way to put messages in and to set the signal's strength, see [Messages](#messages) |
 | Modem | A console for a real GSM modem: commands, answers and what the modem says unasked, see [GSM modem](#gsm-modem) |
@@ -95,6 +96,32 @@ Connect reaches an emulator that was started elsewhere with `--monitor`.
 
 The button at the top right changes between the light theme, the default, and
 a dark one. The choice is kept.
+
+### Test points
+
+The troubleshooting guide of the service manual lists 67 points on the board
+to measure at. The tab shows each with its number, its signal, what a phone
+that works has there, and what the emulated one has now. Rest the mouse on a
+point for the pins and parts it connects. Copy all puts the table on the
+clipboard, with tabs between the columns.
+
+- Levels (supplies' enable lines, keys, joystick): high or low.
+- Clocks: their rate, or that they stand still.
+- Buses (display, SIM card, memory card, flash, audio DSP): busy or quiet,
+  how much went over them in a second of the phone's time, and how much since
+  the phone started. There is no waveform. The nine display lines share one
+  count, since the emulator does not know which line carries what.
+- The battery (J398): the voltage as the phone reads it.
+
+The voltages in the texts are nominal ones, those a supply or a line has when
+it is on. The emulator does not calculate voltages on the board, so a sagging
+or a missing supply does not show here. The tab asks five times a second; a
+shorter pulse, such as those of the keypad's scan, can be missed.
+
+Six points have no state: J218 (a test pin of the processor), J905 (the
+display light, whose register is not known yet), J559 (sound from the codec:
+recording is not modelled) and J568, J569 and J575 (USB). J558, J560-J563 and
+J567 have one only when the audio DSP runs its own firmware (Launch, Phone).
 
 ### Messages
 
@@ -452,6 +479,7 @@ fault clear            as faults
 msgs N                 ok msgs first=N next=N CYCLE,TICKS,WAY,BYTES ...   from message number N on
 msg BYTES              ok msg                     puts a message in, see Messages
 level [DBM]            ok level DBM               the signal at the phone
+points                 ok points ticks=N J=STATE J=STATE ...   the test points: a level, a rate in Hz, a count, or - for none
 pause, run             as status
 quit                   ok quit                    ends the run; the state is kept
 ```

@@ -297,6 +297,22 @@ static void cmd_msg(NgMonitor *mon, const char *hex)
     }
 }
 
+static void reply_points(NgMonitor *mon)
+{
+    char text[NG_TESTPOINTS * 28 + 1];
+    int i, n = 0;
+    for (i = 0; i < NG_TESTPOINTS; i++) {
+        u64 v;
+        n += snprintf(text + n, sizeof text - (size_t)n, " %u=", (unsigned)ng_testpoint(i)->j);
+        if (ng_testpoint_read(mon->m, i, &v)) {
+            n += snprintf(text + n, sizeof text - (size_t)n, "%llu", (unsigned long long)v);
+        } else {
+            n += snprintf(text + n, sizeof text - (size_t)n, "-");
+        }
+    }
+    reply(mon, "ok points ticks=%llu%s", (unsigned long long)mon->m->asic.clock32k, text);
+}
+
 static void cmd_level(NgMonitor *mon, const char *dbm)
 {
     NgCell *c = &mon->m->asic.cell;
@@ -358,6 +374,8 @@ static void command(NgMonitor *mon, char *line)
         cmd_msg(mon, word[1]);
     } else if (!strcmp(word[0], "level") && n <= 2) {
         cmd_level(mon, word[1]);
+    } else if (!strcmp(word[0], "points") && n == 1) {
+        reply_points(mon);
     } else if (!strcmp(word[0], "regs") && n == 1) {
         reply_regs(mon);
     } else if (!strcmp(word[0], "mem")) {

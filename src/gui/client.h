@@ -23,6 +23,15 @@ typedef struct GuiMsgs
     int routine;     /* keep the routine ones, too (msgname.h) */
 } GuiMsgs;
 
+/* A test point's state (testpoint.h). */
+typedef struct GuiPoint
+{
+    int known;
+    Uint64 value;
+    double rate;                   /* what a count grew by in a second of the phone's time */
+    Uint64 rate_value, rate_ticks; /* the count, and when the rate was last worked out */
+} GuiPoint;
+
 typedef enum
 {
     GUI_CLIENT_OFF,
@@ -65,6 +74,8 @@ typedef struct GuiClient
     Uint32 msg_next; /* the message to ask for; 0 for another emulator */
     int msg_more;    /* there may be more than fitted in the last answer */
     GuiMsgs *msgs;   /* where they go, or NULL */
+    GuiPoint point[NG_TESTPOINTS];
+    int have_points;
 } GuiClient;
 
 /* Starts connecting to 127.0.0.1:port, again and again until it works or
@@ -97,6 +108,8 @@ const NgPnMsg *gui_msgs_get(const GuiMsgs *m, int i);
 int gui_client_send(GuiClient *c, const Uint8 *data, int n);
 int gui_client_ask_level(GuiClient *c);
 int gui_client_level(GuiClient *c, int dbm);
+/* The test points' states. */
+int gui_client_points(GuiClient *c);
 int gui_client_pause(GuiClient *c, int pause);
 int gui_client_quit(GuiClient *c);
 

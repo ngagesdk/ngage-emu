@@ -30,6 +30,7 @@
  *   msgs N                 ok msgs first=N next=N [CYCLE,TICKS,WAY,BYTES ...]
  *   msg BYTES              ok msg
  *   level [DBM]            ok level DBM
+ *   points                 ok points ticks=N J=STATE J=STATE ...
  *   pause, run             as status
  *   quit                   ok quit
  *
@@ -38,6 +39,10 @@
  * is the first one's number, next what to ask for then. WAY is 0 from the
  * phone, 1 to it, 2 to it by msg, which puts one in the phone's mailbox.
  * level is the signal's strength at the phone, -110 to -47.
+ *
+ * points gives the service manual's test points by their J numbers
+ * (testpoint.h): 0 or 1 for a level, a raw reading, a rate in Hz or a
+ * count, as each one's kind says, and "-" for one without a state now.
  *
  * With the battery model on, "adc 9, 10, 12" and "zocus" are refused: they
  * are its to set. on=0: the readings are fixed ones.
@@ -56,6 +61,7 @@
 
 #include "machine.h"
 #include "pnlog.h"
+#include "testpoint.h"
 
 #define NG_MON_GREETING "NGMON 1"
 #define NG_MON_MAX_MEM  4096u /* bytes a mem or poke line can carry */

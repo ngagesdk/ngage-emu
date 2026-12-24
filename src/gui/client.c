@@ -21,6 +21,7 @@ enum
     ASK_MSGS,
     ASK_LEVEL,
     ASK_LEVEL_SET,
+    ASK_POINTS,
     ASK_OK, /* nothing in the answer */
     ASK_QUIT
 };
@@ -33,7 +34,7 @@ static void drop(GuiClient *c)
     }
     c->asked_n = 0;
     c->setting = c->setting_battery = c->setting_level = 0;
-    c->have_level = 0;
+    c->have_level = c->have_points = 0;
     c->len = 0;
     c->have_status = c->have_regs = c->have_sense = c->have_battery = 0;
     c->mem_len = 0;
@@ -80,6 +81,7 @@ int gui_client_regs(GuiClient *c) { return ask(c, ASK_REGS, "regs\n"); }
 int gui_client_sense(GuiClient *c) { return ask(c, ASK_SENSE, "sense\n"); }
 int gui_client_sense_default(GuiClient *c) { return ask(c, ASK_SET, "sense default\n"); }
 int gui_client_ask_battery(GuiClient *c) { return ask(c, ASK_BATTERY, "battery\n"); }
+int gui_client_points(GuiClient *c) { return ask(c, ASK_POINTS, "points\n"); }
 int gui_client_faults(GuiClient *c) { return ask(c, ASK_FAULTS, "faults\n"); }
 int gui_client_pause(GuiClient *c, int pause) { return ask(c, ASK_STATUS, pause ? "pause\n" : "run\n"); }
 int gui_client_quit(GuiClient *c) { return ask(c, ASK_QUIT, "quit\n"); }
@@ -405,6 +407,50 @@ static int take_level(GuiClient *c, const char *s)
     return 1;
 }
 
+#define RATE_TICKS 16384u /* half a second */
+
+static int take_points(GuiClient *c, const char *s)
+{
+    unsigned long long ticks, v;
+    int i, at = 0;
+    if (SDL_sscanf(s, "ok points ticks=%llu%n", &ticks, &at) != 1) {
+        return 0;
+    }
+    s += at;
+    for (i = 0; i < NG_TESTPOINTS; i++) {
+        GuiPoint *p = &c->point[i];
+        char *end;
+        if (*s != ' ' || SDL_strtoul(s + 1, &end, 10) != ng_testpoint(i)->j || *end != '=') {
+            return 0;
+        }
+        s = end + 1;
+        if (*s == '-') {
+            SDL_zerop(p);
+            s++;
+            continue;
+        }
+        v = SDL_strtoull(s, &end, 10);
+        if (end == s) {
+            return 0;
+        }
+        s = end;
+        /* A phone that has started again counts from 0. */
+        if (!c->have_points || !p->known || v < p->rate_value || ticks < p->rate_ticks) {
+            p->rate = 0.0;
+            p->rate_value = v;
+            p->rate_ticks = ticks;
+        } else if (ticks - p->rate_ticks >= RATE_TICKS) {
+            p->rate = (double)(v - p->rate_value) * 32768.0 / (double)(ticks - p->rate_ticks);
+            p->rate_value = v;
+            p->rate_ticks = ticks;
+        }
+        p->known = 1;
+        p->value = v;
+    }
+    c->have_points = 1;
+    return 1;
+}
+
 /* One answer; 0 when it is not what was asked for. */
 static int answer(GuiClient *c, const char *s)
 {
@@ -445,6 +491,8 @@ static int answer(GuiClient *c, const char *s)
         return take_faults(c, s);
     case ASK_MSGS:
         return take_msgs(c, s) && (!c->msg_more || gui_client_msgs(c));
+    case ASK_POINTS:
+        return take_points(c, s);
     case ASK_LEVEL:
     case ASK_LEVEL_SET:
         return take_level(c, s);

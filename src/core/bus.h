@@ -76,6 +76,7 @@ typedef struct NgRegion
     NgIoTicks io_ticks;   /* optional, NG_MEM_TICKS */
     void *io_ctx;
     NgStuck stuck;           /* backed regions: broken cells */
+    u64 *uses;               /* flash: counts the CPU's line fills and uncached reads, if set */
     u64 io_reads, io_writes; /* I/O regions: accesses so far (--profile) */
 } NgRegion;
 

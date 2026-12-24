@@ -348,6 +348,7 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
 static void flash_write(void *ctx, u32 off, u32 v, int size)
 {
     NgFlash *f = (NgFlash *)ctx;
+    f->writes++;
     /* Any command may change what reads return (flash_direct). */
     ng_bus_changed(f->bus);
     /* The part decodes command cycles on the low 11 address lines only, so
@@ -563,6 +564,7 @@ void ng_flash_reset(NgFlash *f)
     f->suspended = 0;
     f->programming = 0;
     f->failed = 0;
+    f->reads = f->writes = 0;
 }
 
 void ng_flash_power_loss(NgFlash *f)
@@ -617,6 +619,7 @@ void ng_flash_map_mirror(NgFlash *f, const char *name, u32 base, int cost_n, int
     if (r) {
         r->io_direct = flash_direct;
         r->kind = NG_MEM_FLASH;
+        r->uses = &f->reads;
     }
 }
 
@@ -638,5 +641,6 @@ void ng_flash_map(NgFlash *f, NgBus *bus, const char *name, u32 base,
     if (r) {
         r->io_direct = flash_direct;
         r->kind = NG_MEM_FLASH;
+        r->uses = &f->reads;
     }
 }

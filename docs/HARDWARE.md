@@ -68,12 +68,28 @@ Corrected in the emulator:
 Found on the phone with the help of the schematics: GENIO port B's latch
 reads 0x0007, so GENIO 17 and 18 (write protect of two flash chips) are
 high and GENIO 27 (the third chip's) is low. On the AMD part a low WP#
-protects the two outermost boot sectors. [HYP] One chip's top boot sectors
-are write-protected on a running phone; which chip select is which
-physical chip is not known, so the emulator does not model it.
+protects the two outermost boot sectors. The chips are not on the chip
+selects in their order [SCH, pages A-3 and A-10]: FLCS0X is MEMCONT(7) and
+goes to D311, FLCS1X is MEMCONT(2) and D310, FLCS2X is MEMCONT(9) and D313.
+So the protected one is D313. [HYP] With chip select n at n x 0x02000000 it
+is the one at 0x04000000. The emulator does not model WP#.
+
+GENIO direction bits are 1 for an output, the opposite of the GPIO
+register's [DEV, SCH]: the phone reads 0xD371 and 0xEE37, in which every line
+that only the UPP drives (display reset 4, amplifier 8, card level shifter 12
+and 15, supplies 14, 16 and 25, write protects 17, 18 and 27) is 1, and the
+joystick's and the music key's (1, 2, 10, 11, 13, 28) are 0.
 
 Errors and inconsistencies in the manual itself:
 
+- The troubleshooting chapter's test point table has J197 (GPIO13) as keypad
+  row 0 and J196 (GPIO12) as row 1; pages A-11 and A-13 have them the other
+  way round. It has J567, the audio DSP flash's CE1#, at the DSP's pin C3;
+  page A-8 has it at C5, and C3 is ARDY.
+- The same chapter expects 2.85 V of VMEMA and 1.5 V of VAUX2. Page A-5 has
+  a 1.8 V part for the first and a 3.1 V part (N264, LP3985-3.1) for the
+  second. It measures VADSP at C267, which is VMEMA's capacitor; VADSP's is
+  C293.
 - The baseband chapter calls the SDRAM "128Mbits (4M x 16)"; 4M x 16 is
   64 Mbit. The schematics' K4M28163PD is 8M x 16, 128 Mbit.
 - The troubleshooting chapter writes the sleep clock as "32.678kHz" once;
