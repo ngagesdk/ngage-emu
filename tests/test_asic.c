@@ -341,7 +341,7 @@ static u32 adc_read(u32 field)
 {
     u32 v;
     (void)adc_start(field);
-    a_cpu.cycles += (u64)a_asic.cpu_hz / 1000000u * 60u;
+    a_cpu.cycles += (u64)a_asic.cpu_hz / 1000000u * 36u; /* when ENOS reads it, once */
     v = sbus_read16(0x3Au);
     CHECK_EQ("adc: result ready", v >> 13, 1u);
     return v & 0x1FFFu;
@@ -353,6 +353,8 @@ static void test_uem_adc(void)
     ng_asic_init(&a_asic, &a_bus, &a_cpu);
     ng_asic_reset(&a_asic);
     CHECK_EQ("adc: nothing right after the start", adc_start(13u), 0u);
+    a_cpu.cycles += (u64)a_asic.cpu_hz / 1000000u * 27u;
+    CHECK_EQ("adc: nor 27 us later", sbus_read16(0x3Au), 0u);
     CHECK_EQ("adc: BSI of a Nokia battery", adc_read(13u), 461u);
     CHECK_EQ("adc: VBAT 3.9 V", adc_read(25u), 0x28Au);
     ng_bus_write(&a_bus, SBUS + 0x02, 0x29u, 2, NULL);

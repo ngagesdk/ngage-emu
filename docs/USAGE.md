@@ -224,6 +224,16 @@ and 200 to 900 mA. An empty battery takes about an hour and a half at `speed 1`.
 A phone that is off does not charge, and the charger does not switch it on.
 [Charging](HARDWARE.md#charging) has the details.
 
+A new `charge` for a running phone changes the voltage at once, but the
+phone's own meter only after minutes, or not at all: its firmware keeps an
+estimate of what is left and does not expect a jump. A real battery is not swapped while the
+phone runs, either. To see the meter follow, restart the phone with it: the
+button under Charge in the front-end, or `fault power cycle` in the monitor.
+That counts as a fault, so what the phone saves in that run is not kept
+without `--keep-damage`.
+A charge that is too low, 3 % for example, still switches the phone off within
+seconds.
+
 The voltage curve is one measured on another lithium-ion cell, since none is
 published for the BL-5C. Do not take run times from it for a real phone.
 [Battery model](HARDWARE.md#battery-model) says what rests on what.

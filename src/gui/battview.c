@@ -156,12 +156,20 @@ void gui_battery_view(GuiApp *a)
     nk_layout_row_template_end(ctx);
     where = nk_widget_bounds(ctx);
     nk_label(ctx, "Charge", NK_TEXT_LEFT);
-    gui_hint(ctx, where, "What is left in it. Moving this is putting in another, rested battery.");
+    gui_hint(ctx, where, "What is left in it. Moving this changes the voltage at once. The phone's own meter follows late or not at all: its firmware does not expect a jump.");
     was = v = (int)(b.charge * 100.0 + 0.5);
     nk_slider_int(ctx, 0, &v, 100, 1);
     nk_property_int(ctx, "#Percent", 0, &v, 100, 1, 1.0f);
     if (v != was) {
         set(a, "charge", &a->opt.battery_charge, v);
+    }
+    if (gui_live(a)) {
+        gui_row(ctx, "", NULL);
+        where = nk_widget_bounds(ctx);
+        if (gui_button(ctx, "Restart the phone with this charge", 1)) {
+            gui_client_fault(&a->client, "power cycle");
+        }
+        gui_hint(ctx, where, "Takes the battery out and puts it in again, so that the meter shows this charge right after the start. As with any fault, what the phone saves in this run is then not kept, unless you chose to keep the damage.");
     }
     gui_row(ctx, "Capacity", "A BL-5C has 1020 mAh; the one sold with the first N-Gage had 850.");
     was = v = (int)b.capacity_mah;

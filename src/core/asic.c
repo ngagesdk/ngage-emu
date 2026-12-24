@@ -438,9 +438,12 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
 #define UEM_ADC_CTRL 0x39u
 /* [DEV] adc.txt: a read of the result right after the channel was written
  * gave 0, one about 27 us later the value with bit 13 set, and so did all
- * later ones. [HYP] The time, somewhere between the two. */
+ * later ones: more than 27 us from the write. [run] ENOS reads the result
+ * once, 36 us after the write, without looking at bit 13; were it later than
+ * that, each battery check would be of 0 and the meter stay at one bar.
+ * [HYP] The time, in between. */
 #define UEM_ADC_DONE 0x2000u
-#define UEM_ADC_US   40u
+#define UEM_ADC_US   32u
 /* [DEV] volt.txt: channel 12 gives the battery's voltage only while UEM
  * register 0x09 is 0, and from the write to 0x19 after the one that follows
  * the change; else 13 to 18. [ROM] ENOS keeps 8 there and does those writes

@@ -926,7 +926,10 @@ the supply voltage or current that UFS shows.
 the charger (5.7 V) connected. Register 0x19 (0x39 on the bus) always reads
 0. Right after a channel is written the result register reads 0; the next
 read, about 27 us later, has the value with bit 13 set, and so have all
-later ones. The emulator does the same, with [HYP] 40 us from the write.
+later ones. ENOS reads each result once, 36 us after the write, and does not
+look at bit 13 [run]. So a conversion takes between 27 and 36 us; the emulator
+takes 32 [HYP]. With 40, which it had for some hours, ENOS read 0 at each
+battery check and showed one bar at any charge.
 
 | UEM | Raw | | UEM | Raw |
 |---|---|---|---|---|
@@ -1426,6 +1429,14 @@ What the stock firmware (V4.03) does with it [run]:
 | 5 % at 350 mA, at the home screen | Passes 3.40 V at about 71 s; the firmware stops feeding the watchdog and the phone is off at 103 s, at 3.37 V |
 | 9 % at 350 mA, 6 times as fast | The same: 3.40 V at about 79 s, off at 96.5 s |
 | 50 % at 350 mA, 60 times as fast | Outruns the firmware: the UEM switches off below 2.8 V |
+
+A charge changed while the phone runs shows late [run, ROM]: ENOS keeps an
+estimate of what is left at 0x800229EC (9300 at 100 %, 1266 at 20 %), from
+which it makes the bars (0x800229EC + 0x22, 0 to 7; 0x515C4E40), and corrects
+it from the voltage in small steps. From 20 to 100 % at 60 s, 2 bars became 7
+about three minutes later. From 100 to 20 % the estimate fell to about 6800
+within four minutes and stayed there, with 7 bars still 16 minutes after the
+change. After a power cycle the bars are right at once.
 
 So the firmware's own limit is where the manual puts it, near 3.4 V. With the
 clock's Time question still open (it is asked at each start without a set
