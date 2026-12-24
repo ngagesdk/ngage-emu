@@ -31,7 +31,8 @@ int ng_zip_open(NgZip *z, const u8 *data, size_t size);
 
 /* The central directory's entries in order: start with *pos = 0; each
  * call fills e and moves on. Returns 0 at the end, or if an entry is
- * damaged or its name too long (then *pos is set past the end). */
+ * damaged or its name too long (then *pos is NG_ZIP_DAMAGED). */
+#define NG_ZIP_DAMAGED 0xFFFFFFFFu
 int ng_zip_next(const NgZip *z, u32 *pos, NgZipEntry *e);
 
 /* Unpacks an entry into out (e->usize bytes) and checks its CRC. Returns

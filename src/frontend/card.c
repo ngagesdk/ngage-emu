@@ -16,6 +16,13 @@
 /* [HYP] Room left on the card for what the phone and the game write. */
 #define CARD_SPARE (16u * MB)
 
+/* The largest card, and the most a folder or zip can put on it. */
+#define CARD_MAX (2048u * (u64)MB)
+
+/* Folders in folders read from the host: a link that points back up would
+   go on without end. */
+#define MAX_DEPTH 32
+
 static int ieq(const char *a, const char *b)
 {
     for (; *a && *b; a++, b++) {
@@ -81,12 +88,26 @@ static int add(NgCard *c, const char *path, size_t len, u8 *data, u32 size, int 
     return 1;
 }
 
+/* Counts a file's size before it is read or unpacked, so that a folder or
+   zip far too large for a card is refused before it fills the memory. */
+static int fits(u64 *bytes, u64 size, char *err, int errlen)
+{
+    if (size > CARD_MAX - *bytes) {
+        snprintf(err, (size_t)errlen, "the files do not fit a 2 GB card");
+        return 0;
+    }
+    *bytes += size;
+    return 1;
+}
+
 /* --- a folder ---------------------------------------------------------- */
 
 typedef struct Scan
 {
     NgCard *c;
     size_t root; /* length of the folder's path with its separator */
+    u64 bytes;   /* of the files read so far */
+    int depth;
     int failed;
     char *err;
     int errlen;
@@ -111,19 +132,31 @@ static SDL_EnumerationResult SDLCALL scan_entry(void *ctx, const char *dirname, 
         }
     }
     if (pi.type == SDL_PATHTYPE_DIRECTORY) {
-        if (!add(s->c, rel, strlen(rel), NULL, 0, 1)) {
+        if (s->depth == MAX_DEPTH) {
+            snprintf(s->err, (size_t)s->errlen, "%s: too many folders in folders", full);
+            s->failed = 1;
+        } else if (!add(s->c, rel, strlen(rel), NULL, 0, 1)) {
+            snprintf(s->err, (size_t)s->errlen, "out of memory reading %s", full);
             s->failed = 1;
         } else {
             char *sub = NULL;
+            s->depth++;
             if (SDL_asprintf(&sub, "%s/", full) < 0 || !SDL_EnumerateDirectory(sub, scan_entry, s)) {
                 s->failed = 1;
             }
+            s->depth--;
             SDL_free(sub);
         }
     } else if (pi.type == SDL_PATHTYPE_FILE) {
         size_t size = 0;
-        void *data = SDL_LoadFile(full, &size);
+        void *data;
         u8 *copy = NULL;
+        if (!fits(&s->bytes, pi.size, s->err, s->errlen)) {
+            s->failed = 1;
+            SDL_free(full);
+            return SDL_ENUM_FAILURE;
+        }
+        data = SDL_LoadFile(full, &size);
         if (!data || size > 0x7FFFFFFFu || (size && !(copy = (u8 *)malloc(size)))) {
             snprintf(s->err, (size_t)s->errlen, "cannot read %s", full);
             s->failed = 1;
@@ -132,6 +165,7 @@ static SDL_EnumerationResult SDLCALL scan_entry(void *ctx, const char *dirname, 
                 memcpy(copy, data, size);
             }
             if (!add(s->c, rel, strlen(rel), copy, (u32)size, 0)) {
+                snprintf(s->err, (size_t)s->errlen, "out of memory reading %s", full);
                 s->failed = 1;
             }
         }
@@ -151,6 +185,7 @@ static int load_dir(NgCard *c, const char *path, char *err, int errlen)
         n--;
     }
     if (SDL_asprintf(&root, "%.*s/", (int)n, path) < 0) {
+        snprintf(err, (size_t)errlen, "out of memory reading %s", path);
         return 0;
     }
     memset(&s, 0, sizeof s);
@@ -205,6 +240,7 @@ static int load_zip(NgCard *c, const char *path, char *err, int errlen)
     NgZip z;
     NgZipEntry e;
     u32 pos = 0;
+    u64 bytes = 0;
     int ok = 1;
     if (!data) {
         snprintf(err, (size_t)errlen, "cannot read %s", path);
@@ -223,19 +259,23 @@ static int load_zip(NgCard *c, const char *path, char *err, int errlen)
             continue;
         }
         if (e.name[n - 1] == '/') {
-            ok = add(c, name, n - top, NULL, 0, 1);
+            if (!(ok = add(c, name, n - top, NULL, 0, 1))) {
+                snprintf(err, (size_t)errlen, "out of memory unpacking %s", path);
+            }
+        } else if (!fits(&bytes, e.usize, err, errlen)) {
+            ok = 0;
         } else {
             u8 *out = (u8 *)malloc(e.usize ? e.usize : 1u);
             if (!out || !ng_zip_extract(&z, &e, out)) {
                 snprintf(err, (size_t)errlen, "%s: cannot unpack %s", path, e.name);
                 free(out);
                 ok = 0;
-            } else {
-                ok = add(c, name, n - top, out, e.usize, 0);
+            } else if (!(ok = add(c, name, n - top, out, e.usize, 0))) {
+                snprintf(err, (size_t)errlen, "out of memory unpacking %s", path);
             }
         }
     }
-    if (ok && pos < z.dir_size) {
+    if (ok && pos == NG_ZIP_DAMAGED) {
         snprintf(err, (size_t)errlen, "%s: its directory is damaged", path);
         ok = 0;
     }
@@ -285,6 +325,7 @@ int ng_card_load(NgCard *c, const char *path, char *err, int errlen)
         return 0;
     }
     if (!(c->source = dup(path, strlen(path)))) {
+        snprintf(err, (size_t)errlen, "out of memory reading %s", path);
         return 0;
     }
     if (pi.type == SDL_PATHTYPE_DIRECTORY) {
@@ -506,7 +547,7 @@ int ng_card_build(NgCard *c, char *err, int errlen)
         /* at most a 32 KB cluster each, and a directory entry */
         need += ((u64)c->files[i].size + 32767u) / 32768u * 32768u + 32768u;
     }
-    while (size < need + need / 16u && size < 2048u * MB) {
+    while (size < need + need / 16u && size < CARD_MAX) {
         size *= 2u;
     }
     if (need + need / 16u > size) {
@@ -635,6 +676,74 @@ static NgCardFile *find(NgCard *c, const char *path)
     return NULL;
 }
 
+/* Whether a name from the card may become one in the host's folder. The
+   card is what the program in the phone made of it: a name such as "..",
+   one with a separator in it, or on Windows a device or a stream of
+   another file ("a.txt:b") would lead somewhere else. FAT allows none of
+   these characters in a name. */
+static int name_ok(const char *s, size_t n)
+{
+    size_t i;
+    if (!n || (n == 1 && s[0] == '.') || (n == 2 && s[0] == '.' && s[1] == '.')) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        if ((unsigned char)s[i] < 32 || strchr("\\:*?\"<>|", s[i])) {
+            return 0;
+        }
+    }
+#ifdef _WIN32
+    {
+        static const char *const device[] = { "con", "prn", "aux", "nul", "conin$", "conout$" };
+        char stem[8];
+        size_t k;
+        if (s[n - 1] == '.' || s[n - 1] == ' ') {
+            return 0; /* Windows leaves these out */
+        }
+        for (k = 0; k < n && s[k] != '.'; k++) {
+        }
+        while (k && s[k - 1] == ' ') {
+            k--;
+        }
+        if (k >= sizeof stem) {
+            return 1;
+        }
+        memcpy(stem, s, k);
+        stem[k] = 0;
+        for (i = 0; i < sizeof device / sizeof *device; i++) {
+            if (ieq(stem, device[i])) {
+                return 0;
+            }
+        }
+        if (k > 3) {
+            /* COM1 and LPT1 to 9, also with a superscript 1, 2 or 3 */
+            const char *d = stem + 3;
+            int digit = (k == 4 && *d >= '0' && *d <= '9') ||
+                        (k == 5 && (!strcmp(d, "\xC2\xB9") || !strcmp(d, "\xC2\xB2") || !strcmp(d, "\xC2\xB3")));
+            stem[3] = 0;
+            if (digit && (ieq(stem, "com") || ieq(stem, "lpt"))) {
+                return 0;
+            }
+        }
+    }
+#endif
+    return 1;
+}
+
+int ng_card_path_ok(const char *path)
+{
+    for (;;) {
+        size_t n = strcspn(path, "/");
+        if (!name_ok(path, n)) {
+            return 0;
+        }
+        if (!path[n]) {
+            return 1;
+        }
+        path += n + 1;
+    }
+}
+
 static int save_entry(void *ctx, const NgFatEntry *e)
 {
     Save *s = (Save *)ctx;
@@ -644,9 +753,13 @@ static int save_entry(void *ctx, const NgFatEntry *e)
     int ok = 1;
     if (old) {
         old->seen = 1;
+    } else if (!ng_card_path_ok(e->path)) {
+        ng_log(NG_LOG_WARN, "memory card: %s is not written back: the name is not safe on this computer", e->path);
+        return 1;
     }
     /* an entry the folder had keeps its name's case there */
     if (SDL_asprintf(&host, "%s/%s", s->c->source, old ? old->path : e->path) < 0) {
+        snprintf(s->err, (size_t)s->errlen, "out of memory writing %s", e->path);
         s->ok = 0;
         return 0;
     }

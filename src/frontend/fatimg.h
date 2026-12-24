@@ -59,7 +59,9 @@ typedef struct NgFatEntry
 
 /* Calls visit for every directory and file, parents before what is in
  * them. Stops and returns 0 when visit returns 0 or the card is damaged
- * (a loop or a cluster out of range); 1 when all were visited. */
+ * (a loop, a cluster out of range or files larger than the volume); 1 when
+ * all were visited. The names are the card's, whatever wrote it: check them
+ * before using one as a path on the host. A '/' in a name comes as '\\'. */
 int ng_fat_walk(const NgFat *f, int (*visit)(void *ctx, const NgFatEntry *e), void *ctx);
 
 /* Copies a file's contents (e->size bytes) to out. Returns 0 if its

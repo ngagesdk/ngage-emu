@@ -1096,6 +1096,122 @@ static void test_fat(void)
     free(back);
 }
 
+/* A card a program in the phone has damaged: folders that lead back up, and
+   more in its files than it has room for. */
+static void test_fat_damaged(void)
+{
+    const u32 sectors = 65536u;
+    u8 *img = (u8 *)malloc((size_t)sectors * NG_FAT_SECTOR), *a, *b;
+    NgFat f;
+    Seen s;
+    u32 ca, i;
+    if (!img || !ng_fat_format(&f, img, sectors, "")) {
+        CHECK("fat damaged card", 0, 1);
+        free(img);
+        return;
+    }
+    ng_fat_mkdir(&f, "AAAA/BBBB");
+    ng_fat_write(&f, "FILE", (const u8 *)"x", 1);
+    memset(&s, 0, sizeof s);
+    CHECK("fat sound", ng_fat_walk(&f, note, &s), 1);
+    a = img + (size_t)f.root * NG_FAT_SECTOR;
+    ca = (u32)a[26] | (u32)a[27] << 8;
+    b = img + (size_t)(f.data + (ca - 2u) * f.spc) * NG_FAT_SECTOR + 64;
+    CHECK("fat damaged folder found", memcmp(b, "BBBB", 4), 0);
+    i = b[26];
+    b[26] = (u8)ca; /* the folder holds itself */
+    memset(&s, 0, sizeof s);
+    CHECK("fat folder loop", ng_fat_walk(&f, note, &s), 0);
+    b[26] = (u8)i;
+    a[32 + 31] = 0x7F; /* FILE's size, close to 2 GB */
+    memset(&s, 0, sizeof s);
+    CHECK("fat file larger than the card", ng_fat_walk(&f, note, &s), 0);
+    free(img);
+}
+
+/* Gives the long name from (ASCII) on the image another one of its length. */
+static int rename_raw(NgCard *c, const char *from, const char *to)
+{
+    static const u8 at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
+    size_t n = strlen(from), i, k, size = (size_t)c->blocks * NG_FAT_SECTOR;
+    for (i = 0; i + 32 <= size; i += 32) {
+        u8 *e = c->image + i;
+        if (e[0] != 0x41 || e[11] != 0x0F) {
+            continue;
+        }
+        for (k = 0; k < n && e[at[k]] == (u8)from[k] && !e[at[k] + 1]; k++) {
+        }
+        if (k == n && !e[at[k]]) {
+            for (k = 0; k < n; k++) {
+                e[at[k]] = (u8)to[k];
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int exists(const char *dir, const char *name)
+{
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    return SDL_GetPathInfo(path, NULL);
+}
+
+/* What the phone wrote goes back into the folder, and nowhere else. */
+static void test_save(void)
+{
+    const char *base = SDL_GetBasePath();
+    char top[1024], dir[1100], err[256] = "", path[1200];
+    NgCard c;
+    NgFat f;
+    CHECK("name plain", ng_card_path_ok("System/Apps/My game.app"), 1);
+    CHECK("name dots inside", ng_card_path_ok("a..b/...c"), 1);
+    CHECK("name up", ng_card_path_ok("a/../b"), 0);
+    CHECK("name here", ng_card_path_ok("./b"), 0);
+    CHECK("name backslash", ng_card_path_ok("a\\..\\b"), 0);
+    CHECK("name stream or drive", ng_card_path_ok("c:x"), 0);
+    CHECK("name control", ng_card_path_ok("a\x1B[m"), 0);
+    CHECK("name empty", ng_card_path_ok("a//b") || ng_card_path_ok(""), 0);
+#ifdef _WIN32
+    CHECK("name device", ng_card_path_ok("a/NUL") || ng_card_path_ok("com1.txt") || ng_card_path_ok("Aux .x"), 0);
+    CHECK("name no device", ng_card_path_ok("console") && ng_card_path_ok("com10") && ng_card_path_ok("lpt"), 1);
+    CHECK("name end", ng_card_path_ok("a.") || ng_card_path_ok("a "), 0);
+#endif
+    if (!base) {
+        CHECK("save test directory", 0, 1);
+        return;
+    }
+    snprintf(top, sizeof top, "%ssave-%llu", base, (unsigned long long)SDL_GetTicksNS());
+    snprintf(dir, sizeof dir, "%s/card", top);
+    snprintf(path, sizeof path, "%s/keep.txt", dir);
+    CHECK("save fixtures", SDL_CreateDirectory(dir) && SDL_SaveFile(path, "old", 3), 1);
+    CHECK("save load", ng_card_load(&c, dir, err, sizeof err) && ng_card_build(&c, err, sizeof err), 1);
+    if (c.image && ng_fat_open(&f, c.image, c.blocks)) {
+        CHECK("save writes on the card",
+              ng_fat_write(&f, "Zz/escape.txt", (const u8 *)"bad", 3) &&
+                  ng_fat_write(&f, "made/new.txt", (const u8 *)"good", 4) &&
+                  ng_fat_write(&f, "keep.txt:s", (const u8 *)"bad", 3) &&
+                  ng_fat_write(&f, "x_x_out.txt", (const u8 *)"bad", 3),
+              1);
+        CHECK("save makes the names", rename_raw(&c, "Zz", "..") && rename_raw(&c, "x_x_out.txt", "x/../ut.txt"), 1);
+        CHECK("save", ng_card_save(&c, err, sizeof err), 1);
+    }
+    CHECK("save nothing outside", exists(top, "escape.txt") || exists(dir, "escape.txt") || exists(dir, "ut.txt"), 0);
+    CHECK("save new file", exists(dir, "made/new.txt"), 1);
+    CHECK("save no stream", exists(dir, "keep.txt:s"), 0);
+    CHECK("save kept file", exists(dir, "keep.txt"), 1);
+    ng_card_free(&c);
+    snprintf(path, sizeof path, "%s/made/new.txt", dir);
+    SDL_RemovePath(path);
+    snprintf(path, sizeof path, "%s/made", dir);
+    SDL_RemovePath(path);
+    snprintf(path, sizeof path, "%s/keep.txt", dir);
+    SDL_RemovePath(path);
+    SDL_RemovePath(dir);
+    SDL_RemovePath(top);
+}
+
 /* --- zip ----------------------------------------------------------------- */
 
 static void test_zip(void)
@@ -1129,6 +1245,15 @@ static void test_zip(void)
         }
     }
     CHECK("zip walked", n, 3);
+    CHECK("zip end", pos == z.dir_size, 1);
+    {
+        u8 bad[sizeof k_zip];
+        memcpy(bad, k_zip, sizeof bad);
+        bad[z.dir] ^= 1; /* the first entry's signature */
+        pos = 0;
+        CHECK("zip damaged directory", ng_zip_open(&z, bad, sizeof bad) && ng_zip_next(&z, &pos, &e), 0);
+        CHECK("zip damage told", pos, NG_ZIP_DAMAGED);
+    }
     CHECK("zip not a zip", ng_zip_open(&z, k_dyn, sizeof k_dyn), 0);
 }
 
@@ -1412,6 +1537,8 @@ void test_card(int *checks, int *failures)
     g_checks = checks;
     g_failures = failures;
     test_fat();
+    test_fat_damaged();
+    test_save();
     test_zip();
     test_ecp();
     test_nokiadat();

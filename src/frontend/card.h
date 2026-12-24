@@ -64,6 +64,11 @@ const NgCardFile *ng_card_file(const NgCard *c, const char *path);
  * err (what was written stays written). */
 int ng_card_save(NgCard *c, char *err, int errlen);
 
+/* Whether a path from the card ('/' between names) stays inside the folder
+ * it is put into on this computer. ng_card_save leaves out new files whose
+ * path does not. */
+int ng_card_path_ok(const char *path);
+
 void ng_card_free(NgCard *c);
 
 #endif

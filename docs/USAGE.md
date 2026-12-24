@@ -246,7 +246,7 @@ published for the BL-5C. Do not take run times from it for a real phone.
 
 A folder or zip supplies the root of an in-memory FAT16 E: card. Cards range from 32 MB to 2 GB and leave at least 16 MB free. The card is read-only to the host unless `--mmc-writable` is used.
 
-When `--mmc-writable` is used with a folder, changed and new files are written back when the run ends and phone-deleted files are removed. It cannot update a zip file.
+When `--mmc-writable` is used with a folder, changed and new files are written back when the run ends and phone-deleted files are removed. A new file whose name could lead out of the folder or means a device on the host (`..`, `a:b`, `NUL`) is left out with a warning. It cannot update a zip file.
 
 A card image accepted by `run` must be an AaruFormat image. Changes to card images are discarded when the run ends.
 

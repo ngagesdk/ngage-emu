@@ -12,7 +12,8 @@
 #define ATTR_ARCHIVE 0x20u
 #define ATTR_LFN     0x0Fu
 #define FAT_EOC      0xFFFFu
-#define MAX_NAME     255 /* UCS-2 units of a long name */
+#define MAX_CLUSTERS 65524u /* of a FAT16 volume */
+#define MAX_NAME     255    /* UCS-2 units of a long name */
 #define MAX_PATH     1024
 #define MAX_DEPTH    32
 
@@ -124,7 +125,7 @@ static int open_volume(NgFat *f, u32 s)
         return 0;
     }
     f->clusters = (s + total - f->data) / spc;
-    if (f->clusters < 4085u || f->clusters > 65524u || f->fat_sectors * NG_FAT_SECTOR / 2u < f->clusters + 2u) {
+    if (f->clusters < 4085u || f->clusters > MAX_CLUSTERS || f->fat_sectors * NG_FAT_SECTOR / 2u < f->clusters + 2u) {
         return 0;
     }
     f->next_free = 2;
@@ -170,14 +171,20 @@ int ng_fat_format(NgFat *f, u8 *img, u32 sectors, const char *label)
     for (;;) {
         u32 need;
         clusters = (vol - 1u - root_sectors - 2u * fs) / spc;
+        if (clusters > MAX_CLUSTERS && clusters < MAX_CLUSTERS + 64u) {
+            clusters = MAX_CLUSTERS; /* a 2 GB card: the last few sectors stay unused */
+        }
         need = ((clusters + 2u) * 2u + NG_FAT_SECTOR - 1u) / NG_FAT_SECTOR;
         if (need <= fs) {
             break;
         }
         fs = need;
     }
-    if (clusters < 4085u || clusters > 65524u) {
+    if (clusters < 4085u || clusters > MAX_CLUSTERS) {
         return 0;
+    }
+    if (clusters == MAX_CLUSTERS) {
+        vol = 1u + root_sectors + 2u * fs + clusters * spc;
     }
     memset(img, 0, (size_t)sectors * NG_FAT_SECTOR);
     /* MBR */
@@ -185,7 +192,7 @@ int ng_fat_format(NgFat *f, u8 *img, u32 sectors, const char *label)
     e = m + 0x1BE;
     chs(e + 1, PART_START);
     e[4] = vol < 65536u ? 0x04 : 0x06;
-    chs(e + 5, sectors - 1u);
+    chs(e + 5, PART_START + vol - 1u);
     wr32(e + 8, PART_START);
     wr32(e + 12, vol);
     m[510] = 0x55;
@@ -272,6 +279,9 @@ static u8 *dir_entry(NgFat *f, u32 dir, u32 i, int grow)
     u32 per = cluster_bytes(f) / DIRENT, steps = 0;
     if (!dir) {
         return i < f->root_entries ? sector(f, f->root) + i * DIRENT : NULL;
+    }
+    if (!cluster_ok(f, dir)) {
+        return NULL;
     }
     while (i >= per) {
         u32 next = fat_get(f, dir);
@@ -472,7 +482,7 @@ static int sfn_char(u16 c)
     if (c >= 'a' && c <= 'z') {
         return c - 32;
     }
-    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c < 0x80 && strchr("!#$%&'()-@^_`{}~", (int)c))) {
+    if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && c < 0x80 && strchr("!#$%&'()-@^_`{}~", (int)c))) {
         return c;
     }
     return '_';
@@ -730,13 +740,30 @@ typedef struct Walk
     const NgFat *f;
     int (*visit)(void *ctx, const NgFatEntry *e);
     void *ctx;
+    u64 bytes; /* all files' sizes so far */
     char path[MAX_PATH];
+    u8 seen[(MAX_CLUSTERS + 2u + 7u) / 8u]; /* clusters of the directories walked */
 } Walk;
+
+/* Marks the clusters of the directory at cluster dir. Returns 0 if one is
+   already part of a directory: on such a damaged card the walk would come
+   by the same entries again and again. */
+static int claim_dir(Walk *w, u32 dir)
+{
+    u32 c;
+    for (c = dir; cluster_ok(w->f, c); c = fat_get(w->f, c)) {
+        if (w->seen[c / 8u] & (1u << (c % 8u))) {
+            return 0;
+        }
+        w->seen[c / 8u] |= (u8)(1u << (c % 8u));
+    }
+    return 1;
+}
 
 static int walk_dir(Walk *w, u32 dir, size_t len, int depth)
 {
     DirIter it;
-    if (depth > MAX_DEPTH) {
+    if (depth > MAX_DEPTH || !claim_dir(w, dir)) {
         return 0;
     }
     memset(&it, 0, sizeof it);
@@ -748,7 +775,12 @@ static int walk_dir(Walk *w, u32 dir, size_t len, int depth)
         char name[3 * (MAX_NAME + 13) + 1];
         size_t n;
         ucs2_to_utf8(it.name, it.name_n, name);
-        n = strlen(name);
+        /* A name on a damaged card may hold the separator itself. */
+        for (n = 0; name[n]; n++) {
+            if (name[n] == '/') {
+                name[n] = '\\';
+            }
+        }
         if (len + n + 2 > sizeof w->path) {
             return 0;
         }
@@ -762,6 +794,10 @@ static int walk_dir(Walk *w, u32 dir, size_t len, int depth)
         e.cluster = entry_cluster(it.e);
         if (e.cluster && !cluster_ok(w->f, e.cluster)) {
             return 0;
+        }
+        w->bytes += e.size;
+        if (w->bytes > (u64)w->f->clusters * cluster_bytes(w->f)) {
+            return 0; /* more than the volume has room for */
         }
         if (!w->visit(w->ctx, &e)) {
             return 0;
@@ -777,10 +813,10 @@ static int walk_dir(Walk *w, u32 dir, size_t len, int depth)
 int ng_fat_walk(const NgFat *f, int (*visit)(void *ctx, const NgFatEntry *e), void *ctx)
 {
     Walk w;
+    memset(&w, 0, sizeof w);
     w.f = f;
     w.visit = visit;
     w.ctx = ctx;
-    w.path[0] = 0;
     return walk_dir(&w, 0, 0, 0);
 }
 

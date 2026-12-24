@@ -351,19 +351,24 @@ static int put_utf8(char *out, int k, int max, u32 c)
 int ng_zip_next(const NgZip *z, u32 *pos, NgZipEntry *e)
 {
     const u8 *h;
-    u32 off = z->dir + *pos, nlen, i;
+    size_t off = (size_t)z->dir + *pos, end = (size_t)z->dir + z->dir_size;
+    u32 nlen, i;
     int k = 0;
     if (*pos >= z->dir_size) {
         return 0;
     }
     h = z->data + off;
-    if (off + 46u > z->dir + z->dir_size || rd32(h) != 0x02014B50u) {
-        *pos = z->dir_size;
+    if (off + 4u <= end && rd32(h) == 0x05054B50u) {
+        *pos = z->dir_size; /* a digital signature comes after the entries */
+        return 0;
+    }
+    if (off + 46u > end || rd32(h) != 0x02014B50u) {
+        *pos = NG_ZIP_DAMAGED;
         return 0;
     }
     nlen = rd16(h + 28);
-    if (off + 46u + nlen > z->dir + z->dir_size) {
-        *pos = z->dir_size;
+    if (off + 46u + nlen > end) {
+        *pos = NG_ZIP_DAMAGED;
         return 0;
     }
     for (i = 0; i < nlen; i++) {
@@ -380,7 +385,7 @@ int ng_zip_next(const NgZip *z, u32 *pos, NgZipEntry *e)
             k = put_utf8(e->name, k, (int)sizeof e->name, c);
         }
         if (k < 0) {
-            *pos = z->dir_size;
+            *pos = NG_ZIP_DAMAGED;
             return 0;
         }
     }
@@ -390,7 +395,8 @@ int ng_zip_next(const NgZip *z, u32 *pos, NgZipEntry *e)
     e->csize = rd32(h + 20);
     e->usize = rd32(h + 24);
     e->local = rd32(h + 42);
-    *pos += 46u + nlen + rd16(h + 30) + rd16(h + 32);
+    off += 46u + nlen + rd16(h + 30) + rd16(h + 32);
+    *pos = off < end ? (u32)(off - z->dir) : z->dir_size;
     return 1;
 }
 
