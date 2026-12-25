@@ -389,6 +389,8 @@ static ArmStop cdsp_follow(NgMachine *m)
         }
         ng_cell_start(&a->cell, now, a->cpu_hz);
         ng_air_start(&m->air, &a->cell, CDSP_HZ);
+        d->sdram = m->sdram;
+        d->sdram_size = SDRAM_SIZE;
         d->air = &m->air;
         d->rx = ng_air_rx;
         d->tx = ng_air_tx;

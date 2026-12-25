@@ -227,6 +227,22 @@ static void test_interrupts(void)
     CHECK_EQ("acknowledged", in(0x805D), 0);
 }
 
+/* Behind its own SRAM the DSP sees the main processor's SDRAM. */
+static void test_sdram(void)
+{
+    static u8 ram[0x60004];
+    u16 v = 0;
+    C55x *c = &g_dsp.cpu;
+    CHECK_EQ("no SDRAM", c->ext_read(&g_dsp, 0x430000, &v), 0);
+    g_dsp.sdram = ram;
+    g_dsp.sdram_size = sizeof ram;
+    ram[0x60002] = 0x34;
+    ram[0x60003] = 0x12;
+    CHECK_EQ("SDRAM read", c->ext_read(&g_dsp, 0x430001, &v) && v == 0x1234, 1);
+    CHECK_EQ("SDRAM written", c->ext_write(&g_dsp, 0x430000, 0xABCD) && ram[0x60000] == 0xCD && ram[0x60001] == 0xAB, 1);
+    CHECK_EQ("its end", c->ext_read(&g_dsp, 0x430002, &v), 0);
+}
+
 void test_gsm(void)
 {
     static const u8 mem[4] = { 0 };
@@ -239,5 +255,6 @@ void test_gsm(void)
     }
     test_block_code();
     test_interrupts();
+    test_sdram();
     ng_cdsp_free(&g_dsp);
 }

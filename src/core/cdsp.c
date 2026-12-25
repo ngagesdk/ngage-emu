@@ -558,15 +558,38 @@ static int io_write(void *ctx, u16 p, u16 v)
     return 1;
 }
 
+static u8 *sdram_at(const NgCdsp *d, u32 w)
+{
+    u32 a = (w - NG_CDSP_SRAM) * 2;
+    return w >= NG_CDSP_RAM_WORDS && a + 1 < d->sdram_size ? d->sdram + a : NULL;
+}
+
 static int ext_read(void *ctx, u32 w, u16 *v)
 {
     NgCdsp *d = (NgCdsp *)ctx;
     u32 a = (w - NG_CDSP_FLASH) * 2;
-    if (w < NG_CDSP_FLASH || a >= d->flash_size) {
+    if (w < NG_CDSP_FLASH) {
+        const u8 *p = sdram_at(d, w);
+        if (p) {
+            *v = (u16)(p[0] | p[1] << 8);
+        }
+        return p != NULL;
+    }
+    if (a >= d->flash_size) {
         return 0;
     }
     *v = (u16)(d->flash[a] | d->flash[a + 1] << 8);
     return 1;
+}
+
+static int ext_write(void *ctx, u32 w, u16 v)
+{
+    u8 *p = w < NG_CDSP_FLASH ? sdram_at((NgCdsp *)ctx, w) : NULL;
+    if (p) {
+        p[0] = (u8)v;
+        p[1] = (u8)(v >> 8);
+    }
+    return p != NULL;
 }
 
 int ng_cdsp_start(NgCdsp *d, const u8 *dspmem, u32 size, const u8 *flash, u32 flash_size, u32 hz)
@@ -589,6 +612,7 @@ int ng_cdsp_start(NgCdsp *d, const u8 *dspmem, u32 size, const u8 *flash, u32 fl
     d->cpu.io_read = io_read;
     d->cpu.io_write = io_write;
     d->cpu.ext_read = ext_read;
+    d->cpu.ext_write = ext_write;
     d->cpu.fast_return = 1;
     d->fast = c55x_fast(&d->cpu, NULL);
     for (i = 0; i + 1 < size; i += 2) {

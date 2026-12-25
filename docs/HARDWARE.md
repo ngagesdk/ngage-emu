@@ -1750,6 +1750,7 @@ Its clock is not known; the emulator takes 117 MHz [HYP].
 | 0x0000C0-0x01BFFF | on-chip RAM |
 | 0x00C000-0x00FFFF | the memory shared with the ARM9 (MDI), there at 0x0C100000 |
 | 0x800000-0x85FFFF | 384 KB SRAM, for the ARM9 at 0x0C010000 |
+| 0x860000-0xBFFFFF | the phone's SDRAM: byte 0x800000 + X is 0x0A000000 + X for the ARM9. ENOS puts the samples of ring tones there (0x0A061000) |
 | 0xC00000 on | the flash; its program is at flash 0xA000-0x5F130 |
 
 **Start** [ROM]: ENOS copies the interrupt vectors and a loader to the

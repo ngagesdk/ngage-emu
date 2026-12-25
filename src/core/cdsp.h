@@ -9,8 +9,10 @@
 
 /* Its memory in words. [IMG] On-chip RAM lies in words 60h-DFFFh, among it
  * the memory shared with the main processor from 6000h, and the 384 KB the
- * main processor sees at 0x0C010000 from word 400000h. */
-#define NG_CDSP_RAM_WORDS 0x478000u
+ * main processor sees at 0x0C010000 from word 400000h. From there on up to
+ * the flash it sees the phone's SDRAM (main processor 0x0A000000 + X = byte
+ * 0x800000 + X): the program takes the address of DevSound's samples so. */
+#define NG_CDSP_RAM_WORDS 0x430000u
 #define NG_CDSP_SRAM      0x400000u
 #define NG_CDSP_MDI       0x6000u /* words of the shared memory (MDI) */
 #define NG_CDSP_MDI_WORDS 0x2000u
@@ -61,6 +63,8 @@ typedef struct NgCdsp
     u16 *ram;
     const u8 *flash; /* the phone's flash image (little-endian halfwords) */
     u32 flash_size;
+    u8 *sdram; /* the main processor's, NULL: none */
+    u32 sdram_size;
     u16 io[0x10000];
     u8 io_warned[0x2000];
     int io_log;

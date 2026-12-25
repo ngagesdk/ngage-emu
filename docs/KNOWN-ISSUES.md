@@ -94,17 +94,19 @@ passes the IP packets on to the host's network through SDL3_net. Missing:
 
 ENOS tells the cellular DSP the profile's volume level (resource 0xF3,
 sub-block 1), but how the DSP turns it into gain is in the DSP's own
-program, which only runs with `--cdsp-firmware`. The stand-in plays
-DevSound's stream 3 dB quieter for each level below 10. The audio path the
-phone sets through ENOS's audio server (resource 0x0B) is not applied. Loud
-passages of some tunes are clipped by the phone's own MIDI mixer (MiniBAE),
-before the DSP.
+program. With `--cdsp-firmware` the tones are the real ones: that program
+also takes the low notes away, which the phone's small loudspeaker cannot
+play (at one volume setting, 29 dB less at 150 Hz and 2 dB less at 2 kHz).
+The stand-in plays DevSound's stream unfiltered and 3 dB quieter for each
+level below 10. The audio path the phone sets through ENOS's audio server
+(resource 0x0B) is not applied. Loud passages of some tunes are clipped by
+the phone's own MIDI mixer (MiniBAE), before the DSP.
 
 ## The cellular DSP's own program does less than the stand-in
 
 `--cdsp-firmware` runs the program of the cellular DSP. The phone starts,
 registers with the simulated cell and stays on it, with the right signal
-bars, and plays the real key tones. What is missing:
+bars, and plays the real key and ring tones. What is missing:
 
 - Packet data. The phone asks for a packet channel, which the cell does not
   send as radio bursts yet, so data connections fail. Use the stand-in.
