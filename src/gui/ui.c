@@ -251,7 +251,7 @@ static void phone_options(GuiApp *a, int arg)
                         "Instead of its own firmware, which runs when it is installed. Faster while music would play, but plays none." };
     (void)arg;
     gui_note(ctx, "For the next run only. What is kept for every start is on the Connections tab.", gui_color(GUI_MUTED));
-    text_row(ctx, "IMEI", o->imei, sizeof o->imei, "15 digits, for this run. Empty: the kept one, or a GSM modem's.");
+    text_row(ctx, "IMEI", o->imei, sizeof o->imei, "15 digits, for this run; with 14, the check digit is added. Empty: the kept one, or a GSM modem's.");
     text_row(ctx, "Card id (CID)", o->cid, sizeof o->cid, "32 hex digits, for this run. Empty: the kept one.");
     text_row(ctx, "GSM modem", o->modem, sizeof o->modem, "auto, off or a serial port, for this run. Empty: as kept.");
     text_row(ctx, "Bluetooth", o->bluetooth, sizeof o->bluetooth,
