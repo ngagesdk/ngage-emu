@@ -3,6 +3,7 @@
  * programs run with caches and MMU on, reach memory as every kind of page,
  * write into their own code and into the data around it, take exceptions
  * and interrupts and clean and flush caches and TLBs on the way. */
+#include "arm_jit.h"
 #include "test.h"
 
 #include <stdio.h>
@@ -255,8 +256,9 @@ static void random_programs(void)
         u64 end;
         setup(n);
         end = side[0].cpu.cycles + PROG_CYCLES;
-        if (!side[1].cpu.jit) {
-            return; /* none for this host */
+        if (!side[1].cpu.jit) { /* where there is one, the system must give it its memory */
+            CHECK_EQ("jit: starts on this host", NG_JIT, 0);
+            return;
         }
         while (side[0].cpu.cycles < end && !bad) {
             u32 cycles = 1u + pick(slice), irq = !pick(16);
