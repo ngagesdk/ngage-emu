@@ -2,7 +2,7 @@
 
 ## Pre-release downloads
 
-The [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) provides the latest successful Windows x64 profile-guided build and macOS application from `main`. It is only replaced when every build succeeds. It is not an official release and contains no firmware or games.
+The [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) provides the latest successful Windows x64 profile-guided build and macOS application from `main`. It is only replaced when every build succeeds. The tests must pass too, except those on Apple silicon when GitHub has no machine for them; the release notes then say that they did not run. It is not an official release and contains no firmware or games.
 
 On Windows, extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ x64 Redistributable may be required.
 

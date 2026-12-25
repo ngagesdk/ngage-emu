@@ -70,14 +70,18 @@ jobs:
   # code that reads files, packets and the phone's own accesses made-up input
   # (docs/BUILD.md, Fuzzing). The seed is fixed; the input that made one fail
   # is kept.
+  # The arm64 one runs the JIT's AArch64 half on a processor of its own kind.
   linux-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: gcc
             options: -DCMAKE_BUILD_TYPE=Debug
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            options: -DCMAKE_BUILD_TYPE=Release
           - name: sanitizers
             options: >-
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DNGEMU_FUZZ=ON
@@ -102,7 +106,9 @@ jobs:
           path: build/ngfuzz-*-*
           if-no-files-found: ignore
 
-  # The tests on Apple silicon, which the job below cannot run.
+  # The tests on Apple silicon, which the job below cannot run. When GitHub has
+  # no machine free it cancels this job before it starts; the release goes on
+  # without it then, and says so.
   macos-arm64-tests:
     runs-on: macos-26
     steps:
@@ -302,15 +308,36 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.windows-pgo.result == 'success' && needs.linux-tests.result == 'success' &&
+      needs.macos.result == 'success' && needs.device.result == 'success' && needs.ngbox.result == 'success' &&
+      (needs.macos-arm64-tests.result == 'success' || needs.macos-arm64-tests.result == 'cancelled')
     needs: [windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     concurrency:
       group: ci-release
       cancel-in-progress: false
     steps:
+      # A job stopped by hand or by its time limit is "cancelled" as well: only
+      # one that never got a machine, and so has no runner and no steps, may be
+      # missing.
+      - name: Check that the Apple silicon tests did not start
+        if: needs.macos-arm64-tests.result != 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            --jq '[.jobs[] | select(.name == "macos-arm64-tests")] | if length == 1 then .[0] | ((.runner_id // 0) != 0 or (.steps | length) != 0) else "unknown" end')
+          if [ "$started" != false ]; then
+            echo "::error::The Apple silicon tests were cancelled, but not for want of a machine (started: $started)"
+            exit 1
+          fi
+          echo '::warning::GitHub had no machine for the Apple silicon tests: releasing without them'
       - name: Check latest main
         id: latest
         env:
@@ -346,6 +373,7 @@ jobs:
         if: steps.latest.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_SILICON_TESTS: ${{ needs.macos-arm64-tests.result }}
         shell: bash
         run: |
           set -euo pipefail
@@ -370,12 +398,17 @@ jobs:
             404) ;;
             *) echo "::error::Failed to check the CI release tag (HTTP $status)"; exit 1 ;;
           esac
+          untested=
+          if [ "$APPLE_SILICON_TESTS" != success ]; then
+            untested='The tests on Apple silicon did not run for this build, because GitHub had no machine for them.'
+          fi
           printf '%s\n' \
             '**Continuous Integration (CI) pre-release** - the latest successful build from `main`; not an official release.' \
             '' "Commit: $GITHUB_SHA" \
             "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             '' 'Download `ngage-emu-windows-x64-pgo.zip` for Windows x64 or `ngage-emu-macos-universal.zip` for macOS 11 or newer (Apple silicon and Intel).' \
             'The macOS application is not notarized: if macOS refuses to open it, use Open Anyway in System Settings, Privacy & Security.' \
+            ${untested:+"$untested"} \
             'The source archive includes the patched AaruFormat source used for both.' \
             '' '`ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
