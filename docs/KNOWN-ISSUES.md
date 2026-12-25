@@ -106,10 +106,11 @@ the phone's own MIDI mixer (MiniBAE), before the DSP.
 
 `--cdsp-firmware` runs the program of the cellular DSP. The phone starts,
 registers with the simulated cell and stays on it, with the right signal
-bars, and plays the real key and ring tones. What is missing:
+bars, plays the real key and ring tones, and opens data connections over
+GPRS. What is missing:
 
-- Packet data. The phone asks for a packet channel, which the cell does not
-  send as radio bursts yet, so data connections fail. Use the stand-in.
+- Coding schemes CS-2 to CS-4 for packet data. The cell sends CS-1 and asks
+  the phone for it, so nothing uses them.
 - Calls and SMS, as with the stand-in.
 - Speed: the DSP is a second processor that runs all the time, so the
   emulator takes about twice as long as with the stand-in.

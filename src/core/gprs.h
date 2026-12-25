@@ -78,6 +78,7 @@ typedef struct NgGprs
     u8 ul_assign; /* the phone asked for an uplink flow meanwhile */
 
     u8 poll_on;   /* an uplink block is reserved for an answer */
+    u8 on_air;    /* blocks come over the air, an uplink one after the downlink one beside it */
     u32 poll_fn;  /* its first frame */
     u8 poll_what; /* 1 downlink acknowledgement, 2 control acknowledgement */
     u8 usf_on;    /* the last downlink block gave the phone the next uplink one */

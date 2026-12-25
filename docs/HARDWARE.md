@@ -1771,7 +1771,7 @@ DSP word 0x60EDE4.
 | 821Bh, 821Ch | audio in and out: five samples each 125 us, 40 kHz |
 | 8381h, 8382h | the radio chip's registers over its serial bus: number and write bit, value |
 | 8388h | the receiver's channel, in the form register 8 of the radio chip has it, written once a frame |
-| 8485h, 8488h | modulator: control (bit 10 empties the queue), samples with I in the upper byte and Q in the lower, four a bit |
+| 8485h, 8488h | modulator: control (bit 10 empties the queue and reads as 0 again: the program writes back what it read while it fills the queue), samples with I in the upper byte and Q in the lower, four a bit |
 | 8494h, 8495h, 849Fh | program memory of the sequencers (below) and its address |
 | 84A6h, 84A7h | starts and stops them; the code of their last event |
 | 848Ah | received samples, I and Q in turn, two pairs a bit, 16 pairs an interrupt |

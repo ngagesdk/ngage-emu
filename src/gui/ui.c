@@ -251,7 +251,7 @@ static void phone_options(GuiApp *a, int arg)
         { "Use a stand-in for the audio DSP", &o->adsp_stand_in,
           "Instead of its own firmware, which runs when it is installed. Faster while music would play, but plays none." },
         { "Run the cellular DSP's own program", &o->cdsp_firmware,
-          "Instead of a stand-in: real key tones and radio timing with the simulated cell. Slower, and no packet data yet." },
+          "Instead of a stand-in: real key tones and radio timing with the simulated cell. Slower." },
     };
     (void)arg;
     gui_note(ctx, "For the next run only. What is kept for every start is on the Connections tab.", gui_color(GUI_MUTED));

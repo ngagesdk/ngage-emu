@@ -53,6 +53,9 @@ typedef struct NgCell
     u8 dl_head, dl_n;
     u8 dl[NG_CELL_DLQ][23]; /* LAPDm frames waiting for the SDCCH */
     u8 pdch;                /* on a packet data channel */
+    u8 pdch_was_dl;         /* its last flow was a downlink one */
+    u16 pdch_left;          /* on the air: blocks until the cell takes it back */
+    u32 pdch_fn;            /* and the frame its next block starts in */
     u8 answer_on;           /* the phone's answer to a poll waits for its block */
     u16 answer_fn;          /* which starts at this frame (low 16 bits) */
     u8 answer[23];
@@ -94,8 +97,8 @@ void ng_cell_access(NgCell *c, u32 fn, u8 ra);
 
 /* Which burst of a block the phone sends in frame fn on timeslot tn, 0 to
  * 3; -1 where the cell listens to nothing. And the block, once whole. */
-int ng_cell_uplink_burst(u32 fn, u32 tn);
-void ng_cell_uplink(NgCell *c, const u8 blk[23]);
+int ng_cell_uplink_burst(const NgCell *c, u32 fn, u32 tn);
+void ng_cell_uplink(NgCell *c, u32 tn, const u8 blk[23]);
 
 /* SCH information for frame fn: BSIC, T1, T2 and T3' (44.018 9.1.30). */
 void ng_cell_sch(u8 out[4], u8 bsic, u32 fn);

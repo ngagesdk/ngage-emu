@@ -858,7 +858,7 @@ u32 ng_gprs_downlink(NgGprs *g, u32 fn, u8 out[NG_GPRS_BLOCK], u8 *cs)
 {
     int sn = -1;
     *cs = 1;
-    if (g->poll_on && (fn + HYPER - g->poll_fn) % HYPER < HYPER / 2u) {
+    if (g->poll_on && (fn + HYPER - g->on_air - g->poll_fn) % HYPER < HYPER / 2u) {
         /* The answer did not come. */
         g->poll_on = 0;
         if (g->poll_what == 2) {
@@ -872,7 +872,10 @@ u32 ng_gprs_downlink(NgGprs *g, u32 fn, u8 out[NG_GPRS_BLOCK], u8 *cs)
         make_ul_ack(g, fn, out);
     } else if (g->ul_assign) {
         make_ul_assign(g, out);
-    } else if (!g->dl && g->q_n && g->ul_tlli != 1) {
+    } else if (!g->dl && g->q_n && g->ul_tlli != 1 && !(g->on_air && g->ul == 2)) {
+        /* On the air not between the phone's last block and its answer to the
+           last acknowledgement: it takes that for the end of the channel and
+           looks for the next assignment on the common channel. */
         make_dl_assign(g, out);
     } else {
         if (g->dl && g->dl_wait) {

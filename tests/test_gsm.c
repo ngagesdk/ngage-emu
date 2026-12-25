@@ -127,11 +127,11 @@ static void test_channels(void)
         }
     }
     CHECK_EQ("one immediate assignment", assigned, 1);
-    CHECK_EQ("uplink SDCCH, first burst", (u32)ng_cell_uplink_burst(51u * 20u + 15u, 1), 0);
-    CHECK_EQ("uplink SDCCH, last burst", (u32)ng_cell_uplink_burst(51u * 20u + 18u, 1), 3);
-    CHECK_EQ("not another subchannel", (u32)ng_cell_uplink_burst(51u * 20u + 19u, 1), (u32)-1);
-    CHECK_EQ("not another timeslot", (u32)ng_cell_uplink_burst(51u * 20u + 15u, 0), (u32)-1);
-    ng_cell_uplink(&c, sabm);
+    CHECK_EQ("uplink SDCCH, first burst", (u32)ng_cell_uplink_burst(&c, 51u * 20u + 15u, 1), 0);
+    CHECK_EQ("uplink SDCCH, last burst", (u32)ng_cell_uplink_burst(&c, 51u * 20u + 18u, 1), 3);
+    CHECK_EQ("not another subchannel", (u32)ng_cell_uplink_burst(&c, 51u * 20u + 19u, 1), (u32)-1);
+    CHECK_EQ("not another timeslot", (u32)ng_cell_uplink_burst(&c, 51u * 20u + 15u, 0), (u32)-1);
+    ng_cell_uplink(&c, 1, sabm);
     for (fn = 1200; fn < 1200u + 4u * 51u; fn++) {
         if (!ng_cell_block(&c, fn, 1, blk)) {
             continue;
@@ -149,6 +149,101 @@ static void test_channels(void)
     CHECK_EQ("one UA", ua, 1);
     CHECK_EQ("fill frames", fill, 3);
     CHECK_EQ("SACCH blocks", si, 2);
+}
+
+/* The next frame a block of the packet channel starts in. */
+static u32 packet_frame(u32 fn)
+{
+    do {
+        fn++;
+    } while (fn % 13u % 4u || fn % 13u == 12u);
+    return fn;
+}
+
+/* Reads the common control channel from frame *fn on until it assigns the
+ * packet channel; the octet that says for which way, 0 if it does not come. */
+static u32 assigned(NgCell *c, u32 *fn)
+{
+    u8 blk[23];
+    u32 end = *fn + 102u;
+    for (; *fn < end; ++*fn) {
+        if (ng_cell_block(c, *fn, 0, blk) && blk[2] == 0x3F) {
+            return blk[3];
+        }
+    }
+    return 0;
+}
+
+/* The packet channel as the phone's DSP meets it: a sign-on, with the phone
+ * listening only where it would. */
+static void test_packet_channel(void)
+{
+    static const u8 attach[3][23] = {
+        { 0x08, 0x0B, 0x01, 0x78, 0x00, 0xBC, 0x42, 0x01, 0xC0, 0x01, 0x08, 0x01,
+          0x01, 0xE4, 0x71, 0x07, 0x02, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32 },
+        { 0x04, 0x0B, 0x03, 0x78, 0x00, 0xBC, 0x42, 0x54, 0x76, 0x98, 0x00, 0xF0,
+          0x00, 0x00, 0xFF, 0x00, 0x08, 0x13, 0xD3, 0x82, 0x33, 0x4C, 0x4C },
+        { 0x00, 0x0B, 0x04, 0x1D, 0x78, 0x00, 0xBC, 0x42, 0x49, 0x40, 0x17, 0x16,
+          0x97, 0xA4, 0x34, 0x2B, 0x2B, 0x2B, 0x2B, 0x2B, 0x2B, 0x2B, 0x2B },
+    };
+    static const u8 done[23] = { 0x40, 0x05, 0xE0, 0x02, 0xF1, 0x0B, 0x2B, 0x2B };
+    static const u8 took[23] = { 0x40, 0x09, 0x30, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF,
+                                 0xFF, 0xFF, 0xFF, 0xEC, 0xC0, 0x00, 0x0B, 0x2B };
+    static NgCell c;
+    u8 blk[23];
+    u32 fn = 2000, i, n, start;
+
+    CHECK_EQ("no packet channel at first", ng_cell_block(&c, 2002, NG_GPRS_TN, blk), 0);
+    ng_cell_access(&c, fn, 0x78);
+    CHECK_EQ("an uplink assignment", assigned(&c, &fn) & 0x30u, 0x10);
+    CHECK_EQ("first burst of a block", (u32)ng_cell_uplink_burst(&c, 13u * 200u + 4u, NG_GPRS_TN), 0);
+    CHECK_EQ("last burst of a block", (u32)ng_cell_uplink_burst(&c, 13u * 200u + 11u, NG_GPRS_TN), 3);
+    CHECK_EQ("the idle frame", (u32)ng_cell_uplink_burst(&c, 13u * 200u + 12u, NG_GPRS_TN), (u32)-1);
+
+    fn = packet_frame(fn + 4u);
+    CHECK_EQ("the packet channel is there", ng_cell_block(&c, fn, NG_GPRS_TN, blk), 1);
+    CHECK_EQ("and calls for the phone", blk[0] & 7u, NG_GPRS_USF);
+    CHECK_EQ("nothing between its blocks", ng_cell_block(&c, fn + 1u, NG_GPRS_TN, blk), 0);
+    for (i = 0; i < 3u; i++) {
+        fn = packet_frame(fn);
+        (void)ng_cell_block(&c, fn, NG_GPRS_TN, blk);
+        ng_cell_uplink(&c, NG_GPRS_TN, attach[i]);
+    }
+    fn = packet_frame(fn);
+    (void)ng_cell_block(&c, fn, NG_GPRS_TN, blk);
+    CHECK_EQ("the final acknowledgement", blk[1] >> 2, 0x09);
+    CHECK_EQ("polled", blk[0] & 8u, 8);
+    for (i = 0; i < 2u; i++) {
+        fn = packet_frame(fn);
+        (void)ng_cell_block(&c, fn, NG_GPRS_TN, blk);
+        CHECK_EQ("no assignment before the answer", blk[1] >> 2, 0x25);
+    }
+    ng_cell_uplink(&c, NG_GPRS_TN, done);
+
+    /* From here on the phone listens to the common channel only. */
+    CHECK_EQ("a downlink assignment there", assigned(&c, &fn) & 0x30u, 0x30);
+    fn += 4u;
+    for (i = 0, n = 0; i < 20u && !n; i++) {
+        fn = packet_frame(fn);
+        (void)ng_cell_block(&c, fn, NG_GPRS_TN, blk);
+        n = !(blk[0] >> 6) && blk[1] & 1u;
+    }
+    CHECK_EQ("the answer to the sign-on", n, 1);
+    ng_cell_uplink(&c, NG_GPRS_TN, took);
+
+    /* The phone waits half a second (T3192) for more, and so does the cell. */
+    for (start = fn, i = 0; i < 100u && ng_cell_block(&c, packet_frame(fn), NG_GPRS_TN, blk); i++) {
+        fn = packet_frame(fn);
+    }
+    CHECK_EQ("kept for T3192", fn - start >= 100u && fn - start <= 112u, 1);
+
+    /* A phone that never comes. */
+    ng_cell_access(&c, fn, 0x78);
+    CHECK_EQ("another assignment", assigned(&c, &fn) & 0x30u, 0x10);
+    (void)ng_cell_block(&c, fn + 1000u, 0, blk);
+    CHECK_EQ("the cell waits for the phone", c.pdch, 1);
+    (void)ng_cell_block(&c, fn + 1100u, 0, blk);
+    CHECK_EQ("but not for ever", c.pdch, 0);
 }
 
 static NgCdsp g_dsp;
@@ -241,6 +336,7 @@ static void test_sdram(void)
     CHECK_EQ("SDRAM read", c->ext_read(&g_dsp, 0x430001, &v) && v == 0x1234, 1);
     CHECK_EQ("SDRAM written", c->ext_write(&g_dsp, 0x430000, 0xABCD) && ram[0x60000] == 0xCD && ram[0x60001] == 0xAB, 1);
     CHECK_EQ("its end", c->ext_read(&g_dsp, 0x430002, &v), 0);
+    CHECK_EQ("nothing behind the SRAM for the ARM9", ng_cdsp_sram_read(&g_dsp, 0x60000, 4), 0);
 }
 
 void test_gsm(void)
@@ -249,6 +345,7 @@ void test_gsm(void)
     test_bursts();
     test_access();
     test_channels();
+    test_packet_channel();
     if (!ng_cdsp_start(&g_dsp, mem, sizeof mem, mem, sizeof mem, 117000000u)) {
         CHECK_EQ("cellular DSP started", 0, 1);
         return;

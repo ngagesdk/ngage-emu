@@ -130,7 +130,7 @@ static void received(NgAir *a)
         }
         return;
     }
-    k = ng_cell_uplink_burst(fn, tn);
+    k = ng_cell_uplink_burst(a->cell, fn, tn);
     if (k < 0) {
         return;
     }
@@ -145,7 +145,7 @@ static void received(NgAir *a)
         a->up_at = frame;
     }
     if (++a->up_n == 4 && ng_gsm_block_decode(blk, a->up)) {
-        ng_cell_uplink(a->cell, blk);
+        ng_cell_uplink(a->cell, tn, blk);
     }
 }
 

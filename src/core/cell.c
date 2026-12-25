@@ -171,6 +171,11 @@ static const u8 imm_assign[BLOCK] = {
     FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL
 };
 
+/* Blocks (20 ms) of the packet channel: how long the phone stays on it after
+ * a downlink flow, and how long the cell waits for one it does not hear
+ * (T3169, 5 s). */
+#define PDCH_T3192  25u
+#define PDCH_LOST   250u
 #define SACCH_POWER 5u /* the phone's ordered power level, 33 dBm */
 
 /* LAPDm fill frame: SAPI 0 command, UI, no information. */
@@ -410,16 +415,75 @@ static void sacch_block(u32 fn, u8 blk[BLOCK])
     memcpy(blk + 2, six ? si6 : si5, six ? sizeof si6 : sizeof si5);
 }
 
+/* The packet channel's block from frame fn on; 0 once the cell has taken the
+ * channel back. The phone waits for a new downlink flow for a time after the
+ * last one (T3192), but leaves at once after its own. */
+static int pdch_block(NgCell *c, u32 fn, u8 blk[BLOCK])
+{
+    u8 b[NG_GPRS_BLOCK], cs;
+    NgGprs *g = &c->gprs;
+    if (g->dl) {
+        c->pdch_was_dl = 1;
+    } else if (g->ul) {
+        c->pdch_was_dl = 0;
+    } else if (!g->q_n && c->pdch_left > PDCH_T3192) {
+        c->pdch_left = PDCH_T3192;
+    }
+    if (!g->dl && !g->ul && !c->pdch_was_dl) {
+        c->pdch_left = 0;
+    }
+    if (!c->pdch_left) {
+        c->pdch = 0;
+        ng_gprs_idle(g);
+        return 0;
+    }
+    c->pdch_left--;
+    (void)ng_gprs_downlink(g, fn, b, &cs); /* CS-1 */
+    memcpy(blk, b, BLOCK);
+    return 1;
+}
+
+/* The frame the packet channel's next block starts in, from frame fn on. */
+static u32 pdch_next(u32 fn)
+{
+    u32 t13 = fn % 13u;
+    return (fn + (t13 > 8u ? 13u - t13 : (4u - t13 % 4u) % 4u)) % NG_CELL_HYPER;
+}
+
+/* The cell sends the packet channel's blocks whether the phone listens or
+ * not, but is asked only for those it hears: this sends the others up to
+ * frame fn. */
+static void pdch_unheard(NgCell *c, u32 fn)
+{
+    u8 blk[BLOCK];
+    while (c->pdch && c->gprs.on_air && (fn + NG_CELL_HYPER - c->pdch_fn - 1u) % NG_CELL_HYPER < NG_CELL_HYPER / 2u) {
+        u32 at = c->pdch_fn;
+        c->pdch_fn = pdch_next(at + 1u);
+        (void)pdch_block(c, at, blk);
+    }
+}
+
 int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
 {
     u32 t51 = fn % 51u;
+    pdch_unheard(c, fn);
     if (tn == 0 && t51 == 2u) {
         memcpy(blk, bcch_block(fn), BLOCK);
         return 1;
     }
     if (tn == 0 && t51 >= 6u && t51 < 50u && (t51 % 10u == 2u || t51 % 10u == 6u)) {
         paging_block(c, fn + 3u, blk);
+        if (blk[2] == 0x3Fu && blk[3] & 0x10u) { /* assigns the packet channel */
+            c->pdch = 1;
+            c->pdch_left = PDCH_LOST;
+            c->pdch_fn = pdch_next(fn + 4u);
+            c->gprs.on_air = 1;
+        }
         return 1;
+    }
+    if (tn == NG_GPRS_TN && c->pdch && fn % 13u % 4u == 0 && fn % 13u != 12u) {
+        c->pdch_fn = pdch_next(fn + 1u);
+        return pdch_block(c, fn, blk);
     }
     if (tn == 1 && t51 == 0u) { /* subchannel 0 of the SDCCH/8 */
         if (c->dl_n) {
@@ -447,16 +511,27 @@ void ng_cell_access(NgCell *c, u32 fn, u8 ra)
     c->lu = 0;
 }
 
-int ng_cell_uplink_burst(u32 fn, u32 tn)
+int ng_cell_uplink_burst(const NgCell *c, u32 fn, u32 tn)
 {
-    u32 t51 = fn % 51u;
+    u32 t51 = fn % 51u, t13 = fn % 13u;
+    if (tn == NG_GPRS_TN && c->pdch && t13 != 12u) {
+        return (int)(t13 % 4u);
+    }
     if (tn == 1 && t51 >= 15u && t51 < 19u) {
         return (int)(t51 - 15u);
     }
     return -1;
 }
 
-void ng_cell_uplink(NgCell *c, const u8 blk[23]) { l2_uplink(c, blk); }
+void ng_cell_uplink(NgCell *c, u32 tn, const u8 blk[23])
+{
+    if (tn == NG_GPRS_TN) {
+        c->pdch_left = PDCH_LOST;
+        ng_gprs_uplink(&c->gprs, blk, BLOCK);
+    } else {
+        l2_uplink(c, blk);
+    }
+}
 
 int ng_cell_level(const NgCell *c) { return c->level ? c->level : NG_CELL_LEVEL; }
 

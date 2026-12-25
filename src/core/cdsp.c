@@ -469,6 +469,7 @@ static int io_write(void *ctx, u16 p, u16 v)
         d->io[p] |= v;
         if (p == 0x8485 && v & 0x0400) { /* the modulator's samples start afresh */
             d->rf.out_n = 0;
+            d->io[p] &= (u16)~0x0400u; /* a pulse: the program writes back what it reads */
         }
         break;
     case 0x8488:

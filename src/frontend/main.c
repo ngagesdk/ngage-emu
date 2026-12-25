@@ -183,7 +183,7 @@ static void usage(void)
             "  --adsp-firmware  run the audio DSP's firmware (the default when installed)\n"
             "  --cdsp-firmware  run the cellular DSP's own program, which is part of the\n"
             "                   phone's firmware, instead of a stand-in (real key tones and\n"
-            "                   radio timing; slower, and no packet data yet)\n"
+            "                   radio timing; slower)\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
             "                   for 100 ms from CPU cycle C\n"
             "  --wav F          also write the phone's sound to the WAV file F\n"
