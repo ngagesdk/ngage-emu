@@ -53,6 +53,7 @@ typedef struct GuiOptions
     int headless, fullscreen, scale, screen;
     int writable, fresh, network;
     int adsp_stand_in; /* files from before may hold adsp_firmware, no longer read */
+    int cdsp_firmware;
     int log, trace_mmcif, profile, lenient, no_idle_skip, interpreter;
     int gdb, gdb_port, fbus, fbus_port, mon_port;
     /* The battery model, battery.h; battery_load -1: estimated. */

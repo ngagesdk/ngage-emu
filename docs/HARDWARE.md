@@ -1721,6 +1721,79 @@ reads the image's load table that way (TI's bootloader note, SPRA375, is
 not checked yet) and where it starts reading are not known, so the boot
 stays a hypothesis.
 
+## Cellular DSP
+
+The DSP of the phone's radio lies inside the UPP_WD2 chip next to the
+ARM9. Its program is part of the MCU file. All of this was read from that
+program (V4.03) and checked by running it (`--cdsp-firmware`), unless it is
+tagged otherwise.
+
+**Core** [IMG]: the first revision of TI's C55x. Its instructions are those
+of SPRU374; registers, interrupts and reset are described in US patent
+6,658,578, which differs from TI's later manuals:
+
+- AR0 to AR5 share one page register (MDP05, address 2Ch), AR6 and AR7
+  another (MDP67, 2Dh); there are no extended auxiliary registers.
+- The status registers lie at 06h, 07h, 4Bh and 37h, with their bits in
+  other places than later (table in `src/core/c55x.c`).
+- An interrupt pushes the return address only. The handlers save the status
+  registers themselves.
+- Two block repeats may end at the same instruction, and a block repeat may
+  end with a repeated instruction; the program does both.
+
+Its clock is not known; the emulator takes 117 MHz [HYP].
+
+**Memory**, in bytes as the DSP sees it:
+
+| DSP address | What |
+| --- | --- |
+| 0x0000C0-0x01BFFF | on-chip RAM |
+| 0x00C000-0x00FFFF | the memory shared with the ARM9 (MDI), there at 0x0C100000 |
+| 0x800000-0x85FFFF | 384 KB SRAM, for the ARM9 at 0x0C010000 |
+| 0xC00000 on | the flash; its program is at flash 0xA000-0x5F130 |
+
+**Start** [ROM]: ENOS copies the interrupt vectors and a loader to the
+SRAM, clears the mailboxes, writes 1 to 0x0C150002 and gives the DSP 200 ms.
+The loader (entry 0x820101) copies the rest from the flash with the table at
+DSP word 0x60EDE4.
+
+**I/O ports**:
+
+| Port | What |
+| --- | --- |
+| 802Bh, 802Ch, 805Dh | interrupt controller, bank 0: disable, enable, status (writing 1 clears). The same for banks 1 to 3 at 8031h, 8032h, 8082h; 8033h, 8034h, 8083h; 8035h, 8036h, 8084h. Which CPU interrupt a source raises is in the table `route` of `src/core/cdsp.c` |
+| 8072h, 8073h | TDMA timer in quarter bits, and its last value (4999) |
+| 8061h-806Ah, 8074h | its compare registers, bank 3 bits 0 to 9 and 10 |
+| 805Bh | where a receive window starts, armed by 8037h bit 0 |
+| 8059h, 805Ah | where a transmission starts and ends, armed by 8037h bit 2 |
+| 8180h-8184h | the Fire code of the control channels (45.003 4.1.2): 1106h makes the parity of 184 bits, 1205h checks 224 and finds a burst of up to 12 wrong bits |
+| 821Bh, 821Ch | audio in and out: five samples each 125 us, 40 kHz |
+| 8381h, 8382h | the radio chip's registers over its serial bus: number and write bit, value |
+| 8388h | the receiver's channel, in the form register 8 of the radio chip has it, written once a frame |
+| 8485h, 8488h | modulator: control (bit 10 empties the queue), samples with I in the upper byte and Q in the lower, four a bit |
+| 8494h, 8495h, 849Fh | program memory of the sequencers (below) and its address |
+| 84A6h, 84A7h | starts and stops them; the code of their last event |
+| 848Ah | received samples, I and Q in turn, two pairs a bit, 16 pairs an interrupt |
+| 8490h, 8491h, 8493h | serial bus to the UEM |
+
+**Sequencers**: two small programs, one to receive (from word 0) and one to
+send (from word 40h), set the radio chip up and time a burst to a cycle of
+13 MHz. An instruction has 32 bits, the lower five say what it does: 07h
+jump, 0Bh wait so many cycles, 1Eh a word on the serial bus, 1Fh an "out"
+instruction. Bits 16 to 31 of the latter: 20h and 40h set and clear control
+lines (line 2 is on while the phone sends), 60h end, 80h an event for the
+DSP, E0h and 100h wait for the start and the end of a transmission, 120h the
+next half of the power ramp [HYP], 160h wait for the receive window, 180h
+wait until the DSP has the samples it wants.
+
+**Radio chip**: register 8 is the synthesizer's divider (upper 9 bits times
+64 plus the lower 7), in steps of 100 kHz of the carrier in the 900 MHz band
+and 200 kHz in the 1800 MHz band. Register 0Dh bits 14 and 15 choose the
+band, bits 8 to 11 the receiver's gain in steps of 6 dB from 6 on, and bit 7
+takes 30 dB away; the program counts on 66 to 150 dB (table at DSP word
+881Eh). The transmitted waveform turns the other way round than on the air:
+to the right for two equal bits.
+
 ## Bluetooth module
 
 The LRB-2 module (N430) runs its own firmware, block 0x25 of the MCU file.

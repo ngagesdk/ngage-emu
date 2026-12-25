@@ -110,6 +110,11 @@ typedef struct NgAsic
     u8 sram[NG_SRAM_SIZE]; /* on-chip RAM, see above */
     u8 dspmem[NG_DSPMEM_SIZE];
     u8 mdi[NG_MDI_SIZE];
+    /* The cellular DSP running its own program (cdsp.h, owned by the
+     * machine): then the two memories above are its. cdsp_real asks for
+     * it, cdsp_start says that ENOS let it go. */
+    struct NgCdsp *cdsp;
+    u8 cdsp_real, cdsp_start;
     /* Interrupt controller: per bank, the IRQ and FIQ enable masks and
      * the level of each source. */
     u32 irq_enable[NG_INTC_BANKS];
@@ -283,6 +288,9 @@ u32 ng_cpu_dpll(double mhz, u32 *hz);
 /* Takes ng_cpu_dpll's value, before the phone starts. It stays through a
  * reset; 0: the firmware's own clock. See asic.c, "Another CPU clock". */
 void ng_asic_set_cpu_clock(NgAsic *a, u32 dpll);
+/* The cellular DSP's signals for the main processor: NG_CDSP_SENT and
+ * NG_CDSP_TOOK. */
+void ng_asic_cdsp_signal(NgAsic *a, int what);
 void ng_asic_reset(NgAsic *a);
 /* The keys held (NG_KEY_BIT mask), as the host reports them. */
 void ng_asic_set_keys(NgAsic *a, u32 keys);

@@ -319,6 +319,7 @@
  * LOCAL mode never starts its user interface. A phone with its battery
  * reads 461 [DEV]. */
 #include "asic.h"
+#include "cdsp.h"
 #include "pnlog.h"
 
 #include <stdio.h>
@@ -411,6 +412,7 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
 #define SETCLR2            0x150034u
 #define CLKMODE            0x150002u
 #define CLKMODE_TYPE       0x0078u /* bits 3-6, the system type */
+#define CLKMODE_DSP_RUN    0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
 #define FBUS               0x150500u
 #define FRAME_CMP_BIT      0x0100u /* group 2, see the frame counter */
 #define FRAME_TICK_BIT     0x0080u
@@ -2098,6 +2100,9 @@ static void dsp_take(NgAsic *a)
 
 static void dsp_release(NgAsic *a)
 {
+    if (a->cdsp_real) {
+        return; /* it still waits for CLKMODE_DSP_RUN */
+    }
     a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
     a->pcm_open = a->pcm_run = a->pcm_asked = 0;
     a->tone.pcm_n = 0;
@@ -2106,6 +2111,9 @@ static void dsp_release(NgAsic *a)
 
 static void dsp_advance(NgAsic *a, u64 now)
 {
+    if (a->cdsp_real) {
+        return;
+    }
     if (a->dsp_hello_at && now >= a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT)) {
         static const u8 hello[8] = {
             0x00, 0x00, PN_DEV_DSP, PN_RES_ROUTER, 0x00, 0x02, PN_REGISTER_REQ, 0x00
@@ -3047,7 +3055,7 @@ u64 ng_asic_next_event(const NgAsic *a)
     if (a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT) && a->dsp_hello_at < best) {
         best = a->dsp_hello_at > a->now ? a->dsp_hello_at : a->now;
     }
-    if (a->grp_en[2] & MDI_D2M_BIT) {
+    if (!a->cdsp_real && (a->grp_en[2] & MDI_D2M_BIT)) {
         u64 at = ng_cell_next(&a->cell);
         if (at < best) {
             best = at > a->now ? at : a->now;
@@ -4135,6 +4143,9 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
     }
     if (size == 2 && off == CLKMODE) {
         u16 keep = (v & CLKMODE_TYPE) ? 0u : (u16)(a->clkmode & CLKMODE_TYPE);
+        if (a->cdsp_real && (v & CLKMODE_DSP_RUN)) {
+            a->cdsp_start = 1;
+        }
         a->clkmode = (u16)(v | keep);
         return;
     }
@@ -4430,6 +4441,57 @@ static int regs_ticks(void *ctx, u32 off, int write)
     return slow_ticks(a, write);
 }
 
+static u32 le_get(const u8 *p, int size)
+{
+    return size == 1 ? p[0] : size == 2 ? (u32)(p[0] | p[1] << 8)
+                                        : p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24;
+}
+
+static void le_put(u8 *p, u32 v, int size)
+{
+    int i;
+    for (i = 0; i < size; i++) {
+        p[i] = (u8)(v >> (8 * i));
+    }
+}
+
+static u32 dspmem_read(void *ctx, u32 off, int size)
+{
+    NgAsic *a = (NgAsic *)ctx;
+    return a->cdsp ? ng_cdsp_sram_read(a->cdsp, off, size) : le_get(a->dspmem + off, size);
+}
+
+static void dspmem_write(void *ctx, u32 off, u32 v, int size)
+{
+    NgAsic *a = (NgAsic *)ctx;
+    if (a->cdsp) {
+        ng_cdsp_sram_write(a->cdsp, off, v, size);
+    } else {
+        le_put(a->dspmem + off, v, size);
+    }
+}
+
+static u32 mdi_read(void *ctx, u32 off, int size)
+{
+    NgAsic *a = (NgAsic *)ctx;
+    return a->cdsp ? ng_cdsp_mdi_read(a->cdsp, off, size) : le_get(a->mdi + off, size);
+}
+
+static void mdi_write(void *ctx, u32 off, u32 v, int size)
+{
+    NgAsic *a = (NgAsic *)ctx;
+    if (a->cdsp) {
+        ng_cdsp_mdi_write(a->cdsp, off, v, size);
+    } else {
+        le_put(a->mdi + off, v, size);
+    }
+}
+
+void ng_asic_cdsp_signal(NgAsic *a, int what)
+{
+    grp_raise(a, 2, (u16)((what & NG_CDSP_SENT ? MDI_D2M_BIT : 0u) | (what & NG_CDSP_TOOK ? MDI_M2D_TAKEN_BIT : 0u)));
+}
+
 static int dspmem_ticks(void *ctx, u32 off, int write)
 {
     (void)off;
@@ -4478,8 +4540,9 @@ void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)
               TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL, a);
     map_ticks(ng_bus_map_io(bus, "dbgport", NG_DBGPORT_PA, NG_DBGPORT_SIZE, dbgport_read, dbgport_write, a, 0, 0),
               TICKS_PORT, TICKS_PORT - TICKS_WRITE_LESS, NULL, a);
-    map_ticks(ng_bus_map(bus, "dspmem", NG_DSPMEM_PA, NG_DSPMEM_SIZE, a->dspmem, 1, 0, 0), 0, 0, dspmem_ticks, a);
-    map_ticks(ng_bus_map(bus, "mdi", NG_MDI_PA, NG_MDI_SIZE, a->mdi, 1, 0, 0), 0, 0, mdi_ticks, a);
+    map_ticks(ng_bus_map_io(bus, "dspmem", NG_DSPMEM_PA, NG_DSPMEM_SIZE, dspmem_read, dspmem_write, a, 0, 0),
+              0, 0, dspmem_ticks, a);
+    map_ticks(ng_bus_map_io(bus, "mdi", NG_MDI_PA, NG_MDI_SIZE, mdi_read, mdi_write, a, 0, 0), 0, 0, mdi_ticks, a);
     map_ticks(ng_bus_map_io(bus, "asic", NG_REGS_PA, NG_PERIPH_PA + NG_PERIPH_SIZE - NG_REGS_PA, periph_read,
                             periph_store, a, 0, 0),
               0, 0, regs_ticks, a);

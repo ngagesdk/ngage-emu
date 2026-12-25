@@ -61,6 +61,7 @@ int main(void)
     test_c5509();
     test_tone();
     test_cell();
+    test_gsm();
     test_gprs();
     test_btmod();
     test_gdb();

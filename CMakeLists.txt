@@ -160,6 +160,9 @@ endif()
 # Emulation core: plain C99, no SDL, no platform headers.
 add_library(ngcore STATIC
   src/core/adsp.c
+  src/core/cdsp.c
+  src/core/air.c
+  src/core/gsm.c
   src/core/c55x.c
   src/core/c55x_idle.c
   src/core/c5509.c
@@ -194,6 +197,9 @@ add_library(ngcore STATIC
   src/core/log.c)
 target_include_directories(ngcore PUBLIC src/core)
 target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
+if(UNIX AND NOT APPLE)
+  target_link_libraries(ngcore PUBLIC m)
+endif()
 
 # btwsl.c builds tools/bthci.c inside WSL, from this copy of its source.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tools/bthci.c)
@@ -359,7 +365,7 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_jit.c src/frontend/monitor.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_tone.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_jit.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})

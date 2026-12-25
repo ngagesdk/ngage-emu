@@ -19,8 +19,14 @@ typedef struct Field
     int min, max; /* of a number */
 } Field;
 
-#define TEXT(f)             { #f, offsetof(GuiOptions, f), sizeof(((GuiOptions *)0)->f), 0, 0 }
-#define NUMBER(f, low, top) { #f, offsetof(GuiOptions, f), 0, low, top }
+#define TEXT(f)                                                         \
+    {                                                                   \
+        #f, offsetof(GuiOptions, f), sizeof(((GuiOptions *)0)->f), 0, 0 \
+    }
+#define NUMBER(f, low, top)                      \
+    {                                            \
+        #f, offsetof(GuiOptions, f), 0, low, top \
+    }
 
 static const Field fields[] = {
     TEXT(emulator),
@@ -48,6 +54,7 @@ static const Field fields[] = {
     NUMBER(writable, 0, 1),
     NUMBER(fresh, 0, 1),
     NUMBER(adsp_stand_in, 0, 1),
+    NUMBER(cdsp_firmware, 0, 1),
     NUMBER(network, GUI_NET_KEPT, GUI_NET_OFF),
     NUMBER(log, GUI_LOG_NORMAL, GUI_LOG_TRACE),
     NUMBER(trace_mmcif, 0, 1),
@@ -386,6 +393,7 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_flag(&a, "--mmc-writable", o->writable);
     add_flag(&a, "--fresh", o->fresh);
     add_flag(&a, "--adsp-stand-in", o->adsp_stand_in);
+    add_flag(&a, "--cdsp-firmware", o->cdsp_firmware);
     add_text(&a, "--cpu-mhz", o->cpu_mhz);
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         if (o->adc[i] >= 0 && !(o->battery && ng_battery_channel((unsigned)i))) { /* the model sets those */

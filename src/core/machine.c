@@ -261,6 +261,7 @@ void ng_machine_free(NgMachine *m)
         ng_flash_free(&m->flash[i]);
     }
     ng_adsp_free(&m->adsp);
+    ng_cdsp_free(&m->cdsp);
     arm_set_engine(&m->cpu, ARM_ENGINE_INTERPRETER);
     free(m->rom);
     free(m->sdram);
@@ -282,6 +283,8 @@ void ng_machine_reset(NgMachine *m)
     }
     m->cpu_hz = NG_SYSCLK_HZ;
     m->adsp_running = 0;
+    m->asic.cdsp = NULL;
+    m->asic.cdsp_start = 0;
     memset(m->framebuffer, 0, sizeof m->framebuffer);
     ng_fault_apply(m);
 }
@@ -366,6 +369,56 @@ static ArmStop adsp_follow(NgMachine *m)
     return ARM_STOP_NONE;
 }
 
+/* The cellular DSP next to the MCU, the same way (cdsp.c). ENOS starts it
+ * once its program is in place. Its clock [HYP]: the DPLL at 0x0C148000,
+ * which ENOS sets to 9 x 26 MHz, halved. */
+#define CDSP_HZ 117000000u
+
+static ArmStop cdsp_follow(NgMachine *m)
+{
+    NgAsic *a = &m->asic;
+    NgCdsp *d = &m->cdsp;
+    u64 now = m->cpu.cycles, num;
+    C55xStop s;
+    if (a->cdsp_start) {
+        a->cdsp_start = 0;
+        a->cdsp = NULL;
+        if (!ng_cdsp_start(d, a->dspmem, NG_DSPMEM_SIZE, m->rom, NG_FLASH_IMAGE_SIZE, CDSP_HZ)) {
+            ng_log(NG_LOG_ERROR, "the cellular DSP does not start: out of memory");
+            return ARM_STOP_UNSUPPORTED;
+        }
+        ng_cell_start(&a->cell, now, a->cpu_hz);
+        ng_air_start(&m->air, &a->cell, CDSP_HZ);
+        d->air = &m->air;
+        d->rx = ng_air_rx;
+        d->tx = ng_air_tx;
+        a->cdsp = d;
+        m->cdsp_mcu_at = now;
+        m->cdsp_frac = 0;
+        ng_log(NG_LOG_INFO, "cdsp: started (its own program)");
+    }
+    if (!a->cdsp || now <= m->cdsp_mcu_at) {
+        return ARM_STOP_NONE;
+    }
+    num = (now - m->cdsp_mcu_at) * d->hz + m->cdsp_frac;
+    m->cdsp_frac = num % a->cpu_hz;
+    m->cdsp_mcu_at = now;
+    s = ng_cdsp_run(d, num / a->cpu_hz);
+    if (d->to_mcu) {
+        ng_asic_cdsp_signal(a, d->to_mcu);
+        d->to_mcu = 0;
+    }
+    if (s != C55X_STOP_BUDGET) {
+        ng_log(NG_LOG_ERROR, "the cellular DSP stopped after %llu cycles: %s",
+               (unsigned long long)d->cpu.cycles, d->cpu.why);
+        ng_log(NG_LOG_INFO, "its last changes of flow:");
+        c55x_log_jumps(&d->cpu);
+        a->cdsp = NULL;
+        return ARM_STOP_UNSUPPORTED;
+    }
+    return ARM_STOP_NONE;
+}
+
 ArmStop ng_machine_run(NgMachine *m, u64 cycles)
 {
     /* The CPU runs up to the next timer event at most, then the timers
@@ -373,6 +426,7 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
     u64 end = m->cpu.cycles + cycles;
     ArmStop stop;
     m->asic.adsp_real = (u8)(m->adsp_real != 0);
+    m->asic.cdsp_real = (u8)(m->cdsp_real != 0);
     if (m->asic.power_off) {
         return ARM_STOP_POWER_OFF;
     }
@@ -388,7 +442,7 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
             continue;
         }
         until = until < fault ? until : fault;
-        if (m->adsp_running) {
+        if (m->adsp_running || m->asic.cdsp) {
             u64 cap = now + (u64)m->asic.cpu_hz / 1000000u * ADSP_SLICE_US;
             until = until < cap ? until : cap;
         }
@@ -396,6 +450,13 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
         stop = arm_run(&m->cpu, until > now ? until - now : 1);
         ng_asic_advance(&m->asic, m->cpu.cycles);
         ng_battery_advance(&m->battery, &m->asic.sense, m->asic.clock32k, m->cpu.cycles, m->cpu.idle_skipped);
+        if (m->cdsp_real) {
+            ArmStop ds = cdsp_follow(m);
+            if (ds != ARM_STOP_NONE) {
+                stop = ds;
+                break;
+            }
+        }
         if (m->adsp_real) {
             ArmStop ds = adsp_follow(m);
             if (ds != ARM_STOP_NONE) {
@@ -449,28 +510,36 @@ const char *ng_key_name(NgKey k)
     return (unsigned)k < NG_KEY_COUNT ? names[k] : "?";
 }
 
-/* The key tones (asic.c) and, with the audio DSP's firmware running, its
- * codec's DAC (adsp.c), mixed. Both run in step with the CPU's cycles
- * (the DSP within a slice of them); the DAC's samples are added to the
- * tones' in the order they come. */
-int ng_machine_audio(NgMachine *m, s16 *out, int max)
+/* Adds up to n samples of p to out. */
+static void mix(s16 *out, int n, NgPcm *p)
 {
-    s16 dac[1024];
-    int n, done = 0;
-    ng_tone_run(&m->asic.tone, m->cpu.cycles, m->asic.cpu_hz);
-    n = ng_tone_take(&m->asic.tone, out, max);
-    while (m->adsp_running && done < n) {
-        int want = n - done < 1024 ? n - done : 1024, k, i;
-        k = ng_adsp_audio(&m->adsp, dac, want);
+    s16 in[1024];
+    int done = 0, k, i;
+    do {
+        k = ng_pcm_take(p, in, n - done < 1024 ? n - done : 1024);
         for (i = 0; i < k; i++) {
-            s32 v = (s32)out[done + i] + dac[i];
+            s32 v = (s32)out[done + i] + in[i];
             out[done + i] = (s16)(v > 32767 ? 32767 : v < -32768 ? -32768
                                                                  : v);
         }
         done += k;
-        if (k < want) {
-            break;
-        }
+    } while (k && done < n);
+}
+
+/* The key tones (asic.c, or cdsp.c when the cellular DSP runs its own
+ * program) and, with the audio DSP's firmware running, its codec's DAC
+ * (adsp.c), mixed. All run in step with the CPU's cycles (the DSPs within a
+ * slice of them); their samples are added in the order they come. */
+int ng_machine_audio(NgMachine *m, s16 *out, int max)
+{
+    int n;
+    ng_tone_run(&m->asic.tone, m->cpu.cycles, m->asic.cpu_hz);
+    n = ng_tone_take(&m->asic.tone, out, max);
+    if (m->adsp_running) {
+        mix(out, n, &m->adsp.dac);
+    }
+    if (m->asic.cdsp) {
+        mix(out, n, &m->cdsp.pcm);
     }
     return n;
 }

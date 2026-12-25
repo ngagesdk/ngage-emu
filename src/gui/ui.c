@@ -247,8 +247,12 @@ static void phone_options(GuiApp *a, int arg)
     static const char *const nets[] = { "As kept by ngage-emu network", "On, for this run", "Off, for this run" };
     struct nk_context *ctx = a->ctx;
     GuiOptions *o = &a->opt;
-    const Check dsp = { "Use a stand-in for the audio DSP", &o->adsp_stand_in,
-                        "Instead of its own firmware, which runs when it is installed. Faster while music would play, but plays none." };
+    const Check dsps[] = {
+        { "Use a stand-in for the audio DSP", &o->adsp_stand_in,
+          "Instead of its own firmware, which runs when it is installed. Faster while music would play, but plays none." },
+        { "Run the cellular DSP's own program", &o->cdsp_firmware,
+          "Instead of a stand-in: real key tones and radio timing with the simulated cell. Slower, and no packet data yet." },
+    };
     (void)arg;
     gui_note(ctx, "For the next run only. What is kept for every start is on the Connections tab.", gui_color(GUI_MUTED));
     text_row(ctx, "IMEI", o->imei, sizeof o->imei, "15 digits, for this run; with 14, the check digit is added. Empty: the kept one, or a GSM modem's.");
@@ -260,7 +264,7 @@ static void phone_options(GuiApp *a, int arg)
                "Does the phone's data connection reach this computer's network and the Internet?");
     text_row(ctx, "CPU speed", o->cpu_mhz, sizeof o->cpu_mhz,
              "In MHz, 52 to 312, such as 130 or 156. Empty: the phone's 104. At multiples of 26 all its timers stay right.");
-    checks(ctx, &dsp, 1);
+    checks(ctx, dsps, (int)SDL_arraysize(dsps));
     gui_note(ctx, "Start with other voltages: set them on the Voltages tab. With hardware faults: on the Faults tab.",
              gui_color(GUI_MUTED));
 }

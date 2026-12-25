@@ -103,6 +103,12 @@ static void test_options(void)
     o.adsp_stand_in = 1;
     check_command("gui: stand-in for the audio DSP", &o, "ngage-emu run --adsp-stand-in --monitor 2347");
 
+    /* the cellular DSP's program */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    o.cdsp_firmware = 1;
+    check_command("gui: the cellular DSP's own program", &o, "ngage-emu run --cdsp-firmware --monitor 2347");
+
     /* the interpreter */
     gui_options_default(&o);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);

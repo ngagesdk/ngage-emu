@@ -177,6 +177,7 @@ Common options include:
 --trace
 --lenient
 --adsp-stand-in
+--cdsp-firmware
 --no-idle-skip
 --interpreter
 --profile
@@ -187,6 +188,8 @@ Common options include:
 Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 100 ms. Repeat `--press` up to 32 times. Run `ngage-emu keys` to list key names.
 
 The audio DSP runs its own firmware when `E403A400H450.USB` is installed; the Music player needs it to play MP3 files. `--adsp-stand-in` lets a simple stand-in answer for the DSP instead, as when no image is installed: the phone starts and games run the same, but the Music player plays nothing. Use it if a slow computer stutters while music plays, or if the DSP stops the emulator at something not modelled yet.
+
+A stand-in also answers for the cellular DSP, the processor of the phone's radio and key tones. `--cdsp-firmware` runs that DSP's own program instead, which is part of the phone's firmware and needs no extra file: the key tones are the real ones, and the phone receives and sends real radio bursts with the simulated cell. It needs a faster computer, and packet data does not work with it yet.
 
 Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 

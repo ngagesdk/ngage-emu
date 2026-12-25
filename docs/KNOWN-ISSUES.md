@@ -94,11 +94,25 @@ passes the IP packets on to the host's network through SDL3_net. Missing:
 
 ENOS tells the cellular DSP the profile's volume level (resource 0xF3,
 sub-block 1), but how the DSP turns it into gain is in the DSP's own
-code, which is not emulated. The stand-in plays DevSound's stream 3 dB
-quieter for each level below 10. The audio path the phone sets through
-ENOS's audio server (resource 0x0B) is not applied. Loud passages of some
-tunes are clipped by the phone's own MIDI mixer (MiniBAE), before the
-DSP. To fix this, emulate the cellular DSP (see `docs/ACCURACY.md`).
+program, which only runs with `--cdsp-firmware`. The stand-in plays
+DevSound's stream 3 dB quieter for each level below 10. The audio path the
+phone sets through ENOS's audio server (resource 0x0B) is not applied. Loud
+passages of some tunes are clipped by the phone's own MIDI mixer (MiniBAE),
+before the DSP.
+
+## The cellular DSP's own program does less than the stand-in
+
+`--cdsp-firmware` runs the program of the cellular DSP. The phone starts,
+registers with the simulated cell and stays on it, with the right signal
+bars, and plays the real key tones. What is missing:
+
+- Packet data. The phone asks for a packet channel, which the cell does not
+  send as radio bursts yet, so data connections fail. Use the stand-in.
+- Calls and SMS, as with the stand-in.
+- Speed: the DSP is a second processor that runs all the time, so the
+  emulator takes about twice as long as with the stand-in.
+- The radio path has no noise, no fading and no frequency error, and there
+  are no neighbour cells.
 
 ## Only a simulated network, without SACCH
 
