@@ -38,7 +38,7 @@ exceptions: `--speeds` writes the DPLL and the clock register for any test; `clo
 an overclock of 156 MHz, and puts them back; `adc.txt` and `volt.txt` start conversions, and
 `volt.txt` writes UEM register 0x09 as the firmware does;
 `hold.txt` keeps such clocks for up to 30 seconds;
-`dma2.txt` starts DMA channels; `periph.txt` writes registers with the values
+`dma3.txt` starts DMA channels; `periph.txt` writes registers with the values
 they hold. The tests run in kernel mode with
 interrupts off: a test that faults (an unaligned access: CP15 control A is
 set), touches lr or sp, or runs for more than one timer period (15.6 ms)
@@ -60,6 +60,10 @@ python tests/analyse.py results.txt
 assembles the tests with the toolchain's `llvm-mc`; a third argument starts
 the list at the named test (to go on after a test that restarted the
 phone).
+
+A `bench.txt` in `D:\ngbench`, the RAM drive, is taken first, and the results
+are written next to it. Tests of the memory card need that: results cannot be
+written to a card a test has just used behind the driver's back.
 
 ## Test files
 
@@ -100,7 +104,13 @@ kernel's ticks.
 docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
 misses, `cpu12` memory without the caches, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
-CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma2` memory-to-memory DMA. All have been run on a phone.
+CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma3` the DMA controller (`dma2` was wrong, see its comment). All have been run on a phone.
+
+The memory card's tests are C (`mmcbench.c`), one operation to a test;
+`mkmmc.py` compiles them into a list for `mkbench.py`. `reads` and `clocks`
+only read the card. `writes` puts blocks of your own file
+`E:\ngbench\WTEST.BIN` back with the data they hold, and nothing if a block
+holds anything else; copy the card's files to the PC first all the same.
 A read of timer 5 takes 153 us: wait for a number of reads, never for one value of its counter.
 
 ## In the emulator

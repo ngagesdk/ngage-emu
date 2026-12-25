@@ -660,8 +660,8 @@ static void test_reset_cause(void)
 }
 
 /* Reading +14 of the interrupt controller only looks: ENOS's idle loop does
- * so with interrupts masked. A timer's next deadline and the write to a DMA
- * channel's +08 take the source away. */
+ * so with interrupts masked. A timer's next deadline and the start of a DMA
+ * channel take the source away. */
 static void test_intc_ack(void)
 {
     const u32 intc = 0x0C120100u, t1 = TIMER0 + 0x20, dma0 = 0x0C120300u;
@@ -669,7 +669,7 @@ static void test_intc_ack(void)
     ng_asic_init(&a_asic, &a_bus, &a_cpu);
     ng_asic_reset(&a_asic);
     a_cpu.cycles = 0;
-    ng_bus_write(&a_bus, intc + 0x08, 0x42, 4, NULL);
+    ng_bus_write(&a_bus, intc + 0x08, 2, 4, NULL);
     ng_bus_write(&a_bus, t1 + 0x10, 10, 4, NULL);
     ng_bus_write(&a_bus, t1 + 0x04, 1, 4, NULL);
     a_cpu.cycles = 1000;
@@ -680,11 +680,14 @@ static void test_intc_ack(void)
     CHECK_EQ("intc: 0 to +08 does not take it in mode 1", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 2);
     ng_bus_write(&a_bus, t1 + 0x10, 100000, 4, NULL);
     CHECK_EQ("intc: a new count does", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 0);
-    ng_asic_set_source(&a_asic, 6, 1);
-    CHECK_EQ("intc: DMA channel 0's number", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 7);
+    ng_bus_write(&a_bus, intc + 0x08, 0x40, 4, NULL);
+    CHECK_EQ("intc: DMA channel 0's number, idle", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 7);
     CHECK_EQ("intc: reading it leaves it too", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 7);
+    ng_bus_write(&a_bus, dma0 + 0x04, 1, 4, NULL);
     ng_bus_write(&a_bus, dma0 + 0x08, 0, 4, NULL);
-    CHECK_EQ("intc: the channel's +08 takes it", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 0);
+    CHECK_EQ("intc: 0 to the channel's +08 leaves it", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 7);
+    ng_bus_write(&a_bus, dma0 + 0x08, 2, 4, NULL);
+    CHECK_EQ("intc: a start takes it", ng_bus_read(&a_bus, intc + 0x14, 4, NULL), 0);
 }
 
 /* A write that starts something ending before the CPU's run does ends the
@@ -705,11 +708,96 @@ static void test_run_cut(void)
     CHECK_EQ("run: a timer ending sooner cuts it", a_cpu.stop, ARM_STOP_BUDGET);
     ng_bus_write(&a_bus, t2 + 0x04, 0, 4, NULL);
     a_cpu.stop = ARM_STOP_NONE;
-    ng_bus_write(&a_bus, dma5 + 0x2C, 15, 4, NULL);
+    ng_bus_write(&a_bus, dma5 + 0x04, 1, 4, NULL);
+    ng_bus_write(&a_bus, dma5 + 0x2C, 3, 4, NULL);
     CHECK_EQ("run: a DMA count leaves it", a_cpu.stop, ARM_STOP_NONE);
-    ng_bus_write(&a_bus, dma5 + 0x08, 2, 4, NULL);
+    ng_bus_write(&a_bus, dma5 + 0x08, 1, 4, NULL);
     CHECK_EQ("run: a DMA start cuts it", a_cpu.stop, ARM_STOP_BUDGET);
     a_cpu.stop = ARM_STOP_NONE;
+}
+
+#define DMA_TEST_SRC 0x0A000000u
+#define DMA_TEST_DST 0x0A000400u
+static u8 dma_ram[0x1000];
+
+/* A DMA channel does what ngbench's dma3.txt saw one do on a phone. */
+static void dma_start(u32 ch, u32 src_step, u32 dst_step, u32 src_bits, u32 dst_bits, u32 count, u32 start)
+{
+    u32 i;
+    for (i = 0; i < 0x100; i += 4) {
+        ng_bus_write(&a_bus, DMA_TEST_SRC + i, 0x03020100u + i * 0x01010101u, 4, NULL);
+        ng_bus_write(&a_bus, DMA_TEST_DST + i, 0xEEEEEEEEu, 4, NULL);
+    }
+    ng_bus_write(&a_bus, ch + 0x04, 1, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x08, 0, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x14, DMA_TEST_SRC, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x18, src_step, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x1C, src_bits, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x20, DMA_TEST_DST, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x24, dst_step, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x28, dst_bits, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x2C, count, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x08, start, 4, NULL);
+}
+
+static void dma_wait_cycles(u32 n)
+{
+    a_cpu.cycles += n;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+}
+
+static u32 dma_dst(u32 i) { return ng_bus_read(&a_bus, DMA_TEST_DST + i, 4, NULL); }
+
+static void test_dma(void)
+{
+    const u32 ch = 0x0C120300u + 5 * 0x40, intc = 0x0C120100u;
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_bus_map(&a_bus, "ram", DMA_TEST_SRC, sizeof dma_ram, dma_ram, 1, 1, 1);
+    ng_asic_reset(&a_asic);
+    a_cpu.cycles = 0;
+    ng_bus_write(&a_bus, ch + 0x14, 0x0A001000u, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x08, 1, 4, NULL);
+    CHECK_EQ("dma: a channel that is off takes no address", ng_bus_read(&a_bus, ch + 0x14, 4, NULL), 0);
+    CHECK_EQ("dma: nor a start", ng_bus_read(&a_bus, ch + 0x08, 4, NULL), 0);
+    ng_bus_write(&a_bus, ch + 0x04, 3, 4, NULL);
+    CHECK_EQ("dma: +04 keeps bit 0", ng_bus_read(&a_bus, ch + 0x04, 4, NULL), 1);
+    ng_bus_write(&a_bus, intc + 0x08, 0x800, 4, NULL);
+    CHECK_EQ("dma: idle, its interrupt is up", ng_bus_read(&a_bus, intc + 0x10, 4, NULL), 0x800);
+
+    dma_start(ch, 4, 4, 0x20, 0x20, 0x1F, 2);
+    dma_wait_cycles(100000);
+    CHECK_EQ("dma: 2 waits for a request", ng_bus_read(&a_bus, ch + 0x2C, 4, NULL), 0x1F);
+    CHECK_EQ("dma: its interrupt is down", ng_bus_read(&a_bus, intc + 0x10, 4, NULL), 0);
+    ng_bus_write(&a_bus, ch + 0x08, 0, 4, NULL);
+    CHECK_EQ("dma: and up when stopped", ng_bus_read(&a_bus, intc + 0x10, 4, NULL), 0x800);
+
+    dma_start(ch, 4, 4, 0x20, 0x20, 0x1F, 1);
+    dma_wait_cycles(5 * 140);
+    CHECK_EQ("dma: part of it has moved", ng_bus_read(&a_bus, ch + 0x14, 4, NULL) > DMA_TEST_SRC, 1);
+    CHECK_EQ("dma: and part not", ng_bus_read(&a_bus, ch + 0x08, 4, NULL), 1);
+    dma_wait_cycles(32 * 140);
+    CHECK_EQ("dma: 1 copies", dma_dst(0x7C), 0x7F7E7D7Cu);
+    CHECK_EQ("dma: only that much", dma_dst(0x80), 0xEEEEEEEEu);
+    CHECK_EQ("dma: it has ended", ng_bus_read(&a_bus, ch + 0x08, 4, NULL), 0);
+    CHECK_EQ("dma: the source's end", ng_bus_read(&a_bus, ch + 0x14, 4, NULL), DMA_TEST_SRC + 0x80);
+    CHECK_EQ("dma: the count", ng_bus_read(&a_bus, ch + 0x2C, 4, NULL), 0xFFFFF);
+
+    dma_start(ch, 4, 4, 0x20, 0x10, 0x1F, 1);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: words to halfwords", dma_dst(4), 0x0302);
+    CHECK_EQ("dma: words read", ng_bus_read(&a_bus, ch + 0x14, 4, NULL), DMA_TEST_SRC + 0x40);
+    CHECK_EQ("dma: halfwords written", ng_bus_read(&a_bus, ch + 0x20, 4, NULL), DMA_TEST_DST + 0x80);
+    dma_start(ch, 4, 4, 0x10, 0x20, 0x1F, 1);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: halfwords to words", dma_dst(4), 0x0D0C0908u);
+    dma_start(ch, 4, 4, 8, 0x20, 0x1F, 1);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: bytes to words", dma_dst(0), 0x0C080400u);
+    CHECK_EQ("dma: eight of them", dma_dst(0x20), 0xEEEEEEEEu);
+    dma_start(ch, 2, 6, 0x20, 0x20, 1, 5);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: a step's low bits are ignored", dma_dst(4), 0x03020100u);
 }
 
 static void mdi_frame(const u8 *b, u32 n)
@@ -796,6 +884,7 @@ static void test_timer_far(void)
 void test_asic(void)
 {
     test_run_cut();
+    test_dma();
     test_uem_adc();
     test_dpll_clock_transition();
     test_bus_divider();

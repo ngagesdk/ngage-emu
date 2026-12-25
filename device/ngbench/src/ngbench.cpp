@@ -79,7 +79,7 @@ _LIT(KLddName, "NGBENCH");
 _LIT(KDllFile, "C:\\System\\Libs\\NGBENCHK.DLL");
 _LIT(KChunkName, "NGBENCHCHUNK");
 
-static const TInt KMaxWords = 512; // setup or body words per test
+static const TInt KMaxWords = 768; // setup or body words per test
 static const TInt KJobsPerTest = 7;
 
 static RFs gFs;
@@ -627,8 +627,14 @@ GLDEF_C TInt E32Main()
     if (gFs.Connect() != KErrNone) {
         return 1;
     }
-    gFs.MkDirAll(KDir);
-    TInt opened = gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
+    // a list on the RAM drive goes first: tests of the memory card must not
+    // have their results written to it
+    TEntry entry;
+    TInt opened = gFs.Entry(KRamBenchFile, entry) == KErrNone ? KErrInUse : KErrNone;
+    if (opened == KErrNone) {
+        gFs.MkDirAll(KDir);
+        opened = gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
+    }
     if (opened != KErrNone) {
         gOnRam = ETrue;
         gFs.MkDirAll(KRamDir);

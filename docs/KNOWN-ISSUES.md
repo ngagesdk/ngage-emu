@@ -60,14 +60,10 @@ V3.30 that was stuck in a boot loop.
 ## Formatting a memory card takes minutes
 
 The Memory card application's format writes every block of the card, one
-block at a time, and waits for the card after each. The emulator takes up
-a command or a DMA transfer the CPU starts only when the CPU's current run
-ends (at the next timer event, at most 1 ms in the window, 1M cycles with
-`--headless`), so each block costs about that much: a 32 MB card takes
-several minutes, a larger one proportionally longer. Ending the run when
-the card or the DMA controller has something due fixes the delay, but
-changed the timing enough that the SIM interface fell out of step at
-start-up, so it is not done yet.
+block at a time, and waits for the card after each. That takes 0.8 ms a
+block on a phone too, for the card's own time to store it (HARDWARE.md,
+"Memory card"), and 22 ms more at each new 64 KB: about a minute for a 32 MB
+card at the least, proportionally longer for a larger one.
 
 ## Data connections are slow and partly simplified
 

@@ -1,3 +1,7 @@
+# Superseded by dma3.txt: these tests write the addresses before +04 = 1, so the
+# channel ignores them (HARDWARE.md, "DMA controller and LCD interface"), and
+# they copy address 0 (the flash) to itself. Kept for the record; do not run.
+#
 # ngbench: memory-to-memory copies by the DMA controller, on a channel the
 # phone does not use, between two pages of the scratch buffer. The test finds
 # the pages' physical addresses in the page tables (HARDWARE.md, "CPU and

@@ -19,6 +19,17 @@ static u32 data_command(NgMmc *m, u32 idx, u32 arg, u32 len, u32 ctrl, u64 now)
     return ng_mmc_read(m, 0x18);
 }
 
+/* Lets everything the card and the controller have under way end; the cycle
+ * it did, or now. */
+static u64 settle(NgMmc *m, u64 now)
+{
+    while (ng_mmc_next_event(m) != ~(u64)0) {
+        now = ng_mmc_next_event(m) > now ? ng_mmc_next_event(m) : now;
+        ng_mmc_advance(m, now);
+    }
+    return now;
+}
+
 static u32 command(NgMmc *m, u32 idx, u32 arg, u32 ctrl, u64 now)
 {
     return data_command(m, idx, arg, 0, ctrl, now);
@@ -82,6 +93,10 @@ static void test_mmc_data(void)
     st = data_command(&m, 17, 3 * 512, 512, 0x20, t += 5000);
     CHECK_EQ("mmc read response", st & 0x14Cu, 0x104);
     CHECK_EQ("mmc read r1", ng_mmc_read(&m, 0x20), 0x00000900u); /* the state it was in: transfer */
+    CHECK_EQ("mmc read: no data yet", ng_mmc_data_ready(&m, NG_MMC_READ), 0);
+    CHECK_EQ("mmc read: status before data", ng_mmc_read(&m, 0x18), 0x004u);
+    t = settle(&m, t);
+    CHECK_EQ("mmc read: status with data", ng_mmc_read(&m, 0x18), 0x014u);
     CHECK_EQ("mmc read data ready", ng_mmc_data_ready(&m, NG_MMC_READ), 1);
     CHECK_EQ("mmc read not data idle", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 0);
     w = ng_mmc_read(&m, 0x24);
@@ -90,12 +105,14 @@ static void test_mmc_data(void)
         w = ng_mmc_read(&m, 0x24);
     }
     CHECK_EQ("mmc read word 127", w >> 24, card[2047]);
+    CHECK_EQ("mmc read: its end to come", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 0);
+    t = settle(&m, t);
     CHECK_EQ("mmc read done", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
     CHECK_EQ("mmc read no more data", ng_mmc_data_ready(&m, NG_MMC_READ), 0);
 
-    /* CMD24 to block 5 (control 0x15): once the block has gone the data
-     * transfer is over, and the card is busy programming, as its status
-     * says. */
+    /* CMD24 to block 5 (control 0x15): once the block has gone the card
+     * stores it, as its status says, and the controller reads data busy until
+     * it has [DEV]. */
     st = data_command(&m, 24, 5 * 512, 512, 0x14, t += 5000);
     CHECK_EQ("mmc write response", st & 0x14Cu, 0x104);
     (void)ng_mmc_read(&m, 0x20);
@@ -105,13 +122,15 @@ static void test_mmc_data(void)
     }
     CHECK_EQ("mmc write stored", card[5 * 512 + 4 * 7], 7);
     CHECK_EQ("mmc write stored top", card[5 * 512 + 3], 0xA5);
-    CHECK_EQ("mmc block gone: data idle", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
-    CHECK_EQ("mmc block gone: not data busy", ng_mmc_read(&m, 0x18) & 0x4u, 0);
+    ng_mmc_advance(&m, t);
+    CHECK_EQ("mmc block gone: not data idle", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 0);
+    CHECK_EQ("mmc block gone: data busy", ng_mmc_read(&m, 0x18) & 0x14u, 0x4);
     command(&m, 13, 0x00010000u, 0x04, t += 5000);
     CHECK_EQ("mmc status programming", ng_mmc_read(&m, 0x20), 0x00000E00u);
     ng_mmc_advance(&m, ng_mmc_next_event(&m));
     CHECK_EQ("mmc programmed", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
-    command(&m, 13, 0x00010000u, 0x04, t += 50000);
+    CHECK_EQ("mmc programmed: not data busy", ng_mmc_read(&m, 0x18) & 0x4u, 0);
+    command(&m, 13, 0x00010000u, 0x04, t = settle(&m, t));
     CHECK_EQ("mmc status back", ng_mmc_read(&m, 0x20), 0x00000900u);
 
     /* CMD18 from block 2, the next block (control 0x25, no command),
@@ -119,20 +138,25 @@ static void test_mmc_data(void)
        +08 512, as epbus.dll sets them): block 4 moves, then CMD12. */
     data_command(&m, 18, 2 * 512, 512, 0x20, t += 5000);
     (void)ng_mmc_read(&m, 0x20);
+    t = settle(&m, t);
     for (i = 0; i < 128; i++) {
         w = ng_mmc_read(&m, 0x24);
     }
+    t = settle(&m, t);
     CHECK_EQ("mmc multi block 2", w >> 24, card[3 * 512 - 1]);
     CHECK_EQ("mmc multi idle between", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
     ng_mmc_write(&m, 0x04, 0x25, t += 5000);
     CHECK_EQ("mmc multi next no command", ng_mmc_read(&m, 0x18) & 0x10Cu, 0x004);
+    t = settle(&m, t);
     w = ng_mmc_read(&m, 0x24);
     CHECK_EQ("mmc multi block 3", w & 0xFFu, card[3 * 512]);
     for (i = 1; i < 128; i++) {
         (void)ng_mmc_read(&m, 0x24);
     }
+    t = settle(&m, t);
     st = data_command(&m, 12, 0, 512, 0x28, t += 5000);
     CHECK_EQ("mmc stop block first", st & 0x10Cu, 0x004);
+    t = settle(&m, t);
     CHECK_EQ("mmc stop block ready", ng_mmc_data_ready(&m, NG_MMC_READ), 1);
     w = ng_mmc_read(&m, 0x24);
     CHECK_EQ("mmc stop block 4", w & 0xFFu, card[4 * 512]);
@@ -142,10 +166,7 @@ static void test_mmc_data(void)
     CHECK_EQ("mmc stop block 4 end", w >> 24, card[5 * 512 - 1]);
     CHECK_EQ("mmc stop not before the block", ng_mmc_read(&m, 0x18) & 0x108u, 0);
     CHECK_EQ("mmc stop due", ng_mmc_next_event(&m), 0);
-    t += 5000;
-    ng_mmc_advance(&m, t);
-    CHECK_EQ("mmc stop command", ng_mmc_line(&m, NG_MMC_SRC_CMD_IDLE), 0);
-    ng_mmc_advance(&m, ng_mmc_next_event(&m));
+    t = settle(&m, t);
     CHECK_EQ("mmc stop response", ng_mmc_read(&m, 0x18) & 0x14Cu, 0x100);
     CHECK_EQ("mmc stop r1", ng_mmc_read(&m, 0x20), 0x00000B00u); /* was data */
     command(&m, 13, 0x00010000u, 0x04, t += 5000);
@@ -166,6 +187,7 @@ static void test_mmc_data(void)
     for (i = 0; i < 128; i++) {
         ng_mmc_write(&m, 0x24, 0x11111111u, t);
     }
+    ng_mmc_advance(&m, t);
     ng_mmc_write(&m, 0x04, 0x19, t + 10);
     CHECK_EQ("mmc multi write waits", ng_mmc_data_ready(&m, NG_MMC_WRITE), 0);
     ng_mmc_advance(&m, ng_mmc_next_event(&m));
@@ -173,7 +195,7 @@ static void test_mmc_data(void)
     for (i = 0; i < 128; i++) {
         ng_mmc_write(&m, 0x24, 0x22222222u, t += 10);
     }
-    ng_mmc_advance(&m, ng_mmc_next_event(&m));
+    t = settle(&m, t);
     data_command(&m, 12, 0, 512, 0x1C, t += 5000);
     CHECK_EQ("mmc stop write block", ng_mmc_data_ready(&m, NG_MMC_WRITE), 1);
     for (i = 0; i < 128; i++) {
@@ -182,17 +204,33 @@ static void test_mmc_data(void)
     CHECK_EQ("mmc multi wrote 8", card[8 * 512 + 511], 0x11);
     CHECK_EQ("mmc multi wrote 9", card[9 * 512], 0x22);
     CHECK_EQ("mmc multi wrote 10", card[10 * 512 + 511], 0x33);
-    while (ng_mmc_next_event(&m) != ~(u64)0) {
-        ng_mmc_advance(&m, ng_mmc_next_event(&m) ? ng_mmc_next_event(&m) : t);
-    }
-    CHECK_EQ("mmc stop write r1", ng_mmc_read(&m, 0x20), 0x00000D00u); /* was receiving */
+    t = settle(&m, t);
+    CHECK_EQ("mmc stop write r1", ng_mmc_read(&m, 0x20), 0x00000C00u); /* was receiving, not ready */
     CHECK_EQ("mmc stop write idle", ng_mmc_line(&m, NG_MMC_SRC_DATA_IDLE), 1);
     command(&m, 13, 0x00010000u, 0x04, t += 50000);
     CHECK_EQ("mmc multi write done", ng_mmc_read(&m, 0x20), 0x00000900u);
 
+    /* [DEV] A read started as a transfer towards the card: the port takes
+       data at once, and the card waits to send until CMD12. Writing 2 to the
+       control register ends the controller's side alone. */
+    st = data_command(&m, 17, 0, 512, 0x14, t += 5000);
+    CHECK_EQ("mmc wrong way: answered", st & 0x10Cu, 0x104);
+    CHECK_EQ("mmc wrong way: r1", ng_mmc_read(&m, 0x20), 0x00000900u);
+    t = settle(&m, t);
+    CHECK_EQ("mmc wrong way: stays busy", ng_mmc_read(&m, 0x18) & 0x4u, 0x4);
+    ng_mmc_write(&m, 0x04, 2, t);
+    CHECK_EQ("mmc aborted: idle", ng_mmc_read(&m, 0x18), 0);
+    command(&m, 13, 0x00010000u, 0x04, t += 5000);
+    CHECK_EQ("mmc aborted: the card still sends", ng_mmc_read(&m, 0x20), 0x00000B00u);
+    command(&m, 12, 0, 0x04, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    command(&m, 13, 0x00010000u, 0x04, t += 5000);
+    CHECK_EQ("mmc aborted: stopped", ng_mmc_read(&m, 0x20), 0x00000900u);
+
     /* Out of range, and a write-protected card. */
     data_command(&m, 17, 1024 * 512, 512, 0x20, t += 5000);
     CHECK_EQ("mmc read out of range", ng_mmc_read(&m, 0x20), 0x80000900u);
+    CHECK_EQ("mmc refused: not busy", ng_mmc_read(&m, 0x18) & 0x4u, 0);
     {
         NgMmc p;
         ng_mmc_reset(&p);
@@ -269,13 +307,86 @@ static void test_mmc_end(void)
     (void)ng_mmc_read(&m, 0x20);
     data_command(&m, 17, size - 1, 512, 0x20, t += 5000);
     (void)ng_mmc_read(&m, 0x20);
+    t = settle(&m, t);
     CHECK_EQ("mmc last byte alone", ng_mmc_read(&m, 0x24), 0x5A);
     CHECK_EQ("mmc read ends there", ng_mmc_data_ready(&m, NG_MMC_READ), 0);
+    t = settle(&m, t);
     data_command(&m, 24, size - 1, 512, 0x14, t += 5000);
     (void)ng_mmc_read(&m, 0x20);
     ng_mmc_write(&m, 0x24, 0x11223344u, t);
     CHECK_EQ("mmc last byte written", card[size - 1], 0x44);
     CHECK_EQ("mmc nothing after the card", card[size], 0x5A);
+}
+
+/* Ticks of 26 MHz from the start of a transfer of one block until the bus is
+ * idle again; the port moves its bytes at the bus's speed, as the DMA does. */
+static u32 block_ticks(NgMmc *m, int write, u32 addr, u64 *t)
+{
+    u64 start = *t += 5000, now;
+    u32 i;
+    ng_mmc_write(m, 0x1C, write ? 24 : 17, start);
+    ng_mmc_write(m, 0x20, addr, start);
+    ng_mmc_write(m, 0x08, 512, start);
+    ng_mmc_write(m, 0x04, write ? 0x15 : 0x21, start);
+    now = start;
+    while (!ng_mmc_data_ready(m, write ? NG_MMC_WRITE : NG_MMC_READ)) {
+        now = ng_mmc_next_event(m);
+        ng_mmc_advance(m, now);
+    }
+    for (i = 0; i < 128; i++) {
+        if (write) {
+            ng_mmc_write(m, 0x24, i, now);
+        } else {
+            (void)ng_mmc_read(m, 0x24);
+        }
+    }
+    now += 4096u * 12u;
+    *t = settle(m, now);
+    return (u32)((*t - start) / 4u);
+}
+
+static int within(u32 v, u32 want, u32 permille)
+{
+    u32 d = v > want ? v - want : want - v;
+    return (u64)d * 1000u <= (u64)want * permille;
+}
+
+/* [DEV] The times a phone and its card take (device/ngbench/tests/mmcbench.c). */
+static void test_mmc_times(void)
+{
+    static u8 card[1024 * 512];
+    static const u8 cid[16] = { 0 };
+    NgMmc m;
+    u32 i;
+    u64 t = 1000;
+    ng_mmc_reset(&m);
+    ng_mmc_insert(&m, card, 1024, cid, 0);
+    command(&m, 0, 0, 0x00, t += 5000);
+    command(&m, 1, 0x80008000u, 0x48, t += 5000);
+    (void)ng_mmc_read(&m, 0x20);
+    command(&m, 2, 0, 0x0C, t += 5000);
+    for (i = 0; i < 4; i++) {
+        (void)ng_mmc_read(&m, 0x20);
+    }
+    command(&m, 3, 0x00010000u, 0x04, t += 5000);
+    command(&m, 7, 0x00010000u, 0x04, t += 5000);
+    ng_mmc_write(&m, 0x1C, 13, t += 5000);
+    ng_mmc_write(&m, 0x20, 0x00010000u, t);
+    ng_mmc_write(&m, 0x04, 0x05, t);
+    CHECK_EQ("mmc time: a response, 330 ticks", within((u32)(ng_mmc_next_event(&m) - t) / 4u, 330, 10), 1);
+    t = settle(&m, t);
+    m.cpu_hz = 104000000u;
+    m.clk_hz = 26000000u;
+    ng_mmc_write(&m, 0x04, 0x05, t += 5000);
+    CHECK_EQ("mmc time: at 26 MHz, 122 ticks", within((u32)(ng_mmc_next_event(&m) - t) / 4u, 122, 10), 1);
+    t = settle(&m, t);
+    m.clk_hz = 26000000u / 3u;
+    CHECK_EQ("mmc time: read elsewhere", within(block_ticks(&m, 0, 0x10000, &t), 18472, 10), 1);
+    CHECK_EQ("mmc time: read near it", within(block_ticks(&m, 0, 0x1FE00, &t), 15769, 10), 1);
+    CHECK_EQ("mmc time: read over the 64 KB", within(block_ticks(&m, 0, 0x20000, &t), 18472, 10), 1);
+    CHECK_EQ("mmc time: write elsewhere", within(block_ticks(&m, 1, 0x10000, &t), 598000, 10), 1);
+    CHECK_EQ("mmc time: write near it", within(block_ticks(&m, 1, 0x1FE00, &t), 20368, 10), 1);
+    CHECK_EQ("mmc time: write over the 64 KB", within(block_ticks(&m, 1, 0x20000, &t), 598000, 10), 1);
 }
 
 /* The CSD of cards up to 2 GB gives their size. */
@@ -349,5 +460,6 @@ void test_mmc(void)
     CHECK_EQ("mmc cmd9 wrong rca", st & 0x148u, 0x40);
     test_mmc_data();
     test_mmc_end();
+    test_mmc_times();
     test_mmc_sizes();
 }

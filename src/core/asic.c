@@ -375,25 +375,23 @@
 #define DMA_CFG         0x120060u
 #define DMA_BASE        0x120300u
 #define DMA_STEP        0x40u
-#define DMA_SRC0        6    /* bank 0 interrupt source of channel 0 */
-#define DMA_WORD_NS     150u /* [HYP] time per 32-bit word moved */
+#define DMA_SRC0        6 /* bank 0 interrupt source of channel 0 */
 /* The card's bus clock is set by bits 7-10 of the clock control register
  * (+120014 / +120018). [ROM] epbus.dll (0x503F5094) knows two settings:
  *   0x580  before CMD0-6 and 8 after the card's power-up (0x503F5190):
- *          identification, which the MMC specification holds to 400 kHz
- *   0x480  before every other command (0x503F51FC): data transfer. [DEV]
- *          What a running phone reads; 8.66 MHz [DOC: NEM-4 service
- *          manual, baseband, "MMC interface"], [HYP] 26 MHz / 3
- * They differ in bit 8 alone. It never looks at the speed the card's CSD
- * allows. [HYP] The slow rate is the specification's limit; what the other
- * values of the four bits give is not known, so they run at 8.66 MHz.
- * The card has one data line (CLK, CMD and DAT0 [DOC]), so a block of n
- * bytes takes a start bit, 8n data bits, a 16-bit CRC and an end bit. */
-#define CLK_MMC      0x00000780u
-#define CLK_MMC_ID   0x00000580u
-#define MMC_CLK_HZ   (SYSCLK_HZ / 3u)
-#define MMC_ID_HZ    400000u
-#define MMC_BLK_BITS 18u /* start bit, CRC and end bit */
+ *          identification
+ *   0x480  before every other command (0x503F51FC): data transfer, what a
+ *          running phone reads [DEV]
+ * [DEV] What each does, from the time a card's response takes (ngbench,
+ * mmcbench.c; HARDWARE.md, "Memory card"): 26 MHz with bits 7 and 8 clear,
+ * a third of it with bit 7 set; with bit 8 set a 144th, or a 180th if bit 9
+ * is set too, whatever bit 7. With bit 10 clear the phone restarted: [HYP] it
+ * stops the controller's clock, and the emulator ignores it. epbus.dll never
+ * looks at the speed the card's CSD allows.
+ * The card has one data line (CLK, CMD and DAT0 [DOC]). */
+#define CLK_MMC_DIV3 0x00000080u
+#define CLK_MMC_SLOW 0x00000100u
+#define CLK_MMC_180  0x00000200u
 static void dma_finish(NgAsic *a, int ch);
 #define CHIP_REV       0x14B000u
 #define CHIP_REV_VALUE 0x0082u
@@ -1597,10 +1595,10 @@ static void update_lines(NgAsic *a)
  * bank, with interrupts masked when the phone may not sleep, leaves on the
  * first source and then expects the interrupt to be taken [ROM]. So the
  * read acknowledges nothing: a read that did lost the kernel's ticks and
- * the ends of DMA transfers there [run]. A timer's and a DMA channel's
- * source goes when their +08 is written, as their handlers do first thing
- * [HYP], one held by an interrupt group when the group's handler clears
- * it. */
+ * the ends of DMA transfers there [run]. A timer's source goes when its +08
+ * is written, as its handler does first thing [HYP], a DMA channel's when
+ * the channel starts again [DEV], one held by an interrupt group when the
+ * group's handler clears it. */
 static u32 intc_first(const NgAsic *a, int b, u32 enable)
 {
     u32 p = (a->source[b] | a->level[b]) & enable;
@@ -3198,25 +3196,34 @@ static void lcd_data(NgAsic *a, u32 v)
 
 /* [ROM] Seven channels (ekern refuses a channel above 6, 0x50324BD4) of
  * 16 words at 0x120300 + 0x40 * n; the kernel's accessors (0x50324B8C-
- * 0x50324CF8) reach +04 to +2C. For the LCD picture lcd.ldd programs
- * channel 1 as: +04 = 1, +08 = 0, +18 = 4, +1C = 0x20, +20 = 0x10121208
- * (the LCD data port), +24 = 0, +28 = 0x20, +14 = 0x0A000020 (SDRAM),
- * +10 = 0, +2C = 0x477F, then +08 = 2. 0x120060 holds 4 bits per channel,
- * cleared through +68 and set through +64 (0x50324D04).
- * [EXT] (MiSTer core) +08 = 2 starts, 0 stops; +14 source, +20
- * destination, +2C count: 32-bit words minus one towards the LCD port,
- * but bytes minus one for the card port (0x10120624; epbus.dll reads a
- * block with +14 = the port, +18 = 0, +24 = 4, +2C = 511). Addresses
- * 0x10xxxxxx are the peripherals at 0x0Cxxxxxx.
- * [HYP] +18 / +24 are the source / destination step in bytes; when the
- * transfer ends +08 reads 0 and the channel's interrupt (bank 0 source
- * 6 + n, the kernel's DMA0-DMA6) is raised. */
+ * 0x50324CF8) reach +04 to +2C. [DEV] What they do, from ngbench's dma3.txt
+ * (HARDWARE.md, "DMA controller"):
+ *   +04  bit 0 turns the channel on. While it is 0 the channel's other
+ *        registers take no writes, so it comes first, as in the kernel.
+ *   +08  bit 0 starts a transfer that runs by itself (the kernel's
+ *        memory-to-memory copy, 0x503213C4), bit 1 one that waits for the
+ *        peripheral chosen in 0x120060; 0 stops; reads 0 once it has ended
+ *   +14, +20  source, destination; 0x10xxxxxx are the peripherals at
+ *        0x0Cxxxxxx [EXT] (MiSTer core)
+ *   +18, +24  their steps in bytes, bits 0-1 ignored
+ *   +1C, +28  their widths in bits: 8, 0x10 or 0x20
+ *   +2C  how many units of the narrower width to move, less 1. The wider
+ *        side packs them, the first in the low bits, and moves on once for
+ *        each full word.
+ * 0x120060 holds 4 bits per channel, cleared through +68 and set through
+ * +64 (0x50324D04): the peripheral that paces it, 7 the LCD, 2 the card, F
+ * none [ROM: tables at 0x50346108 and 0x5034612C]. A channel whose
+ * peripheral asks for nothing waits [DEV: 2, 3, 4, 6 and F].
+ * The channel's interrupt (bank 0 source 6 + n, the kernel's DMA0-DMA6) is
+ * a level, up while the channel is idle; nothing acknowledges it. The
+ * kernel turns it on after it has started a transfer (0x50330C18). */
 static u32 dma_addr(u32 x)
 {
     return (x >> 28) == 1u ? x - 0x04000000u : x;
 }
 
-/* [HYP] How often a channel waiting for the card checks again, cycles. */
+#define DMA_REQ_CARD 2u
+#define DMA_REQ_LCD  7u
 
 /* Whether DMA address x is the card's data port. */
 static int dma_card_port(u32 x)
@@ -3224,20 +3231,47 @@ static int dma_card_port(u32 x)
     return dma_addr(x) == NG_PERIPH_PA + MMC + 0x24u;
 }
 
-/* The 32-bit words channel ch moves. */
-static u32 dma_words(const NgAsic *a, int ch)
+static int dma_is_card(const u32 *r) { return dma_card_port(r[5]) || dma_card_port(r[8]); }
+
+/* Whether the peripheral that paces channel ch wants it to run now. [HYP]
+ * The other peripherals' requests are not modelled: nothing has been seen to
+ * use them. */
+static int dma_requested(const NgAsic *a, int ch)
 {
     const u32 *r = a->dma_reg[ch];
-    if (dma_card_port(r[5]) || dma_card_port(r[8])) {
-        return (r[11] + 1u + 3u) / 4u; /* bytes minus one */
+    switch (a->dma_cfg >> (4 * ch) & 15u) {
+    case DMA_REQ_LCD:
+        return 1;
+    case DMA_REQ_CARD:
+        return (dma_card_port(r[5]) && ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
+               (dma_card_port(r[8]) && ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE));
+    default:
+        return 0;
     }
-    return r[11] + 1u;
 }
 
-/* The card's bus clock, see CLK_MMC. */
+/* A side's width in bytes. [HYP] Anything but 8 and 16 bits is a word. */
+static u32 dma_width(u32 bits)
+{
+    return bits == 8u ? 1u : bits == 0x10u ? 2u
+                                           : 4u;
+}
+
+/* The transfer of channel ch in groups of one access to the wider side: the
+ * units in each. Its last group may be short. */
+static u32 dma_group(const u32 *r)
+{
+    u32 src = dma_width(r[7]), dst = dma_width(r[10]);
+    return src > dst ? src / dst : dst / src;
+}
+
+/* The card's bus clock, see CLK_MMC_DIV3. */
 static u32 mmc_clk_hz(const NgAsic *a)
 {
-    return (a->clock & CLK_MMC) == CLK_MMC_ID ? MMC_ID_HZ : MMC_CLK_HZ;
+    if (a->clock & CLK_MMC_SLOW) {
+        return SYSCLK_HZ / (a->clock & CLK_MMC_180 ? 180u : 144u);
+    }
+    return a->clock & CLK_MMC_DIV3 ? SYSCLK_HZ / 3u : SYSCLK_HZ;
 }
 
 /* A write to the clock control register: 1s set bits at +120014 and clear
@@ -3258,86 +3292,189 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
     clocks_changed(a, a->cpu_hz);
 }
 
-/* The CPU cycles channel ch takes to move what it was set up for: a card
- * transfer is held to the card's bus (mmc_clk_hz), anything else moves at
- * DMA_WORD_NS a word. */
+/* The CPU cycles one group takes on channel ch, but for the card's port.
+ * [DEV] Measured at 104 MHz with the bus at a third to a sixth of it, and at
+ * 78 MHz: everything follows the CPU's clock, within 3 %.
+ *   A word to the LCD's port: 9, 8, 7 and 7 ticks of the bus at 3 to 6.
+ *   A read and a write in memory: 18 ticks and 50 cycles; 16 more when both
+ * are in one SDRAM bank but in different rows, 36 when the source is flash.
+ *   Each further narrow write takes 6 ticks, a further narrow read 6 more
+ * cycles than that. */
+static u32 dma_group_cycles(const NgAsic *a, int ch)
+{
+    const u32 *r = a->dma_reg[ch];
+    u32 src = dma_addr(r[5]), dst = dma_addr(r[8]), div = bus_div(a), cyc, more = dma_group(r) - 1u;
+    if (dst == NG_PERIPH_PA + LCD_IF + 8u) {
+        return (4u + (14u + div - 1u) / div) * div;
+    }
+    cyc = 18u * div + 50u;
+    if (src >> 24 == 0x0Au && dst >> 24 == 0x0Au) {
+        cyc += !((src ^ dst) & 0x00C00000u) && (src ^ dst) & 0x003FFC00u ? 16u : 0u;
+    } else if (src < 0x08000000u) {
+        cyc += 36u;
+    }
+    return cyc + more * (6u * div + (dma_width(r[7]) < dma_width(r[10]) ? 6u : 0u));
+}
+
+/* The CPU cycles until channel ch has moved all of its transfer. A card
+ * transfer is held to the card's bus (mmc_clk_hz): 24 ticks a byte. [DEV] At
+ * 26 MHz the bus is faster than the channel, which takes 41.6 ticks for four
+ * bytes. */
 static u64 dma_cycles(const NgAsic *a, int ch)
 {
     const u32 *r = a->dma_reg[ch];
-    u64 words = dma_words(a, ch), ns = words * DMA_WORD_NS * a->cpu_hz / 1000000000u;
-    if (dma_card_port(r[5]) || dma_card_port(r[8])) {
-        u64 bits = (u64)(r[11] + 1u) * 8u + MMC_BLK_BITS;
-        u32 hz = mmc_clk_hz(a);
-        u64 card = (bits * a->cpu_hz + hz - 1u) / hz;
-        return card > ns ? card : ns;
+    u32 n = dma_group(r);
+    if (dma_is_card(r)) {
+        u64 bus = ((u64)r[11] + 1u) * 8u * a->cpu_hz / mmc_clk_hz(a);
+        u64 own = ((u64)r[11] + 1u) * 104u * a->cpu_hz / 10u / SYSCLK_HZ;
+        return bus > own ? bus : own;
     }
-    return ns;
+    return ((u64)r[11] + n) / n * dma_group_cycles(a, ch);
+}
+
+/* The channel's interrupt line follows whether it is idle. */
+static void dma_line(NgAsic *a, int ch)
+{
+    u32 bit = 1u << (DMA_SRC0 + ch);
+    if (a->dma_reg[ch][2]) {
+        a->level[0] &= ~bit;
+    } else {
+        a->level[0] |= bit;
+    }
+    update_lines(a);
+}
+
+/* Moves one group of at most left units. [DEV] A narrow write to memory
+ * writes the whole word, the rest of it 0. */
+static u32 dma_move(NgAsic *a, u32 *r, u32 left)
+{
+    u32 sw = dma_width(r[7]), dw = dma_width(r[10]), n = dma_group(r), i, w = 0;
+    u32 unit = (sw < dw ? sw : dw) * 8u, mask = unit == 32u ? 0xFFFFFFFFu : (1u << unit) - 1u;
+    int cyc = 0;
+    if (n > left) {
+        n = left;
+    }
+    for (i = 0; i < n; i++) {
+        if (sw < dw || !i) {
+            u32 v = ng_bus_read(a->bus, dma_addr(r[5]), (int)sw, &cyc);
+            w |= sw < dw ? (v & mask) << (unit * i) : v;
+            r[5] += r[6] & ~3u;
+        }
+        if (sw >= dw || i + 1u == n) {
+            u32 dst = dma_addr(r[8]);
+            u32 v = sw > dw ? w >> (unit * i) & mask : w;
+            ng_bus_write(a->bus, dst, v, dst >= NG_PERIPH_PA ? (int)dw : 4, &cyc);
+            r[8] += r[9] & ~3u;
+        }
+    }
+    r[11] -= n;
+    return n;
+}
+
+/* Moves what a running transfer has had time for: its registers can be read
+ * and it can be stopped on the way [DEV]. */
+static void dma_progress(NgAsic *a, int ch)
+{
+    u32 *r = a->dma_reg[ch];
+    u64 now = a->cpu->cycles;
+    if (!a->dma_done_at[ch] || dma_is_card(r)) {
+        return;
+    }
+    while (r[11] + 1u > dma_group(r) && a->dma_group_at[ch] + a->dma_group_cyc[ch] <= now) {
+        a->dma_group_at[ch] += a->dma_group_cyc[ch];
+        dma_move(a, r, dma_group(r));
+    }
 }
 
 static void dma_finish(NgAsic *a, int ch)
 {
     u32 *r = a->dma_reg[ch];
-    u32 src = r[5], dst = r[8], n = dma_words(a, ch), i;
-    int cyc = 0;
-    if ((dma_card_port(src) && !ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
-        (dma_card_port(dst) && !ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE))) {
-        /* [HYP] The card paces the channel: nothing moves until it has
-           data for the port, or takes data, after its command. The
-           channel waits for that without a deadline (dma_card_wake): the
-           driver may leave one armed with no command to follow, as the
-           phone does after reading the FAT, which must cost nothing. */
-        a->dma_card_wait[ch] = 1;
-        a->dma_done_at[ch] = 0;
-        return;
-    }
     a->dma_done_at[ch] = 0;
-    for (i = 0; i < n; i++) {
-        u32 w = ng_bus_read(a->bus, dma_addr(src), 4, &cyc);
-        ng_bus_write(a->bus, dma_addr(dst), w, 4, &cyc);
-        src += r[6];
-        dst += r[9];
+    if (dma_is_card(r)) {
+        u32 n = (r[11] + 1u + 3u) / 4u, i;
+        int cyc = 0;
+        for (i = 0; i < n; i++) {
+            u32 w = ng_bus_read(a->bus, dma_addr(r[5]), 4, &cyc);
+            ng_bus_write(a->bus, dma_addr(r[8]), w, 4, &cyc);
+            r[5] += r[6] & ~3u;
+            r[8] += r[9] & ~3u;
+        }
+    } else {
+        u32 left = r[11] + 1u;
+        while (left) {
+            left -= dma_move(a, r, left);
+        }
     }
-    r[2] = 0;
-    /* [DEV] after a transfer the source reads its end (the LCD channel
-     * 0x0A002540 after 27 lines from 0x0A000020, the card's 0x200 on) and
+    /* [DEV] after a transfer the source and destination read their ends and
      * the count 0xFFFFF, counted down through 0 in 20 bits */
-    r[5] = src;
-    r[8] = dst;
+    r[2] = 0;
     r[11] = 0xFFFFFu;
-    ng_asic_set_source(a, DMA_SRC0 + ch, 1);
+    dma_line(a, ch);
 }
 
-/* Restarts the channels waiting for the card once it has data for the
- * port or takes data. */
+/* Sets a channel going at time t. */
+static void dma_run(NgAsic *a, int ch, u64 t)
+{
+    a->dma_wait[ch] = 0;
+    a->dma_group_at[ch] = t;
+    a->dma_group_cyc[ch] = dma_group_cycles(a, ch);
+    a->dma_done_at[ch] = t + 1u + dma_cycles(a, ch);
+}
+
+/* Starts the channels waiting for the card once it has data for the port or
+ * takes data. Waiting has no deadline: the driver may leave a channel armed
+ * with no command to follow, as the phone does after reading the FAT, which
+ * must cost nothing. */
 static void dma_card_wake(NgAsic *a)
 {
     int ch;
     for (ch = 0; ch < NG_DMA_CHANNELS; ch++) {
-        const u32 *r = a->dma_reg[ch];
-        if (a->dma_card_wait[ch] &&
-            ((dma_card_port(r[5]) && ng_mmc_data_ready(&a->mmc, NG_MMC_READ)) ||
-             (dma_card_port(r[8]) && ng_mmc_data_ready(&a->mmc, NG_MMC_WRITE)))) {
-            u64 t = a->now > a->cpu->cycles ? a->now : a->cpu->cycles;
-            a->dma_card_wait[ch] = 0;
-            a->dma_done_at[ch] = t + 1u + dma_cycles(a, ch);
+        if (a->dma_wait[ch] && dma_requested(a, ch)) {
+            dma_run(a, ch, a->now > a->cpu->cycles ? a->now : a->cpu->cycles);
         }
     }
+}
+
+static u32 dma_read(NgAsic *a, u32 off)
+{
+    int ch = (int)(off / DMA_STEP), reg = (int)((off % DMA_STEP) >> 2);
+    /* [DEV] read on a phone, every channel, used or not: +00 0x1B; +1C and
+     * +28 0xFFFFFFFF whatever was written; +34 to +3C 0xFFFFFFFF. */
+    if (reg == 0) {
+        return 0x1Bu;
+    }
+    if (reg == 7 || reg == 10 || reg >= 13) {
+        return 0xFFFFFFFFu;
+    }
+    dma_progress(a, ch);
+    return a->dma_reg[ch][reg];
 }
 
 static void dma_write(NgAsic *a, u32 off, u32 v)
 {
     int ch = (int)(off / DMA_STEP), reg = (int)((off % DMA_STEP) >> 2);
-    a->dma_reg[ch][reg] = v;
-    if (reg != 2) {
+    u32 *r = a->dma_reg[ch];
+    if (reg == 1) {
+        r[1] = v & 1u; /* [DEV] 3 reads back as 1, 2 as 0 */
         return;
     }
-    a->dma_card_wait[ch] = 0;
-    ng_asic_set_source(a, DMA_SRC0 + ch, 0); /* [HYP] see intc_first */
-    if (v == 2u) {
-        a->dma_done_at[ch] = a->cpu->cycles + 1u + dma_cycles(a, ch);
-    } else if (v == 0u) {
-        a->dma_done_at[ch] = 0;
+    if (!r[1]) {
+        return;
     }
+    if (reg != 2) {
+        r[reg] = v;
+        return;
+    }
+    dma_progress(a, ch);
+    a->dma_wait[ch] = 0;
+    a->dma_done_at[ch] = 0;
+    r[2] = v & 3u; /* [DEV] 4 starts nothing and 5 is as good as 1 */
+    if (r[2] == 1u || (r[2] && dma_requested(a, ch))) {
+        dma_run(a, ch, a->cpu->cycles);
+    } else if (r[2]) {
+        a->dma_wait[ch] = 1;
+    }
+    dma_line(a, ch);
 }
 
 /* --- memory controller ------------------------------------------------ */
@@ -3485,18 +3622,7 @@ static u32 periph_read(void *ctx, u32 off, int size)
             return a->dma_cfg; /* [DEV] set and clear read the value too */
         }
         if (off >= DMA_BASE && off < DMA_BASE + NG_DMA_CHANNELS * DMA_STEP) {
-            int reg = (int)(((off - DMA_BASE) % DMA_STEP) >> 2);
-            /* [DEV] read on a phone, every channel, used or not: +00 0x1B;
-             * +1C and +28 0xFFFFFFFF whatever was written (lcd.ldd writes
-             * 0x20); +34 to +3C 0xFFFFFFFF. [HYP] +1C and +28 count down
-             * while a transfer runs. */
-            if (reg == 0) {
-                return 0x1Bu;
-            }
-            if (reg == 7 || reg == 10 || reg >= 13) {
-                return 0xFFFFFFFFu;
-            }
-            return a->dma_reg[(off - DMA_BASE) / DMA_STEP][reg];
+            return dma_read(a, off - DMA_BASE);
         }
         if (off == LCD_IF) {
             return a->lcd_cfg;
@@ -4008,7 +4134,8 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
             return;
         }
         if (off >= MMC && off < MMC + 4u * NG_MMC_REGS) {
-            a->mmc.clk_div = MMC_CLK_HZ / mmc_clk_hz(a);
+            a->mmc.cpu_hz = a->cpu_hz;
+            a->mmc.clk_hz = mmc_clk_hz(a);
             ng_mmc_write(&a->mmc, off - MMC, v, a->cpu->cycles);
             mmc_lines(a);
             return;
@@ -4314,7 +4441,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
  * known when the run began (ng_machine_run); a write that starts something
  * ending sooner, such as a timer, a DMA channel or a card command, ends the
  * run, or the end and its interrupt would come late: a 16-word DMA copy
- * took over 1 ms to finish in ngbench's dma2.txt instead of 2.4 us. */
+ * took over 1 ms to finish in ngbench's dma2.txt instead of about 21 us. */
 static void periph_store(void *ctx, u32 off, u32 v, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
@@ -4343,6 +4470,7 @@ void ng_asic_reset(NgAsic *a)
     u8 bt_addr[6];
     u64 rtc = rtc_seconds(a);       /* the UEM clock runs on */
     u32 battery[3], keys = a->keys; /* the keys stay held */
+    int ch;
     /* [HYP] Everything reads as zero after reset until measured. */
     static u8 sram[NG_SRAM_SIZE]; /* the on-chip RAM keeps its contents */
     memcpy(bt_addr, a->bt.addr, sizeof bt_addr);
@@ -4400,6 +4528,9 @@ void ng_asic_reset(NgAsic *a)
     /* [DEV] a phone reads 0x97643272; the drivers set the nibbles of
      * channels 0 and 1 (2 and 7), [HYP] the rest are the reset value */
     a->dma_cfg = 0x97643200u;
+    for (ch = 0; ch < NG_DMA_CHANNELS; ch++) {
+        dma_line(a, ch); /* idle */
+    }
     a->intc_1c[0] = 0xA0AB3FF4u; /* [DEV] read on a phone */
     a->intc_1c[1] = 0x2AAAAAB2u;
     a->intc_1c[2] = 0x3082B2ABu;

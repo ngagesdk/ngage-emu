@@ -31,10 +31,10 @@ comes from; the ROM findings are also tagged in the source.
 | SDRAM interface | 104 MHz | manual |
 | Flash interface | 104 / 3 MHz, burst | manual |
 | Peripheral bus and timers 0-4 | the MCU clock / (bits 15-19 of 0x0C120014 / 0x0C120018 + 1): 104 / 4 = 26 MHz ("The CPU's clock and what follows it") | device |
-| MMC | 8.66 MHz for data; slower while the card is identified. Programmable: bits 7-10 of 0x0C120014 / 0x0C120018, 0x480 for data and 0x580 for identification, the only two settings the firmware uses (see ACCURACY.md) | manual, ROM, device |
+| MMC | 8.67 MHz (26 / 3) for data, 181 kHz (26 MHz / 144) while the card is identified; 26 MHz is possible too. Bits 7-10 of 0x0C120014 / 0x0C120018, see "Memory card (ngbench)" | manual, ROM, device |
 | SIM | 3.25 MHz | manual |
 | Sleep clock | 32.768 kHz from UEM, to UPP_WD2, Bluetooth, the current sensor and the FM radio chip | manual |
-| Accessory DPLL (0x0C14A000) | reads 0x2C02 on a phone: bypass, so 26 MHz. The MMC's 8.66 MHz is a third of that, but that it comes from here is a guess | device |
+| Accessory DPLL (0x0C14A000) | reads 0x2C02 on a phone: bypass, so 26 MHz. The MMC's clocks are fractions of that, but that they come from here is a guess | device |
 
 The emulator starts the ARM at 26 MHz and paces it by `cpu_hz`, which the
 guest's DPLL programming sets.
@@ -626,10 +626,11 @@ source away on that read: the kernel's tick and event timer were lost and
 Symbian stopped at the white Nokia screen as soon as FBUS traffic kept ENOS
 awake [run]. [ROM] The kernel's handlers of timers 0 and 1 (0x503225C0,
 0x50322AC0) and of DMA channel 0 (through 0x50324BC8) start by writing 0 to
-the timer's or channel's +08. For a channel, [HYP] that takes the source
-away. For a timer [DEV: `timers2.txt`, `timers3.txt`] the source is its
-served flag, +08 itself, and what a write there does depends on the mode;
-see "Timers (ngbench)". Writes to the controller's +10 do nothing. A source
+the timer's or channel's +08. For a channel that acknowledges nothing: its
+source is up whenever the channel is idle [DEV: `dma3.txt`], see "DMA
+controller and LCD interface". For a timer [DEV: `timers2.txt`,
+`timers3.txt`] the source is its served flag, +08 itself, and what a write
+there does depends on the mode; see "Timers (ngbench)". Writes to the controller's +10 do nothing. A source
 that is not enabled does not show in +10, and shows again when it is.
 
 ### DMA controller and LCD interface (ngbench)
@@ -644,7 +645,7 @@ the channel setting register and the LCD interface's +00 and +04 [DEV]:
 | +0C, +10 | values never written by the drivers on channels 2-6 | [HYP] storage left as it powered up |
 | +14 source | the transfer's end: 0x0AFE6EB4 for the card channel, 0x0A002540 for the LCD channel | the card channel's start plus 0x200 bytes; the LCD channel's 27 lines (9504 bytes) on from 0x0A000020 |
 | +18 | 4 on channels 0 and 1 | as written |
-| +1C, +28 | 0xFFFFFFFF | every channel, whatever was written (lcd.ldd writes 0x20) |
+| +1C, +28 | 0xFFFFFFFF | every channel, whatever was written (lcd.ldd writes 0x20): write only |
 | +20 destination | as written | the card port 0x10120624, the LCD port 0x10121208 |
 | +2C count | 0xFFFFF after a transfer, 0 on unused channels | counted down through 0 in 20 bits |
 | +30 | 1 on channels 1 and 6, else 0 | unknown |
@@ -656,13 +657,108 @@ The emulator now reads these the same way: the card channel's registers
 match the phone's word for word after a transfer. The LCD channel ends
 where the last screen update ended, which differs from run to run.
 
-`dma2.txt` tried copies from SDRAM to SDRAM on the free channels [DEV]. On
-channels 2 to 5 nothing moved: +14 and +20 read 0 afterwards, and the
-transfer never ended, or ended at once with +04 = 0 or 2. On channel 6 +14
-and +20 moved on by 0x40 and the count ran out after 791 ticks of 26 MHz,
-but the destination was unchanged. [OPEN] What those channels are for, and
-whether any can copy memory; the emulator copies on all of them, which no
-firmware has been seen to ask for.
+`dma3.txt` ran channels 2 to 6 in every way the registers suggest [DEV]:
+
+| Register | What it does |
+| --- | --- |
+| +04 | bit 0 enables the channel. While it is 0 the channel ignores writes to every other register. 3 reads back as 1, 2 as 0 |
+| +08 | starts: with bit 0 set (1, 5) the channel runs freely, a memory copy; with bit 1 set (2, 3) each unit waits for the peripheral's request. 0 and 4 start nothing. Reads 0 at the end; 0 written stops the channel |
+| +14, +20 | source and destination. They move on during the transfer, and +2C counts down |
+| +18, +24 | what is added to them per unit; bits 0 and 1 are ignored |
+| +1C, +28 | width of the source's and the destination's accesses in bits: 8, 0x10 or 0x20 |
+| +2C | units of the narrower width, minus one |
+| 0x0C120060 | 4 bits per channel, the request it waits for: 2 the card, 7 the LCD, 0xF none. A channel whose request never comes waits for ever |
+
+If the widths differ, the wider side takes several narrow units, the first
+in the low bits. A narrow write to SDRAM writes the whole word, the rest 0.
+
+[ROM] The kernel copies memory this way (set up at 0x5032130C, started at
+0x503213C4 with 1). `dma2.txt` had found that nothing moved, and that was the
+test's fault: it wrote the addresses before +04, so the channel did not take
+them, and it started with 2 on channels whose request never comes.
+
+**Interrupt.** Bank 0 source 6 + n is a level, not an event: it is up while
+the channel is idle, drops when a transfer starts and rises at its end. No
+write to the channel or the interrupt controller takes it away; the kernel
+enables the source after it has started the channel. After a transfer is
+stopped it rises only a moment later.
+
+**Speed.** All of it follows the CPU's clock and the bus divider. With the
+CPU at 104 MHz and the bus at 26 MHz, in bus clocks per 32-bit word:
+
+| Copy | Clocks |
+| --- | --- |
+| SDRAM to SDRAM, two rows of one bank | 34.2 (1.3 us) |
+| SDRAM to SDRAM, one row, or two banks | 30.4 |
+| flash to SDRAM | about 39 |
+| SDRAM to the LCD | 8 (308 ns) |
+
+A formula that fits every clock measured, within about 6 %: 18 bus clocks
+and 50 CPU cycles for a word read and written, 16 bus clocks more between two
+rows of one bank, 36 more from flash; 6 bus clocks for each further narrow
+write, 6 and 6 CPU cycles for each further narrow read. For the LCD, 4 bus
+clocks and 14 CPU cycles, rounded up to a whole bus clock. The CPU copies
+faster (see "CPU and memory timing"), so a DMA copy only saves its time.
+
+A DMA read of the on-chip RAM at 0x0C004000 froze the phone [DEV]. It stayed
+frozen for more than five minutes and the UEM's watchdog did not switch it
+off, though interrupts were off all that time. [OPEN] Why.
+
+### Memory card (ngbench)
+
+`device/ngbench/tests/mmcbench.c` (built by `mkmmc.py`) drives the MMC
+controller itself, in the order epbus.dll does, on Michael's phone with its
+32 MB card [DEV]. Times are from the write that starts a command, in ticks of
+26 MHz. The emulator gives all of them within about 2 %.
+
+| | Ticks | Time |
+| --- | --- | --- |
+| Response to a command (SEND_STATUS) | 330 | 12.7 us: 104 clocks of the card's bus and 0.7 us |
+| Read: first byte, in the 64 KB of the card read last | 3400 | 131 us |
+| Read: first byte, elsewhere | 6110 | 235 us |
+| Read: 512 bytes | 12288 | 473 us: 24 ticks a byte, 8.67 MHz |
+| Read: from the last byte until the bus is idle | 56 | 2.2 us |
+| Next block of a multiple-block read, whole | 12420 | 478 us |
+| Write: a block, until the controller is idle, in the 64 KB written last | 20370 | 783 us, 294 us of them the card storing it |
+| Write: the same, elsewhere | 598000 | 23 ms |
+| Next block of a multiple-block write, not the last | 12480 | 480 us |
+| Last block of one (2 or 4 blocks), until idle | 33600 | 1.29 ms |
+
+The 64 KB are 64 KB of the card's addresses: a write at 0x57FE00 after one at
+0x577000 was quick, the next at 0x580000 slow. They will be this card's
+erase groups, so another card differs [HYP].
+
+**Clock.** The response's time at each setting of bits 7-10 of the clock
+control register gives the card's clock:
+
+| Bits 7-10 | Response, ticks | Card clock |
+| --- | --- | --- |
+| 0x400, 0x600 | 122 | 26 MHz |
+| 0x480, 0x680 | 330 | 8.67 MHz, 26 / 3 (0x480: the driver's, for data) |
+| 0x500, 0x580 | 15040 | 181 kHz, 26 MHz / 144 (0x580: the driver's, for identification) |
+| 0x700, 0x780 | 18690 | 145 kHz, 26 MHz / 180 |
+| bit 10 clear | - | the phone restarted twice in a list that had these; not tried one by one |
+
+At 26 MHz the card's blocks came back right in three reads. A block then takes
+5330 ticks (205 us), the DMA channel's own speed, and not 4096, so about 2.4
+MB/s against 1.08; the access time stays. A card made for 20 MHz is
+overclocked by that, and writes were not tried.
+
+**Status (+18).** Bit 4 is up while the data port has data, or takes some.
+Data busy (bit 2) rises once a command that carries data has gone out, before
+its response, and after a write it stays until the card has stored the block.
+The response bit and command idle come together. CMD12 after the last block
+of a write answers 0xC00 (receiving, not ready for data).
+
+**Control (+04).** Kinds 5 to 7 are towards the card and 8 to 10 from it. A
+read command started with kind 5 is answered, then the port asks for data and
+the card waits to send, for good. Writing 2 ends the controller's side of
+that; the card needs CMD12. A read after one broken off half way got no data
+until the driver had used the card again. [OPEN] What it does to cure that.
+
+[OPEN] The data port: 128 word reads by the CPU did not empty a block of 512
+bytes, so a word read does not take four bytes. The DMA channel reads it a
+byte at a time. The emulator gives four bytes to a word.
 
 ### Memory controller and interrupt groups (ngbench)
 
