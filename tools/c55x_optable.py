@@ -48,6 +48,17 @@ ERRATA = {
 # it for three bytes, as the manual says NOP_16||NOP is used [IMG].
 rows.insert(next(i for i, r in enumerate(rows) if r[1].startswith('SWAP')) + 1,
             [['0101111E', '10000000'], 'NOP_16'])
+# The core's first revision (US patent 6,658,578) has the page registers of
+# its extended addresses in two parts, MDP05 and MDP67. The
+# cellular DSP's program uses them [IMG].
+FIRST_REVISION = [
+    ('MOV k7, DPH', [('MOV k7, MDP05', '0001011Exxxxxkkkkkkk0001'), ('MOV k7, MDP67', '0001011Exxxxxkkkkkkk0010')]),
+    ('MOV Smem, DPH', [('MOV Smem, MDP05', '11011100AAAAAAAI1101xx10'), ('MOV Smem, MDP67', '11011100AAAAAAAI1110xx10')]),
+    ('MOV DPH, Smem', [('MOV MDP05, Smem', '11100101AAAAAAAI110110xx'), ('MOV MDP67, Smem', '11100101AAAAAAAI111010xx')]),
+]
+for after, new in FIRST_REVISION:
+    at = next(i for i, r in enumerate(rows) if r[1] == after) + 1
+    rows[at:at] = [[[b[i:i + 8] for i in range(0, 24, 8)], syn] for syn, b in new]
 for r in rows:
     if r[1] in ERRATA:
         b = ERRATA[r[1]]

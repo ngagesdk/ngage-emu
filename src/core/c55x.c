@@ -54,7 +54,7 @@ struct Insn
     u16 row;        /* its row in ops[] */
     u8 len;         /* opcode + extension + qualifier bytes */
     u8 mmap : 1;    /* mmap() qualifier */
-    u8 port : 1;    /* readport()/writeport() qualifier */
+    u8 port : 2;    /* readport()/writeport() qualifier: 0 none, or PORT_* */
     u8 circ : 2;    /* .LR/.CR qualifier: 0 as ST2_55 says, or CIRC_* */
     u8 dual : 1;    /* one half of a soft-dual pair: dual AR addressing */
     u8 ea : 3;      /* EA_* */
@@ -78,6 +78,12 @@ enum
 
 enum
 {
+    PORT_READ = 1, /* readport(): the source is a port */
+    PORT_WRITE     /* writeport(): the destination is one */
+};
+
+enum
+{
     CIRC_LINEAR = 1, /* .LR */
     CIRC_CIRCULAR    /* .CR */
 };
@@ -91,9 +97,9 @@ typedef struct Slot
 /* A step's address, and what is to know before running it. */
 typedef struct Tag
 {
-    u32 pc;   /* its byte address, C55X_NO_PC for none */
-    u8 pair;  /* PAIR_* */
-    u8 early; /* the register (4-15) a loads before b reads it, see set_pair */
+    u32 pc;    /* its byte address, C55X_NO_PC for none */
+    u8 pair;   /* PAIR_* */
+    u16 early; /* the registers (bits 4-15) a changes before b reads them, see set_pair */
 } Tag;
 
 enum
@@ -115,7 +121,7 @@ struct C55xFast
 {
     Slot slot[SLOTS];
     Tag tag[SLOTS];
-    u8 mark[C55X_RAM_WORDS];
+    u8 *mark; /* a byte per word of RAM */
     C55xIdle *idle;
 };
 
@@ -270,8 +276,6 @@ static int mmr_canon(u32 a, int *prot)
     switch (a) {
     case 0x05:
     case 0x1F:
-    case 0x2C:
-    case 0x2D:
         return -1;
     case 0x06:
         *prot = 1;
@@ -303,11 +307,112 @@ static u16 prot_mask(int r)
                                                   : 0xF0A0;
 }
 
+/* 2Ch and 2Dh are registers in the first revision only. (The audio DSP's
+ * program saves 37h, too, a reserved address there.) */
+static int rev1_only(u32 a)
+{
+    return a == C55X_MDP05 || a == C55X_MDP67;
+}
+
+/* The status registers of the first revision, k = 0-3. They hold their bits
+ * in other places than the later ones; the core keeps the later layout and
+ * these tables tell where each bit of ST0 and ST1 is in it (register << 4 |
+ * bit). [IMG] unless said otherwise, from what the program sets around the
+ * instructions that need it:
+ * ST0 8-0 DP[15:7], 9 TC1, 10 TC2, 11 C [HYP], 12-15 ACOV0-3 (12 seen);
+ * ST1 0 SXMD, 1 SATD, 2 M40, 3 FRCT, 4 RDM [HYP], 5 SMUL, 6 SATA, 7 the
+ *     compatible mode [HYP], 8 CPL, 9 ARMS, 10 INTM, 11-15 not seen in use;
+ * ST2 8-0 as later;
+ * ST3 0-1 host-only modes of the memory, 13 clears the cache (reads 0 when
+ *     done), 14 turns it on.
+ * They are at 06h, 07h, 4Bh and 37h only. */
+static const u8 rev1_st0[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0D, 0x0C, 0x0B, 0x0A, 0x09, 0x0F, 0x0E };
+static const u8 rev1_st1[11] = { 0x18, 0x19, 0x1A, 0x16, 0x2A, 0x31, 0x35, 0x15, 0x1E, 0x2F, 0x1B };
+
+static u16 *rev1_bit(C55x *c, u8 where, u16 *mask)
+{
+    static const u8 reg[4] = { C55X_ST0, C55X_ST1, C55X_ST2, C55X_ST3 };
+    *mask = (u16)(1u << (where & 15));
+    return &c->mmr[reg[where >> 4]];
+}
+
+static u16 rev1_status(C55x *c, int k)
+{
+    const u8 *map = k ? rev1_st1 : rev1_st0;
+    u16 v = 0, mask;
+    int i;
+    if (k == 2) {
+        return ST2 & 0x1FF;
+    }
+    if (k == 3) {
+        return c->mmr[C55X_ST3_REV1];
+    }
+    if (!k) {
+        v = (u16)(c->mmr[C55X_DP] >> 7);
+    }
+    for (i = k ? 0 : 9; i < (k ? 11 : 16); i++) {
+        if (*rev1_bit(c, map[i], &mask) & mask) {
+            v |= (u16)(1u << i);
+        }
+    }
+    return v;
+}
+
+static void rev1_set_status(C55x *c, int k, u16 v)
+{
+    const u8 *map = k ? rev1_st1 : rev1_st0;
+    int i;
+    if (k == 2) {
+        ST2 = (u16)((ST2 & ~0x1FFu) | (v & 0x1FF));
+        return;
+    }
+    if (k == 3) {
+        c->mmr[C55X_ST3_REV1] = (u16)(v & ~0x2000u);
+        return;
+    }
+    if (!k) {
+        c->mmr[C55X_DP] = (u16)((c->mmr[C55X_DP] & 0x7F) | ((v & 0x1FF) << 7));
+    }
+    for (i = k ? 0 : 9; i < (k ? 11 : 16); i++) {
+        u16 mask, *r = rev1_bit(c, map[i], &mask);
+        *r = (u16)((v >> i) & 1 ? *r | mask : *r & ~mask);
+    }
+}
+
+/* Which of them is at an MMR address: -1 none, -2 a reserved address. */
+static int rev1_status_at(u32 a)
+{
+    switch (a) {
+    case 0x02:
+    case 0x03:
+    case 0x04:
+    case 0x1D:
+        return -2;
+    case 0x06:
+        return 0;
+    case 0x07:
+        return 1;
+    case C55X_ST2:
+        return 2;
+    case C55X_ST3_REV1:
+        return 3;
+    default:
+        return -1;
+    }
+}
+
 static int mmr_read(C55x *c, u32 a, u16 *v)
 {
     int prot, r = mmr_canon(a, &prot);
-    if (r < 0) {
+    if (r < 0 || (!c->rev1 && rev1_only(a))) {
         return 0;
+    }
+    if (c->rev1 && rev1_status_at(a) != -1) {
+        if (rev1_status_at(a) < 0) {
+            return 0;
+        }
+        *v = rev1_status(c, rev1_status_at(a));
+        return 1;
     }
     if (r == C55X_ST0) {
         /* ST0_55 bits 8-0 are DP[15:7] */
@@ -325,8 +430,15 @@ static int mmr_write(C55x *c, u32 a, u16 v)
 {
     int prot, r = mmr_canon(a, &prot);
     u16 keep = 0;
-    if (r < 0) {
+    if (r < 0 || (!c->rev1 && rev1_only(a))) {
         return 0;
+    }
+    if (c->rev1 && rev1_status_at(a) != -1) {
+        if (rev1_status_at(a) < 0) {
+            return 0;
+        }
+        rev1_set_status(c, rev1_status_at(a), v);
+        return 1;
     }
     if (prot) {
         keep = prot_mask(r);
@@ -375,6 +487,16 @@ static int mmr_write(C55x *c, u32 a, u16 v)
     case C55X_PDP:
         c->mmr[r] = (u16)(v & 0x1FF);
         return 1;
+    case C55X_MDP05:
+    case C55X_MDP67:
+    {
+        int n = r == C55X_MDP05 ? 0 : 6, last = r == C55X_MDP05 ? 6 : 8;
+        c->mmr[r] = (u16)(v & 0x7F);
+        for (; n < last; n++) {
+            c->arh[n] = (u8)(v & 0x7F);
+        }
+        return 1;
+    }
     default:
         c->mmr[r] = v;
         return 1;
@@ -453,15 +575,15 @@ static int slow_write(C55x *c, u32 a, u16 v)
     return c->ext_write && c->ext_write(c->io_ctx, a, v);
 }
 
-static int is_ram(u32 a)
+static int is_ram(const C55x *c, u32 a)
 {
-    return a - C55X_MMRS < C55X_RAM_WORDS - C55X_MMRS;
+    return a - C55X_MMRS < c->ram_words - C55X_MMRS;
 }
 
 /* The core's own accesses; a is a 23-bit word address. */
 static int mem_read(C55x *c, u32 a, u16 *v)
 {
-    if (is_ram(a)) {
+    if (is_ram(c, a)) {
         if (c->logging) {
             c55x_idle_read(c, a);
         }
@@ -473,7 +595,7 @@ static int mem_read(C55x *c, u32 a, u16 *v)
 
 static int mem_write(C55x *c, u32 a, u16 v)
 {
-    if (is_ram(a)) {
+    if (is_ram(c, a)) {
         if (c->mark && (c->mark[a] || c->logging)) {
             marked_write(c, a, v);
         } else {
@@ -488,7 +610,7 @@ static int mem_write(C55x *c, u32 a, u16 v)
 int c55x_read(C55x *c, u32 a, u16 *v)
 {
     a &= 0x7FFFFF;
-    if (c->idling && (!is_ram(a) || (c->mark[a] & MARK_OWN))) {
+    if (c->idling && (!is_ram(c, a) || (c->mark[a] & MARK_OWN))) {
         c55x_settle(c);
     }
     return mem_read(c, a, v);
@@ -497,9 +619,9 @@ int c55x_read(C55x *c, u32 a, u16 *v)
 int c55x_write(C55x *c, u32 a, u16 v)
 {
     a &= 0x7FFFFF;
-    if (c->mark && (!is_ram(a) || (c->mark[a] && c->ram[a] != v))) {
+    if (c->mark && (!is_ram(c, a) || (c->mark[a] && c->ram[a] != v))) {
         c55x_settle(c);
-        if (is_ram(a) && (c->mark[a] & MARK_OWN)) {
+        if (is_ram(c, a) && (c->mark[a] & MARK_OWN)) {
             c55x_idle_drop(c); /* the loop is not alone with its words */
         }
     }
@@ -510,7 +632,7 @@ int c55x_write(C55x *c, u32 a, u16 v)
 static int pbyte(C55x *c, u32 a, u8 *v)
 {
     a &= 0xFFFFFF;
-    if (a < C55X_RAM_WORDS * 2) {
+    if (a < c->ram_words * 2) {
         u16 w = c->ram[a >> 1];
         *v = (u8)(a & 1 ? w : w >> 8);
         return 1;
@@ -518,6 +640,13 @@ static int pbyte(C55x *c, u32 a, u8 *v)
     if (a >= C55X_FLASH_BYTE && a - C55X_FLASH_BYTE < c->flash_size) {
         *v = c->flash[a - C55X_FLASH_BYTE];
         return 1;
+    }
+    if (c->rev1 && c->ext_read) {
+        u16 w;
+        if (c->ext_read(c->io_ctx, a >> 1, &w)) {
+            *v = (u8)(a & 1 ? w : w >> 8);
+            return 1;
+        }
     }
     return 0;
 }
@@ -552,7 +681,7 @@ static NOINLINE int slow_rd(C55x *c, u32 a, int io, u16 *v)
 NG_ALWAYS_INLINE int rd(C55x *c, u32 a, int io, u16 *v)
 {
     u32 w = a & 0x7FFFFF;
-    if (is_ram(w) && !(io | c->logging)) {
+    if (is_ram(c, w) && !(io | c->logging)) {
         *v = c->ram[w];
         return 1;
     }
@@ -591,7 +720,7 @@ static NOINLINE int slow_wr(C55x *c, u32 a, int io, u16 v)
 NG_ALWAYS_INLINE int wr(C55x *c, u32 a, int io, u16 v)
 {
     u32 w = a & 0x7FFFFF;
-    if (is_ram(w) && c->mark && !(io | c->logging | c->mark[w])) {
+    if (is_ram(c, w) && c->mark && !(io | c->logging | c->mark[w])) {
         c->ram[w] = v;
         return 1;
     }
@@ -677,7 +806,9 @@ static int ret(C55x *c)
 
 /* Enter ISR k (0-31), returning to ret: ST2, ST0(15-9), ST1 and DBSTAT to
  * the stacks, then RETA and CFCT as a call does; INTM = 1, DBGM = 1,
- * EALLOW = 0. Bytes 1-3 of the vector at IVPD:k*8 (IVPH for 16-23) are the
+ * EALLOW = 0. The first revision saves the return address alone: its ISRs
+ * save and restore the status registers themselves [IMG], and RETI clears
+ * INTM [US 6658578]. Bytes 1-3 of the vector at IVPD:k*8 (IVPH for 16-23) are the
  * ISR's address. */
 static int isr_enter(C55x *c, int k, u32 ret)
 {
@@ -690,8 +821,8 @@ static int isr_enter(C55x *c, int k, u32 ret)
                         k, (unsigned)v);
         }
     }
-    if (!push(c, 0, ST2) || !push(c, 1, (u16)(ST0 & 0xFE00)) || !push(c, 0, ST1) ||
-        !push(c, 1, c->dbstat)) {
+    if (!c->rev1 && (!push(c, 0, ST2) || !push(c, 1, (u16)(ST0 & 0xFE00)) || !push(c, 0, ST1) ||
+                     !push(c, 1, c->dbstat))) {
         return 0;
     }
     if (!call(c, ret, ((u32)b[0] << 16) | ((u32)b[1] << 8) | b[2])) {
@@ -745,6 +876,10 @@ static NOINLINE int take_interrupt(C55x *c)
 static int reti(C55x *c)
 {
     u16 st0, st1, st2;
+    if (c->rev1) {
+        ST1 = (u16)(ST1 & ~C55X_ST1_INTM);
+        return ret(c);
+    }
     if (!ret(c) || !pop(c, 1, &c->dbstat) || !pop(c, 0, &st1) || !pop(c, 1, &st0) ||
         !pop(c, 0, &st2)) {
         return 0;
@@ -1278,7 +1413,7 @@ static int decode(C55x *c, u32 pc, Insn *in)
             in->mmap = 1;
             in->len++;
         } else if (q == 0x99 || q == 0x9A) {
-            in->port = 1;
+            in->port = q == 0x99 ? PORT_READ : PORT_WRITE;
             in->len++;
         } else if (q == 0x9C || q == 0x9D) {
             in->circ = q == 0x9C ? CIRC_LINEAR : CIRC_CIRCULAR;
@@ -1403,12 +1538,34 @@ static int i_nop(C55x *c, Insn *in)
     return 1;
 }
 
+/* IDLE [TRM 8.2]: the domains the idle configuration register (port 0001h)
+ * names go to sleep, among them the CPU (bit 0) until an enabled interrupt
+ * is flagged. */
+static int i_idle(C55x *c, Insn *in)
+{
+    u16 icr;
+    if (!c->rev1) {
+        return unmodelled(c, in, "this instruction"); /* the audio DSP never runs it */
+    }
+    if (!slow_rd(c, 1, 1, &icr)) {
+        return 0;
+    }
+    c->asleep = icr & 1;
+    return 1;
+}
+
 /* BCLR/BSET k4, STx_55 */
 static int i_bitst(C55x *c, Insn *in)
 {
     static const u8 reg[4] = { C55X_ST0, C55X_ST1, C55X_ST2, C55X_ST3 };
     int r = reg[(in->b[1] >> 1) & 3], k = in->b[1] >> 4;
     u16 v;
+    if (c->rev1) {
+        int n = (in->b[1] >> 1) & 3;
+        v = rev1_status(c, n);
+        rev1_set_status(c, n, (u16)(in->b[1] & 1 ? v | (1u << k) : v & ~(1u << k)));
+        return 1;
+    }
     mmr_read(c, (u32)r, &v);
     if (in->b[1] & 1) {
         v |= (u16)(1u << k);
@@ -1833,7 +1990,8 @@ NG_ALWAYS_INLINE int cmem_ea(C55x *c, Insn *in, int words, u32 *addr)
 
 static s64 signed_shift(C55x *c, int d, s64 x, int sw);
 
-/* MOV Xmem, Ymem / MOV dbl(Xmem), dbl(Ymem) */
+/* MOV Xmem, Ymem / MOV dbl(Xmem), dbl(Ymem); with readport() Xmem and with
+ * writeport() Ymem is a port. */
 static int i_mov_xy(C55x *c, Insn *in)
 {
     u32 xa, ya, v;
@@ -1841,7 +1999,8 @@ static int i_mov_xy(C55x *c, Insn *in)
     if ((in->b[2] & 0x0C) == 0) {
         return xy_ea(c, in, 2, &xa, &ya) && rd32(c, xa, 0, &v) && wr32(c, ya, 0, v);
     }
-    return xy_ea(c, in, 1, &xa, &ya) && rd(c, xa, 0, &w) && wr(c, ya, 0, w);
+    return xy_ea(c, in, 1, &xa, &ya) && rd(c, xa, in->port == PORT_READ, &w) &&
+           wr(c, ya, in->port == PORT_WRITE, w);
 }
 
 /* ADD/SUB [src,] dst */
@@ -2328,7 +2487,8 @@ static int i_mov_ta_reg(C55x *c, Insn *in)
     return 1;
 }
 
-/* MOV k12, BK03/BK47/BKC/CSR/BRC0/BRC1, MOV k9, PDP, MOV k7, DPH */
+/* MOV k12, BK03/BK47/BKC/CSR/BRC0/BRC1, MOV k9, PDP, MOV k7, DPH,
+ * and in the first revision MOV k7, MDP05/MDP67 [IMG] */
 static int i_mov_k12(C55x *c, Insn *in)
 {
     u16 k = (u16)((in->b[1] << 4) | (in->b[2] >> 4));
@@ -2336,6 +2496,12 @@ static int i_mov_k12(C55x *c, Insn *in)
     case 0x0:
         c->mmr[C55X_DPH] = k & 0x7F;
         return 1;
+    case 0x1:
+    case 0x2:
+        if (!c->rev1) {
+            return unmodelled(c, in, "this form");
+        }
+        return mmr_write(c, (in->b[2] & 0xF) == 1 ? C55X_MDP05 : C55X_MDP67, k);
     case 0x3:
         c->mmr[C55X_PDP] = k & 0x1FF;
         return 1;
@@ -3683,7 +3849,7 @@ static int i_87(C55x *c, Insn *in)
         }
     }
     put_acc(c, d, r);
-    return wr(c, ya, 0, (u16)(w >> 16));
+    return wr(c, ya, in->port == PORT_WRITE, (u16)(w >> 16));
 }
 
 /* RESET [ISA Table 5-6]: ST0-ST2, T2 and IFR0-1; then the reset vector */
@@ -3742,7 +3908,7 @@ static int i_mac_cmem(C55x *c, Insn *in)
 static const u8 ctl_reg[16] = { C55X_DP, C55X_CDP, C55X_BSA01, C55X_BSA01 + 1,
                                 C55X_BSA01 + 2, C55X_BSA01 + 3, C55X_BSAC, C55X_SP,
                                 C55X_SSP, C55X_BK03, C55X_BK47, C55X_BKC,
-                                C55X_DPH, 0, 0, C55X_PDP };
+                                C55X_DPH, C55X_MDP05, C55X_MDP67, C55X_PDP };
 static const u8 loop_reg[8] = { C55X_CSR, C55X_BRC0, C55X_BRC1, C55X_TRN0, C55X_TRN1, 0, 0, 0 };
 
 /* MOV Smem, DP ... TRN1 */
@@ -3750,6 +3916,9 @@ static int i_load_ctl(C55x *c, Insn *in)
 {
     int r = in->b[2] & 1 ? loop_reg[(in->b[2] >> 4) & 7] : ctl_reg[in->b[2] >> 4];
     u16 v;
+    if (rev1_only((u32)r) && !c->rev1) {
+        return unmodelled(c, in, "this register");
+    }
     if (!smem_rd(c, in, &v)) {
         return 0;
     }
@@ -3759,7 +3928,11 @@ static int i_load_ctl(C55x *c, Insn *in)
 /* MOV DP ... TRN1, Smem */
 static int i_store_ctl(C55x *c, Insn *in)
 {
-    return smem_wr(c, in, c->mmr[in->b[2] & 4 ? loop_reg[(in->b[2] >> 4) & 7] : ctl_reg[in->b[2] >> 4]]);
+    int r = in->b[2] & 4 ? loop_reg[(in->b[2] >> 4) & 7] : ctl_reg[in->b[2] >> 4];
+    if (rev1_only((u32)r) && !c->rev1) {
+        return unmodelled(c, in, "this register");
+    }
+    return smem_wr(c, in, c->mmr[r]);
 }
 
 /* ADD / SUB / MOV Smem << Tx and ADDSUB2CC Smem, ACx, Tx, TC1, TC2, ACy */
@@ -4009,6 +4182,36 @@ static int i_dual_lmem(C55x *c, Insn *in)
     return 1;
 }
 
+/* MAXDIFF / MINDIFF ACx, ACy, ACz, ACw, and with D the 40-bit pair of them:
+ * ACw = ACy - ACx, ACz the larger (smaller) of the two, and a 0 for ACx or
+ * a 1 for ACy shifted into the top of TRNx. Without D both halves do so on
+ * their own, the high one with TRN0 and the low one with TRN1. [IMG] The
+ * fields, as the cellular DSP's Viterbi decoder uses them: ACz, ACx in the
+ * second byte, ACy, ACw in the third. */
+static int i_maxdiff(C55x *c, Insn *in)
+{
+    int z = in->b[1] >> 6, x = (in->b[1] >> 4) & 3, y = in->b[2] >> 6, w = (in->b[2] >> 4) & 3;
+    int min = (in->b[1] & 2) != 0;
+    u64 ax = c55x_ac(c, x), ay = c55x_ac(c, y);
+    u16 *t0 = &c->mmr[C55X_TRN0], *t1 = &c->mmr[C55X_TRN1];
+    if (in->b[1] & 1) {
+        s64 sx = ac_signed(c, x), sy = ac_signed(c, y);
+        int take_x = min ? sx < sy : sx > sy;
+        u16 *t = in->b[2] & 1 ? t1 : t0;
+        *t = (u16)(*t >> 1 | (take_x ? 0 : 0x8000));
+        d_addsub(c, w, sx40(ay), sx40(ax), 1);
+        set_ac(c, z, take_x ? ax : ay);
+    } else {
+        s16 xh = (s16)(ax >> 16), yh = (s16)(ay >> 16), xl = (s16)ax, yl = (s16)ay;
+        int hi = min ? xh < yh : xh > yh, lo = min ? xl < yl : xl > yl;
+        *t0 = (u16)(*t0 >> 1 | (hi ? 0 : 0x8000));
+        *t1 = (u16)(*t1 >> 1 | (lo ? 0 : 0x8000));
+        dual_alu(c, w, dual_acc(c, y), dual_acc(c, x), 1, 1);
+        set_ac(c, z, ((hi ? ax : ay) & 0xFFFFFF0000u) | ((lo ? ax : ay) & 0xFFFFu));
+    }
+    return 1;
+}
+
 /* EFh: MOV between Cmem and Smem, dbl(Lmem) */
 static int i_mov_cmem(C55x *c, Insn *in)
 {
@@ -4190,6 +4393,7 @@ static const HandlerOf handlers[] = {
     { "0101001EFSSS1100", i_mov_ta_reg },
     { "0101001EFSSS1101", i_mov_ta_reg },
     { "0101001EFSSS1110", i_mov_ta_reg },
+    { "01111010xxxxxxxxxxxxxxxxxxxx110x", i_idle },
     { "0001011Ekkkkkkkkkkkk0100", i_mov_k12 },
     { "0001011Ekkkkkkkkkkkk0101", i_mov_k12 },
     { "0001011Ekkkkkkkkkkkk0110", i_mov_k12 },
@@ -4198,6 +4402,8 @@ static const HandlerOf handlers[] = {
     { "0001011Ekkkkkkkkkkkk1010", i_mov_k12 },
     { "0001011Exxxkkkkkkkkk0011", i_mov_k12 },
     { "0001011Exxxxxkkkkkkk0000", i_mov_k12 },
+    { "0001011Exxxxxkkkkkkk0001", i_mov_k12 },
+    { "0001011Exxxxxkkkkkkk0010", i_mov_k12 },
     { "01110111DDDDDDDDDDDDDDDDFDDDxxxx", i_amov_d16 },
     { "0001010EFSSSxxxxFDDD0000", i_aadd },
     { "0001010EFSSSxxxxFDDD0001", i_aadd },
@@ -4352,6 +4558,8 @@ static const HandlerOf handlers[] = {
     { "11011100AAAAAAAI1010xx10", i_load_ctl },
     { "11011100AAAAAAAI1011xx10", i_load_ctl },
     { "11011100AAAAAAAI1100xx10", i_load_ctl },
+    { "11011100AAAAAAAI1110xx10", i_load_ctl },
+    { "11011100AAAAAAAI1101xx10", i_load_ctl },
     { "11011100AAAAAAAI1111xx10", i_load_ctl },
     { "11011100AAAAAAAIx000xx11", i_load_ctl },
     { "11011100AAAAAAAIx001xx11", i_load_ctl },
@@ -4393,6 +4601,8 @@ static const HandlerOf handlers[] = {
     { "11100101AAAAAAAI101010xx", i_store_ctl },
     { "11100101AAAAAAAI101110xx", i_store_ctl },
     { "11100101AAAAAAAI110010xx", i_store_ctl },
+    { "11100101AAAAAAAI111010xx", i_store_ctl },
+    { "11100101AAAAAAAI110110xx", i_store_ctl },
     { "11100101AAAAAAAI111110xx", i_store_ctl },
     { "11100101AAAAAAAIx00011xx", i_store_ctl },
     { "11100101AAAAAAAIx00111xx", i_store_ctl },
@@ -4408,6 +4618,10 @@ static const HandlerOf handlers[] = {
     { "11101010AAAAAAAISSSHIFTW", i_store_shifted },
     { "11101011AAAAAAAIxxSS10u1", i_store_long },
     { "11101011AAAAAAAIxxSS1101", i_store_long },
+    { "0001000EDDSS1100SSDDnnnn", i_maxdiff },
+    { "0001000EDDSS1101SSDDxxxr", i_maxdiff },
+    { "0001000EDDSS1110SSDDxxxx", i_maxdiff },
+    { "0001000EDDSS1111SSDDxxxr", i_maxdiff },
     { "11101110AAAAAAAISSDD000x", i_dual_lmem },
     { "11101110AAAAAAAISSDD001x", i_dual_lmem },
     { "11101110AAAAAAAISSDD010x", i_dual_lmem },
@@ -4464,6 +4678,7 @@ void c55x_init(C55x *c, u16 *ram, const u8 *flash, u32 flash_size)
 {
     memset(c, 0, sizeof *c);
     c->ram = ram;
+    c->ram_words = C55X_RAM_WORDS;
     c->flash = flash;
     c->flash_size = flash_size;
     /* hardware reset values [TRM Figure 2-16, 2.8.1]; MPNMC (ST3_55 bit 6)
@@ -4477,6 +4692,18 @@ void c55x_init(C55x *c, u16 *ram, const u8 *flash, u32 flash_size)
     c->watch = C55X_NO_PC;
     c->idle_next = ~(u64)0;
     build_index();
+}
+
+void c55x_rev1(C55x *c, u32 ram_words)
+{
+    c->rev1 = 1;
+    c->ram_words = ram_words;
+    /* Reset [US 6658578]: SXMD, INTM, TC1, TC2 and the host-only modes set;
+     * the others clear [HYP]. */
+    rev1_set_status(c, 0, 0x0600);
+    rev1_set_status(c, 1, 0x0401);
+    rev1_set_status(c, 2, 0);
+    rev1_set_status(c, 3, 0x000F);
 }
 
 int c55x_reset_to(C55x *c, u32 vec)
@@ -4558,6 +4785,7 @@ NG_ALWAYS_INLINE void block_repeat(C55x *c, u32 start, u32 end)
 {
     int k;
     u32 rsa, rea;
+    u16 *brc;
     if (!(ST1 & C55X_ST1_BRAF)) {
         c->loops = 0; /* cleared by software */
         return;
@@ -4565,22 +4793,27 @@ NG_ALWAYS_INLINE void block_repeat(C55x *c, u32 start, u32 end)
     if (!c->loops) {
         return;
     }
-    k = (c->loops & 2) ? 1 : 0;
-    rsa = ((u32)c->mmr[k ? C55X_RSA1H : C55X_RSA0H] << 16) | c->mmr[k ? C55X_RSA1L : C55X_RSA0L];
-    rea = ((u32)c->mmr[k ? C55X_REA1H : C55X_REA0H] << 16) | c->mmr[k ? C55X_REA1L : C55X_REA0L];
-    if (c->pc != end) {
-        if (c->pc < rsa || c->pc > rea) { /* branched out of the loop */
-            c->loops = (u8)(c->loops & ~(1u << k));
+    do { /* [IMG] two loops may end at the same instruction */
+        k = (c->loops & 2) ? 1 : 0;
+        rsa = ((u32)c->mmr[k ? C55X_RSA1H : C55X_RSA0H] << 16) | c->mmr[k ? C55X_RSA1L : C55X_RSA0L];
+        rea = ((u32)c->mmr[k ? C55X_REA1H : C55X_REA0H] << 16) | c->mmr[k ? C55X_REA1L : C55X_REA0L];
+        if (c->pc != end) {
+            if (c->pc < rsa || c->pc > rea) { /* branched out of the loop */
+                c->loops = (u8)(c->loops & ~(1u << k));
+            }
+            break;
         }
-    } else if (rea >= start && rea < end) {
-        u16 *brc = &c->mmr[k ? C55X_BRC1 : C55X_BRC0];
+        if (rea < start || rea >= end) {
+            break;
+        }
+        brc = &c->mmr[k ? C55X_BRC1 : C55X_BRC0];
         if (*brc) {
             (*brc)--;
             c->pc = rsa;
             return;
         }
         c->loops = (u8)(c->loops & ~(1u << k));
-    }
+    } while (c->loops);
     if (!c->loops) {
         ST1 = (u16)(ST1 & ~C55X_ST1_BRAF);
     }
@@ -4632,14 +4865,38 @@ static int addresses_with(const Insn *in, int tax)
     return tax < 6 && (xmem || strstr(syn, "Cmem"));
 }
 
-/* The register (4-15) an instruction loads in the pipeline's address
- * phase, before a parallel one reads its operands, or -1. */
-static int address_phase_reg(const Insn *in)
+/* The registers (bits 4-15, as FDDD numbers them) an instruction changes in
+ * the pipeline's address phase, before a parallel one reads its operands:
+ * what AADD, ASUB and AMOV load, and the pointers a memory operand moves.
+ * Not a pointer the instruction also loads. */
+static u16 address_phase_regs(const Insn *in)
 {
+    const char *syn = op_of(in)->syn, *d;
+    u16 r = 0;
     if (in->fn == i_aadd) {
-        return in->b[2] >> 4;
+        return (u16)((1u << (in->b[2] >> 4)) & 0xFFF0u);
     }
-    return in->fn == i_amov_d16 ? in->b[3] >> 4 : -1;
+    if (in->fn == i_amov_d16) {
+        return (u16)((1u << (in->b[3] >> 4)) & 0xFFF0u);
+    }
+    if (strstr(syn, "Xmem")) {
+        r = (u16)(0x100u << (in->b[1] >> 5));
+        if (strstr(syn, "Ymem")) {
+            r |= (u16)(0x100u << (((in->b[1] & 3) << 1) | (in->b[2] >> 7)));
+        }
+    } else if (in->smem >= 0 && (in->smem & 1) && (in->smem & 0x1F) != 0x11 && !in->mmap) {
+        r = (u16)(0x100u << (in->smem >> 5));
+    }
+    d = r ? strstr(op_of(in)->bits, "DDD") : NULL;
+    if (d) {
+        int at = (int)(d - op_of(in)->bits) - 1;
+        int reg = (in->b[at / 8] >> (4 - at % 8)) & 15;
+        r &= (u16) ~(1u << reg);
+        if (strstr(syn, "pair(")) {
+            r &= (u16) ~(1u << ((reg + 1) & 15));
+        }
+    }
+    return r;
 }
 
 /* Whether an instruction changes no register from BK47 on but through a
@@ -4662,22 +4919,35 @@ static int writes_low(const Insn *in)
     return 0;
 }
 
-/* A pair's order, when one of the two is AADD, AMOV or ASUB: it is done in
- * the address phase [ISA], so the other finds its result where it reads the
- * register as data [IMG: the MP3 decoder's ASUB #40h, AR4 || PSH AR3, AR4
- * at 033A88 must push the AR4 after it]. Memory addresses are made in the
- * same phase, from the registers as they were. */
+/* The registers a changes in the address phase that b reads as data. */
+static u16 early_regs(const Insn *a, const Insn *b)
+{
+    u16 r = address_phase_regs(a);
+    int d;
+    for (d = 4; d < 16; d++) {
+        if ((r >> d & 1) && addresses_with(b, d)) {
+            r &= (u16) ~(1u << d);
+        }
+    }
+    return r;
+}
+
+/* A pair's order, when one of the two changes a register in the address
+ * phase [ISA]: the other finds the result where it reads the register as
+ * data [IMG: the MP3 decoder's ASUB #40h, AR4 || PSH AR3, AR4 at 033A88
+ * must push the AR4 after it; the cellular DSP's MOV *AR2+, *AR3 ||
+ * MOV AR2, T3 at 845476 must keep the AR2 after it, the place of the next
+ * ring buffer in a table]. Memory addresses are made in the same phase,
+ * from the registers as they were. */
 static void set_pair(Slot *s, Tag *t)
 {
-    int d;
-    if (address_phase_reg(&s->a) < 4 && address_phase_reg(&s->b) >= 4) {
+    if (!early_regs(&s->a, &s->b) && early_regs(&s->b, &s->a)) {
         Insn a = s->a;
         s->a = s->b;
         s->b = a;
     }
-    d = address_phase_reg(&s->a);
     t->pair = writes_low(&s->a) ? PAIR_LOW : PAIR_BOTH;
-    t->early = (u8)(d >= 4 && address_phase_reg(&s->b) < 0 && !addresses_with(&s->b, d) ? d : 0);
+    t->early = early_regs(&s->a, &s->b);
 }
 
 /* The second instruction of a pair: both read their register operands
@@ -4693,9 +4963,11 @@ NG_ALWAYS_INLINE int run_second(C55x *c, Insn *b, int skip, int early, Regs *bef
     u64 v;
     int i, ok;
     save_regs(c, &after_a, words);
-    if (early) {
-        int r = early < 8 ? C55X_T0 + early - 4 : C55X_AR0 + early - 8;
-        memcpy((u8 *)before->mmr + 2 * r, &c->mmr[r], 2);
+    for (i = 4; early >> i; i++) {
+        if (early >> i & 1) {
+            int r = i < 8 ? C55X_T0 + i - 4 : C55X_AR0 + i - 8;
+            memcpy((u8 *)before->mmr + 2 * r, &c->mmr[r], 2);
+        }
     }
     for (i = 0; i < words; i++) {
         memcpy(&c->mmr[4 * i], &before->mmr[i], 8);
@@ -4787,10 +5059,10 @@ static NOINLINE int new_step(C55x *c, u32 pc, Slot *s, Tag *t)
     if (!decode_step(c, pc, s, t)) {
         return 0;
     }
-    if (c->fast && pc < C55X_RAM_WORDS * 2) {
+    if (c->fast && pc < c->ram_words * 2) {
         /* every byte that decided how it decodes */
         u32 a = pc / 2, last = (s->a.next + INSN_BYTES) / 2;
-        for (; a <= last && a < C55X_RAM_WORDS; a++) {
+        for (; a <= last && a < c->ram_words; a++) {
             if (c->mark[a] & MARK_OWN) {
                 c55x_idle_drop(c); /* a loop must not write code */
             }
@@ -4853,10 +5125,9 @@ static NOINLINE int complex_step(C55x *c, Slot *s, const Tag *tag, u32 start)
         if (c->pc == end && (c->mmr[C55X_RPTC] & (c->rpt_cond >= 0 ? 0xFF : 0xFFFF))) {
             c->mmr[C55X_RPTC]--;
             c->pc = start;
-        } else {
-            c->rpt_state = 0;
+            return 1;
         }
-        return 1;
+        c->rpt_state = 0; /* it may be the last one of a block, too */
     }
     block_repeat(c, start, end);
     return 1;
@@ -4941,6 +5212,13 @@ int c55x_interrupt_waits(const C55x *c)
  * idle loop. 0 to run the step then, 1 to look again, -1 to end the run. */
 static NOINLINE int between_steps(C55x *c, u64 end)
 {
+    if (c->asleep) {
+        if (!c55x_interrupt_waits(c)) {
+            c->cycles = end; /* nothing in here wakes it */
+            return -1;
+        }
+        c->asleep = 0;
+    }
     if (c55x_interrupt_waits(c)) {
         u32 at;
         if (c->idling) {
@@ -4989,7 +5267,7 @@ C55xStop c55x_run(C55x *c, u64 budget)
         return (C55xStop)c->stopped;
     }
     for (;;) {
-        if ((c->cycles >= until) | c55x_interrupt_waits(c) | c->idling | (c->pc == c->watch)) {
+        if ((c->cycles >= until) | c55x_interrupt_waits(c) | c->idling | c->asleep | (c->pc == c->watch)) {
             int what;
             if (c->stopped || c->cycles >= end) {
                 break;
@@ -5023,13 +5301,15 @@ struct C55xFast *c55x_fast(C55x *c, struct C55xFast *f)
         if (!f) {
             return NULL;
         }
-        f->idle = c55x_idle_new(f->mark);
+        f->mark = (u8 *)malloc(c->ram_words);
+        f->idle = f->mark ? c55x_idle_new(f->mark) : NULL;
         if (!f->idle) {
+            free(f->mark);
             free(f);
             return NULL;
         }
     }
-    memset(f->mark, 0, sizeof f->mark);
+    memset(f->mark, 0, c->ram_words);
     c->fast = f;
     c->mark = f->mark;
     for (i = 0; i < SLOTS; i++) {
@@ -5044,6 +5324,7 @@ void c55x_fast_free(struct C55xFast *f)
 {
     if (f) {
         free(f->idle);
+        free(f->mark);
         free(f);
     }
 }

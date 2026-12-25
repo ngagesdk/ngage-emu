@@ -48,12 +48,15 @@ enum
     C55X_CDP = 0x27,
     C55X_AC3L = 0x28,
     C55X_DPH = 0x2B,
+    C55X_MDP05 = 0x2C, /* first revision only, see c55x_rev1 */
+    C55X_MDP67 = 0x2D,
     C55X_DP = 0x2E,
     C55X_PDP = 0x2F,
     C55X_BK47 = 0x30,
     C55X_BKC = 0x31,
     C55X_BSA01 = 0x32,
     C55X_BSAC = 0x36,
+    C55X_ST3_REV1 = 0x37, /* ST3 in the first revision */
     C55X_TRN1 = 0x38,
     C55X_BRC1 = 0x39,
     C55X_BRS1 = 0x3A,
@@ -136,7 +139,10 @@ typedef struct C55x
     u32 insn_pc;        /* the one being executed */
     u64 cycles;
 
-    u16 *ram;               /* C55X_RAM_WORDS words */
+    u16 *ram;               /* ram_words words */
+    u32 ram_words;          /* C55X_RAM_WORDS unless changed after c55x_init */
+    int asleep;             /* IDLE stopped the CPU until an interrupt */
+    int rev1;               /* the core's first revision, see c55x_rev1 */
     const u8 *flash;        /* the ADSP's flash, at C55X_FLASH_BYTE */
     u32 flash_size;         /* bytes */
     int fast_return;        /* stack configuration from the reset vector [TRM 4.2] */
@@ -182,6 +188,13 @@ typedef struct C55x
 /* The core in its hardware-reset state [TRM 2.10, Figure 2-16] over the
  * given RAM and flash (both stay the caller's). */
 void c55x_init(C55x *c, u16 *ram, const u8 *flash, u32 flash_size);
+
+/* Makes the core one of the first revision, as the cellular DSP is, with
+ * ram_words words of RAM; after c55x_init, before c55x_fast. [IMG: the
+ * cellular DSP's code] AR0-AR5 share one page register (MDP05, 2Ch) and
+ * AR6-AR7 another (MDP67, 2Dh) in place of ARnH; its ST3_55 bits 0-1 are
+ * acknowledged in 37h; a program fetch outside the RAM uses ext_read. */
+void c55x_rev1(C55x *c, u32 ram_words);
 
 /* Gives the core its decode cache and the tracking of idle loops, after
  * c55x_init: f is from an earlier call, to use again, or NULL. The caller

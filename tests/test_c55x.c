@@ -613,6 +613,12 @@ static const Example examples[] = {
     { "MOV AC0, *AR2+ || AADD #1, T3", 5, { 0x8C, 0x43, 0x70, 0x14, 0x01 }, "AC0=5 AR2=200", "[200]=5 AR2=201 T3=1" },
     { "ASUB #40h, AR4 || PSH AR3, AR4: pushes the new AR4", 5, { 0x14, 0x40, 0xC6, 0x39, 0xBC }, "AR3=1 AR4=50 SP=300", "AR4=10 SP=2FE [2FE]=1 [2FF]=10" },
     { "MOV *AR4, AC0 || AADD #1, AR4: reads at the old AR4", 5, { 0xA0, 0x81, 0x15, 0x01, 0xC4 }, "AR4=200 [200]=7 [201]=8", "AC0=7 AR4=201" },
+    /* the cellular DSP's: dual moves, and its Viterbi decoder's */
+    { "MOV *AR2+, *AR3 || MOV AR2, T3: takes the new AR2", 5, { 0x80, 0x45, 0x84, 0x23, 0xA7 }, "AR2=200 AR3=300 [200]=7", "[300]=7 AR2=201 T3=201" },
+    { "MAXDIFF AC0, AC1, AC2, AC3", 3, { 0x10, 0x8C, 0x70 }, "AC0=50001 AC1=30004 TRN0=8000 TRN1=2", "AC2=50004 AC3=FFFFFE0003 TRN0=4000 TRN1=8001" },
+    { "MINDIFF AC0, AC1, AC2, AC3", 3, { 0x10, 0x8E, 0x70 }, "AC0=50001 AC1=30004", "AC2=30001 AC3=FFFFFE0003 TRN0=8000 TRN1=0" },
+    { "DMAXDIFF AC0, AC1, AC2, AC3, TRN1", 3, { 0x10, 0x8D, 0x71 }, "AC0=5 AC1=7 TRN0=2", "AC2=7 AC3=2 TRN0=2 TRN1=8000" },
+    { "DMINDIFF AC0, AC1, AC2, AC3, TRN0", 3, { 0x10, 0x8F, 0x70 }, "AC0=5 AC1=7 TRN0=2", "AC2=5 AC3=2 TRN0=1" },
     { "XCC TC1 & !TC2, true, controls a pair", 6, { 0x96, 0x69, 0x24, 0x56, 0x5D, 0x05 }, "TC1=1 T1=8 T2=2 AC0=1", "T2=A AC0=100" },
     { "XCC TC1 & !TC2, false, controls a pair", 6, { 0x96, 0x69, 0x24, 0x56, 0x5D, 0x05 }, "T1=8 T2=2 AC0=1", "T2=2 AC0=1" },
 };
@@ -633,6 +639,8 @@ static u16 *named(C55x *c, const char *name, int *at, int *bits)
         { "BSA45", C55X_BSA01 + 2, 0, 16 },
         { "BRC1", C55X_BRC1, 0, 16 },
         { "BRS1", C55X_BRS1, 0, 16 },
+        { "TRN0", C55X_TRN0, 0, 16 },
+        { "TRN1", C55X_TRN1, 0, 16 },
         { "ACOV0", C55X_ST0, 10, 1 },
         { "ACOV1", C55X_ST0, 9, 1 },
         { "ACOV2", C55X_ST0, 15, 1 },
@@ -731,6 +739,53 @@ static void test_examples(void)
         }
         CHECK_EQ(e->what, c.pc, 0x1000u + e->n);
         state(&c, e, e->after, 1);
+    }
+    free(ram);
+}
+
+/* Block repeats that end with a single repeat, and two that end at the same
+ * instruction, as the cellular DSP's program has them. */
+static void test_loops(void)
+{
+    static const u8 single[] = {
+        0x16, 0x00, 0x29, /* 1000 MOV #2, BRC0 */
+        0x4A, 0x84,       /* 1003 RPTBLOCAL 1009h */
+        0x40, 0x13,       /* 1005 ADD #1, AC3 */
+        0x4C, 0x03,       /* 1007 RPT #3 */
+        0x40, 0x12,       /* 1009 ADD #1, AC2 */
+        0x4A, 0x7E,       /* 100B B 100Bh */
+    };
+    static const u8 both[] = {
+        0x16, 0x00, 0x29, /* 1000 MOV #2, BRC0 */
+        0x16, 0x00, 0x1A, /* 1003 MOV #1, BRC1 */
+        0x4A, 0x86,       /* 1006 RPTBLOCAL 100Eh */
+        0x40, 0x13,       /* 1008 ADD #1, AC3 */
+        0x4A, 0x82,       /* 100A RPTBLOCAL 100Eh */
+        0x40, 0x12,       /* 100C ADD #1, AC2 */
+        0x40, 0x26,       /* 100E ADD #2, T2 */
+        0x4A, 0x7E,       /* 1010 B 1010h */
+    };
+    static const struct
+    {
+        const u8 *code;
+        u32 n, end, t2;
+        u32 ac2;
+    } runs[] = { { single, sizeof single, 0x100B, 0, 12 }, { both, sizeof both, 0x1010, 12, 6 } };
+    u16 *ram = (u16 *)malloc(C55X_RAM_WORDS * sizeof *ram);
+    u32 i, k;
+    for (i = 0; ram && i < 2; i++) {
+        C55x c;
+        memset(ram, 0, C55X_RAM_WORDS * sizeof *ram);
+        c55x_init(&c, ram, NULL, 0);
+        for (k = 0; k < runs[i].n; k++) {
+            ram[0x800 + k / 2] |= (u16)(runs[i].code[k] << (k & 1 ? 0 : 8));
+        }
+        c.pc = 0x1000;
+        CHECK_EQ("loops run", c55x_run(&c, 200), C55X_STOP_BUDGET);
+        CHECK_EQ("loops end", c.pc, runs[i].end);
+        CHECK_EQ("passes of the outer loop", (u32)c55x_ac(&c, 3), 3);
+        CHECK_EQ("passes of the inner one", (u32)c55x_ac(&c, 2), runs[i].ac2);
+        CHECK_EQ("its last instruction", c.mmr[C55X_T0 + 2], runs[i].t2);
     }
     free(ram);
 }
@@ -903,5 +958,6 @@ void test_c55x(void)
     ng_adsp_free(&d);
 
     test_examples();
+    test_loops();
     test_fast();
 }
