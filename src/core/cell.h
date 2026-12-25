@@ -84,6 +84,19 @@ u64 ng_cell_next(const NgCell *c);
 /* The TDMA frame number of the frame running at the last ng_cell_run. */
 u32 ng_cell_fn(const NgCell *c);
 
+/* For the DSP's real program (air.c): the 23 octets of the control channel
+ * block that starts in frame fn on timeslot tn; 0 if none does. To be asked
+ * once for each. */
+int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23]);
+
+/* An access burst with this value arrived in frame fn. */
+void ng_cell_access(NgCell *c, u32 fn, u8 ra);
+
+/* Which burst of a block the phone sends in frame fn on timeslot tn, 0 to
+ * 3; -1 where the cell listens to nothing. And the block, once whole. */
+int ng_cell_uplink_burst(u32 fn, u32 tn);
+void ng_cell_uplink(NgCell *c, const u8 blk[23]);
+
 /* SCH information for frame fn: BSIC, T1, T2 and T3' (44.018 9.1.30). */
 void ng_cell_sch(u8 out[4], u8 bsic, u32 fn);
 

@@ -171,6 +171,8 @@ static const u8 imm_assign[BLOCK] = {
     FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL
 };
 
+#define SACCH_POWER 5u /* the phone's ordered power level, 33 dBm */
+
 /* LAPDm fill frame: SAPI 0 command, UI, no information. */
 static const u8 l2_fill[BLOCK] = { 0x01, 0x03, 0x01, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL,
                                    FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL, FILL };
@@ -368,9 +370,97 @@ static void packet_block(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
     }
 }
 
-/* Frame fn has ended: report what the DSP received in it. */
+/* The paging or access-grant block that ends with frame fn. */
+static void paging_block(NgCell *c, u32 fn, u8 blk[BLOCK])
+{
+    memcpy(blk, page_none, BLOCK);
+    if (c->assign_want) {
+        u32 rf = c->access_fn;
+        memcpy(blk, imm_assign, BLOCK);
+        if ((c->ra & 0xF0u) == 0x70u) { /* one-phase packet access */
+            ng_gprs_assign_uplink(&c->gprs, blk, NG_CELL_ARFCN, NG_CELL_BSIC);
+        }
+        blk[7] = c->ra;
+        blk[8] = (u8)(((rf / 1326u) % 32u) << 3 | ((rf % 51u) >> 3));
+        blk[9] = (u8)(((rf % 51u) & 7u) << 5 | (rf % 26u));
+        c->assign_want = 0;
+    } else if (ng_gprs_waiting(&c->gprs) && !c->pdch && !c->access_want &&
+               (!c->gprs.ul || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
+        /* Data for a phone that is idle. */
+        memcpy(blk, imm_assign, BLOCK);
+        ng_gprs_assign_downlink(&c->gprs, blk, NG_CELL_ARFCN, NG_CELL_BSIC);
+    }
+}
+
+/* The slow associated channel's block (44.018 9.1.37 and 9.1.40): the
+ * ordered power level and timing advance, then system information 5 or 6 in
+ * a LAPDm UI frame. */
+static void sacch_block(u32 fn, u8 blk[BLOCK])
+{
+    static const u8 si5[21] = { 0x03, 0x03, 18u << 2 | 1u, 0x06, 0x1D }; /* no neighbours, as SI 2 */
+    static const u8 si6[14] = {
+        0x03, 0x03, 11u << 2 | 1u, 0x06, 0x1E, 0x00, 0x01, /* cell identity as SI 3 */
+        0x00, 0xF1, 0x10, 0x00, 0x01,                      /* and location area */
+        0x2F, 0xFF                                         /* no DTX, radio link timeout 64; all NCCs */
+    };
+    int six = (fn / 102u) & 1;
+    memset(blk, FILL, BLOCK);
+    blk[0] = SACCH_POWER;
+    blk[1] = 0;
+    memcpy(blk + 2, six ? si6 : si5, six ? sizeof si6 : sizeof si5);
+}
+
+int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
+{
+    u32 t51 = fn % 51u;
+    if (tn == 0 && t51 == 2u) {
+        memcpy(blk, bcch_block(fn), BLOCK);
+        return 1;
+    }
+    if (tn == 0 && t51 >= 6u && t51 < 50u && (t51 % 10u == 2u || t51 % 10u == 6u)) {
+        paging_block(c, fn + 3u, blk);
+        return 1;
+    }
+    if (tn == 1 && t51 == 0u) { /* subchannel 0 of the SDCCH/8 */
+        if (c->dl_n) {
+            memcpy(blk, c->dl[c->dl_head], BLOCK);
+            c->dl_head = (u8)((c->dl_head + 1u) % NG_CELL_DLQ);
+            c->dl_n--;
+        } else {
+            memcpy(blk, l2_fill, BLOCK);
+        }
+        return 1;
+    }
+    if (tn == 1 && fn % 102u == 32u) {
+        sacch_block(fn, blk);
+        return 1;
+    }
+    return 0;
+}
+
+void ng_cell_access(NgCell *c, u32 fn, u8 ra)
+{
+    c->ra = ra;
+    c->access_fn = fn;
+    c->assign_want = 1;
+    c->dl_n = 0;
+    c->lu = 0;
+}
+
+int ng_cell_uplink_burst(u32 fn, u32 tn)
+{
+    u32 t51 = fn % 51u;
+    if (tn == 1 && t51 >= 15u && t51 < 19u) {
+        return (int)(t51 - 15u);
+    }
+    return -1;
+}
+
+void ng_cell_uplink(NgCell *c, const u8 blk[23]) { l2_uplink(c, blk); }
+
 int ng_cell_level(const NgCell *c) { return c->level ? c->level : NG_CELL_LEVEL; }
 
+/* Frame fn has ended: report what the DSP received in it. */
 static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
 {
     u32 t51 = fn % 51u;
@@ -431,28 +521,9 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
             c->sent++;
             send(ctx, OBJ_PH, 0xA0u, pl, sizeof pl);
         } else if (t51 >= 9u && t51 <= 49u && (t51 % 10u == 9u || t51 % 10u == 5u)) {
-            if (c->assign_want) {
-                u8 ia[BLOCK];
-                u32 rf = c->access_fn;
-                memcpy(ia, imm_assign, BLOCK);
-                if ((c->ra & 0xF0u) == 0x70u) { /* one-phase packet access */
-                    ng_gprs_assign_uplink(&c->gprs, ia, NG_CELL_ARFCN, NG_CELL_BSIC);
-                }
-                ia[7] = c->ra;
-                ia[8] = (u8)(((rf / 1326u) % 32u) << 3 | ((rf % 51u) >> 3));
-                ia[9] = (u8)(((rf % 51u) & 7u) << 5 | (rf % 26u));
-                c->assign_want = 0;
-                send_block(c, 0x60, fn - 3u, ia, send, ctx);
-            } else if (ng_gprs_waiting(&c->gprs) && !c->pdch && !c->access_want &&
-                       (!c->gprs.ul || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
-                /* Data for a phone that is idle. */
-                u8 ia[BLOCK];
-                memcpy(ia, imm_assign, BLOCK);
-                ng_gprs_assign_downlink(&c->gprs, ia, NG_CELL_ARFCN, NG_CELL_BSIC);
-                send_block(c, 0x60, fn - 3u, ia, send, ctx);
-            } else {
-                send_block(c, 0x60, fn - 3u, page_none, send, ctx);
-            }
+            u8 blk[BLOCK];
+            paging_block(c, fn, blk);
+            send_block(c, 0x60, fn - 3u, blk, send, ctx);
         }
     }
 }
