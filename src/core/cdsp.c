@@ -112,11 +112,12 @@ enum
     SEQ_OUT = 0x1F     /* see seq_out */
 };
 
-#define RF_BLOCK 16u /* [IMG] pairs of samples per receive interrupt */
-#define RF_PAIR  24u /* cycles of 13 MHz between two pairs, half a bit */
-#define TX_BLOCK 8u  /* samples sent taken over at once */
-#define TX_WORD  12u /* [IMG] cycles of 13 MHz for one, a quarter bit */
-#define TX_LOW   32u /* [IMG] the program is asked for more, 32 at a time */
+#define RF_BLOCK   16u /* [IMG] pairs of samples per receive interrupt */
+#define RF_PAIR    24u /* cycles of 13 MHz between two pairs, half a bit */
+#define SRAM_BYTES ((NG_CDSP_RAM_WORDS - NG_CDSP_SRAM) * 2u)
+#define TX_BLOCK   8u  /* samples sent taken over at once */
+#define TX_WORD    12u /* [IMG] cycles of 13 MHz for one, a quarter bit */
+#define TX_LOW     32u /* [IMG] the program is asked for more, 32 at a time */
 
 /* "Out" instructions, by their bits 16-31. */
 enum
@@ -615,6 +616,9 @@ int ng_cdsp_start(NgCdsp *d, const u8 *dspmem, u32 size, const u8 *flash, u32 fl
     d->cpu.ext_write = ext_write;
     d->cpu.fast_return = 1;
     d->fast = c55x_fast(&d->cpu, NULL);
+    if (size > SRAM_BYTES) {
+        size = SRAM_BYTES;
+    }
     for (i = 0; i + 1 < size; i += 2) {
         d->ram[NG_CDSP_SRAM + ((i / 2) ^ 1)] = (u16)(dspmem[i] | dspmem[i + 1] << 8);
     }
@@ -842,6 +846,15 @@ void ng_cdsp_mdi_write(NgCdsp *d, u32 off, u32 v, int size)
     }
 }
 
-u32 ng_cdsp_sram_read(NgCdsp *d, u32 off, int size) { return get(d, NG_CDSP_SRAM, 1, off, size); }
+/* The ARM9's window goes on past the SRAM; nothing is there [HYP]. */
+u32 ng_cdsp_sram_read(NgCdsp *d, u32 off, int size)
+{
+    return off + (u32)size > SRAM_BYTES ? 0 : get(d, NG_CDSP_SRAM, 1, off, size);
+}
 
-void ng_cdsp_sram_write(NgCdsp *d, u32 off, u32 v, int size) { put(d, NG_CDSP_SRAM, 1, off, v, size); }
+void ng_cdsp_sram_write(NgCdsp *d, u32 off, u32 v, int size)
+{
+    if (off + (u32)size <= SRAM_BYTES) {
+        put(d, NG_CDSP_SRAM, 1, off, v, size);
+    }
+}
