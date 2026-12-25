@@ -309,9 +309,12 @@ jobs:
 
   release:
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.windows-pgo.result == 'success' && needs.linux-tests.result == 'success' &&
-      needs.macos.result == 'success' && needs.device.result == 'success' &&
+      always() && !cancelled() &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.windows-pgo.result == 'success' &&
+      needs.linux-tests.result == 'success' &&
+      needs.macos.result == 'success' &&
+      needs.device.result == 'success' &&
       needs.ngbox.result == 'success' &&
       (needs.macos-arm64-tests.result == 'success' ||
        needs.macos-arm64-tests.result == 'cancelled')
