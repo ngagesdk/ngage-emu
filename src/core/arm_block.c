@@ -88,6 +88,7 @@ typedef struct Jit
     } back[2][256];
     u64 gen;          /* NgBus.gen that live, rd and wr go by */
     u32 idle_pc;      /* ArmCpu.idle_pc that the blocks go by */
+    u32 watch_pc;     /* and ArmCpu.watch_pc */
     u64 fill_at;      /* the first instruction's fetch filled its line: */
     u32 fill_pc;      /* when that was done, for which instruction, */
     int fill;         /* and what it cost */
@@ -385,6 +386,7 @@ int arm_set_engine(ArmCpu *c, ArmEngine engine)
     arm_jit_dlines_gone(c);
     b->gen = c->bus->gen;
     b->idle_pc = c->idle_pc;
+    b->watch_pc = c->watch_pc;
     return 1;
 }
 
@@ -1148,7 +1150,7 @@ static int make(ArmCpu *c, const ArmFastPage *e, u32 pc, u32 thumb, u32 user, u3
     for (n = 0; n < JIT_OPS; n++, at += step) {
         JitOp *o = &ops[n];
         memset(o, 0, sizeof *o);
-        if (at == c->idle_pc) {
+        if ((at == c->idle_pc) | (at == c->watch_pc)) {
             break;
         }
         if (n && !(at & 15u)) {
@@ -1352,8 +1354,9 @@ int arm_jit_run(ArmCpu *c, u64 end)
         (c->fault.count != 0) | (c->fault.load_rate != 0) | (c->fault.once != 0)) {
         return 0;
     }
-    if (b->idle_pc != c->idle_pc) {
+    if ((b->idle_pc != c->idle_pc) | (b->watch_pc != c->watch_pc)) {
         b->idle_pc = c->idle_pc;
+        b->watch_pc = c->watch_pc;
         forget_all(b);
     }
     j->end = end;
@@ -1367,7 +1370,7 @@ int arm_jit_run(ArmCpu *c, u64 end)
         if (b->gen != c->bus->gen) {
             forget_mapping(c, b);
         }
-        if (pc == c->idle_pc) {
+        if ((pc == c->idle_pc) | (pc == c->watch_pc)) {
             return ran;
         }
         live = j->live[user][(pc >> 4) & (ARM_IC_SETS - 1u)];

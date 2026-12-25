@@ -65,6 +65,7 @@ src/core/        emulation core: portable C99, no SDL, no OS headers but in
   cell.*         a simulated GSM cell, as the cellular DSP would receive it
   pnlog.*        a record of the messages between ENOS and the cellular DSP
   testpoint.*    the service manual's test points and their state
+  tasks.*        the Symbian kernel's processes and threads, read from its memory
   gprs.*         the network's side of GPRS on it, down to the phone's IP packets
   c55x.*         TI C55x DSP core (both DSPs' CPU; the cellular one is its first
                  revision)
@@ -85,6 +86,7 @@ src/gui/         ngage-emu-gui, the front-end: a program of its own that starts
   battview.c     the battery model's controls
   faultview.c    injected faults
   pointview.c    the test points
+  taskview.c     the processes and threads
   theme.*        the light and the dark colors
   readings.*     raw analogue readings in volts, kelvin and so on
   layout.*       places for the widgets and panels, by Clay: panels in as many

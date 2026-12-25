@@ -76,6 +76,19 @@ typedef struct GuiClient
     GuiMsgs *msgs;   /* where they go, or NULL */
     GuiPoint point[NG_TESTPOINTS];
     int have_points;
+    NgTasks tasks;              /* the processes, each with its threads after it */
+    int have_tasks, tasks_more; /* more: they did not all fit */
+    /* The share of the CPU each of tasks.task had in the last second or so
+     * of the phone's time, in percent; below 0: not known (yet). */
+    float task_cpu[NG_TASKS_MAX];
+    struct
+    {
+        Uint32 id;
+        Uint64 cycles;
+        float cpu;
+    } task_base[NG_TASKS_MAX]; /* the threads when that second began, and their shares before it */
+    int task_base_n, have_task_base;
+    Uint64 task_base_cycles;
 } GuiClient;
 
 /* Starts connecting to 127.0.0.1:port, again and again until it works or
@@ -110,6 +123,8 @@ int gui_client_ask_level(GuiClient *c);
 int gui_client_level(GuiClient *c, int dbm);
 /* The test points' states. */
 int gui_client_points(GuiClient *c);
+/* The processes and threads. */
+int gui_client_tasks(GuiClient *c);
 int gui_client_pause(GuiClient *c, int pause);
 int gui_client_quit(GuiClient *c);
 

@@ -22,6 +22,7 @@ enum
     ASK_LEVEL,
     ASK_LEVEL_SET,
     ASK_POINTS,
+    ASK_TASKS,
     ASK_OK, /* nothing in the answer */
     ASK_QUIT
 };
@@ -34,7 +35,8 @@ static void drop(GuiClient *c)
     }
     c->asked_n = 0;
     c->setting = c->setting_battery = c->setting_level = 0;
-    c->have_level = c->have_points = 0;
+    c->have_level = c->have_points = c->have_tasks = 0;
+    c->tasks.n = c->tasks_more = c->have_task_base = 0;
     c->len = 0;
     c->have_status = c->have_regs = c->have_sense = c->have_battery = 0;
     c->mem_len = 0;
@@ -82,6 +84,7 @@ int gui_client_sense(GuiClient *c) { return ask(c, ASK_SENSE, "sense\n"); }
 int gui_client_sense_default(GuiClient *c) { return ask(c, ASK_SET, "sense default\n"); }
 int gui_client_ask_battery(GuiClient *c) { return ask(c, ASK_BATTERY, "battery\n"); }
 int gui_client_points(GuiClient *c) { return ask(c, ASK_POINTS, "points\n"); }
+int gui_client_tasks(GuiClient *c) { return ask(c, ASK_TASKS, "tasks\n"); }
 int gui_client_faults(GuiClient *c) { return ask(c, ASK_FAULTS, "faults\n"); }
 int gui_client_pause(GuiClient *c, int pause) { return ask(c, ASK_STATUS, pause ? "pause\n" : "run\n"); }
 int gui_client_quit(GuiClient *c) { return ask(c, ASK_QUIT, "quit\n"); }
@@ -451,6 +454,102 @@ static int take_points(GuiClient *c, const char *s)
     return 1;
 }
 
+/* The threads' shares of the CPU, from what their counts grew by in about a
+ * second of the phone's time; until that is over the last ones stay. */
+static void task_shares(GuiClient *c)
+{
+    const NgTasks *t = &c->tasks;
+    const Uint64 window = c->have_status && c->hz ? c->hz : NG_CPU_MAX_HZ;
+    const int known = t->cycles && c->have_task_base && t->cycles >= c->task_base_cycles;
+    const Uint64 grown = known ? t->cycles - c->task_base_cycles : 0;
+    const int over = grown >= window, stale = grown > 4 * window; /* nobody asked for a while */
+    int i, k, process = -1;
+    for (i = 0; i < t->n; i++) {
+        c->task_cpu[i] = -1.0f;
+        if (t->task[i].state == NG_TASK_PROCESS) {
+            process = i;
+            continue;
+        }
+        for (k = 0; k < c->task_base_n && c->task_base[k].id != t->task[i].id; k++) {
+        }
+        if (over && !stale) {
+            const Uint64 before = k < c->task_base_n ? c->task_base[k].cycles : 0; /* 0: it has started since */
+            const Uint64 own = t->task[i].cycles >= before ? t->task[i].cycles - before : 0;
+            c->task_cpu[i] = (float)((double)own * 100.0 / (double)grown);
+        } else if (known && !stale && k < c->task_base_n) {
+            c->task_cpu[i] = c->task_base[k].cpu;
+        }
+        if (process >= 0 && c->task_cpu[i] >= 0.0f) {
+            c->task_cpu[process] = SDL_max(c->task_cpu[process], 0.0f) + c->task_cpu[i];
+        }
+    }
+    if (known && !over) {
+        return;
+    }
+    c->have_task_base = t->cycles != 0;
+    c->task_base_cycles = t->cycles;
+    c->task_base_n = 0;
+    for (i = 0; i < t->n; i++) {
+        if (t->task[i].state != NG_TASK_PROCESS) {
+            c->task_base[c->task_base_n].id = t->task[i].id;
+            c->task_base[c->task_base_n].cycles = t->task[i].cycles;
+            c->task_base[c->task_base_n++].cpu = c->task_cpu[i];
+        }
+    }
+}
+
+static int take_tasks(GuiClient *c, const char *s)
+{
+    unsigned long long cycles;
+    unsigned shared;
+    int at = 0, n = 0, more;
+    if (SDL_sscanf(s, "ok tasks more=%d cycles=%llu shared=%u%n", &more, &cycles, &shared, &at) != 3) {
+        return 0;
+    }
+    c->tasks.n = 0;
+    s += at;
+    while (*s) {
+        NgTask *t = &c->tasks.task[n];
+        unsigned long long own = 0;
+        unsigned id;
+        int bytes = 0, stack = -1, heap = -1;
+        size_t len;
+        if (n == NG_TASKS_MAX || *s != (n ? '|' : ' ')) {
+            return 0;
+        }
+        s++;
+        SDL_zerop(t);
+        at = 0;
+        if (*s == 'p') {
+            if (SDL_sscanf(s, "p,%u,%d,%n", &id, &bytes, &at) != 2 || !at) {
+                return 0;
+            }
+        } else {
+            if (SDL_sscanf(s, "t,%u,%d,%d,%d,%d,%llu,%d,%n", &id, &t->state, &t->priority, &stack, &heap, &own, &t->current, &at) != 7 || !at) {
+                return 0;
+            }
+            bytes = stack < 0 ? -1 : stack + SDL_max(heap, 0);
+        }
+        t->id = id;
+        t->bytes = bytes;
+        t->stack = stack;
+        t->heap = heap;
+        t->cycles = own;
+        s += at;
+        len = strcspn(s, "|");
+        SDL_strlcpy(t->name, s, SDL_min(len + 1, sizeof t->name));
+        s += len;
+        n++;
+    }
+    c->tasks.n = n;
+    c->tasks.cycles = cycles;
+    c->tasks.shared = shared;
+    c->tasks_more = more;
+    c->have_tasks = 1;
+    task_shares(c);
+    return 1;
+}
+
 /* One answer; 0 when it is not what was asked for. */
 static int answer(GuiClient *c, const char *s)
 {
@@ -493,6 +592,8 @@ static int answer(GuiClient *c, const char *s)
         return take_msgs(c, s) && (!c->msg_more || gui_client_msgs(c));
     case ASK_POINTS:
         return take_points(c, s);
+    case ASK_TASKS:
+        return take_tasks(c, s);
     case ASK_LEVEL:
     case ASK_LEVEL_SET:
         return take_level(c, s);

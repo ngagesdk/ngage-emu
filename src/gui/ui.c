@@ -837,7 +837,7 @@ static void top_bar(GuiApp *a)
 
 void gui_ui(GuiApp *a, int w, int h)
 {
-    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Voltages", "Test points", "Faults", "Messages", "Modem", "Log" };
+    static const char *const tabs[] = { "Launch", "Connections", "Memory", "Tasks", "Voltages", "Test points", "Faults", "Messages", "Modem", "Log" };
     struct nk_context *ctx = a->ctx;
     GuiCell cells[SDL_arraysize(tabs)];
     int i;
@@ -869,6 +869,9 @@ void gui_ui(GuiApp *a, int w, int h)
             break;
         case GUI_TAB_MEMORY:
             gui_memory_tab(a);
+            break;
+        case GUI_TAB_TASKS:
+            gui_tasks_tab(a);
             break;
         case GUI_TAB_VOLTAGES:
             voltages_tab(a);

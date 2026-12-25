@@ -75,6 +75,7 @@ shows 8, 16 or 32 bytes in a row. A click on a panel's title folds it.
 | Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
+| Tasks | The processes and threads that the phone's Symbian kernel has at that moment: each one's state, priority, share of the CPU and memory, see [Tasks](#tasks) |
 | Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. The [battery model](#battery) is switched on and set here. While no phone runs, the next one starts with what is set here |
 | Test points | The test points of the service manual's troubleshooting guide with what each carries at that moment, see [Test points](#test-points) |
 | Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
@@ -100,6 +101,29 @@ Connect reaches an emulator that was started elsewhere with `--monitor`.
 
 The button at the top right changes between the light theme, the default, and
 a dark one. The choice is kept.
+
+### Tasks
+
+What the phone's Symbian kernel runs, five times a second, each process
+followed by its threads. `tools/ngps.py` prints the same list for an emulator
+that runs with `--monitor`. Looking changes nothing: the phone runs the same,
+cycle for cycle.
+
+- CPU % is the share of about the last second of the phone's own time. It is
+  counted at every switch between threads, not sampled. Interrupts, and what
+  the radio side does in them, count for the thread they come in. NULL is the
+  thread that runs when no other has anything to do.
+- Memory is what is committed, in whole 4 KB pages, not how much of it a
+  program uses. A thread has its stack and the heap after it; one without a
+  heap uses another's. A process has its threads' stacks and heaps and its
+  static data. Memory that belongs to no process, such as the font and bitmap
+  server's, is shared and counts only in the sum at the top. The code of
+  programs that were loaded into RAM is not looked at.
+
+It was checked with NEM-4 V3.30, V3.46, V3.47 and V4.03. The tab stays empty
+until the kernel is up, or if a firmware keeps its tasks elsewhere; without a
+known scheduler only the CPU % is missing. See
+[Symbian kernel objects](KERNEL-OBJECTS.md).
 
 ### Test points
 
@@ -532,6 +556,7 @@ msgs N                 ok msgs first=N next=N CYCLE,TICKS,WAY,BYTES ...   from m
 msg BYTES              ok msg                     puts a message in, see Messages
 level [DBM]            ok level DBM               the signal at the phone
 points                 ok points ticks=N J=STATE J=STATE ...   the test points: a level, a rate in Hz, a count, or - for none
+tasks                  ok tasks more=0 cycles=N shared=N TASK|TASK ...   the processes, each followed by its threads
 pause, run             as status
 quit                   ok quit                    ends the run; the state is kept
 ```

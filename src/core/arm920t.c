@@ -1143,6 +1143,9 @@ void arm_reset(ArmCpu *c)
     u32 fw_hook_pc = c->fw_hook_pc, idle_pc = c->idle_pc;
     int (*fw_hook)(struct ArmCpu *, void *) = c->fw_hook;
     void *fw_hook_ctx = c->fw_hook_ctx;
+    u32 watch_pc = c->watch_pc;
+    void (*watch)(struct ArmCpu *, void *) = c->watch;
+    void *watch_ctx = c->watch_ctx;
     u32 bp[ARM_MAX_BP];
     int nbp = c->nbp, dbg = c->dbg, app_wait = c->dbg_app_wait;
     ArmFault fault = c->fault;
@@ -1170,6 +1173,9 @@ void arm_reset(ArmCpu *c)
     c->fw_hook_pc = fw_hook_pc;
     c->fw_hook = fw_hook;
     c->fw_hook_ctx = fw_hook_ctx;
+    c->watch_pc = watch_pc;
+    c->watch = watch;
+    c->watch_ctx = watch_ctx;
     c->idle_pc = idle_pc;
     c->lfsr = 0xACE1u;
     c->st_pc = 1u;
@@ -1375,7 +1381,10 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
         }
 
         /* The PCs with something to do before their instruction. */
-        if ((c->pc == c->idle_pc) | (c->pc == c->fw_hook_pc) | (c->pc == c->fault.pc)) {
+        if ((c->pc == c->idle_pc) | (c->pc == c->fw_hook_pc) | (c->pc == c->fault.pc) | (c->pc == c->watch_pc)) {
+            if (c->watch && c->pc == c->watch_pc) {
+                c->watch(c, c->watch_ctx);
+            }
             if (c->pc == c->fault.pc && c->fault.count && !--c->fault.count) {
                 c->fault.pc = ARM_NO_PC;
                 c->bus->effects++;

@@ -125,6 +125,151 @@ static void test_points(NgMachine *m)
     CHECK_EQ("points: counts start again", point(914), 0);
 }
 
+/* A kernel's lists as docs/KERNEL-OBJECTS.md has them: a process with two
+ * threads, one of them dead, and an empty slot. */
+#define KDATA_PA 0x80000000u
+#define KHEAP_PA 0x80400000u
+
+static u8 kdata[0x7000], kheap[0x1000];
+
+static void put(u32 at, u32 v)
+{
+    u8 *p = at >= KHEAP_PA ? kheap + (at - KHEAP_PA) : kdata + (at - KDATA_PA);
+    p[0] = (u8)v;
+    p[1] = (u8)(v >> 8);
+    p[2] = (u8)(v >> 16);
+    p[3] = (u8)(v >> 24);
+}
+
+static void put_name(u32 obj, u32 at, const char *s)
+{
+    u32 i;
+    put(obj + 0x10u, at);
+    put(at, (u32)strlen(s));
+    for (i = 0; s[i]; i++) {
+        kheap[at - KHEAP_PA + 4u + 2u * i] = (u8)s[i];
+    }
+}
+
+/* A thread's cycles as "tasks" gives them, by what comes before them. */
+static long task_cycles(const char *before)
+{
+    const char *s = strstr(say("tasks\n"), before);
+    return s ? strtol(s + strlen(before), NULL, 10) : -1;
+}
+
+/* The scheduler's switch from thread one to two, run for real. */
+static void test_task_times(NgMachine *m, u32 two)
+{
+    static const u32 code[] = {
+        0xE1A00000u, 0xE1A00000u,              /* nop; nop: still thread one */
+        0xE3A01005u, 0xE5C210FCu, 0xE59F1010u, /* mov r1, #5; strb r1, [r2, #0xFC]; ldr r1, =0x80006740 */
+        0xE5812000u, 0xE5920168u, 0xEE030F10u, /* str r2, [r1]; ldr r0, [r2, #0x168]; mcr p15, 0, r0, c3, c0 */
+        0xEAFFFFFEu, 0,                        /* b . */
+        0x80006740u
+    };
+    static u8 rom_code[0x100];
+    long at_one, at_two, all;
+    u32 i, k;
+    for (i = 0; i < sizeof code / sizeof code[0]; i++) {
+        for (k = 0; k < 4u; k++) {
+            rom_code[4u * i + k] = (u8)(code[i] >> (8u * k));
+        }
+    }
+    ng_bus_map(&m->bus, "kernel", 0x50300000u, sizeof rom_code, rom_code, 0, 1, 1);
+    ng_mon_detach(&mon); /* the next client looks for it again */
+    ng_mon_attach(&mon);
+    say(NG_MON_GREETING "\n");
+    m->cpu.next_pc = 0x50300000u;
+    m->cpu.r[2] = two;
+    check_line("tasks\n", "ok tasks more=0 cycles=0 ");
+    CHECK_EQ("task times: on", mon.times.on, 1);
+    CHECK_EQ("task times: where", m->cpu.watch_pc, 0x50300014u);
+    arm_run(&m->cpu, 1000);
+    CHECK_EQ("task times: switched", kdata[0x6740] | kdata[0x6741] << 8, two & 0xFFFFu);
+    all = strtol(strstr(say("tasks\n"), "cycles=") + 7, NULL, 10);
+    at_one = task_cycles("t,42,5,350,32768,-1,");
+    at_two = task_cycles("t,43,5,-1,-1,-1,");
+    CHECK_EQ("task times: all of them", all, m->cpu.cycles - mon.times.began);
+    CHECK_EQ("task times: none lost", at_one + at_two, all);
+    CHECK_EQ("task times: the first until the switch", at_one > 0 && at_one < 200, 1);
+    arm_run(&m->cpu, 500);
+    CHECK_EQ("task times: it stands still", task_cycles("t,42,5,350,32768,-1,"), at_one);
+    CHECK_EQ("task times: the second goes on", task_cycles("t,43,5,-1,-1,-1,") >= at_two + 500, 1);
+    put(two + 0x98u, 44); /* another thread in its place counts from 0 */
+    m->cpu.next_pc = 0x50300008u;
+    arm_run(&m->cpu, 100);
+    CHECK_EQ("task times: a new thread", task_cycles("t,44,5,-1,-1,-1,") < 300, 1);
+    ng_mon_detach(&mon);
+    CHECK_EQ("task times: off without a client", m->cpu.watch == NULL && !m->cpu.watch_pc && !mon.times.on, 1);
+    ng_mon_attach(&mon);
+    say(NG_MON_GREETING "\n");
+}
+
+static void test_tasks(NgMachine *m)
+{
+    const u32 pcon = KHEAP_PA + 0x20u, tcon = pcon + 0x20u, ccon = tcon + 0x20u, slots = ccon + 0x20u;
+    const u32 process = KHEAP_PA + 0x200u, one = process + 0x200u, two = one + 0x200u, chunk = two + 0x200u;
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n"); /* no memory there at all */
+    ng_bus_map(&m->bus, "kdata", KDATA_PA, sizeof kdata, kdata, 1, 1, 1);
+    ng_bus_map(&m->bus, "kheap", KHEAP_PA, sizeof kheap, kheap, 1, 1, 1);
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n"); /* the kernel is not up */
+
+    put(0x80000398u, pcon);
+    put(pcon + 0x08u, 1);
+    put(pcon + 0x10u, slots);
+    put(slots, process);
+    put(process + 0x0Cu, pcon);
+    put(process + 0x78u, 41);
+    put_name(process, KHEAP_PA + 0xC00u, "C32|exe");
+
+    put(0x8000039Cu, tcon);
+    put(tcon + 0x08u, 3);
+    put(tcon + 0x10u, slots + 0x10u);
+    put(slots + 0x10u, one);
+    put(slots + 0x18u, two);
+    put(one + 0x0Cu, tcon);
+    put(one + 0x18u, process);
+    put(one + 0x2Cu, chunk);
+    put(one + 0x98u, 42);
+    put(one + 0xFCu, 0xABCDEF05u); /* the state is the low byte */
+    put(one + 0x10Cu, 350);
+    put_name(one, KHEAP_PA + 0xC40u, "DBMS server");
+    put(two + 0x0Cu, tcon);
+    put(two + 0x18u, process);
+    put(two + 0x98u, 43);
+    put(two + 0xFCu, 6);
+    put(two + 0x10Cu, 0xFFFFFFFFu);
+
+    put(0x800003A0u, ccon);
+    put(ccon + 0x08u, 1);
+    put(ccon + 0x10u, slots + 0x20u);
+    put(slots + 0x20u, chunk);
+    put(chunk + 0x0Cu, ccon);
+    put(chunk + 0x14u, process);
+    put(chunk + 0x18u, 0x8000);
+    put(chunk + 0x20u, 0x2000);
+
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n"); /* no current thread yet */
+    put(0x80006740u, one);
+    /* one with stack and heap; none of this firmware's scheduler, so no CPU time */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0 p,41,32768,C32?exe|t,42,5,350,8192,24576,0,1,DBMS server|t,43,6,-1,-1,-1,0,0,\n");
+    CHECK_EQ("tasks: looked for once", mon.times.failed, 1);
+    put(0x80006740u, process); /* not a thread: not this layout */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n");
+    put(0x80006740u, one);
+    put(tcon + 0x08u, 0x10000); /* nor with that many */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n");
+    put(tcon + 0x08u, 3);
+    check_line("tasks 1\n", "err ");
+
+    put(chunk + 0x20u, 0xFFFFFFFFu); /* all stack */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0 p,41,32768,C32?exe|t,42,5,350,32768,-1,0,1,");
+    put(chunk + 0x14u, 0); /* nobody's */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=32768 p,41,0,");
+    test_task_times(m, two);
+}
+
 void test_monitor(void)
 {
     NgMachine *m = (NgMachine *)calloc(1, sizeof *m);
@@ -249,6 +394,7 @@ void test_monitor(void)
     CHECK_EQ("monitor: still recorded after a reset", m->asic.pn_log == &mon.pn, 1);
 
     test_points(m);
+    test_tasks(m);
 
     /* running and not */
     check_line("pause\n", "ok status state=paused ");

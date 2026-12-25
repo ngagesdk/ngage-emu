@@ -31,6 +31,7 @@
  *   msg BYTES              ok msg
  *   level [DBM]            ok level DBM
  *   points                 ok points ticks=N J=STATE J=STATE ...
+ *   tasks                  ok tasks more=0 cycles=N shared=N [TASK|TASK ...]
  *   pause, run             as status
  *   quit                   ok quit
  *
@@ -43,6 +44,15 @@
  * points gives the service manual's test points by their J numbers
  * (testpoint.h): 0 or 1 for a level, a raw reading, a rate in Hz or a
  * count, as each one's kind says, and "-" for one without a state now.
+ *
+ * tasks gives the Symbian kernel's processes, each followed by its threads
+ * (tasks.h): "p,ID,BYTES,NAME" and
+ * "t,ID,STATE,PRIORITY,STACK,HEAP,CYCLES,CURRENT,NAME". The three sizes are
+ * bytes committed, -1 for none; "|" in a name becomes "?". There are none
+ * while the kernel is not up. more=1: there are others that did not fit.
+ * The first "tasks" starts the counting of CPU time: cycles is the CPU's
+ * since then (0: not counted), CYCLES the thread's share of it. shared:
+ * bytes in chunks that belong to no process.
  *
  * With the battery model on, "adc 9, 10, 12" and "zocus" are refused: they
  * are its to set. on=0: the readings are fixed ones.
@@ -61,6 +71,7 @@
 
 #include "machine.h"
 #include "pnlog.h"
+#include "tasks.h"
 #include "testpoint.h"
 
 #define NG_MON_GREETING "NGMON 1"
@@ -82,7 +93,8 @@ typedef struct NgMonitor
     int quit;    /* "quit" was sent: end the run */
     /* Set by the host. */
     int debugger, stopped;
-    NgPnLog pn; /* filled in while the monitor is there */
+    NgTaskTimes times; /* from the first "tasks" until the client goes */
+    NgPnLog pn;        /* filled in while the monitor is there */
 } NgMonitor;
 
 void ng_mon_init(NgMonitor *mon, NgMachine *m, NgMonSend send, void *ctx);

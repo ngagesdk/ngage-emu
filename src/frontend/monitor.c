@@ -30,6 +30,7 @@ void ng_mon_detach(NgMonitor *mon)
 {
     ng_mon_attach(mon);
     mon->paused = 0;
+    ng_task_times_stop(&mon->times, &mon->m->cpu);
 }
 
 NG_PRINTF(2, 3)
@@ -316,6 +317,40 @@ static void reply_points(NgMonitor *mon)
     reply(mon, "ok points ticks=%llu%s", (unsigned long long)mon->m->asic.clock32k, text);
 }
 
+static void reply_tasks(NgMonitor *mon)
+{
+    static NgTasks tasks; /* one monitor at a time, on one thread */
+    char text[NG_MON_LINE - 64u], one[160], *p;
+    size_t n;
+    int i, len, count;
+    ng_task_times_start(&mon->times, &mon->m->cpu);
+    count = ng_tasks_read(&mon->m->cpu, &tasks, &mon->times);
+    n = (size_t)snprintf(text, sizeof text, "ok tasks more=0 cycles=%llu shared=%lu", (unsigned long long)tasks.cycles,
+                         (unsigned long)tasks.shared);
+    for (i = 0; i < count; i++) {
+        const NgTask *t = &tasks.task[i];
+        if (t->state == NG_TASK_PROCESS) {
+            len = snprintf(one, sizeof one, "%cp,%lu,%ld,%s", i ? '|' : ' ', (unsigned long)t->id, (long)t->bytes, t->name);
+        } else {
+            len = snprintf(one, sizeof one, "%ct,%lu,%d,%d,%ld,%ld,%llu,%d,%s", i ? '|' : ' ', (unsigned long)t->id, t->state,
+                           t->priority, (long)t->stack, (long)t->heap, (unsigned long long)t->cycles, t->current, t->name);
+        }
+        if (n + (size_t)len >= sizeof text) {
+            break;
+        }
+        for (p = one + 1; (p = strchr(p, '|')) != NULL;) {
+            *p = '?';
+        }
+        memcpy(text + n, one, (size_t)len);
+        n += (size_t)len;
+    }
+    if (i < count || count == NG_TASKS_MAX) {
+        text[sizeof "ok tasks more=" - 1u] = '1';
+    }
+    text[n++] = '\n';
+    mon->send(mon->ctx, text, n);
+}
+
 static void cmd_level(NgMonitor *mon, const char *dbm)
 {
     NgCell *c = &mon->m->asic.cell;
@@ -379,6 +414,8 @@ static void command(NgMonitor *mon, char *line)
         cmd_level(mon, word[1]);
     } else if (!strcmp(word[0], "points") && n == 1) {
         reply_points(mon);
+    } else if (!strcmp(word[0], "tasks") && n == 1) {
+        reply_tasks(mon);
     } else if (!strcmp(word[0], "regs") && n == 1) {
         reply_regs(mon);
     } else if (!strcmp(word[0], "mem")) {

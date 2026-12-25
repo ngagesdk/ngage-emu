@@ -18,6 +18,7 @@ enum
     GUI_TAB_LAUNCH,
     GUI_TAB_CONN,
     GUI_TAB_MEMORY,
+    GUI_TAB_TASKS,
     GUI_TAB_VOLTAGES,
     GUI_TAB_POINTS,
     GUI_TAB_FAULTS,
@@ -228,6 +229,9 @@ void gui_conn_close(GuiApp *a);
 
 /* pointview.c */
 void gui_points_tab(GuiApp *a);
+
+/* taskview.c */
+void gui_tasks_tab(GuiApp *a);
 
 /* faultview.c */
 void gui_faults_tab(GuiApp *a);

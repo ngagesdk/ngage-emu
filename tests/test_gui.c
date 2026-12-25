@@ -240,6 +240,42 @@ static void test_readings(void)
         }                                              \
     } while (0)
 
+/* The least that tasks.c takes for a kernel. */
+static void map_tasks(NgMachine *m)
+{
+    static u8 data[0x7000];
+    static const u32 set[][2] = {
+        { 0x398, 0x1000 }, { 0x39C, 0x1020 }, { 0x3A0, 0x1040 }, { 0x6740, 0x1400 }, /* globals */
+        { 0x1010, 0x1080 },
+        { 0x1030, 0x1084 },
+        { 0x1050, 0x1088 }, /* slots */
+        { 0x1080, 0x1200 },
+        { 0x1084, 0x1400 }, /* a process, a thread */
+        { 0x120C, 0x1000 },
+        { 0x1210, 0x1100 },
+        { 0x140C, 0x1020 },
+        { 0x1418, 0x1200 }
+    };
+    static const char name[] = "A, b";
+    int i, k;
+    for (i = 0; i < (int)SDL_arraysize(set); i++) {
+        for (k = 0; k < 4; k++) {
+            data[set[i][0] + (u32)k] = (u8)((0x80000000u + set[i][1]) >> (8 * k));
+        }
+    }
+    data[0x1008] = data[0x1028] = data[0x1048] = 1;
+    data[0x1200 + 0x78] = 7;
+    data[0x1400 + 0x98] = 8;
+    data[0x1400 + 0xFC] = NG_TASK_RUNNING;
+    memset(data + 0x1400 + 0x10C, 0xFF, 4);
+    data[0x1400 + 0x10C] = (u8)-30;
+    data[0x1100] = 4;
+    for (i = 0; i < 4; i++) {
+        data[0x1104 + 2 * i] = (u8)name[i];
+    }
+    ng_bus_map(&m->bus, "kdata", 0x80000000u, sizeof data, data, 1, 1, 1);
+}
+
 static void test_client(void)
 {
     static GuiClient client;
@@ -340,6 +376,20 @@ static void test_client(void)
     gui_client_fault(&client, "clear");
     UNTIL(client.asked_n == 0);
     CHECK("gui: no faults", client.fault_n, 0);
+
+    /* tasks: none, then a kernel's lists with one process and its thread */
+    CHECK("gui: ask tasks", gui_client_tasks(&client), 1);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: no tasks", client.have_tasks && !client.tasks.n, 1);
+    map_tasks(m);
+    gui_client_tasks(&client);
+    UNTIL(client.asked_n == 0);
+    CHECK("gui: tasks", client.tasks.n, 2);
+    CHECK("gui: a process", client.tasks.task[0].state == NG_TASK_PROCESS && client.tasks.task[0].id == 7 && !strcmp(client.tasks.task[0].name, "A, b"), 1);
+    CHECK("gui: its thread", client.tasks.task[1].state == NG_TASK_RUNNING && client.tasks.task[1].id == 8 && client.tasks.task[1].current, 1);
+    CHECK("gui: thread without name or memory", !client.tasks.task[1].name[0] && client.tasks.task[1].bytes == -1, 1);
+    CHECK("gui: thread's priority", client.tasks.task[1].priority, -30);
+    CHECK("gui: no share of the CPU without counts", client.task_cpu[0] < 0.0f && client.task_cpu[1] < 0.0f, 1);
 
     /* messages with the radio side */
     client.msgs = &msgs;

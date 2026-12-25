@@ -184,6 +184,7 @@ add_library(ngcore STATIC
   src/core/cell.c
   src/core/pnlog.c
   src/core/testpoint.c
+  src/core/tasks.c
   src/core/gprs.c
   src/core/battery.c
   src/core/fault.c
@@ -249,7 +250,7 @@ if(NGEMU_GUI)
   add_library(ngguilibs STATIC src/gui/nk.c src/gui/clay.c)
   target_include_directories(ngguilibs SYSTEM PUBLIC ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer ${clay_SOURCE_DIR})
   target_link_libraries(ngguilibs PUBLIC SDL3::SDL3-static)
-  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/layout.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/modemview.c src/gui/msgname.c
+  add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/layout.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/taskview.c src/gui/modemview.c src/gui/msgname.c
     src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/frontend/atcmd.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
   target_link_libraries(ngage-emu-gui PRIVATE ngcore ngguilibs SDL3::SDL3-static SDL3_net::SDL3_net-static)

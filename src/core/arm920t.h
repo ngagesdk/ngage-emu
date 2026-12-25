@@ -273,6 +273,13 @@ typedef struct ArmCpu
     int (*fw_hook)(struct ArmCpu *c, void *ctx);
     void *fw_hook_ctx;
 
+    /* An onlooker (tasks.c): called before the instruction at watch_pc
+     * runs. It changes nothing, and the run is the same with it, cycle for
+     * cycle. NULL: none. */
+    u32 watch_pc;
+    void (*watch)(struct ArmCpu *c, void *ctx);
+    void *watch_ctx;
+
     /* Idle skip (arm920t.c): a PC where the software polls for something
      * that only an event outside the CPU brings (machine.c: ENOS's idle
      * loop); 0 = none. Passes of a loop through it that cannot differ

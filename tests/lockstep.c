@@ -8,6 +8,7 @@
  * a tool and not one of the tests ctest runs. */
 #include "log.h"
 #include "machine.h"
+#include "tasks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +26,8 @@ typedef struct Press
 
 static Press presses[MAX_PRESSES];
 static int npresses;
+
+static NgTaskTimes times; /* --tasks: the faster engine's, or the only one's */
 
 static FILE *open_file(const char *path, const char *mode)
 {
@@ -210,6 +213,8 @@ static void usage(void)
                     "  --slice N       slices of 1 to N cycles, at random (default 20000)\n"
                     "  --press C KEY   hold the key with that number (keys.h) for 100 ms from C\n"
                     "  --engine NAME   interpreter or jit (default)\n"
+                    "  --tasks         count the threads' CPU time meanwhile (tasks.h), in the\n"
+                    "                  second phone only, or in the one of --time\n"
                     "  --time          run alone, print the speed and the state's hash\n"
                     "  --screen FILE   write the screen as a PPM file at the end\n");
 }
@@ -234,7 +239,7 @@ int main(int argc, char **argv)
 {
     const char *flash_path = NULL, *adsp_path = NULL, *screen = NULL;
     u64 cycles = 2000000000u, from = 0, max_slice = 20000, checked = 0;
-    int i, alone = 0, code = 0;
+    int i, alone = 0, code = 0, count = 0;
     size_t size = 0, adsp_size = 0;
     u8 *flash, *adsp = NULL;
     NgMachine *a, *b = NULL;
@@ -254,6 +259,8 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "--engine") && i + 1 < argc) {
             i++;
             engine = !strcmp(argv[i], "interpreter") ? ARM_ENGINE_INTERPRETER : ARM_ENGINE_JIT;
+        } else if (!strcmp(argv[i], "--tasks")) {
+            count = 1;
         } else if (!strcmp(argv[i], "--time")) {
             alone = 1;
         } else if (!strcmp(argv[i], "--screen") && i + 1 < argc) {
@@ -294,6 +301,9 @@ int main(int argc, char **argv)
         clock_t t = clock(), last = t;
         u64 mark = 0;
         while (a->cpu.cycles < cycles && slice(a, 1000000u) == ARM_STOP_BUDGET) {
+            if (count) {
+                ng_task_times_start(&times, &a->cpu);
+            }
             if (a->cpu.cycles - mark >= 500000000u) {
                 clock_t now = clock();
                 printf("%6llu M cycles: %.2f s for the last %llu M (idle so far %llu M)\n",
@@ -316,6 +326,9 @@ int main(int argc, char **argv)
             int bad = compare_cpu(&a->cpu, &b->cpu) | differ("stop", (u64)sa, (u64)sb);
             if (a->cpu.cycles - mark >= 1000000u) {
                 mark = a->cpu.cycles;
+                if (count) {
+                    ng_task_times_start(&times, &b->cpu);
+                }
                 bad |= compare_mem(&a->cpu, &b->cpu);
                 if (++checked % 100u == 0) {
                     bad |= differ("memory, flash or screen", machine_hash(a), machine_hash(b));
@@ -340,6 +353,19 @@ int main(int argc, char **argv)
     if (adsp) {
         printf("the audio DSP ran %llu M cycles and sent %llu words to its DAC\n",
                (unsigned long long)(a->adsp.cpu.cycles / 1000000u), (unsigned long long)a->adsp.dac_words);
+    }
+    if (count) {
+        static NgTasks tasks;
+        u64 all = 0;
+        ng_tasks_read(alone ? &a->cpu : &b->cpu, &tasks, &times);
+        for (i = 0; i < tasks.n; i++) {
+            all += tasks.task[i].cycles;
+            if (tasks.task[i].cycles * 200u >= tasks.cycles && tasks.cycles) {
+                printf("  %5.1f %%  %s\n", (double)tasks.task[i].cycles * 100.0 / (double)tasks.cycles, tasks.task[i].name);
+            }
+        }
+        printf("counted %llu of %llu M cycles for threads that still exist\n", (unsigned long long)(all / 1000000u),
+               (unsigned long long)(tasks.cycles / 1000000u));
     }
     if (screen) {
         save_screen(a, screen);

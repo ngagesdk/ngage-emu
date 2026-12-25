@@ -292,6 +292,9 @@ void gui_run_poll(GuiApp *a)
         if (a->tab == GUI_TAB_POINTS) {
             gui_client_points(c);
         }
+        if (a->tab == GUI_TAB_TASKS) {
+            gui_client_tasks(c);
+        }
         if (a->tab == GUI_TAB_FAULTS) {
             gui_client_faults(c);
         }
