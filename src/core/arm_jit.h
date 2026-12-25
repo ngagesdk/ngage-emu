@@ -112,7 +112,6 @@ typedef struct JitDTable
     u32 key[JIT_DLINES];
     u64 host[JIT_DLINES];
     u32 pages[JIT_DLINES / 64u]; /* for each KB of the table, which pages may have lines in it (page_bit) */
-    u32 hosts;                   /* which 2 MB of the host's memory they may be in (host_bit) */
 } JitDTable;
 
 #define JIT_JUMPS 16384u
@@ -162,7 +161,6 @@ void arm_jit_line_filled(ArmCpu *c, u32 set, u32 way);           /* an I-cache l
 void arm_jit_lines_gone(ArmCpu *c);                              /* lines may have left the I-cache */
 void arm_jit_page_gone(ArmCpu *c, int fetch, u32 mva, u32 mask); /* a TLB may no longer hold this */
 void arm_jit_page_back(ArmCpu *c, u32 va, int user, u32 mask);   /* the I-TLB translates va's page (again) */
-void arm_jit_host_gone(ArmCpu *c, const u8 *host, u32 size);     /* this memory may no longer be read directly */
 void arm_jit_dline_gone(ArmCpu *c, u32 mva);                     /* a line left the D-cache */
 void arm_jit_dline_clean(ArmCpu *c, u32 mva);                    /* it is no longer dirty */
 void arm_jit_dlines_gone(ArmCpu *c);                             /* all of them */

@@ -28,7 +28,8 @@ static int dtlb_holds(const ArmCpu *c, u32 mva)
 /* A page whose TLB entry another refill pushed out must take the full
  * path again (walk, refill, its cycles), not the fast path's memory of
  * it. 70 small pages at 0x100000 through one coarse table, all on the
- * same physical page; 64 others push the first one's entry out. */
+ * same physical page; the first one's entry is made the next victim once
+ * the TLB is full. */
 static void fast_after_eviction(void)
 {
     ArmCpu *c = &rig.cpu;
@@ -50,15 +51,82 @@ static void fast_after_eviction(void)
     (void)arm_read(c, 0x100400, 4, 0); /* not the fast slot of any page below */
     first = c->insn_cycles;
     CHECK_EQ("fast page: first read walks", dtlb_holds(c, 0x100000), 1);
-    for (n = 1; n <= 64; n++) {
+    for (n = 1; n < 64; n++) {
         (void)arm_read(c, 0x100000 + n * 0x1000, 4, 0);
     }
+    CHECK_EQ("fast page: entry still there", dtlb_holds(c, 0x100000), 1);
+    (void)cp15_mcr(c, 0, 10, 0, 0, 0); /* base 0, victim 0 */
+    (void)arm_read(c, 0x100000 + 64 * 0x1000, 4, 0);
     CHECK_EQ("fast page: entry pushed out", dtlb_holds(c, 0x100000), 0);
     c->insn_cycles = 0;
     (void)arm_read(c, 0x100400, 4, 0);
     again = c->insn_cycles;
     CHECK_EQ("fast page: read again walks", dtlb_holds(c, 0x100000), 1);
     CHECK_EQ("fast page: walk cycles again", again, first);
+}
+
+/* The entry the next miss takes, as the lockdown register has it: it waits
+ * for misses until one takes the last entry, then it counts cycles from the
+ * base to the last entry and round again, whatever misses do; a flush of the
+ * whole TLB or a write of the register ends that, dropping a single entry
+ * does not (measured on the N-Gage: cpu13.txt, cpu14.txt). */
+static u32 dvictim(ArmCpu *c)
+{
+    u32 v = 0;
+    (void)cp15_mrc(c, 0, 10, 0, 0, &v);
+    return (v >> 20) & 63u;
+}
+
+static void tlb_victims(void)
+{
+    ArmCpu *c = &rig.cpu;
+    u32 n, wrong = 0, v = 0;
+    memset(&rig, 0, sizeof rig);
+    ng_bus_init(&rig.bus);
+    ng_bus_map(&rig.bus, "ram", 0, TEST_RAM_SIZE, rig.ram, 1, 1, 1);
+    arm_init(c, &rig.bus);
+    put_word(rig.ram + 0x4000 + 4, 0x00008011u); /* 1 MB at 0x100000: coarse table at 0x8000 */
+    for (n = 0; n < 200; n++) {
+        put_word(rig.ram + 0x8000 + 4 * n, 0x0000CFF2u);
+    }
+    c->cp15.ttb = 0x4000;
+    c->cp15.dacr = 3;
+    c->cp15.control |= 1u;
+    ng_bus_changed(&rig.bus);
+
+    (void)cp15_mcr(c, 0, 10, 0, 0, (32u << 26) | (60u << 20));
+    CHECK_EQ("TLB victim: as written", dvictim(c), 60);
+    c->cycles += 1000;
+    CHECK_EQ("TLB victim: waits", dvictim(c), 60);
+    for (n = 0; n < 3; n++) {
+        (void)arm_read(c, 0x100000 + n * 0x1000, 4, 0);
+        wrong += dvictim(c) != 61u + n;
+    }
+    CHECK_EQ("TLB victim: a miss moves it on by one", wrong, 0);
+    (void)arm_read(c, 0x100000, 4, 0);
+    CHECK_EQ("TLB victim: a hit does not", dvictim(c), 63);
+    (void)arm_read(c, 0x103000, 4, 0); /* takes the last entry */
+    CHECK_EQ("TLB victim: last entry taken", c->cp15.dtlb.e[63].mva, 0x103000);
+    /* two cycles ahead, and the read itself took one after the walk */
+    for (n = 0; n < 100; n++) {
+        wrong += dvictim(c) != 32u + (n + 3u) % 32u;
+        c->cycles++;
+    }
+    CHECK_EQ("TLB victim: then it counts cycles", wrong, 0);
+    (void)cp15_mcr(c, 0, 8, 6, 1, 0x103000);
+    c->cycles += 7;
+    CHECK_EQ("TLB victim: dropping one entry changes nothing", dvictim(c), 32u + (100u + 7u + 3u) % 32u);
+    n = (u32)c->insn_cycles;
+    (void)arm_read(c, 0x104000, 4, 0);
+    n = (u32)c->insn_cycles - n; /* the walk and the read's cycle */
+    CHECK_EQ("TLB victim: nor does a miss", dvictim(c), 32u + (110u + n) % 32u);
+    CHECK_EQ("TLB victim: a miss takes the one counted to",
+             c->cp15.dtlb.e[32u + (109u + n) % 32u].mva, 0x104000);
+    (void)cp15_mrc(c, 0, 10, 0, 0, &v);
+    CHECK_EQ("TLB victim: base kept", v >> 26, 32);
+    (void)cp15_mcr(c, 0, 8, 6, 0, 0);
+    c->cycles += 5;
+    CHECK_EQ("TLB victim: a flush sets it to the base", dvictim(c), 32);
 }
 
 /* Domain changes and the fast paths: a page read through domain 1 stays
@@ -132,6 +200,7 @@ void test_mmu(void)
     CHECK_EQ("FAR", rig.cpu.r[12], 0x20000000u);
     CHECK_EQ("stale TLB entry still used", rig.cpu.r[13], 0x5A5A5A5Au);
     fast_after_eviction();
+    tlb_victims();
     fast_after_domain_change();
     peek();
 }

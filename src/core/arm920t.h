@@ -63,6 +63,10 @@ typedef struct ArmTlb
      * which no address matches, for the others. */
     u32 mva[ARM_TLB_ENTRIES], mask[ARM_TLB_ENTRIES];
     u32 lockdown; /* c10: base [31:26], victim [25:20], P [0] */
+    /* Once a miss has taken the last entry the victim counts cycles (cp15.c,
+     * tlb_victim_now): from which cycle. The victim in lockdown is then old. */
+    u32 counting;
+    u64 count_from;
 } ArmTlb;
 
 typedef struct ArmCp15
@@ -108,9 +112,10 @@ typedef struct ArmFastPage
 #define ARM_MEM_BUFFERED 1 /* the page's B bit, with the MMU on */
 
 /* Caches, write buffer and memory timing (arm920t.c, "memory timing").
- * The I-cache holds its lines' contents, so code changed in memory runs as
- * it was until its line is invalidated or replaced. The D-cache is timing
- * only: tags, no data, so memory always holds the newest data. */
+ * Both caches hold their lines' contents. Code changed in memory runs as it
+ * was until its line is invalidated or replaced; data that a DMA channel
+ * wrote stays unseen likewise, and memory does not get a store to a dirty
+ * line before that line is written back. */
 #define ARM_DC_SETS     256 /* 8 KB, 2-way, 16-byte lines [DEV] */
 #define ARM_IC_SETS     512 /* 16 KB, 2-way, 16-byte lines [DEV] */
 #define ARM_WB_DEPTH    16  /* write buffer entries (a store each) [DEV] */
@@ -120,6 +125,8 @@ typedef struct ArmMem
 {
     /* Line MVA | 1 when valid; D-cache: | 2 when dirty. */
     u32 dtag[ARM_DC_SETS][2];
+    u32 dpa[ARM_DC_SETS][2];      /* where each line goes when it is written back */
+    u8 ddata[2][ARM_DC_SETS][16]; /* the D-cache's lines, by way: see arm_block.c, dline_read */
     u32 itag[ARM_IC_SETS][2];
     u8 idata[ARM_IC_SETS][2][16];                  /* the I-cache's lines, as filled */
     u32 iline;                                     /* MVA of the line the last fetch hit | 1; 0 = none */
@@ -347,6 +354,9 @@ u32 arm_read(ArmCpu *cpu, u32 va, int size, int user);
 int arm_cache_op(ArmCpu *cpu, int crm, int opc2, u32 v);
 /* Drops the I-cache's copy of the line at mva, for a debugger's write. */
 void arm_icache_drop(ArmCpu *cpu, u32 mva);
+/* The byte at mva in the D-cache, with the rest of its line around it, or
+ * NULL: for a debugger. */
+u8 *arm_dcache_peek(ArmCpu *cpu, u32 mva);
 /* An uncached read by the MMU's table walk: its cycles. */
 int arm_walk_cost(ArmCpu *cpu, u32 pa);
 /* A debugger's read through the MMU: no permission check, no TLB fill, no

@@ -109,11 +109,7 @@ static void table_clear(JitDTable *t)
         t->key[k] = JIT_NO_LINE;
     }
     memset(t->pages, 0, sizeof t->pages);
-    t->hosts = 0;
 }
-
-/* Likewise 2 MB pieces of the host's memory. */
-static u32 host_bit(u64 host) { return 1u << ((host >> 21) & 31u); }
 
 /* A set of pages of 1 KB in 32 bits: no if it is not in there, else maybe. */
 static u32 page_bit(u32 mva) { return 1u << (((mva >> 10) * 0x9E3779B1u) >> 27); }
@@ -149,11 +145,13 @@ static void table_set(const ArmCpu *c, JitDTable *t, u32 va, const u8 *host)
 {
     u32 k = (va >> 4) & (JIT_DLINES - 1u);
     t->pages[k / 64u] |= page_bit(cp15_mva(c, va));
-    t->hosts |= host_bit((u64)(uintptr_t)host);
     t->key[k] = va & ~15u;
     t->host[k] = (u64)(uintptr_t)host - va;
 }
 
+/* host: va's byte in ArmMem.ddata. Compiled code does an LDM or STM over
+ * several lines only if they follow each other there as they do in memory,
+ * so ddata has each way in one piece: two lines in the same way do. */
 void arm_jit_dline_read(ArmCpu *c, u32 va, int user, const u8 *host) { table_set(c, &c->jit->rd[user != 0], va, host); }
 
 static int icache_has(const ArmMem *m, u32 mva)
@@ -222,34 +220,6 @@ static void table_drop(const ArmCpu *c, JitDTable *t, u32 mva, u32 mask)
             }
         }
         t->pages[n] = left;
-    }
-}
-
-/* Flash only: nothing to write there. */
-void arm_jit_host_gone(ArmCpu *c, const u8 *host, u32 size)
-{
-    JitDTable *t = c->jit->rd;
-    u64 at = (u64)(uintptr_t)host;
-    u32 k, n, bits = 0, left;
-    for (k = 0; k <= size >> 21; k++) {
-        bits |= host_bit(at + ((u64)k << 21));
-    }
-    for (n = 0; n < 2; n++) {
-        if (!(t[n].hosts & bits)) {
-            continue;
-        }
-        for (left = k = 0; k < JIT_DLINES; k++) {
-            u64 line = t[n].host[k] + t[n].key[k];
-            if (t[n].key[k] == JIT_NO_LINE) {
-                continue;
-            }
-            if (line - at < size) {
-                t[n].key[k] = JIT_NO_LINE;
-            } else {
-                left |= host_bit(line);
-            }
-        }
-        t[n].hosts = left;
     }
 }
 

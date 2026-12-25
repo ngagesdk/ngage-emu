@@ -20,7 +20,7 @@ What has to be emulated is the hardware the ROM talks to:
 | ARM915T core (ARMv4T, ARM + Thumb; the files are still named arm920t) | done, unit-tested |
 | CP15: MMU, 64-entry I/D TLBs, lockdown, FCSE, wait-for-interrupt | done, unit-tested |
 | Instruction timing (ARM9TDMI pipeline, load-use interlocks) | first pass, see ACCURACY.md |
-| I/D caches (16 KB, 64-way) and 16-entry write buffer | next |
+| I/D caches (16 KB and 8 KB, 2-way, with their contents) and 16-entry write buffer | done, measured on a phone |
 | Nokia ASIC: interrupt controller, timers, clock/DPLL, memory controller | discovered from the ROM, one register at a time |
 | LCD controller, 176x208, 12-bit | after the ASIC basics |
 | MMC controller and card (E:): block reads and writes over DMA, a FAT16 card from a folder or zip | first pass, see ACCURACY.md |
@@ -225,7 +225,9 @@ interpreter's 24 s (i5-8250U).
   the line is plain RAM or flash, a store only to a line that is dirty
   already. Everything else (a miss, the write buffer, a device, an abort)
   calls the interpreter's own handler for that instruction, and the block
-  goes on after it if nothing changed that it depends on.
+  goes on after it if nothing changed that it depends on. They read and write
+  the D-cache's own copy of the line, not memory: memory gets a store
+  only when the line is written back.
 - Blocks jump straight to each other once both exist. An indirect jump
   looks its target up in a table.
 

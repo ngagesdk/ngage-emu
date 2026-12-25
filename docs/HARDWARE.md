@@ -1383,7 +1383,7 @@ starts, and 12, 11 and 11 with a divided one.
 | D-TLB miss, section | 48.1 | 48.0 |
 | I-TLB miss, page mapping | 53.1 | 53.0 |
 | D-TLB victim | moves on by one with each miss | the same |
-| I-TLB victim | over eight misses 0x34, 08, 11, 25, 2E, 02, 0B, 1F: steps of 20 and 9 [OPEN] | by one |
+| I-TLB victim | over eight misses 0x34, 08, 11, 25, 2E, 02, 0B, 1F: steps of 20 and 9 | by one then; explained and modelled since ("TLB replacement") |
 | Unaligned LDR, LDM, STR, SWP, Thumb, with alignment checking off | words are taken from the aligned address and an LDR's or SWP's rotated | the same, all results |
 | Flash without the D-cache | 28.4 cycles a word, 25.4 a halfword or byte; in sequence and by LDM no faster, so no bursts | the same (was 24 and 9) |
 | SDRAM without the D-cache | 14.2 a word, 13.3 a halfword, 14 a byte | 14.2, 13.2, 13.2 |
@@ -1396,6 +1396,82 @@ longer on the phone than in the emulator [OPEN].
 the DMA setting and the latch at 0x0C150030, alone, with other instructions
 and with a read behind them. All 21 match the emulator to 0.1 cycle: a
 write takes two ticks less than a read of the same block, as assumed.
+
+### TLB replacement (rounds 13 and 14)
+
+`device/ngbench/tests/cpu13.txt` and `cpu14.txt` read the lockdown registers
+(CP15 c10) between misses that were a known number of cycles apart [DEV].
+Both TLBs follow one rule:
+
+- A flush of the whole TLB (c8, c5 or c6 or c7, 0) sets the victim to the
+  base. A write of the lockdown register sets it as written. Invalidating a
+  single entry leaves it alone.
+- Each miss replaces the victim's entry and moves the victim on by one.
+  Between misses it stands still.
+- Once a miss has taken entry 63, the victim is a free-running counter: it
+  goes on by one every CPU cycle, from the base to 63 and round again, and a
+  miss takes the entry it is at, without disturbing it. The next flush or
+  write of the register ends that.
+
+An MRC that follows such a miss and N NOPs reads base + (N + 2) mod
+(64 - base):
+
+| Base | N = 4 | 5 | 6 | 12 | 40 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0x06 | 07 | 08 | 0E | 2A |
+| 32 | 0x26 | 27 | 28 | 2E | 2A |
+| 56 | 0x3E | 3F | 38 | 3E | 3A |
+
+The steps of 20 and 9 in round 11 were time: the misses were 84 and 73
+cycles apart, and 84 and 73 mod 64 are 20 and 9. [HYP] The D-TLB seemed to move by
+one a miss because it had been flushed shortly before and had not reached
+entry 63.
+
+The emulator gives the same values in all of these, in the flush tests and
+over misses 0 to 47 NOPs further apart (`ivict_sled`, `dvict_sled`). Where the
+counter stands when a test begins depends on what ran before, so there
+only the steps compare. [OPEN] In code that is not in the I-cache yet
+(`ilock_*`, `dlock_*`) the misses come 84 and 73 cycles apart on the phone;
+in the emulator the steps fit 79 and 64: line fills next to a TLB miss
+cost a little less there. [HYP] A miss reads the counter at the end of its
+page table walk; the tests only read the register.
+
+### The D-cache's data (round 13)
+
+The `dd_*` and `dma_*` tests of `cpu13.txt` store to cached lines and read the
+same memory through an uncached alias, with DMA or after cache operations
+[DEV]. The emulator gives the same data in every one:
+
+- A store to a line in the cache stays there. Memory keeps the old words
+  until the line is cleaned or replaced; then all 16 bytes are written, so
+  words that something else changed in memory meanwhile are lost.
+- Invalidating a dirty line without cleaning it loses the store.
+- A load that hits returns the cache's copy even when a DMA channel has
+  written the memory since (`dma_stale`). The new data appear once the line is
+  invalidated.
+- SWP to a cached line stays in the cache too, and SWP that misses fills the
+  line.
+- Code still in a dirty D-cache line is not seen by instruction fetches.
+
+### Cache replacement again (rounds 13 and 14)
+
+[OPEN] More is known now, but no rule fits everything, and the emulator keeps
+round robin in each set for both caches.
+
+- D-cache [DEV]: within one set, the way used last decides, and the victim is
+  the other one, so it is close to LRU. But a hit counts only if the next
+  cycle has no access to the D-cache: load A, then at once C, evicts A;
+  with one NOP between them C evicts B. That is why A B A C missed three
+  times a pass in round 10.
+- A hit in another set directly before the miss changes the choice, and in
+  some orders (X C, X X A C, C X X D) the result differs from run to run. The rules
+  tried so far leave at least 20 of the 103 `dv_*` tests of `cpu14.txt`
+  unexplained.
+- I-cache [DEV]: the short patterns (`ic_*`) fit "the way other than that of
+  the line fetched last, in whichever set". The long loops do not: with that
+  rule a 32 KB loop costs 12.8 cycles more a line in the emulator and a 24 KB
+  loop 15.3, against 16.3 and 14.1 on the phone and 17.1 and 16.3 with
+  round robin.
 
 ## Registers found in the ROM, not read on a phone yet
 
@@ -1451,8 +1527,8 @@ bits never have to clear.
 The set-up also says how the TLBs pick a victim: it writes victim 61 to the
 I-TLB lockdown register and 56 to the D-TLB's (leaving the base), then takes
 the misses for its pages one by one. That only keeps the pages together if
-every miss moves the victim on by one. On a phone the D-TLB's does and the
-I-TLB's does not ("CPU, round 11").
+every miss moves the victim on by one, as it does until a miss has taken
+entry 63 ("TLB replacement").
 
 **Others:**
 

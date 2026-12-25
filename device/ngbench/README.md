@@ -103,7 +103,7 @@ kernel's ticks.
 `tests/cpu.txt` to `cpu8.txt` are the tests behind the measurements in
 docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
-misses, `cpu12` memory without the caches, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
+misses, `cpu12` memory without the caches, `cpu13` what the D-cache holds (with DMA too) and how the TLBs and caches replace entries, `cpu14` more on that, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
 CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma3` the DMA controller (`dma2` was wrong, see its comment). All have been run on a phone.
 
 The memory card's tests are C (`mmcbench.c`), one operation to a test;

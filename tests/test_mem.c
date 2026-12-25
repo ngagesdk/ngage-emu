@@ -1,6 +1,7 @@
 /* The CPU's memory timing (arm920t.c, "memory timing"): caches, write
  * buffer, SDRAM rows and the peripheral bus, against the costs measured
- * on a phone (docs/HARDWARE.md, "CPU and memory timing"). */
+ * on a phone (docs/HARDWARE.md, "CPU and memory timing"), and the caches'
+ * contents. */
 #include "test.h"
 
 #include <string.h>
@@ -122,6 +123,71 @@ static void dcache(void)
     CHECK_EQ("mem: the line is gone", rd(0x1010) > 20, 1);
     CHECK_EQ("mem: invalidate D line", arm_cache_op(c, 6, 1, 0x1010), 5);
     CHECK_EQ("mem: invalidate the I-cache", arm_cache_op(c, 5, 0, 0), 6);
+}
+
+/* What a load gives, and a store: 0x000xxxxx by way of the D-cache,
+ * 0x001xxxxx past it, as a DMA channel sees memory. */
+static u32 get(u32 va)
+{
+    u32 v = arm_read(&rig.cpu, va, 4, 0);
+    rig.cpu.cycles += 100u;
+    return v;
+}
+
+static void put(u32 va, u32 v)
+{
+    arm_write(&rig.cpu, va, v, 4, 0);
+    rig.cpu.cycles += 100u;
+}
+
+/* The D-cache's lines have contents of their own, as on the phone
+ * (device/ngbench tests/cpu13.txt, dd_*). */
+static void dcache_contents(void)
+{
+    ArmCpu *c = &rig.cpu;
+    u32 v = 0;
+    int i;
+    setup();
+    put(0x101000, 0x11);
+    CHECK_EQ("mem: a load fills the line", get(0x1000), 0x11u);
+    put(0x1000, 0x22);
+    CHECK_EQ("mem: a store to it does not reach memory", get(0x101000), 0x11u);
+    CHECK_EQ("mem: but the next load", get(0x1000), 0x22u);
+    CHECK_EQ("mem: and a debugger, that looks at both", arm_peek(c, 0x1000, 4, &v) && v == 0x22u, 1);
+    (void)arm_cache_op(c, 10, 1, 0x1000);
+    CHECK_EQ("mem: cleaning writes it", get(0x101000), 0x22u);
+    put(0x101000, 0x33);
+    CHECK_EQ("mem: memory written behind it: stale", get(0x1000), 0x22u);
+    (void)arm_cache_op(c, 6, 1, 0x1000);
+    CHECK_EQ("mem: until the line is invalidated", get(0x1000), 0x33u);
+    put(0x1000, 0x44);
+    (void)arm_cache_op(c, 6, 1, 0x1000);
+    CHECK_EQ("mem: invalidating a dirty line loses the store", get(0x1000), 0x33u);
+    /* the whole line is written back */
+    put(0x1000, 0x55);
+    put(0x101004, 0x66);
+    for (i = 1; i <= 4; i++) {
+        (void)get(0x1000u * (u32)i + 0x1000u);
+    }
+    CHECK_EQ("mem: a replaced dirty line is written back", get(0x101000), 0x55u);
+    CHECK_EQ("mem: all of it", get(0x101004), 0u);
+    CHECK_EQ("mem: none dirty after", c->mem.dirty, 0);
+    /* stores that miss, and write-through ones, reach memory */
+    put(0x9000, 0x77);
+    CHECK_EQ("mem: a store that misses", get(0x109000), 0x77u);
+    (void)get(0x305010);
+    put(0x305010, 0x88);
+    CHECK_EQ("mem: write-through, memory", get(0x105010), 0x88u);
+    put(0x105010, 0x99);
+    CHECK_EQ("mem: write-through, the line", get(0x305010), 0x88u);
+    /* a debugger's write goes to both */
+    CHECK_EQ("mem: poke", arm_poke(c, 0x305010, 0xAA, 4), 1);
+    CHECK_EQ("mem: poke, the line", get(0x305010), 0xAAu);
+    CHECK_EQ("mem: poke, memory", get(0x105010), 0xAAu);
+    (void)get(0x6000);
+    put(0x6000, 0xBB);
+    (void)arm_cache_op(c, 10, 0, 0);
+    CHECK_EQ("mem: cleaning the whole cache", get(0x106000), 0xBBu);
 }
 
 static void write_buffer(void)
@@ -290,6 +356,7 @@ void test_mem(void)
     icache_contents();
     mrc_back_to_back();
     dcache();
+    dcache_contents();
     write_buffer();
     peripheral_bus();
 }

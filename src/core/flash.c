@@ -181,7 +181,7 @@ static int ensure_ram(NgFlash *f)
 static void bank_changed(NgFlash *f, u32 off)
 {
     off &= ~(FLASH_BANK - 1u);
-    ng_bus_part_changed(f->bus, f, off, FLASH_BANK, contents(f) + off);
+    ng_bus_part_changed(f->bus, f, off, FLASH_BANK);
 }
 
 /* Ends the erase once its time is up. */

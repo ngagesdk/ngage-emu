@@ -233,7 +233,7 @@ static void fast_scan(ArmCpu *c, ArmFastPage *t, u32 mva, u32 mask)
 }
 
 /* NgBus.part_changed */
-static void part_changed(void *ctx, const void *device, u32 off, u32 size, const u8 *host)
+static void part_changed(void *ctx, const void *device, u32 off, u32 size)
 {
     ArmCpu *c = (ArmCpu *)ctx;
     ArmFastPage *t[3];
@@ -251,9 +251,6 @@ static void part_changed(void *ctx, const void *device, u32 off, u32 size, const
                 t[k][n].gen = t[k][n].pa - pa < size ? 0 : t[k][n].gen;
             }
         }
-    }
-    if (c->jit) {
-        arm_jit_host_gone(c, host, size);
     }
 }
 
@@ -334,15 +331,17 @@ static inline void wr_host(u8 *p, u32 v, int size)
  * replacement (RR clear), but the phone's fetch sweeps through 24 and 32 KB
  * fit neither random nor round-robin victims; [HYP] round robin in each
  * set, which matches the 32 KB sweep and code run cold (random with
- * 19-cycle fills matched no better). Instruction fetch misses cost less than data ones from SDRAM and
+ * 19-cycle fills matched no better). What cpu13.txt and cpu14.txt show of
+ * the real rule is in docs/HARDWARE.md, "Cache replacement again". Instruction fetch misses cost less than data ones from SDRAM and
  * more from flash (MEM_IFILL_*). The
  * I-cache keeps each line as it was filled: a store to code that is in it
  * does not reach it, and the old instruction runs until the line is
  * invalidated or replaced, as on the phone [DEV: device/ngbench
- * tests/cpu.txt, smc_*]. Of the D-cache only the tags are kept: memory
- * always holds the newest data, so stale data (DMA, or code fetched while
- * its new version is still in a dirty line) is not modelled. A D-cache read
- * miss fills the line, waiting first for the write buffer and for the
+ * tests/cpu.txt, smc_*]. The D-cache keeps its lines' contents too: a
+ * store to a line in it reaches memory only when the line is written back
+ * (cleaned, or replaced), and what something else writes to memory
+ * meanwhile, a DMA channel say, is not seen until the line is invalidated or
+ * replaced. A D-cache read miss fills the line, waiting first for the write buffer and for the
  * write-back of a dirty victim; the rest of the line is then a hit (no
  * critical-word-first gain was measurable). Stores never allocate: a hit
  * in a write-back page dirties the line, a hit in a write-through page
@@ -608,52 +607,110 @@ static inline int dcache_way(const ArmMem *m, u32 mva)
     return -1;
 }
 
-/* A cacheable read: on a miss, the line fill. */
-static inline void dcache_read(ArmCpu *c, const NgRegion *r, u32 va, u32 pa)
+/* Writes a dirty line's contents to memory; it is clean then. What that
+ * costs is the caller's. */
+static void dline_to_memory(ArmCpu *c, u32 set, u32 way)
 {
     ArmMem *m = &c->mem;
-    u32 mva = mem_mva(c, va);
-    if (dcache_way(m, mva) < 0) {
-        u32 set = (mva >> 4) & (ARM_DC_SETS - 1u);
-        u32 *t = &m->dtag[set][m->dvictim[set]];
-        int dirty = (*t & 3u) == 3u;
+    const u8 *line = m->ddata[way][set];
+    u32 pa = m->dpa[set][way], avail = 0, i;
+    const NgRegion *r;
+    u8 *host = ng_bus_direct_write(c->bus, pa, &avail, &r);
+    m->dtag[set][way] &= ~2u;
+    m->dirty--;
+    c->bus->effects++;
+    if (host && avail >= 16u) {
+        memcpy(host, line, 16);
+        return;
+    }
+    for (i = 0; i < 16u; i += 4u) {
+        ng_bus_write(c->bus, pa + i, ng_rd32le(line + i), 4, NULL);
+    }
+    /* [TRM] no abort: the store that made the line dirty is long done. */
+    if (c->bus->fault && c->strict) {
+        c->stop = ARM_STOP_BUS_FAULT;
+    }
+    c->bus->fault = 0;
+}
+
+/* A cacheable read: the byte at mva in its line, which a miss fills first,
+ * from `host` (the byte at pa) if it is not NULL, else over the bus. NULL if
+ * the bus faults. */
+static inline u8 *dcache_read(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, const u8 *host)
+{
+    ArmMem *m = &c->mem;
+    u32 mva = mem_mva(c, va), set = (mva >> 4) & (ARM_DC_SETS - 1u), i;
+    int way = dcache_way(m, mva);
+    if (way < 0) {
+        u32 *t;
+        u8 *line;
+        int dirty;
+        way = m->dvictim[set];
+        t = &m->dtag[set][way];
+        line = m->ddata[way][set];
+        dirty = (*t & 3u) == 3u;
         m->dvictim[set] ^= 1u;
         if (dirty) {
-            m->dirty--;
+            dline_to_memory(c, set, (u32)way);
         }
         if (c->jit) {
             arm_jit_dline_gone(c, *t & ~15u);
         }
-        *t = (mva & ~15u) | 1u;
+        *t = 0;
         line_fill(c, r, pa, dirty, 0);
+        if (host) {
+            memcpy(line, host - (pa & 15u), 16);
+        } else {
+            for (i = 0; i < 16u; i += 4u) {
+                ng_wr32le(line + i, ng_bus_read(c->bus, (pa & ~15u) + i, 4, NULL));
+                if (c->bus->fault) {
+                    return NULL;
+                }
+            }
+        }
+        m->dpa[set][way] = pa & ~15u;
+        *t = (mva & ~15u) | 1u;
     }
+    return m->ddata[way][set] + (mva & 15u);
 }
 
-/* A store: a hit in a write-back page dirties the line; anything else
- * goes to the write buffer, or straight to memory if unbuffered. */
-static inline void dcache_write(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size, int attr)
+u8 *arm_dcache_peek(ArmCpu *c, u32 mva)
+{
+    int way = (c->cp15.control & CR_C) ? dcache_way(&c->mem, mva) : -1;
+    return way < 0 ? NULL : c->mem.ddata[way][(mva >> 4) & (ARM_DC_SETS - 1u)] + (mva & 15u);
+}
+
+/* A store: a hit in a write-back page dirties the line, and memory does not
+ * get it: the line's byte at mva is returned. Anything else goes to the
+ * write buffer, or straight to memory if unbuffered (NULL). */
+static inline u8 *dcache_write(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, u32 value, int size, int attr)
 {
     if (attr & ARM_MEM_CACHED) {
         ArmMem *m = &c->mem;
         u32 mva = mem_mva(c, va);
         int way = dcache_way(m, mva);
-        if (way >= 0 && (attr & ARM_MEM_BUFFERED)) {
-            u32 *t = &m->dtag[(mva >> 4) & (ARM_DC_SETS - 1u)][way];
-            if (!(*t & 2u)) {
-                *t |= 2u;
-                m->dirty++;
+        if (way >= 0) {
+            u32 set = (mva >> 4) & (ARM_DC_SETS - 1u), *t = &m->dtag[set][way];
+            u8 *line = m->ddata[way][set];
+            wr_host(line + (pa & 15u), value, size);
+            if (attr & ARM_MEM_BUFFERED) {
+                if (!(*t & 2u)) {
+                    *t |= 2u;
+                    m->dirty++;
+                }
+                return line + (mva & 15u);
             }
-            return;
         }
         /* write-through: hit or miss, buffered [TRM] */
         wb_push(c, r, pa, size);
-        return;
+        return NULL;
     }
     if (attr & ARM_MEM_BUFFERED) {
         wb_push(c, r, pa, size);
     } else {
         uncached_write(c, r, pa, size);
     }
+    return NULL;
 }
 
 /* ---- an underfed core (fault.h) ----
@@ -788,22 +845,13 @@ void arm_fetch_line(ArmCpu *c, const ArmFastPage *e, u32 va)
     (void)icache_fetch(c, e->region, va, e->pa | (va & 0x3FFu), e->host.rd + (va & 0x3FFu));
 }
 
-static void mem_read_cost(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, int size, int attr)
+/* A clean of a D-cache line: its cycles. */
+static int dcache_clean(ArmCpu *c, u32 set, u32 way, int invalidate)
 {
-    if (attr & ARM_MEM_CACHED) {
-        dcache_read(c, r, va, pa);
-    } else {
-        uncached_read(c, r, pa, size);
-    }
-}
-
-/* A clean of D-cache line *t: its cycles. */
-static int dcache_clean(ArmCpu *c, u32 *t, int invalidate)
-{
-    ArmMem *m = &c->mem;
+    u32 *t = &c->mem.dtag[set][way];
     int cyc = 8; /* [DEV] */
     if ((*t & 3u) == 3u) {
-        m->dirty--;
+        dline_to_memory(c, set, way);
         cyc += MEM_CLEAN_DIRTY;
     }
     if (c->jit) {
@@ -869,11 +917,13 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
     case 0xA0: /* clean the whole D-cache (TI) [DEV] 8, and 8 a dirty line */
     {
         int cyc = 8 + 8 * m->dirty;
-        for (set = 0; set < ARM_DC_SETS; set++) {
-            m->dtag[set][0] &= ~2u;
-            m->dtag[set][1] &= ~2u;
+        for (set = 0; set < ARM_DC_SETS && m->dirty; set++) {
+            for (way = 0; way < 2; way++) {
+                if (m->dtag[set][way] & 2u) {
+                    dline_to_memory(c, set, (u32)way);
+                }
+            }
         }
-        m->dirty = 0;
         if (c->jit) {
             arm_jit_dlines_clean(c);
         }
@@ -885,10 +935,10 @@ int arm_cache_op(ArmCpu *c, int crm, int opc2, u32 v)
         if (way < 0) {
             return 8;
         }
-        return dcache_clean(c, &m->dtag[(mva >> 4) & (ARM_DC_SETS - 1u)][way], opc2 == 1 && crm == 14);
+        return dcache_clean(c, (mva >> 4) & (ARM_DC_SETS - 1u), (u32)way, opc2 == 1 && crm == 14);
     case 0xA2: /* clean D-cache line (index: set 11:4, way 31) [HYP] */
     case 0xE2: /* clean and invalidate D-cache line (index) [DEV] */
-        return dcache_clean(c, &m->dtag[(v >> 4) & (ARM_DC_SETS - 1u)][v >> 31], crm == 14);
+        return dcache_clean(c, (v >> 4) & (ARM_DC_SETS - 1u), v >> 31, crm == 14);
     case 0xA4: /* drain the write buffer [DEV] at least 5 */
     {
         /* [DEV] waits until the buffer has started its last write, not
@@ -952,11 +1002,17 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host.rd) {
-            mem_read_cost(c, e->region, va, pa, size, e->attr);
-            if (c->jit && (e->attr & ARM_MEM_CACHED)) {
-                arm_jit_dline_read(c, va, user, e->host.rd + (va & 0x3FFu));
+            const u8 *p = e->host.rd + (pa & 0x3FFu);
+            if (e->attr & ARM_MEM_CACHED) {
+                p = dcache_read(c, e->region, va, pa, p);
+                if (c->jit) {
+                    arm_jit_dline_read(c, va, user, p);
+                }
+                p -= va - (va & ~(u32)(size - 1));
+            } else {
+                uncached_read(c, e->region, pa, size);
             }
-            return loaded(c, rd_host(e->host.rd + (pa & 0x3FFu), size));
+            return loaded(c, rd_host(p, size));
         }
         attr = e->attr;
     } else {
@@ -971,10 +1027,15 @@ u32 arm_read(ArmCpu *c, u32 va, int size, int user)
         pa &= ~(u32)(size - 1);
     }
     r = ng_bus_region(c->bus, pa);
-    if (r) {
-        mem_read_cost(c, r, va, pa, size, attr);
+    if (r && (attr & ARM_MEM_CACHED)) {
+        const u8 *p = dcache_read(c, r, va, pa, NULL);
+        v = p ? rd_host(p - (va & (u32)(size - 1)), size) : 0;
+    } else {
+        if (r) {
+            uncached_read(c, r, pa, size);
+        }
+        v = ng_bus_read(c->bus, pa, size, NULL);
     }
-    v = ng_bus_read(c->bus, pa, size, NULL);
     if (!bus_check(c)) {
         if (c->stop != ARM_STOP_BUS_FAULT) {
             data_fault(c, va, 0x8);
@@ -1026,12 +1087,13 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
     if (e->gen == c->bus->gen && e->key == fast_key(va, user)) {
         pa = (e->pa | (va & 0x3FFu)) & ~(u32)(size - 1);
         if (e->host.wr) {
-            dcache_write(c, e->region, va, pa, size, e->attr);
+            const u8 *p = dcache_write(c, e->region, va, pa, value, size, e->attr);
             c->st_end = mem_now(c);
-            if (c->jit && e->attr == (ARM_MEM_CACHED | ARM_MEM_BUFFERED) && dcache_way(&c->mem, mem_mva(c, va)) >= 0) {
-                arm_jit_dline_dirty(c, va, user, e->host.wr + (va & 0x3FFu));
+            if (!p) {
+                wr_host(e->host.wr + (pa & 0x3FFu), value, size);
+            } else if (c->jit) {
+                arm_jit_dline_dirty(c, va, user, p);
             }
-            wr_host(e->host.wr + (pa & 0x3FFu), value, size);
             return;
         }
         attr = e->attr;
@@ -1047,8 +1109,9 @@ void arm_write(ArmCpu *c, u32 va, u32 value, int size, int user)
         pa &= ~(u32)(size - 1);
     }
     r = ng_bus_region(c->bus, pa);
-    if (r) {
-        dcache_write(c, r, va, pa, size, attr);
+    if (r && dcache_write(c, r, va, pa, value, size, attr)) {
+        c->st_end = mem_now(c);
+        return;
     }
     c->st_end = mem_now(c);
     ng_bus_write(c->bus, pa, value, size, NULL);

@@ -4,7 +4,8 @@
  * (programmer's model) and 3 (MMU), and the ARMv4 MMU architecture.
  *
  * The TLBs are modelled as real caches of translations: 64-entry fully
- * associative I and D TLBs with round-robin victim selection and lockdown.
+ * associative I and D TLBs with lockdown and the victim counter measured on
+ * a real N-Gage (tlb_victim_now).
  * A guest that edits page tables without invalidating the TLB therefore
  * sees stale translations, exactly as on hardware. */
 #include "arm920t.h"
@@ -54,6 +55,13 @@ u32 cp15_mva(const ArmCpu *c, u32 va)
 
 /* ---- TLB ---- */
 
+static void tlb_set_victim(ArmTlb *t, u32 victim)
+{
+    t->lockdown = (t->lockdown & ~(63u << 20)) | (victim << 20);
+    t->counting = 0;
+    t->count_from = 0;
+}
+
 static void tlb_invalidate_all(ArmTlb *t)
 {
     int i;
@@ -62,6 +70,7 @@ static void tlb_invalidate_all(ArmTlb *t)
             tlb_drop(t, i);
         }
     }
+    tlb_set_victim(t, t->lockdown >> 26);
 }
 
 static void tlb_invalidate_mva(ArmTlb *t, u32 mva)
@@ -84,17 +93,46 @@ static ArmTlbEntry *tlb_lookup(ArmTlb *t, u32 mva)
     return found < ARM_TLB_ENTRIES ? &t->e[found] : NULL;
 }
 
-static ArmTlbEntry *tlb_victim(ArmTlb *t)
+/* Which entry the next miss replaces [DEV] (device/ngbench, cpu13.txt and
+ * cpu14.txt; both TLBs alike). A flush of the whole TLB sets the victim to
+ * the base, a write of the lockdown register sets it as written, and each
+ * miss moves it on by one. Once a miss has taken the last entry, the victim
+ * no longer waits for misses: it counts CPU cycles, from the base to the
+ * last entry and round again, and a miss takes whatever entry it finds
+ * there. The next flush or write of the register ends that. */
+#define TLB_COUNT_LEAD 2u /* [DEV] cycles it is ahead of the end of the miss */
+
+static inline u64 tlb_now(const ArmCpu *c) { return c->cycles + (u64)c->insn_cycles; }
+
+static u32 tlb_victim_now(const ArmCpu *c, const ArmTlb *t)
 {
     u32 base = (t->lockdown >> 26) & 63u;
-    u32 victim = (t->lockdown >> 20) & 63u;
-    ArmTlbEntry *e = &t->e[victim];
-    victim++;
-    if (victim >= ARM_TLB_ENTRIES) {
-        victim = base;
+    if (!t->counting) {
+        return (t->lockdown >> 20) & 63u;
     }
-    t->lockdown = (t->lockdown & ~(63u << 20)) | (victim << 20);
-    return e;
+    return base + (u32)((tlb_now(c) - t->count_from) % (ARM_TLB_ENTRIES - base));
+}
+
+static ArmTlbEntry *tlb_victim(ArmCpu *c, ArmTlb *t)
+{
+    u32 victim = tlb_victim_now(c, t);
+    if (!t->counting) {
+        if (victim < ARM_TLB_ENTRIES - 1u) {
+            tlb_set_victim(t, victim + 1u);
+        } else {
+            t->counting = 1;
+            t->count_from = tlb_now(c) - TLB_COUNT_LEAD;
+        }
+    }
+    return &t->e[victim];
+}
+
+static u32 tlb_lockdown_read(ArmCpu *c, const ArmTlb *t)
+{
+    if (t->counting) {
+        c->bus->effects++; /* the value depends on the time: no idle loop */
+    }
+    return (t->lockdown & ~(63u << 20)) | (tlb_victim_now(c, t) << 20);
 }
 
 /* ---- translation ---- */
@@ -236,7 +274,7 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
         /* An entry is replaced: the fast paths forget the pages that the
          * old one or the new one covers (arm920t.c), and the idle skip
          * sees that the TLB changed. */
-        e = tlb_victim(tlb);
+        e = tlb_victim(c, tlb);
         if (e->valid) {
             arm_fast_drop(c, access == 2, e->mva, e->mask);
         }
@@ -340,8 +378,20 @@ static int peek_pa(ArmCpu *c, u32 va, u32 *out_pa)
 
 int arm_peek(ArmCpu *c, u32 va, int size, u32 *out)
 {
-    u32 pa;
-    return peek_pa(c, va, &pa) && ng_bus_peek(c->bus, pa, size, out);
+    u32 pa, mva = cp15_mva(c, va), v = 0;
+    const u8 *line = arm_dcache_peek(c, mva);
+    int i;
+    if (!peek_pa(c, va, &pa)) {
+        return 0;
+    }
+    if (!line || (mva & 15u) + (u32)size > 16u) {
+        return ng_bus_peek(c->bus, pa, size, out);
+    }
+    for (i = 0; i < size; i++) {
+        v |= (u32)line[i] << (8 * i);
+    }
+    *out = v;
+    return 1;
 }
 
 int arm_poke(ArmCpu *c, u32 va, u32 value, int size)
@@ -349,7 +399,7 @@ int arm_poke(ArmCpu *c, u32 va, u32 value, int size)
     u32 pa, avail = 0;
     const NgRegion *r;
     int i;
-    u8 *p;
+    u8 *p, *line;
     if (!peek_pa(c, va, &pa)) {
         return 0;
     }
@@ -359,6 +409,10 @@ int arm_poke(ArmCpu *c, u32 va, u32 value, int size)
     }
     for (i = 0; i < size; i++) {
         p[i] = (u8)(value >> (8 * i));
+        line = arm_dcache_peek(c, cp15_mva(c, va) + (u32)i);
+        if (line) {
+            *line = p[i];
+        }
     }
     arm_icache_drop(c, cp15_mva(c, va));
     return 1;
@@ -395,7 +449,7 @@ int cp15_mrc(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 *out)
         *out = (opc2 == 1) ? p->icache_lock : p->dcache_lock;
         return 1;
     case 10:
-        *out = (opc2 == 1) ? p->itlb.lockdown : p->dtlb.lockdown;
+        *out = tlb_lockdown_read(c, (opc2 == 1) ? &p->itlb : &p->dtlb);
         return 1;
     case 13:
         *out = p->fcse_pid;
@@ -475,8 +529,8 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
             return 1;
         } /* wait for interrupt */
         /* Cache and write-buffer operations: these change timing, and
-         * the I-cache's which instructions run (arm920t.c); the D-cache
-         * holds no data. */
+         * the I-cache's which instructions run, the D-cache's what memory
+         * and loads hold (arm920t.c). */
         {
             int cyc = arm_cache_op(c, crm, opc2, v);
             if (cyc < 0) {
@@ -519,12 +573,12 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
         }
         return 1;
     case 10:
-        if (opc2 == 1) {
-            p->itlb.lockdown = v & 0xFFF00001u;
-        } else {
-            p->dtlb.lockdown = v & 0xFFF00001u;
-        }
+    {
+        ArmTlb *t = (opc2 == 1) ? &p->itlb : &p->dtlb;
+        t->lockdown = v & 0xFFF00001u;
+        tlb_set_victim(t, (v >> 20) & 63u);
         return 1;
+    }
     case 13:
         if ((v & 0xFE000000u) != p->fcse_pid) {
             ng_bus_changed(c->bus);

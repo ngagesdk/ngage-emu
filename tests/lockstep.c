@@ -84,6 +84,7 @@ static u64 machine_hash(const NgMachine *m)
     h = hash(h, &m->cpu.cpsr, sizeof m->cpu.cpsr);
     h = hash(h, &m->cpu.cycles, sizeof m->cpu.cycles);
     h = hash(h, m->sdram, 0x01000000u);
+    h = hash(h, m->cpu.mem.ddata, sizeof m->cpu.mem.ddata);
     h = hash(h, m->framebuffer, sizeof m->framebuffer);
     if (m->adsp.ram) {
         h = hash(h, m->adsp.ram, C55X_RAM_WORDS * sizeof m->adsp.ram[0]);
@@ -187,6 +188,8 @@ static int compare_mem(const ArmCpu *a, const ArmCpu *b)
     bad |= (memcmp(a->mem.itag, b->mem.itag, sizeof a->mem.itag) != 0) << 1;
     bad |= (memcmp(a->mem.idata, b->mem.idata, sizeof a->mem.idata) != 0) << 2;
     bad |= (memcmp(a->mem.row, b->mem.row, sizeof a->mem.row) != 0) << 3;
+    bad |= (memcmp(a->mem.ddata, b->mem.ddata, sizeof a->mem.ddata) != 0) << 5;
+    bad |= (memcmp(a->mem.dpa, b->mem.dpa, sizeof a->mem.dpa) != 0) << 6;
     bad |= (memcmp(&a->cp15, &b->cp15, sizeof a->cp15) != 0) << 4;
     if (bad) {
         printf("  caches, SDRAM rows or CP15 differ (%X)\n", (unsigned)bad);
