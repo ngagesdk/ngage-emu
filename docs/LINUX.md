@@ -1,5 +1,9 @@
 # Linux on the N-Gage: is it possible?
 
+The goal is Linux instead of Symbian: in the end a phone that goes from
+power-on to Linux. The memory card, with Symbian as the boot loader, is the way
+to develop it; the flash is where it belongs.
+
 Looked into on 2026-12-27. Short answer: **yes, as far as can be told without
 having done it**. The processor is one that Linux already supports, there is
 enough memory for a small system, and there is a way in that writes nothing to
@@ -20,13 +24,10 @@ Linux' source, [HYP] an assumption.
 | Console | Text on the screen, and the FBUS port as a serial console |
 | Finding faults | The emulator stops at the first unknown register, and has a GDB server and a serial port |
 
-## The way in: Symbian as the boot loader
+## For development: Symbian as the boot loader
 
-Replacing the firmware is the harder way and is not needed. The start-up
-checks sector 0 and two MD5 sums. Changed firmware that passes them can be
-flashed and starts (FLASHING.md, 10, 12.1 and 13), but every try takes a
-flasher box, a mistake leaves a phone that does not start, and Symbian would
-be gone.
+Symbian starts, and is then replaced in memory as a whole. A mistake costs a
+restart, not a flash.
 
 device/ngboot does what HaRET did for Windows CE: a Symbian program on the
 card loads the new system into memory and hands the processor over for good.
@@ -52,6 +53,28 @@ What a phone may do otherwise:
   chips. The phone should have no call or data connection when it starts.
 - **Files.** To Symbian it is as if the battery was pulled. ngboot waits 2 s
   after its last write, but another program could be writing to C: just then.
+
+## The goal: from flash, without Symbian
+
+The start-up code in sector 0 has to stay: a phone with a changed one never
+runs (FLASHING.md 12.1), and it sets up memory, clocks and display anyway. It
+then checks two MD5 sums, which can be made to fit, and jumps to the Symbian
+kernel. That jump is the place to take over: on phone C a branch at the
+kernel's entry (flash 0x321054) ran our own code about 2.6 s after power-on
+[DEV]. From there a small loader copies Linux from flash to SDRAM and starts it
+as ngboot does. Symbian never runs, and the flash it takes, some 20 MB, could
+hold Linux and its files [HYP].
+
+Open before that:
+
+- **Watchdog.** Code started there was switched off 36 s after power-on, though
+  it fed the watchdog (FLASHING.md 12.3). The likely cause is a sequence that
+  Symbian writes to UEM register 0x16 first [HYP]; it has to be tried on a
+  phone.
+- **Clocks and chips** that Symbian's drivers set up and the start-up code does
+  not: FBUS still ran from 13 MHz there [DEV].
+- **Flashing** needs the box and Michael's OK for the phone. The security
+  record in sector 0 and the permanent memory at 0x007F0000 have to stay.
 
 ## What Linux needs
 
@@ -109,4 +132,6 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 1. Run ngboot's test system on a NEM-4: settles the watchdog and the takeover.
 2. Boot a minimal kernel in the emulator to a shell on FBUS.
 3. Display console and keypad, then the same card in the phone.
-4. Memory card driver, then the QD.
+4. Memory card driver.
+5. The watchdog from the kernel's entry, then Linux from flash.
+6. The QD.
