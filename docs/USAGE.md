@@ -535,6 +535,8 @@ ngage-emu run --app FILE --recognizer FILE.mdl
 
 Build the recognizer with `ngage-setup --ngage-link-only`. If `NGAGESDK` identifies the toolchain, `--recognizer` defaults to `lib/ngagelink/ngagelink.mdl`.
 
+The recognizer waits until the phone has booted far enough for an application to have the screen. One built before 27 December 2026 starts the application after a fixed 5 seconds, while the splash screen still covers everything: an SDL application then ends with "App. closed Main", and a debugger loses it after its first breakpoints. Rebuild the recognizer if that happens.
+
 For `.app` files, matching `.rsc`, `_caption.rsc`, `.aif`, and `.mbm` resources alongside the app are staged too. A card folder or zip may supply additional files. Application launch is not an official production-ready feature; launch failures appear in the guest log and window.
 
 A real card image cannot be combined with `--app` or `--mmc-writable`.
