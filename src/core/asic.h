@@ -150,6 +150,8 @@ typedef struct NgAsic
     u16 lcd_x, lcd_y;                   /* next pixel the panel writes */
     u8 lcd_param;                       /* parameter words since the command */
     u8 lcd_cmd;                         /* last panel command */
+    u8 lcd_short;                       /* NEM-4: a window was not sent whole, so no pictures */
+    u32 lcd_range;                      /* its first word */
     u8 lcd_args[4];                     /* first parameter bytes, for the RH-29's panel */
     u8 lcd_madctl, lcd_colmod;          /* its scan directions and pixel format */
     u32 lcd_state;                      /* its status word, but for those two */
@@ -194,6 +196,8 @@ typedef struct NgAsic
     u64 uem_wd_end;            /* clock32k tick the UEM's watchdog runs out at, see asic.c */
     u8 uem_wd_step;            /* values of its unlock sequence seen, see asic.c */
     int power_off;             /* the watchdog ran out: the UEM switched the phone off */
+    u64 asic_wd_end;           /* the same for the ASIC's own watchdog, 0: not started */
+    int restart;               /* and it did: the phone starts again */
     u64 rtc_start;             /* UEM real-time clock at reset, in seconds; see asic.c */
     u16 adc_sel;               /* UEM ADC control (channel), see asic.c */
     u8 adc_vbat, adc_vbat_set; /* channel 12 is the battery: now, from the next write on */

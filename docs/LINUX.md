@@ -8,8 +8,8 @@ State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
 memory card by device/ngboot, with the port in device/nglinux. The processor is
 one that Linux already supports, there is enough memory for a small system, and
 the way in writes nothing to the phone's flash. It has a user interface of its
-own. Calls are the big open part: "Calls: ENOS beside Linux" below. Nothing here
-has run on a phone.
+own. Calls are the big open part: "Calls: ENOS beside Linux" below. **It also
+runs on a phone**, a NEM-4: "Linux on a phone" below.
 
 Tags: [EMU] seen in the emulator, [DEV] measured on a phone, [SRC] read in
 Linux' source, [HYP] an assumption.
@@ -24,6 +24,31 @@ Linux' source, [HYP] an assumption.
 | MMU, timers, interrupts | An ordinary ARMv4 MMU; interrupt controller, timers, DMA, card controller, display and keys are documented in HARDWARE.md, most of it measured |
 | Console | Text on the screen, and the FBUS port as a serial console |
 | Finding faults | The emulator stops at the first unknown register, and has a GDB server and a serial port |
+
+## Linux on a phone
+
+[DEV] 2026-12-27, a NEM-4 with V4.03, started from the memory card with
+ngboot, nothing flashed. Linux starts, shows its menu and takes keys. One run
+lasted 231 s, drew 265 pictures and ended with the restart its user chose.
+
+It took three things that the emulator had not asked for, and now does, except
+the light:
+
+- **A second watchdog**, the ASIC's own at 0x0C150006. Without feeding, the
+  phone started again 6 to 7 s after the takeover (HARDWARE.md).
+- **The display's lines.** Symbian connects them to the display interface for
+  each picture and takes them away after it, so they are off at the takeover.
+- **Whole parameters.** The display's column and page commands take two words.
+- **The light** is off after the takeover. Three UEM registers turn it on
+  (HARDWARE.md).
+
+One early run, still without a picture, ended after 79 s with the panic
+"Attempted to kill the idle task!". It has not come back since; the cause is
+open. To find such things, Linux keeps a record in the on-chip RAM at
+0x0C004300, which outlives a restart: how long it ran, how it ended, the panic's
+text, registers and calls (mach-ngage/uem.c). Symbian reads it with ngpeek.
+
+Not tried on a phone: the memory card, sound, FBUS and ENOS beside Linux.
 
 ## For development: Symbian as the boot loader
 
@@ -48,7 +73,7 @@ What a phone may do otherwise:
 
 - **Watchdog.** On a phone, our own code early in the start-up could not keep
   it on past 36 s (FLASHING.md 12.3). Here Symbian has already done whatever
-  makes the feeding count, so it should work [HYP].
+  makes the feeding count: Linux stayed on for 231 s [DEV].
 - **The other processors.** The cellular DSP, the audio DSP and the Bluetooth
   module go on running. ngboot stops the DMA channels, but nothing tells those
   chips. The phone should have no call or data connection when it starts.
@@ -379,7 +404,7 @@ An out-of-tree port on a long-term release is the realistic aim, not mainline.
 
 ## Emulator and N-Gage QD
 
-The emulator needed no change, neither for the test system nor for Linux.
+The emulator needed no change to run Linux; what the phone taught is in it now.
 
 The QD should work the same way [HYP]: same ASIC family, core and memory size,
 and the card way in needs no flashing. It has another display command set,
@@ -388,8 +413,8 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 
 ## Suggested order
 
-1. Run ngboot's test system on a NEM-4: settles the watchdog and the takeover.
-2. Then the Linux image that runs in the emulator, from the same card.
+1. Done: ngboot's test system on a NEM-4, for the watchdogs and the takeover.
+2. Done: the Linux image that runs in the emulator, from the same card.
 3. ENOS beside Linux in the emulator: it runs; next the messages, up to a
    registered SIM card. This decides whether it gets a phone.
 4. Clock, sound, battery, sleep.

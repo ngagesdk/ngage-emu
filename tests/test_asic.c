@@ -1,4 +1,6 @@
 /* Tests for the ASIC's pins and the audio DSP stand-in (asic.c). */
+#include <string.h>
+
 #include "arm920t.h"
 #include "asic.h"
 #include "bus.h"
@@ -424,6 +426,76 @@ static void test_uem_watchdog(void)
     uem_write8(0x32u, 0);
     advance_s(1);
     CHECK_EQ("watchdog: 0 switches off at once", a_asic.power_off, 1);
+}
+
+/* The ASIC's own watchdog restarts the phone, once the software uses it. */
+static void test_asic_watchdog(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    advance_s(20);
+    CHECK_EQ("ASIC watchdog: off until the first write", a_asic.restart, 0);
+    ng_bus_write(&a_bus, 0x0C150006u, 0x28u, 2, NULL);
+    advance_s(6);
+    CHECK_EQ("ASIC watchdog: 0x28 lasts 6 s", a_asic.restart, 0);
+    ng_bus_write(&a_bus, 0x0C150006u, 0x28u, 2, NULL);
+    advance_s(6);
+    CHECK_EQ("ASIC watchdog: a write starts it again", a_asic.restart, 0);
+    advance_s(4);
+    CHECK_EQ("ASIC watchdog: the phone restarts", a_asic.restart, 1);
+    CHECK_EQ("ASIC watchdog: with a cause of its own", a_asic.reset_cause, 2);
+    ng_asic_reset(&a_asic);
+    CHECK_EQ("ASIC watchdog: the restart is over", a_asic.restart, 0);
+    advance_s(20);
+    CHECK_EQ("ASIC watchdog: off again after it", a_asic.restart, 0);
+}
+
+static void lcd_word(u32 config, u32 v)
+{
+    ng_bus_write(&a_bus, 0x0C121200u, config, 4, NULL);
+    ng_bus_write(&a_bus, 0x0C121208u, v, 4, NULL);
+}
+
+/* One red word in row 5; words: how many of the row's two parameter words. */
+static void lcd_row(int words)
+{
+    lcd_word(0x09200000u, 0x15);
+    lcd_word(0x09240003u, 0x0B100002u);
+    lcd_word(0x09240003u, 0);
+    lcd_word(0x09200000u, 0x75);
+    lcd_word(0x09240003u, 0x00600005u);
+    if (words == 2) {
+        lcd_word(0x09240003u, 0);
+    }
+    lcd_word(0x09200000u, 0x5C);
+    lcd_word(0x89240107u, 0x0F000F00u);
+}
+
+/* The NEM-4's panel takes a picture only over connected lines and after a
+ * whole window, as a phone's does. */
+static void test_lcd_needs(void)
+{
+    static u16 screen[176 * 208];
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    a_asic.lcd_fb = screen;
+    a_asic.lcd_pixels = sizeof screen / sizeof screen[0];
+    ng_asic_reset(&a_asic);
+    memset(screen, 0, sizeof screen);
+    ng_bus_write(&a_bus, 0x0C14F008u, 0x0212u, 2, NULL);
+    ng_bus_write(&a_bus, 0x0C14F010u, 0, 2, NULL);
+    ng_bus_write(&a_bus, 0x0C14F018u, 0x1DEDu, 2, NULL);
+    lcd_row(2);
+    CHECK_EQ("LCD: nothing arrives without its lines", screen[5 * 176], 0);
+    ng_bus_write(&a_bus, 0x0C14F010u, 0x0050u, 2, NULL);
+    ng_bus_write(&a_bus, 0x0C14F018u, 0x3DEDu, 2, NULL);
+    lcd_row(1);
+    CHECK_EQ("LCD: no picture after half a window", screen[5 * 176], 0);
+    lcd_row(2);
+    CHECK_EQ("LCD: a picture after a whole one", screen[5 * 176], 0x0F00);
+    a_asic.lcd_fb = NULL;
+    a_asic.lcd_pixels = 0;
 }
 
 /* The UEM ADC: the channel field (bits 11-15 of 0x39) is UEM channel x 2
@@ -898,6 +970,8 @@ void test_asic(void)
     test_power_key();
     test_zocus();
     test_uem_watchdog();
+    test_asic_watchdog();
+    test_lcd_needs();
     test_fbus();
     test_reset_cause();
     test_intc_ack();

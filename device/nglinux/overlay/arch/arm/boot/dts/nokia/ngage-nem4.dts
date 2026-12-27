@@ -52,13 +52,13 @@
 
 		lcd@c121200 {
 			compatible = "nokia,ngage-lcd";
-			reg = <0x0c121200 0x10>;
+			reg = <0x0c121200 0x10>, <0x0c14f000 0x20>;	/* pin functions */
 		};
 
 		uem@c150420 {
 			compatible = "nokia,uem";
 			reg = <0x0c150420 0x8>, <0x0c150000 0x8>,
-			      <0x0c00428e 0x1>;	/* on-chip RAM */
+			      <0x0c00428e 0x1>, <0x0c004300 0x100>;	/* on-chip RAM */
 		};
 
 		keypad@c150400 {

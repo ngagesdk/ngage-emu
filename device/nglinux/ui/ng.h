@@ -199,6 +199,17 @@ static __attribute__((unused)) int ng_key(int ms)
     return 0;
 }
 
+/* Turns the light on for 15 s, as a key does. */
+static __attribute__((unused)) void ng_light(void)
+{
+    int fd = open("/sys/module/uem/parameters/light", O_WRONLY);
+
+    if (fd >= 0) {
+        write(fd, "15", 2);
+        close(fd);
+    }
+}
+
 static __attribute__((unused)) unsigned int ng_ms(void)
 {
     struct timeval t;

@@ -24,7 +24,7 @@ It boots to the home screen and runs games from a memory card.
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; calls connect, with two test tones in place of a voice; text messages both ways (from the monitor). The DSP's own firmware can run instead of the stand-in: registers with the cell, no data connections yet |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
 | Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery (BL-5C, on the QD BL-6C) with a charger |
-| Linux | Starts in the place of Symbian, with a menu of its own; not tried on a real phone yet. See [Linux](#linux) |
+| Linux | Starts in the place of Symbian, with a menu of its own; starts on a real NEM-4 too. See [Linux](#linux) |
 
 Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KNOWN-ISSUES.md).
 
@@ -114,7 +114,7 @@ See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on ma
 - **Without a firmware:** the emulator starts the Linux it comes with (`nglinux.bin`) when no firmware is installed. With one installed, choose Linux on the Launch tab of `ngage-emu-gui`, or use `ngage-emu run --linux <image>`. It has the menu, contacts, files and Snake, but no telephone.
 - **With the firmware:** started from the memory card by [ngboot](device/ngboot/README.md), Linux can run Nokia's own cellular software (V4.03) beside it. It then makes and takes calls, and sends and receives text messages. This needs an image built for it: see [With the phone's cellular software](device/nglinux/README.md#with-the-phones-cellular-software-unfinished).
 
-Contacts and text messages are kept on the memory card. All of this has run in the emulator only, not on a real phone yet. Symbian's programs and N-Gage games do not run on it. How it works and what is missing: [Linux on the N-Gage](docs/LINUX.md).
+Contacts and text messages are kept on the memory card. On a real phone (NEM-4) the menu and the keys work so far; the rest has run in the emulator only. Symbian's programs and N-Gage games do not run on it. How it works and what is missing: [Linux on the N-Gage](docs/LINUX.md).
 
 ## Debug your own programs
 

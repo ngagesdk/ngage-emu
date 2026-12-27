@@ -70,6 +70,7 @@ static void ring_notes(int notes)
 
 static void ring_start(void)
 {
+    ng_light();
     if (ring_process <= 0) {
         ring_notes(-1);
     }
@@ -78,6 +79,7 @@ static void ring_start(void)
 /* Four notes, for a text message. */
 static void ring_message(void)
 {
+    ng_light();
     ring_stop();
     ring_notes(5);
 }

@@ -23,6 +23,7 @@ typedef unsigned short u16;
 #define ASIC       0x0C000000u
 #define INTC       (ASIC + 0x120100u)
 #define LCD        (ASIC + 0x121200u)
+#define PINS       (ASIC + 0x14F000u) /* pin functions */
 #define TIMER2     (ASIC + 0x120A40u) /* not timer 3: a phone restarted after a write to it */
 #define TIMER5     (ASIC + 0x120AA0u) /* counts down at 32768 Hz, always */
 #define GROUPS     (ASIC + 0x150000u)
@@ -97,21 +98,42 @@ static u32 cbus_write(u32 reg, u32 v) /* 8 bits; a wider frame to 0x32 switches 
     return 0;
 }
 
-static void lcd(u32 config, u32 v)
+static void lcd(u32 v)
 {
-    R32(LCD) = config;
     while (!(R32(LCD + 4u) & 4u)) {
     }
     R32(LCD + 8u) = v;
 }
 
-static void window(u32 top, u32 end) /* rows, the end not included */
+static void lcd_command(u32 command)
 {
-    lcd(0x09200000u, 0x15);
-    lcd(0x09240003u, 0x0B100002u);
-    lcd(0x09200000u, 0x75);
-    lcd(0x09240003u, end << 20 | top);
-    lcd(0x09200000u, 0x5C);
+    u32 i;
+    R32(LCD) = 0x49200000u; /* ends what was sent before */
+    for (i = 0; i < 10000u && !(R32(LCD) & 0x40000000u); i++) {
+    }
+    if (i == 10000u) {
+        R32(LCD + 4u) = 2;
+        R32(LCD + 4u) = 1;
+        R32(LCD) = 0x49200000u;
+    }
+    R32(LCD) = 0x09200000u;
+    lcd(command);
+}
+
+static void lcd_range(u32 command, u32 range)
+{
+    lcd_command(command);
+    R32(LCD) = 0x09240003u;
+    lcd(range);
+    lcd(0); /* without it a phone's display takes no picture */
+}
+
+static void window(u32 top, u32 end) /* rows, the end not included; then their pixels */
+{
+    lcd_range(0x15, 0x0B100002u);
+    lcd_range(0x75, end << 20 | top);
+    lcd_command(0x5C);
+    R32(LCD) = 0x89240000u | ((end - top) * WIDTH * 3u / 2u - 1u);
 }
 
 static void fill(u32 left, u32 top, u32 end_x, u32 end_y, u32 color)
@@ -121,7 +143,7 @@ static void fill(u32 left, u32 top, u32 end_x, u32 end_y, u32 color)
         window(y, y + 1u);
         for (x = 0; x < WIDTH; x += 2) {
             u32 c = x >= left && x < end_x ? color : 0;
-            lcd(0x8924D67Fu, c | c << 16);
+            lcd(c | c << 16);
         }
     }
 }
@@ -151,7 +173,7 @@ static void number(u32 v, u32 top, u32 height, u32 color)
                 }
             }
             c = on ? color : 0;
-            lcd(0x8924D67Fu, c | c << 16);
+            lcd(c | c << 16);
         }
     }
 }
@@ -253,6 +275,9 @@ void main(void)
         R32(INTC + 0xC0u + bank * 0x40u + 0xCu) = 0xFFFFFFFFu;
     }
     started = R32(TIMER5 + 0x10u);
+    R16(PINS + 0x08u) |= 0x0002u; /* the display's lines, which Symbian connects only while it draws */
+    R16(PINS + 0x10u) |= 0x0050u;
+    R16(PINS + 0x18u) |= 0x2000u;
     fill(0, 0, WIDTH, HEIGHT, 0);
     print("\r\nngboot: Symbian is gone, this is the test system.\r\n");
     line("CPU ID           ", read_id());

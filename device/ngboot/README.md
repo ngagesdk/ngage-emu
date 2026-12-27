@@ -5,7 +5,7 @@ as the boot loader. It is the first step towards Linux on the phone
 (docs/LINUX.md). **Nothing is written to the phone's flash**: switching the
 phone off and on brings Symbian back.
 
-**Tested in the emulator only, not on a phone yet.**
+**It has started Linux on a phone (NEM-4, V4.03) from the memory card.**
 
 ## How it works
 

@@ -4,16 +4,35 @@
  * watchdog cannot be turned off: this feeds it for as long as timers run, and
  * the UPP_WD2's own, which restarts the phone some seconds after its last feed.
  * Restart is the UPP_WD2's own, power off a watchdog time of zero.
+ *
+ * The UEM also has the light: a key turns it on, or a write to
+ * /sys/module/uem/parameters/light, which takes the seconds it stays on.
+ *
+ * The on-chip RAM outlives a restart, so how long the system has run and how
+ * it ended is noted there, to be read from Symbian (device/ngpeek).
  */
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/kallsyms.h>
+#include <linux/kdebug.h>
+#include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/panic_notifier.h>
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
+#include <linux/sched/task_stack.h>
 #include <linux/spinlock.h>
+#include <linux/string.h>
+#include <linux/timekeeping.h>
 #include <linux/timer.h>
+
+#include <asm/cp15.h>
+#include <asm/ptrace.h>
+#include <asm/sections.h>
+
+#include "notes.h"
 
 #define BUS_BITS	0x00	/* frame length - 1 */
 #define BUS_ADDRESS	0x02
@@ -24,6 +43,15 @@
 #define WATCHDOG_TIME	0x20	/* about 36 s, as Symbian writes it */
 #define FEED_EVERY	(3 * HZ)
 
+/* What Symbian writes for a key, and 15 s later after dimming */
+#define UEM_LIGHT_LEVEL	0x2f	/* 4 bits each for the display and the keys */
+#define LIGHT_FULL	0xff
+#define UEM_LIGHT_MODE	0x33
+#define LIGHT_MODE	0x80
+#define UEM_LIGHT	0x30
+#define LIGHT_ON	0xc0
+#define LIGHT_OFF	0x40
+
 #define ASIC_WATCHDOG	0x06	/* after the restart register */
 #define ASIC_TIME	0x28	/* as Symbian writes it, every 2.9 s */
 #define ASIC_LONGEST	0xFF	/* and before it switches off */
@@ -31,7 +59,23 @@
 #define RESET_NOW	4
 #define RESET_REASON	26	/* as Symbian; with an unknown one the phone goes off */
 
-static void __iomem *bus, *reset, *reason;
+#define NOTE_MARK	0x00	/* "NGLX" */
+#define NOTE_SECONDS	0x04	/* at the last feeding */
+#define NOTE_END	0x08	/* one of these: */
+#define END_NONE	0
+#define END_RESTART	1
+#define END_POWER_OFF	2
+#define END_PANIC	3
+#define NOTE_FEEDINGS	0x0c
+#define NOTE_TEXT	0x10	/* why it panicked */
+#define TEXT_SIZE	0x20
+#define NOTE_DEVICES	0x30	/* four words, see notes.h */
+#define NOTE_FAULT	0x40	/* status and address of the first oops */
+#define NOTE_REGS	0x48	/* r0 to r15, cpsr */
+#define NOTE_CALLS	0x8c	/* code addresses on its stack, the last first */
+#define NOTE_SIZE	0x100
+
+static void __iomem *bus, *reset, *reason, *notes;	/* notes: once cleared */
 static DEFINE_SPINLOCK(bus_lock);
 
 static void uem_write8(u8 address, u8 value)
@@ -48,16 +92,109 @@ static void uem_write8(u8 address, u8 value)
 	spin_unlock_irqrestore(&bus_lock, flags);
 }
 
+/* The code addresses on a stack, the last first */
+static void note_calls(const unsigned long *sp)
+{
+	int i;
+
+	for (i = NOTE_CALLS; i < NOTE_SIZE && !kstack_end((void *)sp); sp++) {
+		if (is_kernel_text(*sp)) {
+			writel(*sp, notes + i);
+			i += 4;
+		}
+	}
+	for (; i < NOTE_SIZE; i += 4)
+		writel(0, notes + i);
+}
+
 static void feed(struct timer_list *t)
 {
+	static u32 feedings;
+
 	writew(ASIC_TIME, reset + ASIC_WATCHDOG);
 	uem_write8(UEM_WATCHDOG, WATCHDOG_TIME);
+	writel(ktime_get_seconds(), notes + NOTE_SECONDS);
+	writel(++feedings, notes + NOTE_FEEDINGS);
 	mod_timer(t, jiffies + FEED_EVERY);
 }
 static DEFINE_TIMER(feeder, feed);
 
+static unsigned int light_seconds = 15;
+
+static void light_off(struct timer_list *t)
+{
+	uem_write8(UEM_LIGHT, LIGHT_OFF);
+}
+static DEFINE_TIMER(light_timer, light_off);
+
+void ngage_light(void)
+{
+	if (!bus)
+		return;
+	if (!timer_pending(&light_timer)) {
+		uem_write8(UEM_LIGHT_LEVEL, LIGHT_FULL);
+		uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
+		uem_write8(UEM_LIGHT, LIGHT_ON);
+	}
+	mod_timer(&light_timer, jiffies + light_seconds * HZ);
+}
+
+static int light_set(const char *text, const struct kernel_param *kp)
+{
+	int err = param_set_uint_minmax(text, kp, 1, 3600);
+
+	if (!err)
+		ngage_light();
+	return err;
+}
+static const struct kernel_param_ops light_ops = {
+	.set = light_set,
+	.get = param_get_uint,
+};
+module_param_cb(light, &light_ops, &light_seconds, 0644);
+
+static int note_panic(struct notifier_block *nb, unsigned long event, void *text)
+{
+	size_t i, n = min(strlen(text) + 1, (size_t)TEXT_SIZE);
+
+	for (i = 0; i < n; i++)
+		writeb(((const char *)text)[i], notes + NOTE_TEXT + i);
+	writel(END_PANIC, notes + NOTE_END);
+	return NOTIFY_DONE;
+}
+static struct notifier_block panic_nb = { .notifier_call = note_panic };
+
+static int note_oops(struct notifier_block *nb, unsigned long event, void *data)
+{
+	const struct pt_regs *regs = ((struct die_args *)data)->regs;
+	u32 fault, address;
+	int i;
+
+	if (event != DIE_OOPS || !regs || readl(notes + NOTE_REGS + 15 * 4))
+		return NOTIFY_DONE;
+	asm("mrc p15, 0, %0, c5, c0, 0" : "=r" (fault));
+	asm("mrc p15, 0, %0, c6, c0, 0" : "=r" (address));
+	writel(fault, notes + NOTE_FAULT);
+	writel(address, notes + NOTE_FAULT + 4);
+	for (i = 0; i < 17; i++)
+		writel(regs->uregs[i], notes + NOTE_REGS + i * 4);
+	if (user_mode(regs) || !object_is_on_stack((void *)regs->ARM_sp))
+		return NOTIFY_DONE;
+	note_calls((const unsigned long *)(regs->ARM_sp & ~3));
+	return NOTIFY_DONE;
+}
+static struct notifier_block oops_nb = { .notifier_call = note_oops };
+
+void ngage_note(unsigned int n, u32 value)
+{
+	if (notes)
+		writel(value, notes + NOTE_DEVICES + n * 4);
+}
+
 static int uem_restart(struct sys_off_data *data)
 {
+	if (readl(notes + NOTE_END) == END_NONE)
+		writel(END_RESTART, notes + NOTE_END);
 	writeb(RESET_REASON, reason);
 	writew(RESET_NOW, reset);
 	mdelay(1000);
@@ -67,6 +204,7 @@ static int uem_restart(struct sys_off_data *data)
 static int uem_power_off(struct sys_off_data *data)
 {
 	timer_delete(&feeder);
+	writel(END_POWER_OFF, notes + NOTE_END);
 	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);
 	uem_write8(UEM_WATCHDOG, 0);
 	mdelay(1000);
@@ -75,6 +213,8 @@ static int uem_power_off(struct sys_off_data *data)
 
 static int uem_probe(struct platform_device *pdev)
 {
+	void __iomem *ram;
+
 	bus = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(bus))
 		return PTR_ERR(bus);
@@ -84,7 +224,16 @@ static int uem_probe(struct platform_device *pdev)
 	reason = devm_platform_ioremap_resource(pdev, 2);
 	if (IS_ERR(reason))
 		return PTR_ERR(reason);
+	ram = devm_platform_ioremap_resource(pdev, 3);
+	if (IS_ERR(ram))
+		return PTR_ERR(ram);
+	memset_io(ram, 0, NOTE_SIZE);
+	notes = ram;
+	writel(0x584c474e, notes + NOTE_MARK);
+	atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
+	register_die_notifier(&oops_nb);
 	feed(&feeder);
+	ngage_light();
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_DEFAULT,
 				      uem_restart, NULL);
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_DEFAULT,

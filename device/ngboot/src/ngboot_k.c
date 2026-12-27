@@ -37,7 +37,7 @@ typedef volatile unsigned int vu32;
 #define INTC_STEP  0x40u
 #define INTC_COUNT 6u
 #define WATCHDOG   (*(volatile unsigned short *)0x58150006u) /* the ASIC's; Symbian writes 0x28 every 2.9 s */
-#define SECTION_RW 0x00000C02u /* section, domain 0, all may read and write, not cached */
+#define SECTION_RW 0x00000C02u                               /* section, domain 0, all may read and write, not cached */
 
 extern const u32 ngboot_tramp[], ngboot_tramp_end[];
 

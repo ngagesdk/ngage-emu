@@ -14,6 +14,8 @@
 #include <linux/platform_device.h>
 #include <linux/workqueue.h>
 
+#include "notes.h"
+
 /* Ports D and E. The mode registers set what is in the low byte and clear
  * what is in the high byte. */
 #define PORT_D		0x00
@@ -123,6 +125,7 @@ static void keypad_poll(struct work_struct *work)
 				input_report_key(k->input, codes[i], keys >> i & 1);
 		input_sync(k->input);
 		k->reported = keys;
+		ngage_light();
 	}
 	k->last = keys;
 	if (!keys && !k->reported) {

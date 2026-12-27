@@ -636,6 +636,21 @@ controller and LCD interface". For a timer [DEV: `timers2.txt`,
 there does depends on the mode; see "Timers (ngbench)". Writes to the controller's +10 do nothing. A source
 that is not enabled does not show in +10, and shows again when it is.
 
+### The display's lines and commands
+
+[DEV] A NEM-4's display took no picture from other code than Symbian's until two
+things were right:
+
+- **Pin functions.** lcd.ldd sets bit 1 of 0x0C14F008, bits 4 and 6 of
+  0x0C14F010 and bit 13 of 0x0C14F018 before each picture and clears the last
+  two afterwards [EMU, from a trace]. With them clear nothing arrives.
+- **Parameters.** A word carries 24 bits, so the four parameter bytes of the
+  commands 0x15 and 0x75 take two words, the second one 0. After a single word
+  the next picture is ignored.
+
+With both, reading the display's memory back (0x5D) gave the color just drawn.
+The emulator asks for the same two things.
+
 ### DMA controller and LCD interface (ngbench)
 
 `device/ngbench/tests/dma.txt` read all 16 words of the seven DMA channels,
@@ -878,6 +893,21 @@ still open (an ngage-link check takes about 5 s, too coarse to tell). On an
 N-Gage QD the same write had no effect twice, [HYP] because the phone's own next
 one came first, and switched it off the third time: it did not answer 5 to 18 s
 later.
+
+**The ASIC has a watchdog of its own**, 16 bits at 0x0C150006. ENOS writes 0x28
+there every 2.9 s (flash 0xC1104) and 0xFF before it switches the phone off
+[ROM]. [DEV] A NEM-4 whose Symbian had been replaced by other code
+(device/ngboot) that fed only the UEM's started again after 6.4 and 6.7 s,
+which is 6.7 to 9.3 s after Symbian's last write; with 0x28 every 3 s it stayed
+on for minutes. [HYP] The value counts units of 0.2 s, nothing runs before the
+first write, and the restart leaves bit 1 in the reset register 0x0C150000. The
+emulator does the same.
+
+**The light** [EMU, from a V4.03 trace; DEV: only that it is off after a
+takeover without it]: UEM 0x0F holds the brightness, UEM 0x13 = 0x80, and UEM
+0x10 = 0xC0 is on, 0x40 off. A key press writes 0xFF, 0x80, 0xC0 to them. After
+15 s Symbian dims from 0xFF to 0xF0 in 0x0F, then writes 0x40 to 0x10; so the
+low four bits are the display's [HYP].
 
 [DEV] On a phone (FLASHING.md 12.3), from our own code at the kernel's
 entry: register 0x12 needs an 8-bit frame (frame length 7; a 16-bit frame

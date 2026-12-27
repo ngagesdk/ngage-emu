@@ -418,6 +418,7 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
 #define FBUS_TX_DONE       0x0004u
 #define RESET_CTRL         0x150000u
 #define RESET_REQ          0x000Cu /* bits written to reset the phone */
+#define RESET_BY_WATCHDOG  0x0002u /* [HYP] ENOS's reason 25 */
 #define RESET_REASON       0x428Eu /* on-chip RAM byte with the reason (mirrored) */
 #define FRAME_RELOAD_RESET 0x9Fu
 #define SBUS               0x150420u
@@ -1301,6 +1302,29 @@ static void uem_watchdog(NgAsic *a, u32 v, unsigned bits)
     }
 }
 
+/* The ASIC's own watchdog at 0x150006. [ROM] ENOS writes 0x28 there every
+ * 2.9 s together with the UEM's, and 0xFF before it switches the phone off.
+ * [DEV] Without it a NEM-4 whose Symbian had been replaced by other code
+ * (device/ngboot) started again 6.4 and 6.7 s after that took over, so 6.7 to
+ * 9.3 s after Symbian's last write; with it the phone stayed on. [HYP] The
+ * value is a time in units of 0.2 s, 8 s for 0x28, and nothing runs before
+ * the first write. */
+#define ASIC_WATCHDOG 0x150006u
+static void asic_watchdog(NgAsic *a, u32 v)
+{
+    a->asic_wd_end = a->clock32k + (u64)(v & 0xFFu) * UEM_WATCHDOG_HZ / 5u + 1u;
+}
+
+static void asic_watchdog_check(NgAsic *a)
+{
+    if (a->asic_wd_end && a->clock32k >= a->asic_wd_end) {
+        ng_log(NG_LOG_INFO, "ASIC watchdog ran out at %.1f s: the phone restarts", (double)a->clock32k / UEM_WATCHDOG_HZ);
+        a->asic_wd_end = 0;
+        a->reset_cause = RESET_BY_WATCHDOG;
+        a->restart = 1;
+    }
+}
+
 static void uem_watchdog_check(NgAsic *a)
 {
     if (!a->power_off && a->clock32k >= a->uem_wd_end) {
@@ -1418,7 +1442,7 @@ static const PlainReg plain_regs[] = {
     { 0x150046, 2, "[ROM] MBUS bit-rate divisor: hw_mbus_bitrate_set() (flash 0x1B9F20) writes a divisor chosen by the system type (0xA8 for type 1)" },
     { 0x15011A, 2, "[ROM] MBUS code (flash 0x1BA028) writes 0x62, 0x2E or another value by its argument; a phone reads 0x0062 [DEV]" },
     { 0x15002C, 2, "[ROM] SIM driver (flash 0x217A08) writes its argument (8), halved for some clock settings [HYP] the SIM clock divider" },
-    { 0x150006, 2, "[ROM] ENOS (flash 0xC1104) writes 0x28 when bit 0 of its argument is set; its power-down path (0xC10B4) writes 0xFF" },
+    { 0x150006, 2, "[ROM] ENOS (flash 0xC1104) writes 0x28 when bit 0 of its argument is set; its power-down path (0xC10B4) writes 0xFF. The ASIC's own watchdog, see asic_watchdog" },
     { 0x150406, 2, "[ROM] between the port D/E registers of ENOS's pin table; storage [HYP]" },
     { 0x150412, 2, "[ROM] between the port D/E registers of ENOS's pin table; storage [HYP]" },
     { 0x150218, 2, "[ROM] Symbian driver at kernel flash 0x41A1F4 (with +216 and ports D/E: the keypad? [HYP]) read-modify-writes it; a phone reads 0x1360 [DEV]" },
@@ -3066,6 +3090,7 @@ static void advance(NgAsic *a, u64 now)
         a->clock32k += ticks;
         slow = ticks;
         uem_watchdog_check(a);
+        asic_watchdog_check(a);
         charge_advance(a);
         zocus_advance(a);
         while (ticks) {
@@ -3269,8 +3294,11 @@ int ng_asic_gpio(const NgAsic *a, int bit) { return (int)((gpio_levels(a) >> bit
  * is 0xD680 bytes = 176 x 208 pixels of 12 bits, sent as 0x4780 words of
  * two 16-bit pixels. [EXT] (MiSTer core) the low 12 bits of each half are
  * one 4:4:4 pixel, low half first.
- * The column and page commands take one 4-byte parameter word, a 0 word
- * after it. Whole-screen pictures send columns 0x0B100002 and pages
+ * The column and page commands take four parameter bytes, three in a word
+ * (12 bits in each half, as pixels are), so two words. [DEV] Without the
+ * second a NEM-4's panel took no picture. Its lines are connected to the
+ * interface by three pin functions, which lcd.ldd sets for each picture and
+ * takes away after it; [DEV] without them it took nothing either. Whole-screen pictures send columns 0x0B100002 and pages
  * 0x0D000000; updates of single rows send pages 0x00100000 or 0x06E0006D
  * with 88 words, of 20 rows 0x0D0000BC with 1760 words [ROM: runs]. [HYP]
  * So bits 20-31 are the end and bits 0-11 the start: pages from start up
@@ -3479,6 +3507,13 @@ static u32 dcs_read(NgAsic *a)
     return n >= 1u && n <= 4u ? v >> (32u - 8u * n) & 0xFFu : 0u;
 }
 
+/* The pin functions that lead the interface's lines to the panel */
+static int lcd_connected(const NgAsic *a)
+{
+    return (a->plain[plain_find(0x14F008u, 2)] & 0x0002u) && (a->plain[plain_find(0x14F010u, 2)] & 0x0050u) == 0x0050u &&
+           (a->plain[plain_find(0x14F018u, 2)] & 0x2000u);
+}
+
 static void lcd_data(NgAsic *a, u32 v)
 {
     a->lcd_data = v;
@@ -3487,9 +3522,12 @@ static void lcd_data(NgAsic *a, u32 v)
         dcs_data(a, v);
         return;
     }
+    if (!lcd_connected(a)) {
+        return;
+    }
     if (a->lcd_cfg & LCD_CFG_PIXELS) {
         int i;
-        for (i = 0; i < 2 && a->lcd_fb && a->lcd_pixels; i++) {
+        for (i = 0; i < 2 && a->lcd_fb && a->lcd_pixels && !a->lcd_short; i++) {
             lcd_put(a, a->lcd_x, a->lcd_y, (u16)((v >> (16 * i)) & 0x0FFFu));
         }
         return;
@@ -3497,14 +3535,24 @@ static void lcd_data(NgAsic *a, u32 v)
     if (LCD_CFG_MODE(a->lcd_cfg) == LCD_MODE_CMD) {
         a->lcd_cmd = (u8)v;
         a->lcd_param = 0;
+        if (a->lcd_cmd == LCD_CASET || a->lcd_cmd == LCD_PASET) {
+            a->lcd_short = 1;
+        }
         if (a->lcd_cmd == LCD_RAMWR) {
             a->lcd_x = a->lcd_x0;
             a->lcd_y = a->lcd_y0;
         }
         return;
     }
-    if ((a->lcd_cmd == LCD_CASET || a->lcd_cmd == LCD_PASET) && a->lcd_param++ == 0) {
-        lcd_window(a, v);
+    if (a->lcd_cmd == LCD_CASET || a->lcd_cmd == LCD_PASET) {
+        if (a->lcd_param == 0) {
+            a->lcd_range = v;
+            a->lcd_param = 1;
+        } else if (a->lcd_param == 1) {
+            lcd_window(a, a->lcd_range);
+            a->lcd_param = 2;
+            a->lcd_short = 0;
+        }
     }
 }
 
@@ -4824,6 +4872,9 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
                                                 : (v & 0xFF);
         if (off == DSP_RELEASE && (v & DSP_RELEASE_RUN) == DSP_RELEASE_RUN) {
             dsp_release(a);
+        }
+        if (off == ASIC_WATCHDOG) {
+            asic_watchdog(a, v);
         }
         if (off == RESET_CTRL && (v & RESET_REQ)) {
             ng_log(NG_LOG_INFO, "the phone's software resets the phone: %04X written to %08X at %08X, reason %u",

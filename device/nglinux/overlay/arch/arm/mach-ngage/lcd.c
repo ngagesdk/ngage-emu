@@ -4,11 +4,14 @@
  * software left it: switched on. The panel has its own memory; what changed
  * in the frame buffer is sent as whole pictures, at most 20 a second.
  */
+#include <linux/delay.h>
 #include <linux/fb.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/vmalloc.h>
+
+#include "notes.h"
 
 #define WIDTH		176
 #define HEIGHT		208
@@ -19,42 +22,88 @@
 #define IDLE		BIT(2)
 #define DATA		0x08
 
+#define FINISH		0x49200000
+#define FINISHED	BIT(30)
 #define COMMAND		0x09200000
 #define PARAMETERS	0x09240003	/* four bytes */
 #define PICTURE		0x8924d67f	/* 176 x 208 x 12 bits */
+
+/* The pin functions that lead the panel's lines to this interface. Symbian
+ * sets them for each picture and takes them away after it. */
+#define PINS_1		0x08
+#define PINS_1_LCD	0x0002
+#define PINS_2		0x10
+#define PINS_2_LCD	0x0050
+#define PINS_3		0x18
+#define PINS_3_LCD	0x2000
 
 #define COLUMNS		0x15
 #define PAGES		0x75
 #define WRITE_MEMORY	0x5c
 
 static void __iomem *lcd;
+static u32 pictures, timeouts;
 
-static void lcd_put(u32 config, u32 v)
+static void lcd_put(u32 v)
 {
 	int i;
 
-	writel(config, lcd + CONFIG);
 	for (i = 0; i < 1000 && !(readl(lcd + CONTROL) & IDLE); i++)
 		cpu_relax();
+	timeouts += i == 1000;
 	writel(v, lcd + DATA);
 }
 
+/* Ends what was sent before. */
+static void lcd_finish(void)
+{
+	int i;
+
+	writel(FINISH, lcd + CONFIG);
+	for (i = 0; i < 100; i++) {
+		if (readl(lcd + CONFIG) & FINISHED)
+			return;
+		udelay(10);
+	}
+	timeouts++;
+	writel(2, lcd + CONTROL);
+	writel(1, lcd + CONTROL);
+	writel(FINISH, lcd + CONFIG);
+}
+
+static void lcd_command(u32 command)
+{
+	lcd_finish();
+	writel(COMMAND, lcd + CONFIG);
+	lcd_put(command);
+}
+
+/* The four parameters take two words; without the second one the panel
+ * takes no picture. */
+static void lcd_range(u32 command, u32 range)
+{
+	lcd_command(command);
+	writel(PARAMETERS, lcd + CONFIG);
+	lcd_put(range);
+	lcd_put(0);
+}
+
+/* As the phone's boot code fills the screen (flash 0x6448) */
 static void lcd_update(struct fb_info *info)
 {
 	const u32 *p = (const u32 *)info->screen_buffer;
 	int i;
 
-	lcd_put(COMMAND, COLUMNS);
-	lcd_put(PARAMETERS, 0x0b100002);
-	lcd_put(COMMAND, PAGES);
-	lcd_put(PARAMETERS, HEIGHT << 20);
-	lcd_put(COMMAND, WRITE_MEMORY);
+	lcd_range(COLUMNS, 0x0b100002);
+	lcd_range(PAGES, HEIGHT << 20);
+	lcd_command(WRITE_MEMORY);
 	writel(PICTURE, lcd + CONFIG);
-	for (i = 0; i < BYTES / 4; i++) {	/* two pixels a word, the left one low */
-		while (!(readl_relaxed(lcd + CONTROL) & IDLE))
-			cpu_relax();
-		writel_relaxed(p[i], lcd + DATA);
-	}
+	for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
+		lcd_put(p[i]);
+	lcd_finish();
+	ngage_note(NOTE_LCD_PICTURES, ++pictures);
+	ngage_note(NOTE_LCD_TIMEOUTS, timeouts);
+	ngage_note(NOTE_LCD_CONTROL, readl(lcd + CONFIG));
 }
 
 static void lcd_deferred(struct fb_info *info, struct list_head *pages)
@@ -96,12 +145,19 @@ static const struct fb_ops lcd_ops = {
 
 static int lcd_probe(struct platform_device *pdev)
 {
+	void __iomem *pins;
 	struct fb_info *info;
 	int r;
 
 	lcd = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(lcd))
 		return PTR_ERR(lcd);
+	pins = devm_platform_ioremap_resource(pdev, 1);
+	if (IS_ERR(pins))
+		return PTR_ERR(pins);
+	writew(readw(pins + PINS_1) | PINS_1_LCD, pins + PINS_1);
+	writew(readw(pins + PINS_2) | PINS_2_LCD, pins + PINS_2);
+	writew(readw(pins + PINS_3) | PINS_3_LCD, pins + PINS_3);
 	info = framebuffer_alloc(16 * sizeof(u32), &pdev->dev);
 	if (!info)
 		return -ENOMEM;

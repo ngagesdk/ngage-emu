@@ -551,6 +551,9 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
             stop = ARM_STOP_POWER_OFF;
             break;
         }
+        if (m->asic.restart && stop == ARM_STOP_BUDGET) {
+            stop = ARM_STOP_RESET;
+        }
         if (stop == ARM_STOP_RESET) {
             /* [HYP] The phone starts again as from power-on, except that
              * the reset register (0x0C150000) tells what caused it.
