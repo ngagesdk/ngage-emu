@@ -77,8 +77,9 @@ Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
 network's name on top, a Phone tile, and the Send key or a digit on the home
 screen to dial. A call that comes in shows over whatever is on the screen; a
 program that runs stands still until it is over. The phone rings with a tune of
-its own (`ui/ring.h`), and programs can play samples through `/dev/sound`. There is
-no PIN entry yet, no volume setting and no text messages. It has run in the emulator only. `build.sh` takes more lines for the
+its own (`ui/ring.h`), and programs can play samples through `/dev/sound`. If the SIM
+card has a PIN, it is asked for at the start; a blocked card takes its PUK and
+a new PIN. There is no volume setting yet and there are no text messages. It has run in the emulator only. `build.sh` takes more lines for the
 kernel's configuration:
 
 ```

@@ -24,7 +24,7 @@ phone off and on brings Symbian back.
    interrupts masked, as the ARM Linux boot protocol asks of a boot loader. A
    kernel needs its device tree appended.
 
-Symbian is gone from then on. The UEM's watchdog runs on: the new system has
+Symbian is gone from then on, and all its interrupt sources are off. The UEM's watchdog runs on: the new system has
 to write 0x20 to UEM register 0x12, in an 8-bit frame, more often than every
 36 s, or the phone switches off.
 

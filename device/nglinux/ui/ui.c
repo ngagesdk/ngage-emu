@@ -429,9 +429,82 @@ static void dial(char first)
     }
 }
 
+/* --- PIN --- */
+
+/* Asks for a code of min to 8 digits, not shown; 0 if it was given up. */
+static int ask_code(const char *title, const char *line, char *code, int min)
+{
+    char stars[9];
+    int n = 0;
+
+    for (;;) {
+        int key;
+
+        memset(stars, '*', sizeof stars);
+        stars[n] = 0;
+        frame(title, n >= min ? "OK" : "", n ? "Clear" : "Later");
+        ng_icon((NG_W - 24) / 2, 34, ng_icon_lock, NG_ACCENT);
+        ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
+        ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, stars);
+        ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, line);
+        ng_show();
+        key = ui_key(-1);
+        if (key >= KEY_1 && key <= KEY_0 && n < 8) {
+            code[n++] = digit(key);
+        } else if ((key == NG_LSOFT || key == NG_OK) && n >= min) {
+            code[n] = 0;
+            return 1;
+        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+            n--;
+        } else if (is_back(key)) {
+            return 0;
+        }
+    }
+}
+
+/* The SIM card's PIN, or its PUK and a new PIN; until it is right or given up. */
+static void sim_code(void)
+{
+    while (ph.code != PH_NO_CODE) {
+        PhCode what = ph.code;
+        char code[9], pin[9] = "", again[9];
+        unsigned int start;
+
+        if (what == PH_PUK) {
+            if (!ask_code("SIM card blocked", "Type the PUK", code, 8) || !ask_code("New PIN", "4 to 8 digits", pin, 4) || !ask_code("New PIN", "Type it again", again, 4)) {
+                return;
+            }
+            if (strcmp(pin, again)) {
+                message("New PIN", "These were two different PINs. Nothing was changed.");
+                continue;
+            }
+        } else if (!ask_code("SIM card", "Type the PIN", code, 4)) {
+            return;
+        }
+        if (ph_code(what, code, pin)) {
+            return;
+        }
+        frame("SIM card", "", "");
+        ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "One moment...");
+        ng_show();
+        for (start = ng_ms(); !ph.code_answer && ng_ms() - start < 15000;) {
+            ui_key(500);
+        }
+        if (ph.code_answer <= 0) {
+            message("SIM card", !ph.code_answer                       ? "The SIM card does not answer."
+                                : ph.code == PH_PUK && what == PH_PIN ? "Wrong PIN, for the third time. The SIM card now wants its PUK."
+                                : what == PH_PUK                      ? "Wrong PUK. After ten wrong ones the SIM card is lost."
+                                                                      : "Wrong PIN. After three wrong ones the SIM card is blocked.");
+        }
+    }
+}
+
 static void phone(void)
 {
-    dial(0);
+    sim_code();
+    if (ph.code == PH_NO_CODE) {
+        dial(0);
+    }
 }
 
 /* --- files --- */
@@ -681,11 +754,15 @@ static const Tile *home_tile(int i, int tel, int programs)
 static void home(void)
 {
     static List apps;
-    static int at;
+    static int at, asked;
 
     for (;;) {
         int n, i, first, key, named, tel = ph.fd >= 0;
 
+        if (ph.code != PH_NO_CODE && !asked) {
+            asked = 1; /* once: the Phone tile asks again */
+            sim_code();
+        }
         list_dir("/apps", &apps);
         n = tel + apps.n + TILES - 1;
         if (at >= n) {
@@ -722,7 +799,11 @@ static void home(void)
         } else if (key == NG_RSOFT) {
             at = first + COLS * 3 < n ? first + COLS * 3 : 0;
         } else if (tel && (digit(key) || key == KEY_SEND)) {
-            dial(digit(key));
+            if (ph.code == PH_NO_CODE) {
+                dial(digit(key));
+            } else {
+                sim_code();
+            }
         } else if (is_ok(key)) {
             const Tile *t = home_tile(at, tel, apps.n);
 

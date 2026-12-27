@@ -6,7 +6,9 @@
  * virtual memory, scattered over physical pages. Where it has to go is
  * SDRAM that Symbian uses, page tables included, so the last part runs from
  * the on-chip RAM with the MMU off:
- *   1. interrupts off, every domain open, DMA stopped;
+ *   1. interrupts off, also at their controller (a kernel may let FIQs in
+ *      before it is ready for them, as Linux does), every domain open, DMA
+ *      stopped;
  *   2. the code below (ngboot_tramp) is copied to the on-chip RAM and mapped
  *      at its own physical address;
  *   3. it cleans the D-cache, turns MMU and caches off, finds the physical
@@ -31,6 +33,9 @@ typedef volatile unsigned int vu32;
 #define DMA_VA     0x58120300u
 #define DMA_STEP   0x40u
 #define DMA_COUNT  7u
+#define INTC_VA    0x58120100u /* three banks for IRQ, three for FIQ */
+#define INTC_STEP  0x40u
+#define INTC_COUNT 6u
 #define SECTION_RW 0x00000C02u /* section, domain 0, all may read and write, not cached */
 
 extern const u32 ngboot_tramp[], ngboot_tramp_end[];
@@ -147,6 +152,9 @@ void *ngboot_kernel(const volatile NgBootRequest *req)
     __asm__ volatile("msr cpsr_c, #0xD3"); /* supervisor, IRQ and FIQ off; no stack use follows */
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(0xFFFFFFFFu));
     __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttb));
+    for (i = 0; i < INTC_COUNT; i++) {
+        *(vu32 *)(INTC_VA + i * INTC_STEP + 0x0Cu) = 0xFFFFFFFFu; /* none enabled */
+    }
     for (i = 0; i < DMA_COUNT; i++) {
         vu32 *ch = (vu32 *)(DMA_VA + i * DMA_STEP);
         ch[2] = 0; /* stop */

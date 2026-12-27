@@ -18,6 +18,13 @@ typedef enum PhCall
     PH_ACTIVE
 } PhCall;
 
+typedef enum PhCode /* what the SIM card asks for; ENOS's numbers */
+{
+    PH_NO_CODE = 0,
+    PH_PIN = 2,
+    PH_PUK = 3
+} PhCode;
+
 static struct
 {
     int fd;           /* -1: no telephone */
@@ -25,6 +32,8 @@ static struct
     char network[24]; /* its name */
     int signal;       /* percent, -1 not known */
     int dbm;
+    PhCode code;
+    int code_answer; /* to the one sent: 1 right, -1 wrong, 0 none yet */
     PhCall call;
     int id; /* ENOS's number for the call */
     char number[PH_DIGITS + 1];
@@ -33,6 +42,7 @@ static struct
 } ph = { .fd = -1, .status = -1, .signal = -1 };
 
 #define PH_CALL    0x01 /* resources */
+#define PH_SIM     0x08
 #define PH_NETWORK 0x0A
 #define PH_AUDIO   0x0B
 #define PH_POWER   0x15
@@ -110,6 +120,19 @@ static int ph_dial(const char *number)
     return 0;
 }
 
+/* The PIN, or the PUK and a new PIN; digits, 8 at most [HYP: where the new
+ * PIN goes; the emulator's card takes it so]. */
+static int ph_code(PhCode what, const char *code, const char *pin)
+{
+    unsigned char m[2 + 2 * 11] = { 0x07 };
+
+    m[1] = (unsigned char)what;
+    strlcpy((char *)m + 2, code, 9);
+    strlcpy((char *)m + 13, pin, 9);
+    ph.code_answer = 0;
+    return ph_send(2, 0x37, PH_SIM, m, sizeof m);
+}
+
 /* The sound of a call that was answered here, as Symbian asks ENOS's audio
  * server for it [HYP: two volumes; one for a call made here is not needed]. */
 static void ph_sound(void)
@@ -149,6 +172,19 @@ static void ph_ringing(int on)
     if (on != is) {
         ph_send(5, 0x4E, PH_TONE, on ? start : stop, on ? (int)sizeof start : (int)sizeof stop);
         is = on;
+    }
+}
+
+static void ph_sim(const unsigned char *m)
+{
+    if (m[1] == 0x08) { /* the code was right */
+        ph.code = PH_NO_CODE;
+        ph.code_answer = 1;
+    } else if (m[1] == 0x09) {
+        ph.code = m[2] == 0x08 ? PH_PUK : ph.code; /* the last try for the PIN */
+        ph.code_answer = -1;
+    } else if (m[1] == 0x10 && m[2] == 0x01 && (m[3] == PH_PIN || m[3] == PH_PUK)) {
+        ph.code = (PhCode)m[3];
     }
 }
 
@@ -220,6 +256,9 @@ static int ph_read(void)
         }
         if (b[4] == PH_NETWORK) {
             ph_network(b + 9, n - 9);
+            changed = 1;
+        } else if (b[4] == PH_SIM) {
+            ph_sim(b + 9);
             changed = 1;
         } else if (b[4] == PH_CALL) {
             ph_event(b + 9, n - 9);

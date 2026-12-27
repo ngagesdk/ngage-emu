@@ -80,6 +80,10 @@ Learned on the way:
   87 us at 115200 baud. Linux was often later; the driver now stays in the
   interrupt until a burst is over. The first character of a burst can still
   get lost when the phone is busy.
+- **FIQs.** Before Linux has its vectors, its `save_and_disable_irqs` lets FIQs
+  in for a moment. One that Symbian's side had left waiting, as happens while the
+  SIM card waits for its PIN, ended the start there. ngboot now switches all
+  sources off at the interrupt controller; a start from flash has to as well.
 - **32-bit time calls** (`CONFIG_COMPAT_32BIT_TIME`) have to be on: without
   them nolibc's `poll` fails at once.
 - **Restart.** ENOS counts restarts in a row at 0x0C00428A [ROM: 0x514C13F4]
@@ -196,7 +200,7 @@ Then ENOS reads the SIM card, finds the emulator's cell and sends a location
 update, which the cell accepts. It camps again and tells channel 2 the network
 (resource 0x0A, 001 01), in the same bytes as in a Symbian boot. It ran
 on for almost a minute and a half of phone time without an error, which is as
-long as was tried. This was with a SIM card that asks for no PIN.
+long as was tried.
 
 Network and calls, on channel 2 (object 0x37), without the header. T is a
 transaction number, answers have the same; texts have two bytes a character,
@@ -214,6 +218,20 @@ the high one first. Recorded from Symbian with the emulator's network:
 | 0x01 | ENOS | `T 03 C ..` | the two are connected |
 | 0x01 | phone's software | `T 08 C 85`; answers `0A`, `09` | end or reject it |
 | 0x01 | ENOS | `T 54 C 10 ..`, or `T 04 C ..` without a traffic channel | the other side ended it |
+
+**PIN** [EMU]. Resource 0x08, also on channel 2 and in the same form. Recorded from
+Symbian with `--sim-pin`:
+
+| From | Message | Is |
+| --- | --- | --- |
+| ENOS | `00 10 01 K ..` | the card wants a code: K 2 the PIN, 3 the PUK |
+| phone's software | `T 07 K`, 11 bytes, 11 bytes | the code, ASCII digits, zeros after them; for the PUK the second field has the new PIN [HYP: Symbian's own was not recorded; the emulator's card takes it so] |
+| ENOS | `T 08 00` | right |
+| ENOS | `T 09 06 00` | wrong |
+| ENOS | `T 09 08 00` | wrong, and now blocked |
+
+Without the PIN ENOS does not register. A call to 112 without it is not
+possible from the Linux user interface yet.
 
 The user interface (device/nglinux/ui/phone.h) uses these: it shows network and
 signal, dials, and takes calls, also while a program runs.
@@ -238,7 +256,7 @@ them]:
 
 Open:
 
-- what a phone needs on top: volume keys and vibration, the PIN, text messages,
+- what a phone needs on top: volume keys and vibration, text messages,
   contacts, battery level;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
