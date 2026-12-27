@@ -120,7 +120,8 @@ Symbian's ROM, header at flash 0x9D220, with little to tie it to the kernel:
 | Entry | 0x5149D284; its start-up is 0x514A6B48 |
 | Code | 0x5149D284-0x51711150, runs in place from flash |
 | Data | 0x80006EF0, 0x5790 bytes from 0x51711138, then 0xC27A8 zero bytes; a fixed address, 818 KB in all, the stacks of its tasks included |
-| Calls into the kernel | 49 functions, all through pointers in two ROM pages (0x5146E000, 0x51472000), and some methods of the object that `Arch::Variant` (469) returns |
+| Imports | 105, all through pointers in four ROM pages: 48 of the kernel's 506 exports (table at 0x5146E018), 56 of the user library's, most of them arithmetic, text and copying that need no kernel [HYP: names not known], and one more (0x50402080) |
+| Objects it shares | what `Arch::Variant` (469) returns, a list of drivers by number (methods +0xFC and +0x100), among them the driver of the serial bus to the UEM |
 | Calls from outside | six exports, for the drivers that carry PhoNet messages |
 | Kernel data it uses by address | none found, except for 0x80000000 itself |
 
@@ -132,14 +133,21 @@ only the idle task is left. So ENOS comes before all of Symbian, and Symbian
 gets the rest. With ordinal 374 it also gives the kernel its idle function
 (0x514AF3FC), which stops the clocks.
 
+The start [EMU: breakpoints on the imports during a boot]: the entry makes its
+objects, registers the hooks, maps its settings (flash 0x7F0000, 64 KB), and
+starts its scheduler (0x514A6C08) before it returns. Apart from registers it
+makes about 40 calls until then. From the next interrupt on its tasks run.
+
 **What Linux has to do** [HYP until it runs]:
 
 - Map as Symbian does [EMU: its page tables]: flash 0 at 0x51400000, the
   peripherals 0x0C000000 at 0x58000000, 0x0D000000 at 0x58200000, and 828 KB
   of RAM at 0x80000000. With the kernel at 0x40000000 (`VMSPLIT_1G`) all this
   is kernel space.
-- Put copies in RAM in the place of the two ROM pages with the pointers, and
-  its own functions in them. The flash stays as it is.
+- Put copies in RAM in the place of the ROM pages with the pointers, and its
+  own functions in them where the original does not do. Those that only touch
+  registers, and the library's helpers, run from the flash as they are. The
+  flash is not changed.
 - Call the hooks from its own interrupt exit. ENOS changes only the I and F
   bits of the PSR, so it does not mind Linux's SVC mode, where Symbian has it
   in UND mode. Linux 6.18 does not find the current process by the stack
@@ -151,8 +159,7 @@ gets the rest. With ordinal 374 it also gives the kernel its idle function
 
 Open:
 
-- the arguments and results of the 49 functions, one by one;
-- how the scheduler is started after the entry;
+- the drivers' methods that ENOS calls, one by one;
 - the DSP: ngboot stops ENOS as it runs, and a new start of ENOS has to find
   the DSP as after a reset;
 - time: how late ENOS's interrupts may be when Linux holds them off;
