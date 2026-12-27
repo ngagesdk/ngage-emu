@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-2.0
+/* Nokia N-Gage (NEM-4). Addresses: ngage-emu's docs/HARDWARE.md. */
+/dts-v1/;
+
+/ {
+	model = "Nokia N-Gage (NEM-4)";
+	compatible = "nokia,ngage-nem4", "nokia,ngage";
+	#address-cells = <1>;
+	#size-cells = <1>;
+	interrupt-parent = <&intc>;
+
+	chosen {
+		bootargs = "cachepolicy=writeback earlycon console=tty0 console=ttyNG0 panic=10";
+		stdout-path = &fbus;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,arm925";
+			reg = <0>;
+		};
+	};
+
+	memory@a000000 {
+		device_type = "memory";
+		reg = <0x0a000000 0x01000000>;
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		intc: interrupt-controller@c120100 {
+			compatible = "nokia,upp-wd2-intc";
+			reg = <0x0c120100 0x180>;
+			interrupt-controller;
+			#interrupt-cells = <1>;
+		};
+
+		timer@c120a00 {
+			compatible = "nokia,upp-wd2-timer";
+			reg = <0x0c120a00 0xc0>;
+			interrupts = <1>;
+			clock-frequency = <26000000>;	/* 104 MHz / 4 */
+		};
+
+		lcd@c121200 {
+			compatible = "nokia,ngage-lcd";
+			reg = <0x0c121200 0x10>;
+		};
+
+		uem@c150420 {
+			compatible = "nokia,uem";
+			reg = <0x0c150420 0x8>, <0x0c150000 0x2>,
+			      <0x0c00428e 0x1>;	/* on-chip RAM */
+		};
+
+		fbus: serial@c150500 {
+			compatible = "nokia,upp-wd2-fbus";
+			reg = <0x0c150500 0x10>, <0x0c150008 0xb4>;
+			interrupts = <26>;
+		};
+	};
+};

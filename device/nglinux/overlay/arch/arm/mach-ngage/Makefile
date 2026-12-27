@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-y += board.o irq.o timer.o uem.o
+obj-$(CONFIG_NGAGE_FBUS) += fbus.o
+obj-$(CONFIG_NGAGE_LCD) += lcd.o

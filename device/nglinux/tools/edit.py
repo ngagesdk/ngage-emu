@@ -1,0 +1,60 @@
+"""Hooks the N-Gage into a kernel tree: edit.py <tree>. Does nothing twice."""
+import sys
+
+CLEAN = """	/*
+	 * The N-Gage's ARM915T picks the way by bit 31, so the loop below
+	 * would leave half the cache. TI's operation cleans all of it; with
+	 * interrupts off nothing gets dirty before it is invalidated.
+	 */
+	mrs	r3, cpsr
+	orr	r2x, r3, #PSR_I_BIT | PSR_F_BIT
+	msr	cpsr_c, r2x
+	mcr	p15, 0, ip, c7, c10, 0		@ clean the whole D cache
+	mcr	p15, 0, ip, c7, c6, 0		@ invalidate D cache
+	msr	cpsr_c, r3
+"""
+
+
+def edit(path, changes):
+    with open(path) as f:
+        s = f.read()
+    if "NGAGE" in s:
+        return
+    for old, new in changes:
+        if s.count(old) != 1:
+            sys.exit("%s: %r found %d times" % (path, old, s.count(old)))
+        s = s.replace(old, new)
+    with open(path, "w") as f:
+        f.write(s)
+
+
+t = sys.argv[1] + "/arch/arm/"
+edit(t + "Makefile", [("machine-$(CONFIG_ARCH_NOMADIK)", "machine-$(CONFIG_ARCH_NGAGE)\t\t+= ngage\nmachine-$(CONFIG_ARCH_NOMADIK)")])
+edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/arm/mach-ngage/Kconfig"\n\nsource "arch/arm/mach-nomadik/Kconfig"')])
+edit(t + "boot/compressed/head.S", [("		and	r0, r0, #0xf8000000\n#ifdef CONFIG_USE_OF\n",
+      "#ifdef CONFIG_ARCH_NGAGE\n		and	r0, r0, #0xfe000000	@ its SDRAM starts at 0x0a000000\n#else\n"
+      "		and	r0, r0, #0xf8000000\n#endif\n#ifdef CONFIG_USE_OF\n")])
+with open(t + "boot/dts/Makefile") as f:
+    s = f.read()
+if "nokia" not in s:
+    with open(t + "boot/dts/Makefile", "a") as f:
+        f.write("subdir-y += nokia\n")
+with open(t + "mm/proc-arm925.S") as f:
+    s = f.read()
+LOOP = "	mov	r3, #(CACHE_DENTRIES - 1) << 4	@ 256 entries in segment\n"
+END = "	bcs	2b				@ entries 255 to 0\n"
+if "NGAGE" not in s:
+    parts = s.split(LOOP)
+    if len(parts) != 3 or s.count(END) != 2:
+        sys.exit("proc-arm925.S: other than expected")
+    out = parts[0]
+    for part, reg in zip(parts[1:], ("r1", "r2")):  # free in the cache flush, and in switch_mm
+        out += "#ifdef CONFIG_ARCH_NGAGE\n" + CLEAN.replace("r2x", reg) + "#else\n" + LOOP + part.replace(END, END + "#endif\n")
+    s = out
+    for a, b in (("	/* Send software reset to MPU and DSP */\n", "	strh	r4, [ip, #0x10]\n"),
+                 ("	/* Transparent on, D-cache clean & flush mode. See  NOTE2 above */\n", "@ write TI config register\n")):
+        i = s.index(a)
+        j = s.index(b, i) + len(b)
+        s = s[:i] + "#ifndef CONFIG_ARCH_NGAGE\n" + s[i:j] + "#endif\n" + s[j:]
+    with open(t + "mm/proc-arm925.S", "w") as f:
+        f.write(s)

@@ -4,11 +4,10 @@ The goal is Linux instead of Symbian: in the end a phone that goes from
 power-on to Linux. The memory card, with Symbian as the boot loader, is the way
 to develop it; the flash is where it belongs.
 
-Looked into on 2026-12-27. Short answer: **yes, as far as can be told without
-having done it**. The processor is one that Linux already supports, there is
-enough memory for a small system, and there is a way in that writes nothing to
-the phone's flash. The way in works in the emulator (device/ngboot). Linux
-itself has not been built or started yet, and nothing here has run on a phone.
+State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
+memory card by device/ngboot, with the port in device/nglinux. The processor is
+one that Linux already supports, there is enough memory for a small system, and
+the way in writes nothing to the phone's flash. Nothing here has run on a phone.
 
 Tags: [EMU] seen in the emulator, [DEV] measured on a phone, [SRC] read in
 Linux' source, [HYP] an assumption.
@@ -54,6 +53,36 @@ What a phone may do otherwise:
 - **Files.** To Symbian it is as if the battery was pulled. ngboot waits 2 s
   after its last write, but another program could be writing to C: just then.
 
+## Linux in the emulator
+
+[EMU] NEM-4, V4.03, device/nglinux, an image of 1.5 MB with its one program
+built in:
+
+- from the takeover to a prompt in under a second of the phone's time;
+  12.7 of 16 MB are left to use once the kernel is in;
+- the FBUS port is the console, both ways; the screen shows the messages;
+- interrupts, clock and sleep in the idle loop work. Rounds of eight processes
+  that each fill and check 64 KB of their own came out right, 26 rounds with
+  the D-cache as write-back and 4 as write-through; a longer test is open;
+- it stays on: over a minute, past the watchdog's 36 s;
+- `reboot` leads back into Symbian, `off` switches the phone off.
+
+Learned on the way:
+
+- **RAM below 128 MB.** Linux' decompressor takes the start of memory to be a
+  multiple of 128 MB. The N-Gage's is at 0x0A000000, so it is 32 MB here.
+- **Receiving on FBUS.** The port holds one byte, and the next is there after
+  87 us at 115200 baud. Linux was often later; the driver now stays in the
+  interrupt until a burst is over.
+- **Restart.** ENOS counts restarts in a row at 0x0C00428A [ROM: 0x514C13F4]
+  and switches the phone off after five. ngboot had its code there; it now
+  leaves 0x0C004204 to 0x0C00429F alone. The reason at 0x0C00428E is 26, as
+  Symbian writes it.
+
+Different on a phone, perhaps: the FBUS transmitter, which the emulator models
+from Symbian's driver; the D-cache operations and c15 (below); everything in
+"What a phone may do otherwise".
+
 ## The goal: from flash, without Symbian
 
 The start-up code in sector 0 has to stay: a phone with a changed one never
@@ -78,30 +107,26 @@ Open before that:
 
 ## What Linux needs
 
-1. **A machine for UPP_WD2**: Kconfig entry, device tree, memory at 0x0A000000.
-   CPU support comes with `CPU_ARM925T`.
-2. **Drivers to get to a shell:** interrupt controller (three banks), clock
-   event and clock source (the 26 MHz timers), watchdog over the serial bus to
-   the UEM, and a console: FBUS first, then the display. With the root file
-   system built into the kernel, that is all.
-3. **Then:** keypad and rocker, memory card with DMA, real-time clock, battery
-   and charger, power off.
-4. **Out of reach or a project each:** calls and data (the cellular side is
+1. **Done in device/nglinux:** the machine and its device tree, interrupt
+   controller, clock event and clock source, the UEM's watchdog, restart and
+   power off, FBUS as serial port, the NEM-4's display.
+2. **Next:** keypad and rocker, memory card with DMA, a BusyBox system on the
+   card, real-time clock, battery and charger.
+3. **Out of reach or a project each:** calls and data (the cellular side is
    Nokia's own code, ENOS, which runs on the same ARM and goes with Symbian),
    sound through the audio DSP, Bluetooth.
 
-To check early:
+Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 - **Cleaning the D-cache by index.** On the N-Gage bit 31 selects the way
-  [HYP] (arm920t.c). If the ARM925 code goes through the 256 lines only, it
-  cleans half the cache, and memory gets corrupted now and then. The TI
-  operation "clean the whole D-cache" (c7, c10, 0) is measured on the phone
-  and would replace the loop.
+  [HYP] (arm920t.c), and the ARM925 code goes through the 256 lines only
+  [SRC], so half the cache would stay dirty. TI's operation "clean the whole
+  D-cache" (c7, c10, 0), measured on the phone, replaces the loop.
 - **The TI configuration register** (c15, c1, 0). Linux sets "transparent
-  mode" there [SRC]. The emulator only stores the value; what a phone's
-  ARM915T does with it is not known.
+  mode" there for that loop. What a phone's ARM915T does with it is not known,
+  so the port leaves the register alone.
 - **Restart.** The ARM925 code resets an OMAP chip by a register the N-Gage
-  does not have; the N-Gage's own is 0x0C150000.
+  does not have; that is left out.
 
 ## Which kernel
 
@@ -118,9 +143,7 @@ An out-of-tree port on a long-term release is the realistic aim, not mainline.
 
 ## Emulator and N-Gage QD
 
-The emulator needed no change for the test system. For Linux expect small
-additions: registers it has not seen used, and TI's `p15, 7` operations, which
-it treats as undefined.
+The emulator needed no change, neither for the test system nor for Linux.
 
 The QD should work the same way [HYP]: same ASIC family, core and memory size,
 and the card way in needs no flashing. It has another display command set,
@@ -130,8 +153,7 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 ## Suggested order
 
 1. Run ngboot's test system on a NEM-4: settles the watchdog and the takeover.
-2. Boot a minimal kernel in the emulator to a shell on FBUS.
-3. Display console and keypad, then the same card in the phone.
-4. Memory card driver.
-5. The watchdog from the kernel's entry, then Linux from flash.
-6. The QD.
+2. Then the Linux image that runs in the emulator, from the same card.
+3. Keypad, memory card driver, BusyBox.
+4. The watchdog from the kernel's entry, then Linux from flash.
+5. The QD.

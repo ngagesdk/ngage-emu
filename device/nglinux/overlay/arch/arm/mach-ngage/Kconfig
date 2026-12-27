@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0
+menuconfig ARCH_NGAGE
+	bool "Nokia N-Gage (UPP_WD2)"
+	depends on ARCH_MULTI_V4T
+	depends on CPU_LITTLE_ENDIAN
+	select CPU_ARM925T
+	select CLKSRC_MMIO
+	select IRQ_DOMAIN
+	select OF_IRQ
+	help
+	  Nokia's N-Gage game phones. Their ASIC, the UPP_WD2, has a TI
+	  ARM915T.
+
+if ARCH_NGAGE
+
+config NGAGE_FBUS
+	bool "FBUS service port as serial console"
+	depends on TTY
+	select SERIAL_CORE
+	select SERIAL_CORE_CONSOLE
+	select SERIAL_EARLYCON
+	default y
+
+config NGAGE_LCD
+	bool "NEM-4 display"
+	depends on FB
+	select FB_SYSMEM_HELPERS_DEFERRED
+	default y
+
+endif
