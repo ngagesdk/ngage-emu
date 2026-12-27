@@ -40,7 +40,7 @@ mkdir -p "$out/root/bin" "$out/root/apps"
 prog "$here/ui/init.c" "$out/root/init"
 prog "$here/ui/ui.c" "$out/root/bin/ui"
 prog "$here/ui/link.c" "$out/root/bin/link"
-for f in "$here"/apps/*.c; do prog "$f" "$out/root/apps/$(basename "$f" .c)"; done
+for f in "$here"/apps/*.c; do [ -e "$f" ] || continue; prog "$f" "$out/root/apps/$(basename "$f" .c)"; done
 {
 	echo "dir /dev 755 0 0"
 	echo "dir /proc 755 0 0"

@@ -48,7 +48,8 @@ in the on-chip RAM at 0x0C004300, which outlives a restart: how long it ran, how
 it ended, the panic's text, registers and calls (mach-ngage/uem.c). Symbian
 reads it with ngpeek.
 
-Not tried on a phone: the memory card, sound, FBUS and ENOS beside Linux.
+A contact was saved on the memory card. Not tried on a phone: sound, FBUS and
+ENOS beside Linux.
 
 ## For development: Symbian as the boot loader
 
@@ -58,6 +59,10 @@ restart, not a flash.
 device/ngboot does what HaRET did for Windows CE: a Symbian program on the
 card loads the new system into memory and hands the processor over for good.
 Switching the phone off and on brings Symbian back.
+
+Its second program, `SharedDataServer.exe`, makes that happen at every start:
+on a card the phone runs it early in its start-up, as it does ngreset. A held
+key or a file on the card lets Symbian through (device/ngboot) [EMU].
 
 [EMU] NEM-4, V4.03, with a 1.2 MB test system in the kernel's place:
 
@@ -373,7 +378,7 @@ Open before that:
    [EMU].
 2. **For an everyday phone:** ENOS (above), sound,
    real-time clock, power key, battery and charger, deep sleep, without
-   which the battery does not last, and a start by itself after power-on.
+   which the battery does not last.
 3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 
 Symbian's programs and N-Gage games do not run on it.
@@ -429,7 +434,7 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 3. ENOS beside Linux in the emulator: it runs; next the messages, up to a
    registered SIM card. This decides whether it gets a phone.
 4. Clock, sound, battery, sleep.
-5. Calls and messages in the user interface; start by itself.
+5. Calls and messages in the user interface.
 6. The QD.
 7. Linux from flash: the loader first in the emulator, then on a phone that
    Michael names for it.

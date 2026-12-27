@@ -41,12 +41,19 @@ add_custom_command(OUTPUT "${_dll_h}"
   DEPENDS ngboot_k "${CMAKE_CURRENT_SOURCE_DIR}/../ngpeek/cmake/bin2h.cmake" VERBATIM)
 add_custom_target(ngboot_images DEPENDS "${_img_h}" "${_dll_h}")
 
-# User side
-add_executable(ngboot src/ngboot.cpp)
+# User side, twice: to be started by hand, and by the phone's start-up, which
+# runs the SharedDataServer.exe on the card in place of the ROM's (see
+# device/ngreset).
 ngage_gcc2_sources(src/ngboot.cpp)
-ngage_exe(ngboot UID3 0x0E4E5066 STACK 0x4000 HEAP 0x1000 0x10000)
-target_link_options(ngboot PRIVATE "--uid2=0")
-target_include_directories(ngboot PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(ngboot PRIVATE efsrv)
-add_dependencies(ngboot ngboot_images)
 set_source_files_properties(src/ngboot.cpp PROPERTIES OBJECT_DEPENDS "${_img_h};${_dll_h}")
+foreach(_exe ngboot ngboot_autostart)
+  add_executable(${_exe} src/ngboot.cpp)
+  target_link_options(${_exe} PRIVATE "--uid2=0")
+  target_include_directories(${_exe} PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}")
+  target_link_libraries(${_exe} PRIVATE efsrv hal)
+  add_dependencies(${_exe} ngboot_images)
+endforeach()
+ngage_exe(ngboot UID3 0x0E4E5066 STACK 0x4000 HEAP 0x1000 0x10000)
+ngage_exe(ngboot_autostart UID3 0x0E4E5068 STACK 0x4000 HEAP 0x1000 0x10000)
+target_compile_definitions(ngboot_autostart PRIVATE NGBOOT_AUTOSTART)
+set_target_properties(ngboot_autostart PROPERTIES OUTPUT_NAME SharedDataServer)

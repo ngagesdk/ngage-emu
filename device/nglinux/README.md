@@ -16,7 +16,10 @@ checks it, and takes 5 to 10 minutes; later ones build what changed. Only
 `ngboot/` on the card is written; the system it had before stays there as
 `image.old`, to be renamed back if a new one does not start.
 
-Then start `ngboot.exe` in that folder on the phone. In the emulator:
+Then start `ngboot.exe` in that folder on the phone. Or use `--autostart`: the
+phone then starts Linux by itself with this card, see [CARD.md](CARD.md), the
+manual that goes with the ready-made card, `nglinux.zip` of a release. In the
+emulator:
 
 ```
 ngage-emu run --fbus --app device/ngboot/out/build/ngage-release/ngboot.exe FOLDER
@@ -28,6 +31,7 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 | Option | For |
 | --- | --- |
+| `--autostart` | puts the program on the card that starts Linux when the phone is switched on |
 | `--files DIR` | puts what is in DIR into the system too |
 | `--kernel 6.18.N` | another release of the 6.18 series, checked against the checksums on kernel.org |
 | `--work DIR` | where source and build are kept, on Linux; `~/ngage-linux` |
@@ -36,7 +40,9 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 The rocker moves, select or the left softkey opens, the right softkey or C
 goes back. The home screen has Contacts, the programs in `/apps`, then Files,
-System, Tasks, Log and Power. The End key ends a running program.
+Bluetooth, System, Tasks, Log and Power. There the left softkey and then star
+within 1.5 s lock the keys and unlock them again. The End key ends a running
+program. With the autostart on the card, Power also has Symbian.
 
 The memory card is at `/card`. Contacts and text messages are kept there, in
 the folder `nglinux`, 200 of each at most. A PC can read and change both files
@@ -89,8 +95,9 @@ can lose one when the phone is busy.
 ## A new program
 
 One C file in `apps/`; the script builds it into `/apps`, where the launcher
-finds it. `ui/ng.h` has the screen, text and keys; `apps/snake.c` is an
-example. Programs use the kernel's nolibc, not a full C library.
+finds it. There is none at present. `ui/ng.h` has the screen, text and keys:
+`ng_open()` first, then draw into `ng_px` and call `ng_show()`, and `ng_key()`
+for the keys. Programs use the kernel's nolibc, not a full C library.
 
 ## Files
 

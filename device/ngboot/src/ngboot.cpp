@@ -3,10 +3,17 @@
 // card that hands the processor to it (ngboot_k.c). Nothing is written to the
 // phone's flash; switching the phone off and on brings Symbian back.
 //
+// Built with NGBOOT_AUTOSTART it is SharedDataServer.exe, which Starter runs
+// early in the phone's start-up, from the card if it is there (see
+// device/ngreset). The phone then starts the image by itself. With a key held,
+// or with E:\ngboot\symbian.txt on the card, which it deletes, or if anything
+// is wrong it starts the ROM's program of that name, and Symbian goes on.
+//
 // The log, E:\ngboot\log.txt, ends with "starting" if the image was started.
 #include <e32base.h>
 #include <e32std.h>
 #include <f32file.h>
+#include <hal.h>
 
 extern "C" {
 #include "ngboot_shared.h"
@@ -24,6 +31,16 @@ _LIT(KLibs, "E:\\System\\Libs\\");
 _LIT(KLddFile, "E:\\System\\Libs\\NGBOOT.LDD");
 _LIT(KDllFile, "E:\\System\\Libs\\NGBOOTK.DLL");
 _LIT(KChunk, "NGBOOTIMAGE");
+
+#ifdef NGBOOT_AUTOSTART
+_LIT(KSymbianOnce, "E:\\ngboot\\symbian.txt");
+_LIT(KRomServer, "Z:\\System\\Programs\\SharedDataServer.exe");
+static const TUint32 KFlags = NGBOOT_NOT_IF_KEY;
+#else
+static const TUint32 KFlags = 0;
+#endif
+
+static const TInt KFirstNGage = 0x101F8C19; // NEM-4; the QD's hardware is different
 
 static RFs gFs;
 static RFile gLog;
@@ -86,6 +103,7 @@ static TInt WriteDriver(TUint32 aChunk, TUint32 aPages)
     }
     Wr32(d + slot + 4, aChunk);
     Wr32(d + slot + 8, aPages);
+    Wr32(d + slot + 12, KFlags);
     for (o = codeOff; o + 4 <= codeOff + codeSize; o += 4) { // iCheckSumCode: sum of the code's words
         sum += Rd32(d + o);
     }
@@ -149,17 +167,55 @@ static TInt Run()
     return r;
 }
 
-GLDEF_C TInt E32Main()
+// 0 if the log can be written and the image may start.
+static TInt Wanted()
 {
-    TInt r = gFs.Connect();
+    TInt machine = 0;
+    HAL::Get(HALData::EMachineUid, machine);
+    if (machine != KFirstNGage) {
+        return KErrNotSupported;
+    }
+#ifdef NGBOOT_AUTOSTART
+    TEntry entry;
+    if (gFs.Entry(KSymbianOnce, entry) == KErrNone) {
+        gFs.Delete(KSymbianOnce);
+        return KErrCancel;
+    }
+    TInt r = gFs.Entry(KImageFile, entry);
     if (r != KErrNone) {
         return r;
     }
-    r = gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
-    if (r == KErrNone) {
-        r = Run();
-        gLog.Close();
+#endif
+    return gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
+}
+
+#ifdef NGBOOT_AUTOSTART
+static void StartRomServer()
+{
+    TBuf<256> command;
+    RProcess process;
+    process.CommandLine(command);
+    if (process.Create(KRomServer, command) == KErrNone) {
+        process.SetProtected(ETrue);
+        process.Resume();
+        process.Close();
     }
-    gFs.Close();
+}
+#endif
+
+GLDEF_C TInt E32Main()
+{
+    TInt r = gFs.Connect();
+    if (r == KErrNone) {
+        r = Wanted();
+        if (r == KErrNone) {
+            r = Run();
+            gLog.Close();
+        }
+        gFs.Close();
+    }
+#ifdef NGBOOT_AUTOSTART
+    StartRomServer();
+#endif
     return r;
 }

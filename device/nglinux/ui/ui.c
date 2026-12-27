@@ -1226,19 +1226,36 @@ static void kernel_log(void)
     view("Log", 1);
 }
 
+#define AUTOSTART "/card/System/Programs/SharedDataServer.exe" /* ngboot's, or ngreset's */
+
 static void power(void)
 {
     static List l;
-    int at = 0;
+    int at = 0, fd;
 
     l.n = 0;
     list_add(&l, "Switch off");
     list_add(&l, "Restart");
+    if (store_mounted && !access(AUTOSTART, F_OK)) {
+        list_add(&l, "Symbian");
+    }
     switch (list_run("Power", &l, &at, "Choose", 0)) {
     case 0:
         reboot(LINUX_REBOOT_CMD_POWER_OFF);
         break;
     case 1:
+        reboot(LINUX_REBOOT_CMD_RESTART);
+        break;
+    case 2: /* the autostart deletes the file and lets Symbian start, once */
+        fd = store_writable(1) ? -1 : open("/card/ngboot/symbian.txt", O_WRONLY | O_CREAT, 0644);
+        if (fd >= 0) {
+            close(fd);
+        }
+        store_writable(0);
+        if (fd < 0) {
+            message("Power", "The card cannot be written. Hold C while the phone starts to get Symbian.");
+            break;
+        }
         reboot(LINUX_REBOOT_CMD_RESTART);
         break;
     default:
@@ -1282,6 +1299,48 @@ static const Tile *home_tile(int i, int first, int programs)
     i -= first;
     return i < 0 ? &tiles[i + FIRST] : i < programs ? NULL
                                                     : &tiles[FIRST + i - programs];
+}
+
+/* The keypad lock, on and off as in Nokia's software: left softkey, then star
+ * soon after it. Calls still come through. */
+#define LOCK_MS 1500
+
+static int star(void)
+{
+    unsigned int start = ng_ms();
+    int past;
+
+    while ((past = (int)(ng_ms() - start)) < LOCK_MS) {
+        int key = ui_key(LOCK_MS - past);
+
+        if (key != UI_REDRAW) {
+            return key == KEY_NUMERIC_STAR;
+        }
+    }
+    return 0;
+}
+
+static void lock(void)
+{
+    int asked = 0;
+
+    for (;;) {
+        int key;
+
+        frame("N-GAGE", "Unlock", "");
+        ng_icon((NG_W - 24) / 2, 66, ng_icon_lock, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 102, NG_W, NG_TEXT, asked ? "Now press *" : "Keypad locked");
+        ng_show();
+        if (asked) {
+            if (star()) {
+                return;
+            }
+            asked = 0;
+            continue;
+        }
+        key = ui_key(1000);
+        asked = key == NG_LSOFT;
+    }
 }
 
 static void home(void)
@@ -1342,6 +1401,8 @@ static void home(void)
             } else {
                 sim_code();
             }
+        } else if (key == NG_LSOFT && star()) {
+            lock();
         } else if (is_ok(key)) {
             const Tile *t = home_tile(at, front, apps.n);
 

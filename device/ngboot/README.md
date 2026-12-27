@@ -32,9 +32,23 @@ watchdogs run on, which the new system has to feed:
 - the UEM's: 0x20 to UEM register 0x12, in an 8-bit frame, more often than
   every 36 s, or the phone switches off.
 
-It stops without doing anything if the image is missing or too large; see
-`E:\ngboot\log.txt`. A log that ends with "starting" means the image was
+It stops without doing anything on another phone than the first N-Gage, or if
+the image is missing or too large; see `E:\ngboot\log.txt`. A log that ends with "starting" means the image was
 started.
+
+## Autostart
+
+`SharedDataServer.exe`, the same program built a second time, goes to
+`E:\System\Programs\`. Starter runs it early in the phone's start-up in place of
+the ROM's program of that name; how that works is in device/ngreset. The image
+then starts by itself. It starts the ROM's program instead, and Symbian comes
+up as usual,
+
+- while a key is held, other than the power key;
+- once, if there is a file `E:\ngboot\symbian.txt`, which it deletes;
+- if the image does not start for one of the reasons above.
+
+A card has room for one such program: ngreset's uses the same name.
 
 ## The test system
 

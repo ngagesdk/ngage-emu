@@ -120,16 +120,17 @@ def build_in_wsl(a, image):
 
 
 def ngboot():
-    exe = os.path.join(NGBOOT, "out", "build", "ngage-release", "ngboot.exe")
+    out = os.path.join(NGBOOT, "out", "build", "ngage-release")
+    exe, start = os.path.join(out, "ngboot.exe"), os.path.join(out, "SharedDataServer.exe")
     if os.environ.get("NGAGESDK") and shutil.which("cmake"):
         for args in (["--preset", "ngage-release"], ["--build", "--preset", "ngage-release"]):
             r = subprocess.run(["cmake"] + args, cwd=NGBOOT, capture_output=True, text=True)
             if r.returncode:
                 sys.exit("ngboot does not build:\n" + r.stdout + r.stderr)
-    if not os.path.exists(exe):
+    if not os.path.exists(exe) or not os.path.exists(start):
         sys.exit("ngboot.exe is not built, and the N-Gage toolchain (NGAGESDK) is not set up;\n"
                  "see device/ngboot/README.md.")
-    return exe
+    return exe, start
 
 
 def put(src, dst, old=None):
@@ -159,6 +160,7 @@ def main():
     p.add_argument("--kernel", default=KERNEL, metavar="VERSION", help="another 6.18 release (default %(default)s)")
     p.add_argument("--work", default="~/ngage-linux", metavar="DIR",
                    help="where source and build are kept, on Linux (default %(default)s, 2 GB)")
+    p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     a = p.parse_args()
     if not a.card and not a.build:
@@ -186,10 +188,15 @@ def main():
         sys.exit("The system has %d bytes, ngboot takes %d at most." % (size, MAX_IMAGE))
     if a.build:
         return
-    exe = ngboot()
+    exe, start = ngboot()
     say("The system has %d KB of %d KB. To the card:" % (size // 1024, MAX_IMAGE // 1024))
     put(image, os.path.join(a.card, "ngboot", "image.bin"), os.path.join(a.card, "ngboot", "image.old"))
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
+    if a.autostart:
+        put(start, os.path.join(a.card, "System", "Programs", "SharedDataServer.exe"))
+        say("Done. The phone starts Linux by itself with this card. Hold C while it starts, or\n"
+            "take out the card, to get Symbian.")
+        return
     say("Done. Start ngboot.exe in the card's ngboot folder on the phone. It ends Symbian;\n"
         "restarting the phone brings it back.")
 

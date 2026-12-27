@@ -41,7 +41,7 @@ jobs:
           cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
           cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
           cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
-          cp device/nglinux/README.md dist/nglinux/
+          cp device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
             "commit: $GITHUB_SHA" \
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
@@ -246,7 +246,7 @@ jobs:
           echo "NGAGESDK=$RUNNER_TEMP/ngagesdk-linux-x64" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          for p in ngbench ngpeek ngreset ngromdump; do
+          for p in ngbench ngboot ngpeek ngreset ngromdump; do
             cmake --preset ngage-release -S "device/$p"
             cmake --build "device/$p/out/build/ngage-release"
           done
@@ -314,6 +314,14 @@ jobs:
             (cd dist/stage && zip -r -9 -X "../$p.zip" "$p")
             unzip -l "dist/$p.zip"
           done
+      # For nglinux.zip, which the release job puts together
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ngage-emu-ngboot
+          path: |
+            device/ngboot/out/build/ngage-release/ngboot.exe
+            device/ngboot/out/build/ngage-release/SharedDataServer.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: ngage-emu-device
@@ -451,6 +459,11 @@ jobs:
       - uses: actions/download-artifact@v4
         if: steps.latest.outputs.publish == 'true'
         with:
+          name: ngage-emu-ngboot
+          path: dist/ngboot
+      - uses: actions/download-artifact@v4
+        if: steps.latest.outputs.publish == 'true'
+        with:
           name: ngage-emu-nglinux-source
           path: dist/source
       - name: Publish rolling pre-release
@@ -467,7 +480,19 @@ jobs:
           for p in ngbench ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
           test -s dist/nglinux/nglinux.bin
           test -s dist/source/linux-*.tar.xz
-          (cd dist && zip -r -9 -X nglinux.zip nglinux)
+          # nglinux.zip is laid out as the memory card: the program that the
+          # phone starts early is in \System\Programs\, see device/ngboot.
+          test -s dist/ngboot/ngboot.exe
+          test -s dist/ngboot/SharedDataServer.exe
+          card=dist/linux-card
+          mkdir -p "$card/System/Programs" "$card/ngboot"
+          mv dist/ngboot/SharedDataServer.exe "$card/System/Programs/"
+          mv dist/ngboot/ngboot.exe "$card/ngboot/"
+          mv dist/nglinux/nglinux.bin "$card/ngboot/image.bin"
+          mv dist/nglinux "$card/nglinux"
+          mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"
+          (cd "$card" && zip -r -9 -X ../nglinux.zip System ngboot nglinux)
+          unzip -l dist/nglinux.zip
           api_status() {
             curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -499,7 +524,7 @@ jobs:
             'The source archive includes the patched AaruFormat source used for both.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
-            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` has it alone, and `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
+            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage (NEM-4, not the QD) starts it by itself; an experiment without calls, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \

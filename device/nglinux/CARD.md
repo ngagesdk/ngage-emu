@@ -1,0 +1,47 @@
+# Linux for the N-Gage
+
+Runs Linux with a user interface of its own on a Nokia N-Gage (NEM-4) from
+its memory card, in place of Symbian. Nothing in the phone's own memory is
+changed: without the card it is as it was.
+
+**It is an experiment.** While Linux runs the phone cannot make or take
+calls, not even emergency calls, and sends no messages. There is no sound and
+no clock yet, and the battery runs down faster than in Symbian.
+
+For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
+is different. It was made with firmware V4.03.
+
+## Install
+
+1. Switch the phone off and take out the card, or connect it to the computer.
+2. Extract `nglinux.zip` to the root of the card, so that the folders
+   `System` and `ngboot` are at its top. If the card has a `System` folder,
+   add to it. The card must be FAT-formatted; other files on it stay.
+3. Put the card in and switch the phone on.
+
+Linux starts by itself after some seconds, before the usual start is over.
+This start by itself has been tried in the emulator only; Linux itself has run
+on a phone.
+
+## Back to Symbian
+
+- **Once:** choose Power, then Symbian. Or hold C from switching on until
+  Symbian's start goes on.
+- **For good:** take out the card, or delete
+  `\System\Programs\SharedDataServer.exe` from it.
+
+To start Linux only when you want it, delete that file and start
+`\ngboot\ngboot.exe` in Symbian with a file manager, or with ngage-link.
+
+## Use
+
+The rocker moves, the left softkey or a press on the rocker opens, the right
+softkey goes back. On the home screen the left softkey and then star lock the
+keys, and unlock them again.
+
+If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
+battery out for a moment.
+
+`README.md` beside this file has the rest, for those who want to change it. The source is at
+https://github.com/ngagesdk/ngage-emu in `device/nglinux` and
+`device/ngboot`, and the kernel's in the same release as this file.

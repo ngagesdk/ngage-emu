@@ -139,15 +139,48 @@ __asm__(
 
 void *ngboot_kernel(const volatile NgBootRequest *req);
 
+/* The key matrix (docs/HARDWARE.md): the columns are port D 0-4 and a GPIO,
+ * the rows port E 0-5. With all columns low any key pulls a row down. The
+ * keyboard driver leaves them so, or sets them at its next scan. */
+#define KEY_DRIVE    (*(volatile unsigned short *)0x58150402u) /* low byte sets, high byte clears */
+#define KEY_ROWS     (*(volatile unsigned short *)0x5815040Cu)
+#define KEY_GPIO_CLR (*(vu32 *)0x58120C10u)
+#define KEY_GPIO_IN  (*(vu32 *)0x58120C14u)
+#define KEY_GPIO     (1u << 19)
+
+static int key_held(void)
+{
+    u32 i, rows = 0x3Fu;
+
+    KEY_DRIVE = 0x1F;
+    KEY_GPIO_CLR = KEY_GPIO;
+    KEY_GPIO_IN &= ~KEY_GPIO;
+    for (i = 0; i < 100u; i++) { /* some 10 us for the lines to settle */
+        rows = KEY_ROWS;
+    }
+    return (rows & 0x3Fu) != 0x3Fu;
+}
+
 /* Export 1. Returns NULL (the load then ends with KErrNoMemory) only if it
- * refuses. */
+ * refuses, or if a key is held and the request says not to start then. */
 void *ngboot_kernel(const volatile NgBootRequest *req)
 {
     vu32 *l1 = (vu32 *)LEVEL1_VA, *to = (vu32 *)ONCHIP_VA;
-    u32 chunk = req->chunk, pages = req->pages, ttb, i;
+    u32 chunk = req->chunk, pages = req->pages, ttb, i, cpsr;
 
     if (req->magic != NGBOOT_SLOT_MAGIC || !pages || pages > NGBOOT_MAX_PAGES || (chunk & (NGBOOT_PAGE - 1u))) {
         return 0;
+    }
+    if (req->flags & NGBOOT_NOT_IF_KEY) {
+        int held;
+
+        __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
+        __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr | 0xC0u));
+        held = key_held();
+        __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr));
+        if (held) {
+            return 0;
+        }
     }
     /* No way back from here. */
     __asm__ volatile("msr cpsr_c, #0xD3"); /* supervisor, IRQ and FIQ off; no stack use follows */

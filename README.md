@@ -72,9 +72,11 @@ See the [Build guide](docs/BUILD.md) for Visual Studio, faster Windows builds wi
 
 [![Screenshot Linux](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png?raw=true "Screenshot Linux")
 
-[nglinux](device/nglinux/README.md) is Linux for the N-Gage (NEM-4), with a user interface of its own. The aim is a replacement for Symbian that works as an everyday phone, if possible without flashing it. It starts from the memory card, on a real phone too, where the menu and the keys work so far. Calls and text messages have run in the emulator only. Symbian programs and N-Gage games do not run on it.
+[nglinux](device/nglinux/README.md) is Linux for the N-Gage (NEM-4), with a user interface of its own. The aim is a replacement for Symbian that works as an everyday phone, if possible without flashing it. It starts from the memory card (MMC) and takes Symbian's place: Symbian does not stay in memory and does not run beneath it, so Linux has the whole phone to itself. Nothing in the phone's flash is changed, and without the card the phone starts Symbian as before. On a real phone the display, its light, the keys and the memory card work so far. Calls and text messages have run in the emulator only. Symbian programs and N-Gage games do not run on it.
 
-To start it with a firmware installed, choose Linux on the Launch tab of `ngage-emu-gui`, or use `ngage-emu run --linux <image>`. See [Linux on the N-Gage](docs/LINUX.md) for how it works and what is missing.
+For a phone, extract `nglinux.zip` from the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) to the root of a memory card; its [manual](device/nglinux/CARD.md) says how it starts and how to get back to Symbian.
+
+In the emulator, to start it with a firmware installed, choose Linux on the Launch tab of `ngage-emu-gui`, or use `ngage-emu run --linux <image>`. See [Linux on the N-Gage](docs/LINUX.md) for how it works and what is missing.
 
 ## Documentation
 
