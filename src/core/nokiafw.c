@@ -308,3 +308,94 @@ int ng_fw_decode(u8 *image, char *err, int errlen)
     }
     return 1;
 }
+
+/* A text in the image: characters of `step` bytes, the low byte first. */
+typedef struct Text
+{
+    const u8 *image, *end;
+    int step;
+} Text;
+
+/* The character at p, 0 outside the image and for all but printable ASCII
+ * and line ends. */
+static int char_at(const Text *t, const u8 *p)
+{
+    if (p < t->image || t->end - p < t->step || (t->step == 2 && p[1]) || (*p != '\n' && (*p < ' ' || *p > '~'))) {
+        return 0;
+    }
+    return *p;
+}
+
+/* Reads the line that ends before *p, without spaces, into out and moves *p
+ * to the end of the line before it. A line ends with a line feed or, in the
+ * file the phone shows, with a backslash and an n. */
+static int line_before(const Text *t, const u8 **p, char *out, size_t cap)
+{
+    const u8 *from = *p;
+    size_t n = 0, i;
+    int c;
+    if (from - t->image >= t->step && char_at(t, from - t->step) == '\n') {
+        from -= t->step;
+    } else if (from - t->image >= 2 * t->step && char_at(t, from - t->step) == 'n' && char_at(t, from - 2 * t->step) == '\\') {
+        from -= 2 * t->step;
+    } else {
+        return 0;
+    }
+    *p = from;
+    while (from - t->image >= t->step && (c = char_at(t, from - t->step)) > ' ' && n < cap) {
+        if (c == 'n' && from - t->image >= 2 * t->step && char_at(t, from - 2 * t->step) == '\\') {
+            break;
+        }
+        from -= t->step;
+        n++;
+    }
+    if (!n || n >= cap) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        out[i] = (char)from[i * (size_t)t->step];
+    }
+    out[n] = 0;
+    *p = from;
+    return 1;
+}
+
+/* Is "(c) NMP" or "(c)NMP" at p? */
+static int is_mark(const Text *t, const u8 *p)
+{
+    static const char mark[] = "(c)NMP";
+    size_t i;
+    for (i = 0; mark[i]; i++, p += t->step) {
+        if (i == 3 && char_at(t, p) == ' ') {
+            p += t->step;
+        }
+        if (char_at(t, p) != mark[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int ng_fw_version(const u8 *image, size_t size, NgFwVersion *out)
+{
+    Text t;
+    t.image = image;
+    t.end = image + size;
+    /* First the UTF-16 one, which the phone shows. */
+    for (t.step = 2; t.step; t.step--) {
+        const u8 *p = image, *at;
+        while (p < t.end && (p = (const u8 *)memchr(p, '(', (size_t)(t.end - p))) != NULL) {
+            at = p;
+            /* The Bluetooth module has such a text too: its model is LPRF. */
+            if (is_mark(&t, p) && line_before(&t, &at, out->model, sizeof out->model) && strchr(out->model, '-') &&
+                line_before(&t, &at, out->date, sizeof out->date) &&
+                line_before(&t, &at, out->version, sizeof out->version) && at - image >= 2 * t.step &&
+                char_at(&t, at - t.step) == ' ' && char_at(&t, at - 2 * t.step) == 'V') {
+                return 1;
+            }
+            p++;
+        }
+    }
+    memset(out, 0, sizeof *out);
+    return 0;
+}

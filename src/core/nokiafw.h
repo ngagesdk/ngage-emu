@@ -66,4 +66,20 @@ u32 ng_fw_bt_firmware(const u8 *file, size_t size, u8 *out);
  * coded area, or -1 with a reason in err for a key it does not know. */
 int ng_fw_decode(u8 *image, char *err, int errlen);
 
+/* What a firmware says it is [IMG]: the text the phone shows for *#0000#,
+ * "V 4.03\n26-11-2003\nNEM-4\n(c) NMP" in UTF-16 with \n as two characters,
+ * in the language pack's part. The MCU file has the same text in ASCII with
+ * line feeds, which is used without the other; a QD's has another version
+ * there, SLSW_4_60 for 04.60. A QD's model is RH-29. */
+typedef struct NgFwVersion
+{
+    char model[16];   /* "NEM-4" */
+    char version[24]; /* "4.03" */
+    char date[16];    /* "26-11-2003" */
+} NgFwVersion;
+
+/* Finds that text in a flash image or a system ROM. Returns 1, or 0 with
+ * empty texts when there is none. */
+int ng_fw_version(const u8 *image, size_t size, NgFwVersion *out);
+
 #endif

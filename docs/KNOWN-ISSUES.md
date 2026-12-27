@@ -4,6 +4,14 @@ These are problems seen when running the phone, kept here until they are fixed.
 Each entry says what was seen and what is known about it. A cause marked [HYP]
 is a guess that has not been checked against the ROM.
 
+## V3.30 stops at the logo with its own audio DSP image
+
+NEM-4 V3.30 (nem433.0c1 with a language pack) and its audio DSP image
+E330A300H405.USB stop the emulator at the NOKIA logo: "DMA channel 2:
+unaligned element at byte 00529E not modelled", 8.6 million cycles after the
+DSP's start. With `--adsp-stand-in`, or without the image, the same phone
+starts as far as the time prompt. V4.03 with its image is not affected.
+
 ## A full C: drive leaves a white screen
 
 A real N-Gage is known to show a white screen when its internal memory

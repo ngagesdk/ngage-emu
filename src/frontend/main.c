@@ -2,7 +2,8 @@
  *
  *   ngage-emu install <files|dir>   install the firmware (MCU file and
  *                                   language pack) or a SYM.ROM dump
- *   ngage-emu info                  show the installed firmware
+ *   ngage-emu firmware [NAME]       list the installed firmwares or select one
+ *   ngage-emu info [NAME]           show the selected firmware, or another
  *   ngage-emu run [options] <dir>   boot and run the application in <dir>
  *   ngage-emu keys                  show the keyboard and gamepad layout
  *   ngage-emu imei [IMEI]           show or set the virtual phone's IMEI
@@ -19,6 +20,7 @@
 #include "card.h"
 #include "crash.h"
 #include "fbusnet.h"
+#include "fwlib.h"
 #include "gdbnet.h"
 #include "host.h"
 #include "input.h"
@@ -36,28 +38,24 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ROM_FILE   "SYM.ROM"
-#define FLASH_FILE "FLASH.BIN"
+/* A firmware's files are named in fwlib.h. */
 /* The phone's own writes to its flash (the C: drive, its settings), kept
  * between runs: "NGFLCHG1", then for every 64 KB block that differs from
- * the installed firmware its offset (32 bit, little-endian) and contents. */
-#define CHANGES_FILE  "FLASH-CHANGES.BIN"
+ * the installed firmware its offset (32 bit, little-endian) and contents.
+ * In NG_FW_CHANGES_FILE. */
 #define CHANGES_MAGIC "NGFLCHG1"
 #define CHANGES_BLOCK 0x10000u
 #define ROM_DUMP_MAX  0x00800000u /* of a SYM.ROM dump: the NEM-4's first chip */
-/* The audio DSP's flash image, as installed (adsp.h). */
-#define ADSP_FILE "ADSP.USB"
-#define IMEI_FILE "IMEI.txt"
-#define CID_FILE  "CID.txt"
+#define IMEI_FILE     "IMEI.txt"
+#define CID_FILE      "CID.txt"
 /* Where to look for a GSM modem: "auto" (USB serial ports, the default),
  * "off", or a port's name. */
 #define MODEM_FILE "MODEM.txt"
 /* The host's Bluetooth controller the phone's Bluetooth module passes its
  * HCI packets to (bthost.h): "off" (the module's stand-in, the default),
  * "usb", "usb:VVVV:PPPP", "hciN" or "tcp:HOST:PORT"; or "module", the
- * module's own firmware (btcpu.h), kept in BT_FW_FILE. */
+ * module's own firmware (btcpu.h), kept in NG_FW_BT_FILE. */
 #define BLUETOOTH_FILE "BLUETOOTH.txt"
-#define BT_FW_FILE     "BTMODULE.BIN"
 
 /* Whether the phone's data connection reaches the host's network (netgw.h):
  * "on" or "off" (the default). */
@@ -76,12 +74,23 @@ static void usage(void)
             "                                  folder dialog opens), then boot with an empty\n"
             "                                  memory card, as \"ngage-emu run\" does\n"
             "  ngage-emu --help                show this text\n"
-            "  ngage-emu install <files|dir>   install the phone's firmware (once): the two\n"
-            "                                  service files (e.g. nem440.3c1 and nem440.326)\n"
-            "                                  and the audio DSP's image (e.g. E403A400H450.USB),\n"
+            "  ngage-emu install [--name NAME] [--replace] <files|dir>\n"
+            "                                  install a phone's firmware: the two service\n"
+            "                                  files (e.g. nem440.3c1 and nem440.326) and\n"
+            "                                  the audio DSP's image (e.g. E403A400H450.USB),\n"
             "                                  or the folder holding them (without arguments, a\n"
-            "                                  folder dialog opens)\n"
-            "  ngage-emu info                  show the installed firmware\n"
+            "                                  folder dialog opens). It goes next to those\n"
+            "                                  installed and is selected; --replace puts it in\n"
+            "                                  the place of the one selected or named instead\n"
+            "  ngage-emu firmware              list the installed firmwares\n"
+            "  ngage-emu firmware NAME         select the one that runs from now on, by its name\n"
+            "                                  or number. Each keeps a C: drive and settings\n"
+            "                                  of its own\n"
+            "  ngage-emu firmware rename NAME NEW  give it another name\n"
+            "  ngage-emu firmware remove NAME [--yes]\n"
+            "                                  remove it, with --yes even if it has a saved\n"
+            "                                  C: drive, which is then lost\n"
+            "  ngage-emu info [NAME]           show the selected firmware, or another one\n"
             "  ngage-emu adsp [--cycles N] [--trace] [--io] [--discover] [--dump W N]\n"
             "                   [--disasm B N] [--send C HEX]...\n"
             "                                  boot the audio DSP on its own and show where it stops\n"
@@ -89,7 +98,9 @@ static void usage(void)
             "                                  zip file or AaruFormat image (.aaruf); \"run\" may be\n"
             "                                  left out when a file or folder is given first\n"
             "  ngage-emu run --app FILE       use an empty temporary card for the application\n"
-            "  ngage-emu keys                  show the keyboard and gamepad layout\n"
+            "  ngage-emu keys                  show the keyboard and gamepad layout\n",
+            "0.1.0");
+    fprintf(stderr,
             "  ngage-emu imei [IMEI]           show or set the virtual phone's IMEI (kept)\n"
             "  ngage-emu cid [CID]             show or set the memory card's CID, 32 hex digits (kept)\n"
             "  ngage-emu modem [auto|off|PORT] look for a GSM modem (SIM800C or another AT modem)\n"
@@ -119,8 +130,7 @@ static void usage(void)
             "                 [--break ADDR] [--peek ADDR]\n"
             "                                  run the Bluetooth module's firmware (block\n"
             "                                  0x25 of the MCU file) on its own and show\n"
-            "                                  where it stops and its register use\n\n",
-            "0.1.0");
+            "                                  where it stops and its register use\n\n");
     fprintf(stderr,
             "run options:\n"
             "  --headless       no window, run as fast as possible\n"
@@ -165,6 +175,8 @@ static void usage(void)
             "                   when the run ends (default: they are dropped; a zip file\n"
             "                   is never written; an ECP-protected game's card, else\n"
             "                   write-protected, stays writable)\n"
+            "  --firmware NAME  run this installed firmware, by its name or number, instead of\n"
+            "                   the selected one, for this run only\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -235,14 +247,56 @@ static char *data_dir(void)
     return p;
 }
 
-static char *data_path(const char *file)
+/* The firmware in use: 0 stands for the selected one. A run keeps to one
+ * even if another is selected meanwhile, or its flash changes would end up
+ * with that. */
+static int chosen_firmware;
+
+/* Its number; 0 if none is installed, -1 on an error, which is shown. */
+static int firmware_number(void)
 {
-    char *dir = data_dir(), *path = NULL;
+    char *dir, err[512];
+    int number = chosen_firmware;
+    if (!number) {
+        dir = data_dir();
+        number = dir ? ng_fwlib_selected(dir, err, (int)sizeof err) : -1;
+        if (dir && number < 0) {
+            fprintf(stderr, "%s\n", err);
+        }
+        SDL_free(dir);
+    }
+    return number;
+}
+
+/* The path of one of its files, NULL on an error. */
+static char *firmware_path(const char *file)
+{
+    int number = firmware_number();
+    char *dir = number < 0 ? NULL : data_dir(), *path = NULL;
     if (dir) {
-        SDL_asprintf(&path, "%s%s", dir, file);
+        path = ng_fwlib_path(dir, number, file);
         SDL_free(dir);
     }
     return path;
+}
+
+/* Uses the firmware with this name or number; 0 if there is none. */
+static int choose_firmware(const char *name)
+{
+    NgFirmware *list = (NgFirmware *)malloc(NG_FWLIB_MAX * sizeof *list);
+    char *dir = data_dir();
+    int n = list && dir ? ng_fwlib_list(dir, list, NG_FWLIB_MAX) : -1;
+    int number = n > 0 ? ng_fwlib_find(list, n, name) : 0;
+    if (n < 0) {
+        fprintf(stderr, "cannot read the installed firmwares: %s\n", SDL_GetError());
+    } else if (!number) {
+        fprintf(stderr, "no firmware named %s is installed: ngage-emu firmware lists them\n", name);
+    } else {
+        chosen_firmware = number;
+    }
+    SDL_free(dir);
+    free(list);
+    return number != 0;
 }
 
 static char *setting_path(const char *file)
@@ -665,7 +719,7 @@ static int save_installed(const char *file, const void *data, size_t size, char 
  * one (file NULL), malloc'd; NULL with err set. */
 static u8 *load_bt_firmware(const char *file, u32 *n, char *err, int errlen)
 {
-    char *kept = file ? NULL : data_path(BT_FW_FILE);
+    char *kept = file ? NULL : firmware_path(NG_FW_BT_FILE);
     size_t size = 0;
     NgFwInfo info;
     u8 *data = (file || kept) ? (u8 *)SDL_LoadFile(file ? file : kept, &size) : NULL, *fw = NULL;
@@ -695,7 +749,7 @@ static u8 *load_bt_firmware(const char *file, u32 *n, char *err, int errlen)
     }
     SDL_free(data);
     if (fw && !*n) {
-        SDL_snprintf(err, (size_t)errlen, "no Bluetooth module firmware in %s", file ? file : BT_FW_FILE);
+        SDL_snprintf(err, (size_t)errlen, "no Bluetooth module firmware in %s", file ? file : NG_FW_BT_FILE);
         free(fw);
         fw = NULL;
     }
@@ -853,7 +907,7 @@ static int cmd_bluetooth(const char *value)
             char *dst = NULL;
             u32 n;
             u8 *fw = load_bt_firmware(file, &n, err, (int)sizeof err);
-            int ok = fw && save_installed(BT_FW_FILE, fw, n, &dst);
+            int ok = fw && save_installed(NG_FW_BT_FILE, fw, n, &dst);
             if (!fw) {
                 fprintf(stderr, "ngage-emu bluetooth: %s\n", err);
             }
@@ -958,97 +1012,36 @@ static void free_inputs(Input *in, int n)
     }
 }
 
-typedef struct InstalledFile
-{
-    const char *name;
-    int found;
-} InstalledFile;
-
-static SDL_EnumerationResult SDLCALL find_installed(void *userdata, const char *dirname, const char *name)
-{
-    InstalledFile *file = (InstalledFile *)userdata;
-    (void)dirname;
-    if (!SDL_strcmp(name, file->name)) {
-        file->found = 1;
-        return SDL_ENUM_SUCCESS;
-    }
-    return SDL_ENUM_CONTINUE;
-}
-
-/* Returns 1 if present, 0 if absent, -1 if the data directory cannot be read. */
-static int installed_file_exists(const char *name)
-{
-    char *dir = data_dir(), *path = NULL;
-    SDL_PathInfo pi;
-    InstalledFile file = { name, 0 };
-    if (!dir) {
-        return -1;
-    }
-    if (SDL_asprintf(&path, "%s%s", dir, name) < 0) {
-        SDL_free(dir);
-        fprintf(stderr, "out of memory checking installed firmware\n");
-        return -1;
-    }
-    if (SDL_GetPathInfo(path, &pi)) {
-        SDL_free(path);
-        SDL_free(dir);
-        return 1;
-    }
-    SDL_free(path);
-    if (!SDL_EnumerateDirectory(dir, find_installed, &file)) {
-        fprintf(stderr, "cannot read data directory %s: %s\n", dir, SDL_GetError());
-        SDL_free(dir);
-        return -1;
-    }
-    SDL_free(dir);
-    return file.found;
-}
-
-/* Removes an installed file the emulator made itself, if there is one. */
-static int remove_installed(const char *file)
-{
-    int exists = installed_file_exists(file), ok = 1;
-    char *path;
-    SDL_PathInfo pi;
-    if (exists <= 0) {
-        return exists == 0;
-    }
-    path = data_path(file);
-    if (!path) {
-        return 0;
-    }
-    if (!SDL_GetPathInfo(path, &pi)) {
-        fprintf(stderr, "cannot inspect %s: %s\n", path, SDL_GetError());
-        ok = 0;
-    } else if (pi.type != SDL_PATHTYPE_FILE || !SDL_RemovePath(path)) {
-        fprintf(stderr, "cannot remove %s: %s\n", path,
-                pi.type != SDL_PATHTYPE_FILE ? "not a file" : SDL_GetError());
-        ok = 0;
-    }
-    SDL_free(path);
-    return ok;
-}
-
-/* A main firmware image exists, even if it is damaged; -1 on error. */
+/* Is any firmware installed, even a damaged one? -1 on error. */
 static int has_installed_firmware(void)
 {
-    int flash = installed_file_exists(FLASH_FILE);
-    if (flash != 0) {
-        return flash;
+    char *dir = data_dir();
+    int first = dir ? ng_fwlib_next(dir, 1) : -1;
+    if (dir && first < 0) {
+        fprintf(stderr, "cannot read data directory %s: %s\n", dir, SDL_GetError());
     }
-    return installed_file_exists(ROM_FILE);
+    SDL_free(dir);
+    return first < 0 ? -1 : first > 0;
 }
 
-static void warn_firmware_replacement(void)
+/* Removes one of the firmware's files, if it is there. */
+static int remove_installed(const char *file)
 {
-    fprintf(stderr, "warning: replacing installed firmware removes the old firmware, "
-                    "saved C: drive and phone settings, and audio DSP image\n");
-    fflush(stderr);
+    char *dir = data_dir(), err[512];
+    int number = firmware_number(), ok = 0;
+    if (dir && number >= 0) {
+        ok = ng_fwlib_remove_file(dir, number, file, err, (int)sizeof err);
+        if (!ok) {
+            fprintf(stderr, "%s\n", err);
+        }
+    }
+    SDL_free(dir);
+    return ok;
 }
 
 static int save_installed(const char *file, const void *data, size_t size, char **where)
 {
-    char *path = data_path(file);
+    char *path = firmware_path(file);
     if (!path || !save_file(path, data, size)) {
         fprintf(stderr, "cannot write %s: %s\n", path ? path : "(data directory)", SDL_GetError());
         SDL_free(path);
@@ -1058,31 +1051,170 @@ static int save_installed(const char *file, const void *data, size_t size, char 
     return 1;
 }
 
-static int install_sym_rom(Input *in)
+/* How to install. */
+typedef struct Install
+{
+    const char *name; /* for the new one, or of the one to replace; or NULL */
+    int replace;      /* the one selected or named, instead of adding one */
+    int require_main; /* the audio DSP's image alone will not do */
+} Install;
+
+/* The number of an installed firmware that is the same as this one, 0 for
+ * none. With a name, only the one of that name will do: the same firmware
+ * may be there twice, as two phones. */
+static int same_firmware(const char *dir, const NgFirmware *list, int n, const char *file, const void *data, size_t size,
+                         const char *name)
+{
+    int i, same = 0;
+    for (i = 0; i < n && !same; i++) {
+        char *path;
+        void *there;
+        size_t have = 0;
+        if (list[i].from_rom != !strcmp(file, NG_FW_ROM_FILE) || (name && ng_fwlib_find(list, n, name) != list[i].number)) {
+            continue;
+        }
+        path = ng_fwlib_path(dir, list[i].number, file);
+        there = path ? SDL_LoadFile(path, &have) : NULL;
+        same = there && have == size && !memcmp(there, data, size) ? list[i].number : 0;
+        SDL_free(there);
+        SDL_free(path);
+    }
+    return same;
+}
+
+/* Writes a firmware to its folder. What another one left there goes first,
+ * but only once the new one is on the disk. */
+static int write_firmware(const char *file, const void *data, size_t size, int replacing)
+{
+    char *path = firmware_path(file), *part = NULL;
+    int ok = 0;
+    if (path && SDL_asprintf(&part, "%s.new", path) >= 0) {
+        ok = SDL_SaveFile(part, data, size);
+        if (!ok) {
+            fprintf(stderr, "cannot write %s: %s\n", part, SDL_GetError());
+        }
+        ok = ok && remove_installed(NG_FW_CHANGES_FILE) && remove_installed(NG_FW_BT_FILE) &&
+             (!replacing || remove_installed(NG_FW_ADSP_FILE)) &&
+             remove_installed(strcmp(file, NG_FW_ROM_FILE) ? NG_FW_ROM_FILE : NG_FW_FLASH_FILE);
+        if (ok && !SDL_RenamePath(part, path)) {
+            fprintf(stderr, "cannot write %s: %s\n", path, SDL_GetError());
+            ok = 0;
+        }
+        if (!ok) {
+            SDL_RemovePath(part);
+        }
+    }
+    SDL_free(part);
+    SDL_free(path);
+    return ok;
+}
+
+/* Installs a checked firmware as file, next to the others or in the place of
+ * one, and selects it; it is then the one in use. *known is set when it was
+ * there already: it keeps its saved state. */
+static int place_firmware(const char *file, const void *data, size_t size, const Install *how, int *known)
+{
+    NgFirmware *list = (NgFirmware *)malloc(NG_FWLIB_MAX * sizeof *list);
+    char *dir = data_dir(), *folder = NULL, err[512] = "";
+    int n = list && dir ? ng_fwlib_list(dir, list, NG_FWLIB_MAX) : -1, named = 0, number = 0, ok = 0;
+    *known = 0;
+    if (n < 0) {
+        SDL_snprintf(err, sizeof err, "cannot read data directory %s: %s", dir ? dir : "", SDL_GetError());
+        goto done;
+    }
+    if (how->name) {
+        named = ng_fwlib_find(list, n, how->name);
+    }
+    if (how->replace) {
+        number = how->name ? named : firmware_number();
+        if (number < 0) {
+            goto done;
+        }
+        if (how->name && !named) {
+            SDL_snprintf(err, sizeof err, "no firmware named %s is installed", how->name);
+            goto done;
+        }
+    } else {
+        number = same_firmware(dir, list, n, file, data, size, how->name);
+        if (number) {
+            *known = 1;
+            chosen_firmware = number;
+            ok = ng_fwlib_select(dir, number, err, (int)sizeof err);
+            goto done;
+        }
+        if (named) {
+            SDL_snprintf(err, sizeof err, "there is another firmware named %s: give a new name, or --replace to replace it",
+                         how->name);
+            goto done;
+        }
+    }
+    if (number) {
+        fprintf(stderr, "warning: replacing installed firmware removes the old firmware, "
+                        "saved C: drive and phone settings, and audio DSP image\n");
+        fflush(stderr);
+        chosen_firmware = number;
+        ok = write_firmware(file, data, size, 1);
+    } else {
+        number = ng_fwlib_free(dir);
+        if (number <= 0) {
+            SDL_snprintf(err, sizeof err, number ? "cannot read data directory %s: %s" : "%s has no room for another firmware%s",
+                         dir, number ? SDL_GetError() : "");
+            goto done;
+        }
+        /* A bad name is refused before anything is written. */
+        if (how->name && !ng_fwlib_check_name(how->name, err, (int)sizeof err)) {
+            goto done;
+        }
+        chosen_firmware = number;
+        folder = ng_fwlib_path(dir, number, "");
+        if (!folder || !SDL_CreateDirectory(folder)) {
+            SDL_snprintf(err, sizeof err, "cannot make %s: %s", folder ? folder : "a folder", SDL_GetError());
+            goto done;
+        }
+        ok = write_firmware(file, data, size, 0);
+    }
+    /* One that was replaced under its own name keeps that. */
+    ok = ok && (how->name ? named || ng_fwlib_rename(dir, number, how->name, err, (int)sizeof err) : ng_fwlib_auto_name(dir, number, err, (int)sizeof err)) &&
+         ng_fwlib_select(dir, number, err, (int)sizeof err);
+done:
+    if (err[0]) {
+        fprintf(stderr, "%s\n", err);
+    }
+    SDL_free(folder);
+    SDL_free(dir);
+    free(list);
+    return ok;
+}
+
+/* Says what the firmware in use is, and that it runs from now on. */
+static void show_selected(const char *how)
+{
+    char *dir = data_dir(), text[160];
+    NgFirmware f;
+    if (dir && ng_fwlib_read(dir, chosen_firmware, &f)) {
+        ng_fwlib_describe(&f, text, (int)sizeof text);
+        printf("%s %s: %s\n", how, f.name, text);
+    }
+    SDL_free(dir);
+}
+
+static int install_sym_rom(Input *in, const Install *how)
 {
     char err[160], *dst;
     NgRomInfo ri;
-    int replacing;
+    int known;
     if (!ng_rom_parse(in->data, in->size, &ri, err, sizeof err)) {
         fprintf(stderr, "%s is neither a Nokia firmware file nor a system ROM: %s\n", in->path, err);
         return 1;
     }
-    replacing = has_installed_firmware();
-    if (replacing < 0) {
+    if (!place_firmware(NG_FW_ROM_FILE, in->data, in->size, how, &known)) {
         return 1;
     }
-    if (replacing) {
-        warn_firmware_replacement();
+    if (known) {
+        return 0;
     }
-    if (!save_installed(ROM_FILE, in->data, in->size, &dst)) {
-        return 1;
-    }
-    if (!remove_installed(FLASH_FILE) || !remove_installed(CHANGES_FILE) ||
-        (replacing && !remove_installed(ADSP_FILE))) {
-        SDL_free(dst);
-        return 1;
-    }
-    printf("installed %s\n  -> %s\n", in->path, dst);
+    dst = firmware_path(NG_FW_ROM_FILE);
+    printf("installed %s\n  -> %s\n", in->path, dst ? dst : "");
     printf("  a SYM.ROM dump fills only the first flash chip; install the firmware\n"
            "  files instead for a complete phone\n");
     print_info(&ri);
@@ -1093,16 +1225,25 @@ static int install_sym_rom(Input *in)
 /* Keeps the audio DSP's flash image. */
 static int install_adsp(const Input *in)
 {
-    char *dst;
-    int replacing = installed_file_exists(ADSP_FILE);
-    if (replacing < 0) {
+    char *dir = data_dir(), *dst;
+    NgFirmware f;
+    size_t size = 0;
+    void *old;
+    if (dir && ng_fwlib_read(dir, firmware_number(), &f) && !f.model->has_adsp) {
+        fprintf(stderr, "%s: the %s has no audio DSP\n", f.name, f.model->name);
+        SDL_free(dir);
         return 1;
     }
-    if (replacing) {
+    SDL_free(dir);
+    dst = firmware_path(NG_FW_ADSP_FILE);
+    old = dst ? SDL_LoadFile(dst, &size) : NULL;
+    if (old && (size != in->size || memcmp(old, in->data, size))) {
         fprintf(stderr, "warning: replacing the installed audio DSP image\n");
         fflush(stderr);
     }
-    if (!save_installed(ADSP_FILE, in->data, in->size, &dst)) {
+    SDL_free(old);
+    SDL_free(dst);
+    if (!save_installed(NG_FW_ADSP_FILE, in->data, in->size, &dst)) {
         return 1;
     }
     printf("audio DSP     %s (%s)\n  -> %s\n", in->path, in->adsp.version, dst);
@@ -1114,7 +1255,7 @@ static int install_adsp(const Input *in)
  * image yet. */
 static void note_missing_adsp(void)
 {
-    char *path = data_path(ADSP_FILE);
+    char *path = firmware_path(NG_FW_ADSP_FILE);
     SDL_PathInfo pi;
     if (path && !SDL_GetPathInfo(path, &pi)) {
         printf("no audio DSP image installed: install the data package's .USB file too\n"
@@ -1123,10 +1264,10 @@ static void note_missing_adsp(void)
     SDL_free(path);
 }
 
-static int install_firmware(Input *in, int n)
+static int install_firmware(Input *in, int n, const Install *how)
 {
     char err[160], *dst;
-    int i, mcu = -1, packs = 0, replacing;
+    int i, mcu = -1, packs = 0, known, ok;
     u8 *image;
     const NgModel *hw = NULL;
     NgRomInfo ri;
@@ -1190,22 +1331,9 @@ static int install_firmware(Input *in, int n)
         free(image);
         return 1;
     }
-    replacing = has_installed_firmware();
-    if (replacing < 0) {
-        free(image);
-        return 1;
-    }
-    if (replacing) {
-        warn_firmware_replacement();
-    }
-    if (!save_installed(FLASH_FILE, image, NG_FLASH_IMAGE_SIZE, &dst)) {
-        free(image);
-        return 1;
-    }
+    ok = place_firmware(NG_FW_FLASH_FILE, image, NG_FLASH_IMAGE_SIZE, how, &known);
     free(image);
-    if (!remove_installed(ROM_FILE) || !remove_installed(CHANGES_FILE) ||
-        (replacing && !remove_installed(ADSP_FILE))) {
-        SDL_free(dst);
+    if (!ok) {
         return 1;
     }
     /* The Bluetooth module's firmware, for "ngage-emu bluetooth module". */
@@ -1213,19 +1341,22 @@ static int install_firmware(Input *in, int n)
         u8 *bt = (u8 *)malloc(NG_BT_FW_MAX);
         u32 size = bt ? ng_fw_bt_firmware(in[mcu].data, in[mcu].size, bt) : 0;
         char *bt_dst = NULL;
-        int ok = size ? save_installed(BT_FW_FILE, bt, size, &bt_dst) : remove_installed(BT_FW_FILE);
+        ok = size ? save_installed(NG_FW_BT_FILE, bt, size, &bt_dst) : remove_installed(NG_FW_BT_FILE);
         free(bt);
         SDL_free(bt_dst);
         if (!ok) {
-            SDL_free(dst);
             return 1;
         }
     }
+    if (known) {
+        return 0;
+    }
+    dst = firmware_path(NG_FW_FLASH_FILE);
     for (i = 0; i < n; i++) {
         printf("%s %s (%s, %lu blocks)\n", i == mcu ? "MCU file     " : "language pack",
                in[i].path, in[i].fw.name, (unsigned long)in[i].fw.blocks);
     }
-    printf("installed the flash of the %s (%s), %d chips\n  -> %s\n", hw->name, hw->type, hw->chips, dst);
+    printf("installed the flash of the %s (%s), %d chips\n  -> %s\n", hw->name, hw->type, hw->chips, dst ? dst : "");
     print_info(&ri);
     SDL_free(dst);
     return 0;
@@ -1240,11 +1371,11 @@ static int is_adsp(Input *in)
            ng_adsp_check(in->data, in->size, &in->adsp, err, (int)sizeof err);
 }
 
-static int cmd_install(int argc, char **argv, int require_main)
+static int install_files(int argc, char **argv, const Install *how, int *adsp_only)
 {
     Input in[MAX_INPUTS], adsp, rom;
     char err[160], **names = NULL;
-    int i, n = 0, code = 1, fw = 0, have_adsp = 0, have_rom = 0;
+    int i, k, n = 0, code = 1, fw = 0, have_adsp = 0, have_rom = 0;
     SDL_PathInfo pi;
     NgRomInfo ri;
 
@@ -1260,6 +1391,12 @@ static int cmd_install(int argc, char **argv, int require_main)
         }
         for (i = 0; i < count; i++) {
             char *path = NULL;
+            const char *ext = SDL_strrchr(names[i], '.');
+            /* The service software's files for erasing the settings, next to
+             * a QD's firmware: such as erase_pmm_plain_amd.fia. */
+            if (ext && !SDL_strcasecmp(ext, ".fia")) {
+                continue;
+            }
             SDL_asprintf(&path, "%s/%s", argv[0], names[i]);
             if (!path || !SDL_GetPathInfo(path, &pi) || pi.type != SDL_PATHTYPE_FILE ||
                 pi.size < 9 || !add_input(in, &n, path, 1)) {
@@ -1272,7 +1409,7 @@ static int cmd_install(int argc, char **argv, int require_main)
                 have_adsp = 1;
                 continue;
             }
-            if (!have_rom && !SDL_strcasecmp(names[i], ROM_FILE) &&
+            if (!have_rom && !SDL_strcasecmp(names[i], NG_FW_ROM_FILE) &&
                 ng_rom_parse(in[n - 1].data, in[n - 1].size, &ri, err, sizeof err)) {
                 rom = in[--n];
                 have_rom = 1;
@@ -1283,16 +1420,25 @@ static int cmd_install(int argc, char **argv, int require_main)
                 n--;
                 SDL_free(in[n].data);
                 SDL_free(path);
+                continue;
+            }
+            /* Which of several belong together, only the user knows. */
+            for (k = 0; k < n - 1 && in[k].fw.has_loader != in[n - 1].fw.has_loader; k++) {
+            }
+            if (k < n - 1) {
+                fprintf(stderr, "%s holds more than one %s, such as %s and %s: give the files to install by name\n", argv[0],
+                        in[k].fw.has_loader ? "MCU file" : "language pack", in[k].path, in[n - 1].path);
+                goto done;
             }
         }
         if (!n && have_rom) {
-            code = install_sym_rom(&rom);
+            code = install_sym_rom(&rom, how);
             if (!code && have_adsp) {
                 code = install_adsp(&adsp);
             }
             goto done;
         }
-        if (!n && (!have_adsp || require_main)) {
+        if (!n && (!have_adsp || how->require_main)) {
             fprintf(stderr, "%s holds no main firmware files\n", argv[0]);
             goto done;
         }
@@ -1318,7 +1464,7 @@ static int cmd_install(int argc, char **argv, int require_main)
             }
         }
         if (n == 1 && !fw) {
-            code = install_sym_rom(&in[0]);
+            code = install_sym_rom(&in[0], how);
             if (!code && have_adsp) {
                 code = install_adsp(&adsp);
             }
@@ -1331,12 +1477,20 @@ static int cmd_install(int argc, char **argv, int require_main)
             }
         }
     }
-    /* The audio DSP's image alone leaves the installed firmware as it is. */
-    code = n ? install_firmware(in, n) : 0;
+    /* The audio DSP's image alone leaves the installed firmware as it is,
+     * and the one that is selected. */
+    if (!n && how->name && !choose_firmware(how->name)) {
+        goto done;
+    }
+    *adsp_only = !n;
+    code = n ? install_firmware(in, n, how) : 0;
     if (!code) {
-        if (have_adsp) {
+        const NgModel *hw = n ? in[0].fw.hw : NULL;
+        if (have_adsp && hw && !hw->has_adsp) {
+            printf("%s is left out: the %s has no audio DSP\n", adsp.path, hw->name);
+        } else if (have_adsp) {
             code = install_adsp(&adsp);
-        } else if (!in[0].fw.hw || in[0].fw.hw->has_adsp) {
+        } else if (!hw || hw->has_adsp) {
             note_missing_adsp();
         }
     }
@@ -1345,6 +1499,27 @@ done:
     free_inputs(in, n);
     free_inputs(&adsp, 1);
     free_inputs(&rom, 1);
+    return code;
+}
+
+static int cmd_install(int argc, char **argv, const Install *how)
+{
+    int adsp_only = 0, code = install_files(argc, argv, how, &adsp_only);
+    /* The front-end knows by this last line that it went well. */
+    if (!code && adsp_only) {
+        if (!chosen_firmware) {
+            chosen_firmware = firmware_number();
+        }
+        if (chosen_firmware > 0) {
+            show_selected("installed for");
+        } else {
+            printf("installed for the first firmware, which is still to come\n");
+        }
+    } else if (!code) {
+        show_selected("selected");
+    }
+    fflush(stdout);
+    chosen_firmware = 0;
     return code;
 }
 
@@ -1371,8 +1546,9 @@ static void SDLCALL firmware_folder_selected(void *userdata, const char *const *
     SDL_SetAtomicInt(&dialog->done, 1);
 }
 
-static int prompt_for_firmware(void)
+static int prompt_for_firmware(const Install *given)
 {
+    Install how = *given;
     FirmwareDialog dialog = { 0 };
     int code;
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -1394,28 +1570,8 @@ static int prompt_for_firmware(void)
         SDL_Quit();
         return 1;
     }
-    if (has_installed_firmware() > 0) {
-        static const SDL_MessageBoxButtonData buttons[] = {
-            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel" },
-            { SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Replace" },
-        };
-        SDL_MessageBoxData box = { 0 };
-        int button = 0;
-        box.flags = SDL_MESSAGEBOX_WARNING;
-        box.title = "Firmware setup";
-        box.message = "Firmware is already installed. Replacing it removes the old firmware, "
-                      "the saved C: drive and phone settings, and the audio DSP image.\n\n"
-                      "Replace it?";
-        box.numbuttons = 2;
-        box.buttons = buttons;
-        if (!SDL_ShowMessageBox(&box, &button) || button != 1) {
-            fprintf(stderr, "firmware installation cancelled\n");
-            SDL_free(dialog.folder);
-            SDL_Quit();
-            return 1;
-        }
-    }
-    code = cmd_install(1, &dialog.folder, 1);
+    how.require_main = 1;
+    code = cmd_install(1, &dialog.folder, &how);
     SDL_free(dialog.folder);
     if (code) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Firmware setup",
@@ -1429,7 +1585,7 @@ static int prompt_for_firmware(void)
  * (the phone runs without it for now) or it is damaged. */
 static int load_installed_adsp(NgMachine *m)
 {
-    char *path = data_path(ADSP_FILE), err[160];
+    char *path = firmware_path(NG_FW_ADSP_FILE), err[160];
     size_t size = 0;
     u8 *data = path ? (u8 *)SDL_LoadFile(path, &size) : NULL;
     NgAdspInfo info;
@@ -1454,7 +1610,7 @@ static int load_installed_adsp(NgMachine *m)
  * set when it was made from a SYM.ROM dump. NULL if nothing is installed. */
 static u8 *load_installed_flash(int *from_rom)
 {
-    char *path = data_path(FLASH_FILE);
+    char *path = firmware_path(NG_FW_FLASH_FILE);
     size_t size = 0;
     u8 *data = path ? (u8 *)SDL_LoadFile(path, &size) : NULL, *image;
     SDL_free(path);
@@ -1467,7 +1623,7 @@ static u8 *load_installed_flash(int *from_rom)
         SDL_free(data);
         return NULL;
     }
-    path = data_path(ROM_FILE);
+    path = firmware_path(NG_FW_ROM_FILE);
     data = path ? (u8 *)SDL_LoadFile(path, &size) : NULL;
     SDL_free(path);
     if (!data) {
@@ -1813,6 +1969,7 @@ static int cmd_info(void)
 {
     int from_rom;
     u8 *image = load_installed_flash(&from_rom);
+    const NgModel *hw;
     char err[160], *path;
     NgRomInfo ri;
     if (!image) {
@@ -1823,12 +1980,21 @@ static int cmd_info(void)
         SDL_free(image);
         return 1;
     }
-    path = data_path(from_rom ? ROM_FILE : FLASH_FILE);
+    if (!chosen_firmware) {
+        chosen_firmware = firmware_number();
+    }
+    show_selected("firmware");
+    path = firmware_path(from_rom ? NG_FW_ROM_FILE : NG_FW_FLASH_FILE);
     printf("%s %s\n", from_rom ? "system ROM dump (first flash chip only)" : "firmware", path);
     print_info(&ri);
+    hw = ng_model_of_image(image);
     SDL_free(path);
     SDL_free(image);
-    path = data_path(ADSP_FILE);
+    if (!hw->has_adsp) {
+        printf("audio DSP: the %s has none\n", hw->name);
+        return 0;
+    }
+    path = firmware_path(NG_FW_ADSP_FILE);
     {
         size_t size = 0;
         u8 *data = path ? (u8 *)SDL_LoadFile(path, &size) : NULL;
@@ -1847,10 +2013,83 @@ static int cmd_info(void)
     return 0;
 }
 
-/* Puts the kept flash changes (CHANGES_FILE) into image. */
+/* Lists the installed firmwares, the selected one marked. */
+static int list_firmwares(void)
+{
+    NgFirmware *list = (NgFirmware *)malloc(NG_FWLIB_MAX * sizeof *list);
+    char *dir = data_dir(), text[160], err[512];
+    int n = list && dir ? ng_fwlib_list(dir, list, NG_FWLIB_MAX) : -1, i, selected;
+    if (n < 0) {
+        fprintf(stderr, "cannot read the installed firmwares: %s\n", SDL_GetError());
+    } else if (!n) {
+        printf("no firmware installed. Run: ngage-emu install <folder with nem440.3c1 and nem440.326>\n");
+    } else {
+        selected = ng_fwlib_selected(dir, err, (int)sizeof err);
+        for (i = 0; i < n; i++) {
+            ng_fwlib_describe(&list[i], text, (int)sizeof text);
+            printf("%c %2d  %s: %s\n", list[i].number == selected ? '*' : ' ', list[i].number, list[i].name, text);
+        }
+        if (selected < 0) {
+            fprintf(stderr, "%s\n", err);
+        } else {
+            printf("* runs; ngage-emu firmware NAME selects another\n");
+        }
+    }
+    SDL_free(dir);
+    free(list);
+    return n < 0;
+}
+
+/* "firmware [NAME]", "firmware rename NAME NEW", "firmware remove NAME [--yes]" */
+static int cmd_firmware(int argc, char **argv)
+{
+    char *dir, err[512] = "";
+    NgFirmware f;
+    const int renaming = argc == 3 && !strcmp(argv[0], "rename");
+    const int removing = (argc == 2 || (argc == 3 && !strcmp(argv[2], "--yes"))) && !strcmp(argv[0], "remove");
+    int ok = 0;
+    if (!argc) {
+        return list_firmwares();
+    }
+    if (argc != 1 && !renaming && !removing) {
+        usage();
+        return 1;
+    }
+    if (!choose_firmware(argv[argc == 1 ? 0 : 1])) {
+        return 1;
+    }
+    dir = data_dir();
+    if (dir && ng_fwlib_read(dir, chosen_firmware, &f)) {
+        if (renaming) {
+            ok = ng_fwlib_rename(dir, chosen_firmware, argv[2], err, (int)sizeof err);
+        } else if (!removing) {
+            ok = ng_fwlib_select(dir, chosen_firmware, err, (int)sizeof err);
+        } else if (f.has_changes && argc == 2) {
+            SDL_snprintf(err, sizeof err, "%s has a saved C: drive and phone settings, which would be lost: "
+                                          "add --yes to remove it all the same",
+                         f.name);
+        } else {
+            ok = ng_fwlib_remove(dir, chosen_firmware, err, (int)sizeof err);
+        }
+    }
+    SDL_free(dir);
+    if (!ok) {
+        fprintf(stderr, "%s\n", err[0] ? err : "cannot read the firmware");
+    } else if (removing) {
+        printf("removed %s\n", f.name);
+        chosen_firmware = 0;
+        return list_firmwares();
+    } else {
+        show_selected(renaming ? "renamed to" : "selected");
+    }
+    chosen_firmware = 0;
+    return !ok;
+}
+
+/* Puts the kept flash changes (NG_FW_CHANGES_FILE) into image. */
 static void load_flash_changes(u8 *image)
 {
-    char *path = data_path(CHANGES_FILE);
+    char *path = firmware_path(NG_FW_CHANGES_FILE);
     size_t size = 0, pos;
     const size_t rec = 4 + CHANGES_BLOCK, head = sizeof CHANGES_MAGIC - 1;
     u8 *data = path ? (u8 *)SDL_LoadFile(path, &size) : NULL;
@@ -1877,10 +2116,10 @@ static void load_flash_changes(u8 *image)
 }
 
 /* Keeps the blocks of the machine's flash that differ from the installed
- * firmware in CHANGES_FILE. */
-static void save_flash_changes(NgMachine *m, const u8 *installed)
+ * firmware in NG_FW_CHANGES_FILE. */
+static void save_changes(NgMachine *m, const u8 *installed)
 {
-    char *path = data_path(CHANGES_FILE);
+    char *path = firmware_path(NG_FW_CHANGES_FILE);
     const size_t rec = 4 + CHANGES_BLOCK, head = sizeof CHANGES_MAGIC - 1;
     u8 *out = (u8 *)malloc(head + rec * (NG_FLASH_IMAGE_SIZE / CHANGES_BLOCK));
     size_t n = head;
@@ -1919,6 +2158,21 @@ static void save_flash_changes(NgMachine *m, const u8 *installed)
     SDL_free(path);
 }
 
+static void save_flash_changes(NgMachine *m, const u8 *installed)
+{
+    /* The firmware may have been replaced or removed while the phone ran;
+     * the changes would make a mixture of another one. */
+    int from_rom;
+    u8 *there = load_installed_flash(&from_rom);
+    const int same = there && !memcmp(there, installed, NG_FLASH_IMAGE_SIZE);
+    SDL_free(there);
+    if (!same) {
+        ng_log(NG_LOG_WARN, "the firmware was replaced or removed while the phone ran: what the phone saved is not kept");
+        return;
+    }
+    save_changes(m, installed);
+}
+
 /* Writes the LCD picture to a BMP file. */
 static void save_screenshot(NgMachine *m, const char *path)
 {
@@ -1950,11 +2204,11 @@ static int net_to_phone(void *ctx, const u8 *pkt, u32 n)
     return ng_gprs_ip_in((NgGprs *)ctx, pkt, n);
 }
 
-static int cmd_run(int argc, char **argv)
+static int run_phone(int argc, char **argv)
 {
     NgHostOptions opt;
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL;
-    const char *bt_arg = NULL;
+    const char *bt_arg = NULL, *firmware = NULL;
     NgBtHostLink *bt_link = NULL;
     int net_on = -1; /* -1: as kept */
     const char *battery = NULL;
@@ -2049,6 +2303,8 @@ static int cmd_run(int argc, char **argv)
             i++;
         } else if (!strcmp(argv[i], "--mmc-writable")) {
             writable = 1;
+        } else if (!strcmp(argv[i], "--firmware") && i + 1 < argc) {
+            firmware = argv[++i];
         } else if (!strcmp(argv[i], "--fresh")) {
             fresh = 1;
         } else if (!strcmp(argv[i], "--fullscreen")) {
@@ -2167,9 +2423,18 @@ static int cmd_run(int argc, char **argv)
     }
     if (!opt.headless) {
         int installed = has_installed_firmware();
-        if (installed < 0 || (!installed && prompt_for_firmware())) {
+        const Install add = { NULL, 0, 1 };
+        if (installed < 0 || (!installed && prompt_for_firmware(&add))) {
             return 1;
         }
+    }
+    if (firmware && !choose_firmware(firmware)) {
+        return 1;
+    }
+    /* From here on it is this one, whatever is selected meanwhile. */
+    chosen_firmware = firmware_number();
+    if (chosen_firmware < 0) {
+        return 1;
     }
     if (imei_arg) {
         if (!ng_imei_parse(imei_arg, imei, err, (int)sizeof err)) {
@@ -2341,6 +2606,11 @@ static int cmd_run(int argc, char **argv)
         ng_log(NG_LOG_WARN, "running a SYM.ROM dump: only the first flash chip is filled; "
                             "install the firmware files for a complete phone");
     }
+    {
+        NgFwVersion v;
+        ng_fw_version(flash, NG_FLASH_IMAGE_SIZE, &v);
+        ng_log(NG_LOG_INFO, "firmware %d: %s %s", chosen_firmware, v.model[0] ? v.model : "no version text", v.version);
+    }
     if (m->model->has_adsp) {
         m->adsp_real = load_installed_adsp(m) && !adsp_stand_in;
         ng_log(NG_LOG_INFO, m->adsp_real ? "the audio DSP runs its firmware" : "a stand-in answers for the audio DSP");
@@ -2503,6 +2773,13 @@ static int cmd_run(int argc, char **argv)
     return code;
 }
 
+static int cmd_run(int argc, char **argv)
+{
+    int code = run_phone(argc, argv);
+    chosen_firmware = 0;
+    return code;
+}
+
 int main(int argc, char **argv)
 {
     ng_log_set_sink(log_sink);
@@ -2516,13 +2793,27 @@ int main(int argc, char **argv)
         return 0;
     }
     if (!strcmp(argv[1], "install")) {
-        if (argc == 2) {
-            return prompt_for_firmware();
+        Install how = { NULL, 0, 0 };
+        int i = 2;
+        for (; i < argc && !strncmp(argv[i], "--", 2); i++) {
+            if (!strcmp(argv[i], "--replace")) {
+                how.replace = 1;
+            } else if (!strcmp(argv[i], "--name") && i + 1 < argc) {
+                how.name = argv[++i];
+            } else {
+                usage();
+                return 1;
+            }
         }
-        return cmd_install(argc - 2, argv + 2, 0);
+        return i == argc ? prompt_for_firmware(&how) : cmd_install(argc - i, argv + i, &how);
     }
-    if (!strcmp(argv[1], "info") && argc == 2) {
-        return cmd_info();
+    if (!strcmp(argv[1], "firmware")) {
+        return cmd_firmware(argc - 2, argv + 2);
+    }
+    if (!strcmp(argv[1], "info") && argc <= 3) {
+        int code = argc == 3 && !choose_firmware(argv[2]) ? 1 : cmd_info();
+        chosen_firmware = 0;
+        return code;
     }
     if (!strcmp(argv[1], "adsp")) {
         return cmd_adsp(argc - 2, argv + 2);

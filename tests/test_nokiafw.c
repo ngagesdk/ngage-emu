@@ -138,6 +138,43 @@ void test_nokiafw(void)
         }
         free(image);
     }
+    {
+        static const char lprf[] = "V 4_06\n28-09-00\nLPRF\n(c) NMP.", nem4[] = "V 4.03\n26-11-2003\nNEM-4\n(c) NMP.",
+                          rh29[] = "V SLSW_4_10\n03-09-2004\nRH-29\n(c) NMP.", bare[] = "\nNEM-4\n(c) NMP",
+                          no_v[] = "4.03\n26-11-2003\nNEM-4\n(c) NMP";
+        NgFwVersion v;
+        u8 rom[256];
+        memset(rom, 0xFF, sizeof rom);
+        memcpy(rom + 3, lprf, sizeof lprf);
+        CHECK_EQ("the Bluetooth module's version is not the phone's", ng_fw_version(rom, sizeof rom, &v), 0);
+        CHECK_EQ("no model then", v.model[0], 0);
+        memcpy(rom + 100, nem4, sizeof nem4);
+        CHECK_EQ("version text", ng_fw_version(rom, sizeof rom, &v), 1);
+        CHECK_EQ("model", strcmp(v.model, "NEM-4"), 0);
+        CHECK_EQ("version", strcmp(v.version, "4.03"), 0);
+        CHECK_EQ("date", strcmp(v.date, "26-11-2003"), 0);
+        CHECK_EQ("cut short", ng_fw_version(rom, 100 + sizeof nem4 - 3, &v), 0);
+        memcpy(rom + 100, rh29, sizeof rh29);
+        CHECK_EQ("QD version text", ng_fw_version(rom, sizeof rom, &v), 1);
+        CHECK_EQ("QD model", strcmp(v.model, "RH-29"), 0);
+        CHECK_EQ("QD version", strcmp(v.version, "SLSW_4_10"), 0);
+        {
+            /* what the phone shows, UTF-16 at an odd place, comes first */
+            static const char shown[] = "V 04.60\\n20-10-2005\\nRH-29\\n(c)NMP";
+            size_t k;
+            for (k = 0; k < sizeof shown; k++) {
+                rom[151 + 2 * k] = (u8)shown[k];
+                rom[152 + 2 * k] = 0;
+            }
+            CHECK_EQ("UTF-16 version text", ng_fw_version(rom, sizeof rom, &v), 1);
+            CHECK_EQ("the version shown", strcmp(v.version, "04.60"), 0);
+            CHECK_EQ("its date", strcmp(v.date, "20-10-2005"), 0);
+            CHECK_EQ("its model", strcmp(v.model, "RH-29"), 0);
+        }
+        CHECK_EQ("at the image's start", ng_fw_version((const u8 *)bare, sizeof bare, &v), 0);
+        CHECK_EQ("without V", ng_fw_version((const u8 *)no_v, sizeof no_v, &v), 0);
+        CHECK_EQ("nothing", ng_fw_version(rom, 0, &v), 0);
+    }
     f[n - 1] ^= 1;
     CHECK_EQ("data damaged", ng_fw_check(f, n, &info, err, sizeof err), 0);
     f[n - 1] ^= 1;

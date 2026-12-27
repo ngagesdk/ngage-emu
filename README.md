@@ -85,6 +85,8 @@ ngage-emu install <folder-containing-firmware>
 ngage-emu info
 ```
 
+Several firmwares can be installed side by side, each with its own saved phone state. `ngage-emu firmware` lists them and selects the one to run, as does the Launch tab of `ngage-emu-gui`. See [Several firmwares](docs/USAGE.md#several-firmwares).
+
 This project does not include firmware or games.
 
 ## Run

@@ -3,6 +3,7 @@
 #define GUI_APP_H
 
 #include "client.h"
+#include "fwlib.h"
 #include "layout.h"
 #include "nk.h"
 #include "options.h"
@@ -86,6 +87,23 @@ typedef struct GuiConn
     char out[8192];
 } GuiConn;
 
+#define GUI_FW_FILES 8 /* chosen at once */
+
+/* The installed firmwares, on the launch tab. */
+typedef struct GuiFirmware
+{
+    int loaded; /* the list is what is installed in */
+    char loaded_dir[GUI_PATH];
+    NgFirmware list[NG_FWLIB_MAX];
+    int n, at;    /* at: the selected one's place in the list, or -1 */
+    int selected; /* its number */
+    char error[512];
+    char name[NG_FWLIB_NAME];            /* as typed */
+    char paths[GUI_FW_FILES * GUI_PATH]; /* to install, one a line; empty: nothing */
+    SDL_Process *tool;                   /* ngage-emu install, or NULL */
+    char line[256], why[256];            /* its output's last lines */
+} GuiFirmware;
+
 /* The messages tab. */
 typedef struct GuiMsgView
 {
@@ -139,6 +157,7 @@ typedef struct GuiApp
     GuiMemory mem;
     GuiFaults faults;
     GuiConn conn;
+    GuiFirmware fw;
     GuiMsgs msgs;
     GuiMsgView msg_view;
     GuiModem modem;
@@ -153,9 +172,12 @@ enum
 {
     GUI_BROWSE_OPEN,
     GUI_BROWSE_SAVE,
-    GUI_BROWSE_FOLDER
+    GUI_BROWSE_FOLDER,
+    GUI_BROWSE_FILES
 };
-/* Asks for a path; it arrives in field, of GUI_PATH bytes, later. */
+/* Asks for a path; it arrives in field, of GUI_PATH bytes, later. For
+ * GUI_BROWSE_FILES, up to GUI_FW_FILES of them, one a line, in as many times
+ * GUI_PATH bytes. */
 void gui_browse(GuiApp *a, char *field, int kind);
 
 /* run.c */
@@ -226,6 +248,16 @@ void gui_modem_close(GuiApp *a);
 void gui_conn_tab(GuiApp *a);
 void gui_conn_poll(GuiApp *a);
 void gui_conn_close(GuiApp *a);
+
+/* fwview.c */
+/* The emulator's data directory with a separator at the end, to be freed
+ * with SDL_free. */
+char *gui_data_dir(const GuiApp *a);
+/* Look again at what is installed. */
+void gui_firmware_changed(GuiApp *a);
+void gui_firmware_card(GuiApp *a, int arg);
+void gui_firmware_poll(GuiApp *a);
+void gui_firmware_close(GuiApp *a);
 
 /* pointview.c */
 void gui_points_tab(GuiApp *a);

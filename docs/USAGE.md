@@ -34,17 +34,47 @@ For the N-Gage QD (RH-29) V4.60, use these. It has no audio DSP and no file for 
 | `RH2946.0C1` | MCU firmware | `d75d37cb4a3cffe48c881c1754de5810` |
 | `RH2946.0S5` | Language pack (Spanish, Movistar) | `d65fdde7287947efb66cec137f1378e7` |
 
-There is no option for the model: the emulator is the phone whose firmware is installed, and shows the QD's frame around the screen for a QD. Files of the two models cannot be mixed. The QD's firmware asks for the time and the date at each start: press the left softkey for each.
+There is no option for the model: the emulator is the phone whose firmware runs, and shows the QD's frame around the screen for a QD. Files of the two models cannot be mixed. The QD's firmware asks for the time and the date at each start: press the left softkey for each.
 
-The emulator writes the installed flash image to:
+The emulator writes the flash image of the first firmware to:
 
 - Windows: `%APPDATA%\ngage-emu\FLASH.BIN`
 - macOS: `~/Library/Application Support/ngage-emu/FLASH.BIN`
 - Other platforms: the application data directory
 
+Further firmwares get folders of their own there, see [Several firmwares](#several-firmwares).
+
 A `SYM.ROM` dump is accepted, but it normally represents only the first flash chip and boot may stop early.
 
 Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first opens a folder selector, installs the firmware from the chosen folder and then starts the phone. Any other graphical run does the same. A headless run prints installation instructions instead.
+
+### Several firmwares
+
+Any number of firmwares up to 99 can be installed side by side, such as V3.30 and V4.03 or the same version with different language packs. `install` adds one and selects it. A run uses the selected one.
+
+```sh
+ngage-emu install <files>                 # add a firmware and select it
+ngage-emu install --name "My phone" <files>
+ngage-emu firmware                        # list them, the selected one marked
+ngage-emu firmware "NEM-4 V3.30"          # select one, by its name or number
+ngage-emu run --firmware 2                # use another one for this run only
+ngage-emu info 2
+ngage-emu firmware rename 2 "Old phone"
+ngage-emu firmware remove 2 --yes
+ngage-emu install --replace <files>       # in the place of the selected one
+ngage-emu install --replace --name "My phone" <files>
+```
+
+- Each firmware is a phone of its own: it keeps its own C: drive and settings, audio DSP image and Bluetooth module firmware. The emulator's settings (IMEI, card CID, modem, Bluetooth, network) count for all of them.
+- A firmware is named by the model and version it carries, such as `NEM-4 V4.03`, unless it is given a name. A second one with the same model and version gets a number after it.
+- Installing a firmware that is there already selects it and leaves what its phone has saved alone. With a new `--name` it is installed once more, as a second phone.
+- `remove` refuses to delete a saved C: drive unless `--yes` is given. `--replace` deletes it after a warning.
+- An audio DSP image given alone goes to the selected firmware, or to the one that `--name` says.
+- A folder must hold one firmware: one MCU file and one language pack. From a folder with several, name the files. The `.fia` files in the QD's folder, which are for erasing settings, are skipped.
+
+The first firmware is in the data directory itself, where the only one was before, so an older installation goes on as number 1 with all it has saved. The others are in `firmware/2`, `firmware/3` and so on in the data directory, each with the same files. `SELECTED.txt` has the number of the selected one. An older ngage-emu knows only the first.
+
+In `ngage-emu-gui`, the Firmware panel of the Launch tab does the same.
 
 ## Commands
 
@@ -53,8 +83,9 @@ On macOS the program is inside the application: where this guide says `ngage-emu
 ```text
 ngage-emu                          # install firmware if needed, then run
 ngage-emu --help                   # show all commands and options
-ngage-emu install <folder>         # install firmware
-ngage-emu info                     # show installed firmware
+ngage-emu install <folder>         # add a firmware and select it
+ngage-emu firmware [NAME]          # list the firmwares, or select one
+ngage-emu info [NAME]              # show the selected firmware, or another
 ngage-emu adsp [--io] [--discover]
 ngage-emu adsp --dump W N
 ngage-emu adsp --disasm B N
@@ -81,7 +112,7 @@ shows 8, 16 or 32 bytes in a row. A click on a panel's title folds it.
 
 | Tab | What it does |
 |---|---|
-| Launch | The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
+| Launch | The installed firmwares: which one runs, and installing, renaming and removing them, see [Several firmwares](#several-firmwares). The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
 | Tasks | The processes and threads that the phone's Symbian kernel has at that moment: each one's state, priority, share of the CPU and memory, see [Tasks](#tasks) |
@@ -204,6 +235,7 @@ Common options include:
 --network on|off
 --cid CID
 --mmc-writable
+--firmware NAME
 --fresh
 --screenshot FILE.bmp
 --verbose
@@ -648,7 +680,9 @@ Set `NGAGE_EMU_DATA` to another folder to keep the installed firmware,
 flash changes and settings there instead, for example a copy of the data
 folder for a test that should not change the saved phone state.
 
-Reinstalling main firmware replaces the saved flash image, flash changes, and old audio DSP image after a warning. An audio DSP image can be installed alone without removing main firmware or flash changes.
+Every installed firmware has its own flash changes: they are blocks of its flash and fit no other. If a firmware is replaced or removed while its phone runs, what that phone saves at the end of the run is not kept.
+
+`install --replace` replaces the flash image, flash changes, and old audio DSP image after a warning. An audio DSP image can be installed alone without removing main firmware or flash changes.
 
 ## Profiling
 

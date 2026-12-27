@@ -25,13 +25,11 @@ enum
 /* The first line of a file in the data directory; empty if there is none. */
 static void kept(const GuiApp *a, const char *file, char *out, size_t cap)
 {
-    const char *env = SDL_getenv("NGAGE_EMU_DATA");
-    char *dir = a->opt.data_dir[0] ? SDL_strdup(a->opt.data_dir) : env && *env ? SDL_strdup(env)
-                                                                               : SDL_GetPrefPath("", "ngage-emu");
+    char *dir = gui_data_dir(a);
     char *path = NULL, *text = NULL;
     size_t i;
     if (dir) {
-        SDL_asprintf(&path, "%s/%s", dir, file);
+        SDL_asprintf(&path, "%s%s", dir, file);
     }
     if (path) {
         text = (char *)SDL_LoadFile(path, NULL);

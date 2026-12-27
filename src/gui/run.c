@@ -203,6 +203,7 @@ static void ended(GuiApp *a)
     read_output(a);
     SDL_DestroyProcess(a->process);
     a->process = NULL;
+    gui_firmware_changed(a); /* it may have saved something, or installed the first one */
     gui_client_close(&a->client);
     why = a->stopping ? NULL : last_error(a);
     if (why) {
@@ -250,6 +251,7 @@ void gui_run_poll(GuiApp *a)
     Uint64 now = SDL_GetTicks();
     gui_conn_poll(a);
     gui_modem_poll(a);
+    gui_firmware_poll(a);
     read_output(a);
     if (a->process && SDL_WaitProcess(a->process, false, NULL)) {
         ended(a);

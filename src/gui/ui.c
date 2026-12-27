@@ -198,7 +198,7 @@ static void card_and_app(GuiApp *a, int arg)
     GuiOptions *o = &a->opt;
     const Check two[] = {
         { "Write changes back to the card folder", &o->writable, "Otherwise what the phone writes to its card is dropped when the run ends." },
-        { "Start fresh and keep nothing", &o->fresh, "Starts from the installed firmware, without the kept C: drive and settings." },
+        { "Start fresh and keep nothing", &o->fresh, "Starts from the firmware as it was installed, without the kept C: drive and settings." },
     };
     (void)arg;
     gui_fields(ctx, "Memory card", "A folder, a zip file or an AaruFormat image of a card. Empty: an empty card.", cells, 3);
@@ -316,6 +316,7 @@ static void file_options(GuiApp *a, int arg)
 static void launch_tab(GuiApp *a)
 {
     static const GuiCard cards[] = {
+        { "Firmware", NK_MAXIMIZED, 160, gui_firmware_card, 0 },
         { "Card and application", NK_MAXIMIZED, 160, card_and_app, 0 },
         { "Phone", NK_MAXIMIZED, 298, phone_options, 0 },
         { "Window", NK_MAXIMIZED, 160, window_options, 0 },

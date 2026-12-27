@@ -12,7 +12,7 @@
 #define WINDOW_W     1000
 #define WINDOW_H     740
 
-static Uint32 path_event; /* data1: the path, data2: the field for it */
+static Uint32 path_event; /* data1: the path, data2: the field for it, code: its size */
 
 void gui_say(GuiApp *a, int bad, const char *fmt, ...)
 {
@@ -26,20 +26,39 @@ void gui_say(GuiApp *a, int bad, const char *fmt, ...)
 /* ---- file dialogs ---- */
 
 /* May run on another thread: the path goes through the event queue. */
-static void SDLCALL path_chosen(void *field, const char *const *files, int filter)
+static void send_paths(char *field, const char *const *files, int most)
 {
     SDL_Event e;
-    (void)filter;
-    if (!files || !files[0]) {
+    size_t cap = (size_t)most * GUI_PATH;
+    char *all;
+    int i;
+    if (!files || !files[0] || (all = (char *)SDL_calloc(1, cap)) == NULL) {
         return;
+    }
+    for (i = 0; files[i] && i < most; i++) {
+        SDL_strlcat(all, i ? "\n" : "", cap);
+        SDL_strlcat(all, files[i], cap);
     }
     SDL_zero(e);
     e.type = path_event;
-    e.user.data1 = SDL_strdup(files[0]);
+    e.user.code = (Sint32)cap;
+    e.user.data1 = all;
     e.user.data2 = field;
     if (!SDL_PushEvent(&e)) {
         SDL_free(e.user.data1);
     }
+}
+
+static void SDLCALL path_chosen(void *field, const char *const *files, int filter)
+{
+    (void)filter;
+    send_paths((char *)field, files, 1);
+}
+
+static void SDLCALL files_chosen(void *field, const char *const *files, int filter)
+{
+    (void)filter;
+    send_paths((char *)field, files, GUI_FW_FILES);
 }
 
 void gui_browse(GuiApp *a, char *field, int kind)
@@ -47,6 +66,8 @@ void gui_browse(GuiApp *a, char *field, int kind)
     const char *from = field[0] ? field : NULL;
     if (kind == GUI_BROWSE_FOLDER) {
         SDL_ShowOpenFolderDialog(path_chosen, field, a->window, from, false);
+    } else if (kind == GUI_BROWSE_FILES) {
+        SDL_ShowOpenFileDialog(files_chosen, field, a->window, NULL, 0, from, true);
     } else if (kind == GUI_BROWSE_SAVE) {
         SDL_ShowSaveFileDialog(path_chosen, field, a->window, NULL, 0, from);
     } else {
@@ -253,9 +274,12 @@ static int handle_event(GuiApp *a, SDL_Event *e, int *rescale)
         return !may_leave(a);
     }
     if (e->type == path_event) {
-        SDL_strlcpy((char *)e->user.data2, (const char *)e->user.data1, GUI_PATH);
+        SDL_strlcpy((char *)e->user.data2, (const char *)e->user.data1, (size_t)e->user.code);
         SDL_free(e->user.data1);
         return 1;
+    }
+    if (e->type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        gui_firmware_changed(a); /* ngage-emu may have installed one meanwhile */
     }
     if (e->type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
         *rescale = 1;
@@ -348,6 +372,7 @@ int main(int argc, char **argv)
     }
     save_options(a);
     gui_conn_close(a);
+    gui_firmware_close(a);
     gui_modem_close(a);
     gui_client_close(&a->client);
     nk_sdl_shutdown(a->ctx);

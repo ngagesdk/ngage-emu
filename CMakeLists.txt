@@ -222,7 +222,7 @@ endif()
 add_executable(ngage-emu src/frontend/main.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c src/frontend/aaruimg.c
   src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c src/frontend/monitor.c src/frontend/monnet.c
-  src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c)
+  src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c src/frontend/fwlib.c)
 target_link_libraries(ngage-emu PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(WIN32)
   target_link_libraries(ngage-emu PRIVATE setupapi winusb) # serial.c: listing the serial ports; bthost.c: USB Bluetooth
@@ -252,7 +252,7 @@ if(NGEMU_GUI)
   target_include_directories(ngguilibs SYSTEM PUBLIC ${nuklear_SOURCE_DIR} ${nuklear_SOURCE_DIR}/demo/sdl3_renderer ${clay_SOURCE_DIR})
   target_link_libraries(ngguilibs PUBLIC SDL3::SDL3-static)
   add_executable(ngage-emu-gui WIN32 src/gui/main.c src/gui/run.c src/gui/ui.c src/gui/layout.c src/gui/battview.c src/gui/connview.c src/gui/faultview.c src/gui/memview.c src/gui/msgview.c src/gui/pointview.c src/gui/taskview.c src/gui/modemview.c src/gui/msgname.c
-    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/frontend/atcmd.c)
+    src/gui/options.c src/gui/client.c src/gui/readings.c src/gui/theme.c src/gui/fwview.c src/frontend/atcmd.c src/frontend/fwlib.c)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
   target_link_libraries(ngage-emu-gui PRIVATE ngcore ngguilibs SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngage-emu-gui PRIVATE ${NGEMU_WARN})
@@ -390,7 +390,7 @@ add_test(NAME ngfront-tests COMMAND ngfront-tests)
 add_executable(ngsetup-tests tests/test_setup.c src/frontend/sdl_host.c src/frontend/input.c
   src/frontend/card.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c src/frontend/nokiadat.c src/frontend/aaruimg.c
   src/frontend/crash.c src/frontend/gdbstub.c src/frontend/gdbnet.c src/frontend/fbusnet.c src/frontend/monitor.c src/frontend/monnet.c
-  src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c)
+  src/frontend/atcmd.c src/frontend/serial.c src/frontend/modem.c src/frontend/bthost.c src/frontend/btwsl.c src/frontend/netgw.c src/frontend/fwlib.c)
 target_include_directories(ngsetup-tests PRIVATE src/frontend)
 target_link_libraries(ngsetup-tests PRIVATE ngcore SDL3::SDL3-static SDL3_net::SDL3_net-static)
 if(WIN32)
