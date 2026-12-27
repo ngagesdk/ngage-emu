@@ -177,6 +177,8 @@ static void usage(void)
             "                   write-protected, stays writable)\n"
             "  --firmware NAME  run this installed firmware, by its name or number, instead of\n"
             "                   the selected one, for this run only\n"
+            "  --linux FILE     start this Linux image (device/nglinux) instead of a firmware; without\n"
+            "                   any firmware installed, nglinux.bin next to the program is started\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -2242,11 +2244,26 @@ static int net_to_phone(void *ctx, const u8 *pkt, u32 n)
     return ng_gprs_ip_in((NgGprs *)ctx, pkt, n);
 }
 
+/* Linux for the phone (device/nglinux), next to the program. NULL if it is not there. */
+static char *program_linux(void)
+{
+    const char *base = SDL_GetBasePath();
+    char *path = NULL;
+    SDL_PathInfo pi;
+    if (base && SDL_asprintf(&path, "%snglinux.bin", base) >= 0 && SDL_GetPathInfo(path, &pi) && pi.type == SDL_PATHTYPE_FILE) {
+        return path;
+    }
+    SDL_free(path);
+    return NULL;
+}
+
 static int run_phone(int argc, char **argv)
 {
     NgHostOptions opt;
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL, *sim_pin = NULL;
-    const char *bt_arg = NULL, *firmware = NULL;
+    const char *bt_arg = NULL, *firmware = NULL, *linux_arg = NULL;
+    u8 *linux_image = NULL; /* it runs instead of a firmware */
+    size_t linux_size = 0;
     NgBtHostLink *bt_link = NULL;
     int net_on = -1; /* -1: as kept */
     const char *battery = NULL;
@@ -2343,6 +2360,8 @@ static int run_phone(int argc, char **argv)
             writable = 1;
         } else if (!strcmp(argv[i], "--firmware") && i + 1 < argc) {
             firmware = argv[++i];
+        } else if (!strcmp(argv[i], "--linux") && i + 1 < argc) {
+            linux_arg = argv[++i];
         } else if (!strcmp(argv[i], "--fresh")) {
             fresh = 1;
         } else if (!strcmp(argv[i], "--fullscreen")) {
@@ -2420,6 +2439,10 @@ static int run_phone(int argc, char **argv)
         fprintf(stderr, "--app cannot be combined with --mmc-writable\n");
         return 1;
     }
+    if (linux_arg && (app || firmware)) {
+        fprintf(stderr, "--linux cannot be combined with --app or --firmware\n");
+        return 1;
+    }
     if (!app_dir && writable) {
         fprintf(stderr, "--mmc-writable requires a card folder\n");
         return 1;
@@ -2462,20 +2485,36 @@ static int run_phone(int argc, char **argv)
         return 1;
     }
     {
-        int installed = has_installed_firmware();
+        int installed = linux_arg ? 1 : has_installed_firmware();
         const Install add = { NULL, 0, 1 };
+        char *path = NULL;
         if (!installed && install_from_program_folder(&add) > 0) {
             installed = 1;
         }
-        if (installed < 0 || (!installed && !opt.headless && prompt_for_firmware(&add))) {
+        if (!installed && !app && !firmware && (path = program_linux()) != NULL) {
+            printf("no firmware installed: starting Linux. To add one, run: ngage-emu install\n");
+            linux_arg = path;
+        } else if (installed < 0 || (!installed && !opt.headless && prompt_for_firmware(&add))) {
             return 1;
         }
+        if (linux_arg) {
+            linux_image = (u8 *)SDL_LoadFile(linux_arg, &linux_size);
+            if (!linux_image || !linux_size || linux_size > NG_BOOT_MAX) {
+                fprintf(stderr, "cannot start %s: %s\n", linux_arg, linux_image ? "it is empty or too large" : SDL_GetError());
+                SDL_free(linux_image);
+                SDL_free(path);
+                return 1;
+            }
+            ng_log(NG_LOG_INFO, "starting %s; the phone's flash is empty", linux_arg);
+            fresh = 1; /* there is no firmware that what is written there could belong to */
+        }
+        SDL_free(path);
     }
     if (firmware && !choose_firmware(firmware)) {
         return 1;
     }
     /* From here on it is this one, whatever is selected meanwhile. */
-    chosen_firmware = firmware_number();
+    chosen_firmware = linux_image ? 0 : firmware_number();
     if (chosen_firmware < 0) {
         return 1;
     }
@@ -2595,8 +2634,9 @@ static int run_phone(int argc, char **argv)
             ng_ecp_apply(cid, token, from_name > 0);
         }
     }
-    flash = load_installed_flash(&from_rom);
-    if (!flash) {
+    from_rom = 0;
+    flash = linux_image ? NULL : load_installed_flash(&from_rom);
+    if (!flash && !linux_image) {
         ng_card_free(&card);
         return 1;
     }
@@ -2606,7 +2646,7 @@ static int run_phone(int argc, char **argv)
      * names often have a wrong one (06 for 16, 05 for 15), which their CRC
      * shows, and some games came on cards of two manufacturers. A CID given
      * or a real card's is left as it is. */
-    nokia_dat = card.is_image ? NULL : ng_card_file(&card, "nokia.dat");
+    nokia_dat = card.is_image || linux_image ? NULL : ng_card_file(&card, "nokia.dat");
     if (nokia_dat && nokia_dat->size == NG_NOKIADAT_SIZE) {
         u8 mid;
         int r = ng_nokiadat_mid(flash, NG_FLASH_IMAGE_SIZE, nokia_dat->data, cid, &mid);
@@ -2635,13 +2675,15 @@ static int run_phone(int argc, char **argv)
 
     image = (u8 *)malloc(NG_FLASH_IMAGE_SIZE);
     m = (NgMachine *)malloc(sizeof *m);
-    if (image) {
+    if (image && flash) {
         memcpy(image, flash, NG_FLASH_IMAGE_SIZE);
         if (!fresh) {
             load_flash_changes(image);
         }
     }
-    if (!image || !m || !ng_machine_init(m, image)) {
+    if (!image || !m || !ng_machine_init(m, flash ? image : NULL) ||
+        (linux_image && !ng_machine_boot(m, linux_image, (u32)linux_size))) {
+        SDL_free(linux_image);
         SDL_free(flash);
         free(image);
         free(m);
@@ -2653,12 +2695,14 @@ static int run_phone(int argc, char **argv)
         ng_log(NG_LOG_WARN, "running a SYM.ROM dump: only the first flash chip is filled; "
                             "install the firmware files for a complete phone");
     }
-    {
+    if (flash) {
         NgFwVersion v;
         ng_fw_version(flash, NG_FLASH_IMAGE_SIZE, &v);
         ng_log(NG_LOG_INFO, "firmware %d: %s %s", chosen_firmware, v.model[0] ? v.model : "no version text", v.version);
     }
-    if (m->model->has_adsp) {
+    if (linux_image) {
+        ng_log(NG_LOG_INFO, "no program for the audio DSP: a stand-in answers");
+    } else if (m->model->has_adsp) {
         m->adsp_real = load_installed_adsp(m) && !adsp_stand_in;
         ng_log(NG_LOG_INFO, m->adsp_real ? "the audio DSP runs its firmware" : "a stand-in answers for the audio DSP");
     } else {
@@ -2811,6 +2855,7 @@ static int run_phone(int argc, char **argv)
         ng_log(NG_LOG_WARN, "memory card not written back: %s", err);
     }
     SDL_free(flash);
+    SDL_free(linux_image);
     m->asic.cell.gprs.ip = NULL;
     ng_netgw_close(opt.net);
     ng_bt_attach(&m->asic.bt, NULL);

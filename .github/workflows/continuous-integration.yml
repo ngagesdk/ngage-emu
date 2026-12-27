@@ -17,10 +17,60 @@ env:
   CLANG_FORMAT_VERSION: 22.1.3
 
 jobs:
+  # Linux for the phone (device/nglinux): what the emulator starts when no
+  # firmware is installed. The packages below take it from here. The kernel's
+  # source goes into the release beside them, as its license asks.
+  nglinux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm flex bison bc
+      - uses: actions/cache@v4
+        with:
+          path: ~/ngage-linux/dl
+          key: linux-source-${{ hashFiles('device/nglinux/nglinux.py') }}
+      - name: Build
+        run: python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
+      - name: Package
+        run: |
+          set -euo pipefail
+          tree=$(echo ~/ngage-linux/tree-*)
+          test -s dist/nglinux/nglinux.bin
+          mkdir -p dist/nglinux/licenses dist/source
+          cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
+          cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
+          cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
+          cp device/nglinux/README.md dist/nglinux/
+          printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
+            "commit: $GITHUB_SHA" \
+            "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
+            "        the build script are in device/nglinux of ngage-emu's source" \
+            > dist/nglinux/BUILD-INFO.txt
+          cp ~/ngage-linux/dl/linux-*.tar.xz dist/source/
+          ls -l dist/nglinux dist/source
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ngage-emu-nglinux
+          path: dist/nglinux
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ngage-emu-nglinux-source
+          path: dist/source
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
   windows-pgo:
+    needs: nglinux
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ngage-emu-nglinux
+          path: nglinux
       - name: Install pinned LLVM
         shell: pwsh
         run: |
@@ -50,8 +100,19 @@ jobs:
           if errorlevel 1 exit /b 1
           ctest --test-dir build --output-on-failure
           if errorlevel 1 exit /b 1
+      # A minute of the phone's time, longer than its watchdog waits.
+      - name: Start Linux without a firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp nglinux/nglinux.bin build/
+          NGAGE_EMU_DATA="$RUNNER_TEMP/no-firmware" build/ngage-emu.exe run --headless --cycles 6000000000 \
+            --screenshot linux.bmp 2>&1 | tee linux.log
+          grep -q 'starting .*nglinux.bin' linux.log
+          grep -q 'ran 6000000000 cycles' linux.log
+          python -c "d = open('linux.bmp', 'rb').read()[54:]; n = len(set(zip(d[::4], d[1::4], d[2::4]))); print(n, 'colors'); assert n > 5"
       - name: Package executable and corresponding source
-        run: python tools/package-windows-pgo.py --build build --output dist
+        run: python tools/package-windows-pgo.py --build build --linux nglinux --output dist
       - uses: actions/upload-artifact@v4
         with:
           name: ngage-emu-windows-x64-pgo
@@ -126,9 +187,14 @@ jobs:
   # Intel runner cannot run the one for Apple silicon, whose tests the job above
   # runs.
   macos:
+    needs: nglinux
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ngage-emu-nglinux
+          path: nglinux
       - name: Configure, build and test
         run: |
           set -euo pipefail
@@ -142,7 +208,7 @@ jobs:
             fi
           done
       - name: Package application
-        run: python3 tools/package-macos.py --build build-arm64 build-x86_64 --output dist
+        run: python3 tools/package-macos.py --build build-arm64 build-x86_64 --linux nglinux --output dist
       - name: Check packaged application
         run: |
           set -euo pipefail
@@ -311,6 +377,7 @@ jobs:
     if: >-
       always() && !cancelled() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.nglinux.result == 'success' &&
       needs.windows-pgo.result == 'success' &&
       needs.linux-tests.result == 'success' &&
       needs.macos.result == 'success' &&
@@ -318,7 +385,7 @@ jobs:
       needs.ngbox.result == 'success' &&
       (needs.macos-arm64-tests.result == 'success' ||
        needs.macos-arm64-tests.result == 'cancelled')
-    needs: [windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
+    needs: [nglinux, windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -374,6 +441,16 @@ jobs:
         with:
           name: ngage-emu-ngbox
           path: dist/device
+      - uses: actions/download-artifact@v4
+        if: steps.latest.outputs.publish == 'true'
+        with:
+          name: ngage-emu-nglinux
+          path: dist/nglinux
+      - uses: actions/download-artifact@v4
+        if: steps.latest.outputs.publish == 'true'
+        with:
+          name: ngage-emu-nglinux-source
+          path: dist/source
       - name: Publish rolling pre-release
         if: steps.latest.outputs.publish == 'true'
         env:
@@ -386,6 +463,9 @@ jobs:
           test -s dist/ngage-emu-windows-x64-pgo-source.zip
           test -s dist/ngage-emu-macos-universal.zip
           for p in ngbench ngfill ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
+          test -s dist/nglinux/nglinux.bin
+          test -s dist/source/linux-*.tar.xz
+          (cd dist && zip -r -9 -X nglinux.zip nglinux)
           api_status() {
             curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -417,9 +497,10 @@ jobs:
             'The source archive includes the patched AaruFormat source used for both.' \
             '' '`ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
+            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` has it alone, and `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64-pgo.zip \
             dist/ngage-emu-windows-x64-pgo-source.zip dist/ngage-emu-macos-universal.zip \
-            dist/device/*.zip --repo "$GITHUB_REPOSITORY" \
+            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease

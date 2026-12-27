@@ -1639,6 +1639,17 @@ static void dpll_locked(NgAsic *a)
     clocks_changed(a, a->dpll_hz);
 }
 
+static void clk_request(NgAsic *a, u32 v);
+
+void ng_asic_boot_state(NgAsic *a)
+{
+    /* [ROM] the bootstrap's steps (docs/HARDWARE.md, "Bootstrap sequence") */
+    clk_request(a, 0x0Cu);
+    dpll_write(a, DPLL_CPU, DPLL_STOCK);
+    clk_request(a, 0x03u);
+    a->uem_wd_step = UEM_WATCHDOG_KEYS;
+}
+
 static void clk_request(NgAsic *a, u32 v)
 {
     a->clk_ctrl = v;

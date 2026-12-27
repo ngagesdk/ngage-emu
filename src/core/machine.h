@@ -46,8 +46,10 @@ typedef struct NgMachine
     u64 cdsp_mcu_at, cdsp_frac;
     const NgModel *model; /* which phone the firmware is for */
     NgRomInfo rom_info;
-    u8 *rom;   /* flash contents, NG_FLASH_IMAGE_SIZE bytes */
-    u8 *sdram; /* 16 MB */
+    u8 *rom;        /* flash contents, NG_FLASH_IMAGE_SIZE bytes */
+    u8 *sdram;      /* 16 MB */
+    const u8 *boot; /* ng_machine_boot; NULL: the flash */
+    u32 boot_size;
     /* Display contents, for the host: per pixel 0x0RGB (12 bits, NEM-4) or
      * RGB565 (RH-29), as the model's lcd_bits says. */
     u16 framebuffer[NG_LCD_W * NG_LCD_H];
@@ -80,8 +82,16 @@ typedef struct NgMachine
 } NgMachine;
 
 /* Takes a copy of a flash image (NG_FLASH_IMAGE_SIZE bytes, see
- * nokiafw.h). Returns 0 on failure. */
+ * nokiafw.h); NULL: a NEM-4 with nothing in its flash. Returns 0 on failure. */
 int ng_machine_init(NgMachine *m, const u8 *flash);
+/* From now on the phone starts this system and not what is in its flash, as
+ * device/ngboot would leave it: the image (a Linux zImage with its device
+ * tree) is at NG_BOOT_PA in the SDRAM and runs from its first byte, with
+ * r0 = 0, r1 = all ones, r2 = 0, and MMU, caches and interrupts off. The
+ * caller keeps the image. Resets the phone. Returns 0 if it is too large. */
+#define NG_BOOT_PA  0x0A008000u
+#define NG_BOOT_MAX 0x00800000u
+int ng_machine_boot(NgMachine *m, const u8 *image, u32 size);
 void ng_machine_free(NgMachine *m);
 void ng_machine_reset(NgMachine *m);
 

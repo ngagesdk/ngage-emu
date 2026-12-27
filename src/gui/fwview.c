@@ -222,7 +222,8 @@ void gui_firmware_card(GuiApp *a, int arg)
     if (f->error[0]) {
         gui_note(ctx, f->error, gui_color(GUI_BAD));
     } else if (!f->n) {
-        gui_note(ctx, "No firmware is installed yet: choose the folder with the phone's two firmware files and the audio DSP's image, or the files.",
+        gui_note(ctx, "No firmware is installed yet, so the phone starts Linux if nglinux.bin is next to the program. To install one, choose the folder with "
+                      "the phone's two firmware files and the audio DSP's image, or the files.",
                  gui_color(GUI_TEXT));
     }
     if (it) {

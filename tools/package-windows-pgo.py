@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from package_notices import DOCUMENTS, GUI_NOTICES, NOTICES
+from package_notices import DOCUMENTS, GUI_NOTICES, LINUX_NOTICES, NOTICES
 
 
 def main():
@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--dependencies", type=Path, help="dependency source directory (default: BUILD/_deps)")
+    parser.add_argument("--linux", type=Path, help="folder with nglinux.bin and its licenses, to go with the program")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -35,6 +36,10 @@ def main():
                 archive.write(root / name, name)
             for name, path in {**NOTICES, **GUI_NOTICES}.items():
                 archive.write(deps / path, "licenses/" + name)
+            if args.linux:
+                archive.write(args.linux / "nglinux.bin", "nglinux.bin")
+                for name, path in LINUX_NOTICES.items():
+                    archive.write(args.linux / path, "licenses/" + name)
 
         subprocess.run(["git", "-C", str(root), "archive", "--format=zip", "--output=" + str(source), "HEAD"], check=True)
         aaru = deps / "aaruformat-src"

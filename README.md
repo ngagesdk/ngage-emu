@@ -34,6 +34,8 @@ Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag
 - Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
 - macOS 11 or newer, Apple silicon and Intel: extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. The application is not notarized by Apple, so macOS refuses the first start: go to System Settings, Privacy & Security, and choose Open Anyway.
 
+Without a phone's firmware the emulator starts Linux for the N-Gage ([device/nglinux](device/nglinux/README.md)), which comes with it.
+
 The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
 
 ## Build
@@ -92,7 +94,7 @@ This project does not include firmware or games.
 ## Run
 
 ```sh
-ngage-emu                             # install firmware if needed, then run
+ngage-emu                             # run the phone; without a firmware, Linux
 ngage-emu run                         # empty temporary memory card
 ngage-emu run <folder-or-zip>         # memory card made from a folder or zip
 ngage-emu run <card.aaruf>            # AaruFormat memory card image

@@ -70,6 +70,14 @@ example. Programs use the kernel's nolibc, not a full C library.
 fonts that programs get from the kernel. The icons have their licence beside
 them, `ui/icons/LICENSE` (ISC, some MIT).
 
+## In the emulator without a firmware
+
+`ngage-emu` starts `nglinux.bin` next to it when no firmware is installed, and
+`--linux FILE` starts any `image.bin`. It then does what ngboot and the phone's
+boot code do before Linux: the image at its place in the SDRAM, the processor
+at 104 MHz, the UEM's watchdog ready to be set. CI builds the image with every
+change and puts it into the packages.
+
 ## With the phone's cellular software (unfinished)
 
 Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,

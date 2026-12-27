@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from package_notices import DOCUMENTS, NOTICES
+from package_notices import DOCUMENTS, LINUX_NOTICES, NOTICES
 
 APP = "ngage-emu.app"
 PROGRAM = "Contents/MacOS/ngage-emu"
@@ -24,6 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True, nargs="+", help="build directories, one per processor")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--linux", type=Path, help="folder with nglinux.bin and its licenses, to go with the program")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -38,6 +39,9 @@ def main():
         app = stage / APP
         shutil.copytree(builds[0] / APP, app, symlinks=True)
         run("lipo", "-create", *[build / APP / PROGRAM for build in builds], "-output", app / PROGRAM)
+        if args.linux: # SDL_GetBasePath gives an application's Resources
+            (app / "Contents/Resources").mkdir(exist_ok=True)
+            shutil.copy(args.linux / "nglinux.bin", app / "Contents/Resources/nglinux.bin")
         # An ad hoc signature: Apple silicon runs nothing unsigned. It names
         # no developer, so Gatekeeper still asks about a downloaded copy.
         run("codesign", "--force", "--sign", "-", app)
@@ -48,6 +52,9 @@ def main():
         (stage / "licenses").mkdir()
         for name, path in NOTICES.items():
             shutil.copy(deps / path, stage / "licenses" / name)
+        if args.linux:
+            for name, path in LINUX_NOTICES.items():
+                shutil.copy(args.linux / path, stage / "licenses" / name)
 
         # ditto keeps the program executable, which zipfile does not.
         run("ditto", "-c", "-k", "--norsrc", "--noextattr", stage, package)

@@ -968,7 +968,7 @@ static void power(void)
 
     l.n = 0;
     list_add(&l, "Switch off");
-    list_add(&l, "Restart into Symbian");
+    list_add(&l, "Restart");
     switch (list_run("Power", &l, &at, "Choose", 0)) {
     case 0:
         reboot(LINUX_REBOOT_CMD_POWER_OFF);

@@ -23,6 +23,14 @@ NOTICES = {
     "zstd.txt": "aaruformat-src/3rdparty/zstd/LICENSE",
 }
 
+# With Linux for the phone (device/nglinux), if it is packaged: name in the
+# package, path in the folder that the CI job nglinux makes.
+LINUX_NOTICES = {
+    "Linux.txt": "licenses/Linux.txt",
+    "Linux-GPL-2.0.txt": "licenses/GPL-2.0.txt",
+    "Lucide.txt": "licenses/Lucide.txt",
+}
+
 # What only the front-end uses.
 GUI_NOTICES = {
     "Clay.txt": "clay-src/LICENSE.md",

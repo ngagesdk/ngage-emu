@@ -246,11 +246,11 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     char err[160];
     int i;
     memset(m, 0, sizeof *m);
-    m->model = ng_model_of_image(flash);
+    m->model = flash ? ng_model_of_image(flash) : ng_model(NG_MODEL_NEM4);
     memcpy(m->imei, NG_IMEI_DEFAULT, sizeof m->imei);
     memcpy(m->mmc_cid, ng_cid_default, sizeof m->mmc_cid);
     ng_battery_init(&m->battery, m->model);
-    if (!ng_rom_parse_header(flash, NG_FLASH_IMAGE_SIZE, &m->rom_info, err, sizeof err)) {
+    if (flash && !ng_rom_parse_header(flash, NG_FLASH_IMAGE_SIZE, &m->rom_info, err, sizeof err)) {
         ng_log(NG_LOG_ERROR, "flash: %s", err);
         return 0;
     }
@@ -258,7 +258,11 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     if (!m->rom) {
         return 0;
     }
-    memcpy(m->rom, flash, NG_FLASH_IMAGE_SIZE);
+    if (flash) {
+        memcpy(m->rom, flash, NG_FLASH_IMAGE_SIZE);
+    } else {
+        memset(m->rom, 0xFF, NG_FLASH_IMAGE_SIZE);
+    }
 
     ng_bus_init(&m->bus);
     m->sdram = (u8 *)calloc(1, SDRAM_SIZE);
@@ -297,7 +301,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
      * IRQ and three FIQ banks until one has something pending. Its passes are counted instead of run while
      * nothing is (arm920t.c: the skip is exact, so this only says where
      * to look for it). */
-    m->cpu.idle_pc = find_idle_loop(flash);
+    m->cpu.idle_pc = find_idle_loop(m->rom);
     m->asic.model = m->model;
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     for (i = 0; i < m->model->chips; i++) {
@@ -306,7 +310,20 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     m->asic.imei = m->imei;
     m->asic.lcd_fb = m->framebuffer;
     m->asic.lcd_pixels = NG_LCD_W * NG_LCD_H;
-    cdrive_first_boot(m);
+    if (flash) {
+        cdrive_first_boot(m);
+    }
+    ng_machine_reset(m);
+    return 1;
+}
+
+int ng_machine_boot(NgMachine *m, const u8 *image, u32 size)
+{
+    if (!size || size > NG_BOOT_MAX) {
+        return 0;
+    }
+    m->boot = image;
+    m->boot_size = size;
     ng_machine_reset(m);
     return 1;
 }
@@ -343,6 +360,12 @@ void ng_machine_reset(NgMachine *m)
     m->asic.cdsp = NULL;
     m->asic.cdsp_start = 0;
     memset(m->framebuffer, 0, sizeof m->framebuffer);
+    if (m->boot) {
+        memcpy(m->sdram + (NG_BOOT_PA - SDRAM_PA), m->boot, m->boot_size);
+        m->cpu.r[1] = 0xFFFFFFFFu;
+        m->cpu.next_pc = NG_BOOT_PA;
+        ng_asic_boot_state(&m->asic);
+    }
     ng_fault_apply(m);
 }
 

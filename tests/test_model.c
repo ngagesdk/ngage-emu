@@ -5,6 +5,7 @@
 #include "bus.h"
 #include "flash.h"
 #include "keys.h"
+#include "machine.h"
 #include "model.h"
 #include "test.h"
 
@@ -239,8 +240,34 @@ static void test_dma_speed(void)
     CHECK_EQ("dma speed: not on the NEM-4", dma_time(0x0A001000u, 0x10, 0), dma_time(0x0A001000u, 0x10, 4));
 }
 
+/* A system started in place of a firmware: ng_machine_boot. */
+static void test_boot(void)
+{
+    static const u8 image[8] = { 0x01, 0x20, 0x82, 0xE2, 0xFD, 0xFF, 0xFF, 0xEA }; /* 1: add r2, r2, #1; b 1b */
+    NgMachine *m = (NgMachine *)malloc(sizeof *m);
+    if (!m || !ng_machine_init(m, NULL)) {
+        CHECK_EQ("boot: a phone with an empty flash", 0, 1);
+        free(m);
+        return;
+    }
+    CHECK_EQ("boot: its flash is erased", ng_bus_read(&m->bus, 0, 4, NULL), 0xFFFFFFFFu);
+    CHECK_EQ("boot: too large", ng_machine_boot(m, image, NG_BOOT_MAX + 1u), 0);
+    CHECK_EQ("boot: started", ng_machine_boot(m, image, sizeof image), 1);
+    CHECK_EQ("boot: runs", ng_machine_run(m, 100000), ARM_STOP_BUDGET);
+    CHECK_EQ("boot: the image counts", m->cpu.r[2] > 100u, 1);
+    CHECK_EQ("boot: r0 and r1", m->cpu.r[0] == 0 && m->cpu.r[1] == 0xFFFFFFFFu, 1);
+    CHECK_EQ("boot: at 104 MHz", m->asic.cpu_hz, 104000000u);
+    ng_bus_write(&m->bus, NG_BOOT_PA, 0, 4, NULL);
+    ng_machine_reset(m);
+    CHECK_EQ("boot: a restart loads it again", ng_bus_read(&m->bus, NG_BOOT_PA, 4, NULL), 0xE2822001u);
+    CHECK_EQ("boot: and starts it", m->cpu.next_pc, NG_BOOT_PA);
+    ng_machine_free(m);
+    free(m);
+}
+
 void test_model(void)
 {
+    test_boot();
     test_layout();
     test_flash_rh29();
     memset(&asic, 0, sizeof asic);

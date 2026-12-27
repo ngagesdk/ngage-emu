@@ -48,6 +48,8 @@ A build with `-DNGEMU_AARUFORMAT=OFF` does not contain the library.
 
 The programs in `device/` are built with the [N-Gage SDK](https://github.com/ngagesdk/ngage-toolchain), whose toolchain is under the MIT license, copyright 2025 Michael Fitzmayer. Its runtime library has parts of LLVM's compiler-rt, under Apache 2.0 with LLVM exception.
 
+`nglinux.bin` in the packages is the [Linux](https://kernel.org) kernel 6.18.71 with the N-Gage's part from `device/nglinux/overlay`, under the GNU General Public License, version 2 (`licenses/Linux.txt`). Its source is `linux-6.18.71.tar.xz` in the same release together with `device/nglinux`. The programs in it use the kernel's nolibc (LGPL-2.1 or MIT) and fonts.
+
 The user interface of `device/nglinux` has icons of [Lucide](https://lucide.dev) 1.96.0, under the ISC license, copyright 2026 Lucide Icons and Contributors; some come from Feather, under the MIT license, copyright 2013-present Cole Bemis. The icons and the full text are in `device/nglinux/ui/icons`.
 
 ## ngbox firmware

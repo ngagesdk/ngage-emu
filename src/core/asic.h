@@ -303,6 +303,9 @@ void ng_asic_set_cpu_clock(NgAsic *a, u32 dpll);
  * NG_CDSP_TOOK. */
 void ng_asic_cdsp_signal(NgAsic *a, int what);
 void ng_asic_reset(NgAsic *a);
+/* What the phone's boot code does that a system started after it counts on:
+ * the processor's clock is at 104 MHz, and the UEM's watchdog can be set. */
+void ng_asic_boot_state(NgAsic *a);
 /* The keys held (NG_KEY_BIT mask), as the host reports them. */
 void ng_asic_set_keys(NgAsic *a, u32 keys);
 

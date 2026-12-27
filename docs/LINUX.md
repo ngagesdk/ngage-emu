@@ -95,6 +95,14 @@ Different on a phone, perhaps: the FBUS transmitter, which the emulator models
 from Symbian's driver; the D-cache operations and c15 (below); everything in
 "What a phone may do otherwise".
 
+Without a firmware, the emulator starts the image itself (`ng_machine_boot` in
+machine.c). Two things of the phone's boot code turned out to be needed: the
+processor's clock, which is 26 MHz until the DPLL is set, and the UEM's key
+register (0x16: AAAA, 0000, FFFF), without which the watchdog cannot be fed and
+switches the phone off after 36 s. The display works without its set-up in the
+emulator only [HYP]: a panel has to be switched on. Linux started from flash
+will have to do all three.
+
 ## The user interface
 
 Nothing ready-made replaces the whole of Symbian's in 16 MB. The toolkits that
