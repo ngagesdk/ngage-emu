@@ -35,38 +35,16 @@
       "description": "Target Windows (64-bit) with the Visual Studio development environment. (RelWithDebInfo)",
       "inherits": "x64-debug",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
-    },
-    {
-      "name": "x64-release-pgo-generate",
-      "displayName": "x64 Release, train shared profile",
-      "description": "Instrumented build: play games, quit, then build the pgo-update-shared target to update the shared profile.",
-      "inherits": "x64-release",
-      "binaryDir": "${sourceDir}/out/build/x64-release-pgo",
-      "cacheVariables": { "NGEMU_PGO": "generate" }
-    },
-    {
-      "name": "x64-release-pgo-shared",
-      "displayName": "x64 Release, optimised with shared profile",
-      "description": "Optimised build using the repository's Windows x64 clang-cl profile.",
-      "inherits": "x64-release",
-      "cacheVariables": {
-        "NGEMU_PGO": "use",
-        "NGEMU_PGO_PROFILE": "${sourceDir}/profiles/windows-clang-x64.profdata"
-      }
     }
   ],
   "buildPresets": [
     {
-      "name": "x64-release-pgo-train",
-      "displayName": "Build training executable",
-      "configurePreset": "x64-release-pgo-generate"
+      "name": "x64-debug",
+      "configurePreset": "x64-debug"
     },
     {
-      "name": "x64-release-pgo-update-shared",
-      "displayName": "Update shared profile",
-      "description": "Merge completed training runs into the shared profile.",
-      "configurePreset": "x64-release-pgo-generate",
-      "targets": [ "pgo-update-shared" ]
+      "name": "x64-release",
+      "configurePreset": "x64-release"
     }
   ]
 }

@@ -32,7 +32,7 @@ Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KN
 
 Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) for the latest build:
 
-- Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
+- Windows x64: extract `ngage-emu-windows-x64.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
 - macOS 11 or newer, Apple silicon and Intel: extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. The application is not notarized by Apple, so macOS refuses the first start: go to System Settings, Privacy & Security, and choose Open Anyway.
 
 Without a phone's firmware the emulator starts [Linux](#linux) for the N-Gage, which comes with it.
@@ -62,7 +62,7 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-See [Building the project](docs/BUILD.md) for presets, Windows clang-cl builds, dependencies, and profile-guided builds.
+See [Building the project](docs/BUILD.md) for presets, Windows clang-cl builds, and dependencies.
 
 ## Install firmware
 

@@ -62,7 +62,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-  windows-pgo:
+  windows:
     needs: nglinux
     runs-on: windows-2022
     steps:
@@ -79,9 +79,9 @@ jobs:
           $actual = (Get-FileHash $installer -Algorithm SHA256).Hash
           $expected = '72CA54C3B7940615776D8994C0B918A1D8C4981BDCF13B439EAA86A1BD477001'
           if ($actual -ne $expected) { throw "LLVM installer SHA-256 mismatch: $actual" }
-          $process = Start-Process $installer -ArgumentList '/S', '/D=C:\llvm-pgo' -Wait -PassThru
+          $process = Start-Process $installer -ArgumentList '/S', '/D=C:\llvm' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "LLVM installation failed: $($process.ExitCode)" }
-          if (-not (Test-Path 'C:\llvm-pgo\bin\clang-cl.exe')) { throw 'clang-cl was not installed' }
+          if (-not (Test-Path 'C:\llvm\bin\clang-cl.exe')) { throw 'clang-cl was not installed' }
       - name: Locate Visual Studio
         shell: pwsh
         run: |
@@ -94,7 +94,7 @@ jobs:
         run: |
           call "%VS_PATH%\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=C:/llvm-pgo/bin/clang-cl.exe -DCMAKE_CXX_COMPILER=C:/llvm-pgo/bin/clang-cl.exe -DNGEMU_PGO=use -DNGEMU_PGO_PROFILE=profiles/windows-clang-x64.profdata
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=C:/llvm/bin/clang-cl.exe -DCMAKE_CXX_COMPILER=C:/llvm/bin/clang-cl.exe
           if errorlevel 1 exit /b 1
           cmake --build build
           if errorlevel 1 exit /b 1
@@ -113,18 +113,18 @@ jobs:
           grep -q 'ran 6000000000 cycles' linux.log
           python -c "d = open('linux.bmp', 'rb').read()[54:]; n = len(set(zip(d[::4], d[1::4], d[2::4]))); print(n, 'colors'); assert n > 5"
       - name: Package executable and corresponding source
-        run: python tools/package-windows-pgo.py --build build --linux nglinux --output dist
+        run: python tools/package-windows.py --build build --linux nglinux --output dist
       - uses: actions/upload-artifact@v4
         with:
-          name: ngage-emu-windows-x64-pgo
+          name: ngage-emu-windows-x64
           path: build/ngage-emu.exe
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: ngage-emu-windows-x64-pgo-release
+          name: ngage-emu-windows-x64-release
           path: |
-            dist/ngage-emu-windows-x64-pgo.zip
-            dist/ngage-emu-windows-x64-pgo-source.zip
+            dist/ngage-emu-windows-x64.zip
+            dist/ngage-emu-windows-x64-source.zip
           if-no-files-found: error
 
   # The test programs on Linux: with GCC, and with Clang's address and
@@ -383,12 +383,12 @@ jobs:
       always() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.nglinux.result == 'success' &&
-      needs.windows-pgo.result == 'success' &&
+      needs.windows.result == 'success' &&
       needs.linux-tests.result == 'success' &&
       needs.macos.result == 'success' &&
       needs.device.result == 'success' &&
       needs.ngbox.result == 'success'
-    needs: [nglinux, windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
+    needs: [nglinux, windows, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -427,7 +427,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-windows-x64-pgo-release
+          name: ngage-emu-windows-x64-release
           path: dist
       - uses: actions/download-artifact@v4
         if: steps.latest.outputs.publish == 'true'
@@ -462,8 +462,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s dist/ngage-emu-windows-x64-pgo.zip
-          test -s dist/ngage-emu-windows-x64-pgo-source.zip
+          test -s dist/ngage-emu-windows-x64.zip
+          test -s dist/ngage-emu-windows-x64-source.zip
           test -s dist/ngage-emu-macos-universal.zip
           for p in ngbench ngfill ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
           test -s dist/nglinux/nglinux.bin
@@ -494,7 +494,7 @@ jobs:
             '**Continuous Integration (CI) pre-release** - the latest successful build from `main`; not an official release.' \
             '' "Commit: $GITHUB_SHA" \
             "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '' 'Download `ngage-emu-windows-x64-pgo.zip` for Windows x64 or `ngage-emu-macos-universal.zip` for macOS 11 or newer (Apple silicon and Intel).' \
+            '' 'Download `ngage-emu-windows-x64.zip` for Windows x64 or `ngage-emu-macos-universal.zip` for macOS 11 or newer (Apple silicon and Intel).' \
             'The macOS application is not notarized: if macOS refuses to open it, use Open Anyway in System Settings, Privacy & Security.' \
             ${untested:+"$untested"} \
             'The source archive includes the patched AaruFormat source used for both.' \
@@ -503,7 +503,7 @@ jobs:
             '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` has it alone, and `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
-          gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64-pgo.zip \
-            dist/ngage-emu-windows-x64-pgo-source.zip dist/ngage-emu-macos-universal.zip \
+          gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \
+            dist/ngage-emu-windows-x64-source.zip dist/ngage-emu-macos-universal.zip \
             dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease

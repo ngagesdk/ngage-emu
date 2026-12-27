@@ -153,12 +153,7 @@ static void prof_build(int jit)
 #else
     opt = "a DEBUG build, many times slower: build the Release configuration";
 #endif
-#if defined(NGEMU_PGO_MODE)
-    printf("  build: %s, %s, profile-guided: %s%s\n", cc, opt, NGEMU_PGO_MODE,
-           SDL_strcmp(NGEMU_PGO_MODE, "generate") ? "" : " (the instrumented training build, slower)");
-#else
     printf("  build: %s, %s\n", cc, opt);
-#endif
     printf("  engine: %s\n", jit ? "machine code" : "interpreter");
 }
 

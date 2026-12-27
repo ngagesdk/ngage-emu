@@ -39,7 +39,7 @@ This repository has no copies of these libraries: CMake fetches them, at the ver
 
 libaaruformat is linked statically into `ngage-emu`. Its license is in `licenses/AaruFormat.txt` in the downloads. You may change the library and build the emulator with your changed version:
 
-- `ngage-emu-windows-x64-pgo-source.zip`, next to the downloads, has the complete source of the emulator and of the patched library used for the Windows and macOS downloads. The changes to the library are in [cmake/aaruformat-windows.cmake](cmake/aaruformat-windows.cmake).
+- `ngage-emu-windows-x64-source.zip`, next to the downloads, has the complete source of the emulator and of the patched library used for the Windows and macOS downloads. The changes to the library are in [cmake/aaruformat-windows.cmake](cmake/aaruformat-windows.cmake).
 - [Building the project](docs/BUILD.md) shows how to build with a library source folder of your own (`FETCHCONTENT_SOURCE_DIR_AARUFORMAT`).
 
 A build with `-DNGEMU_AARUFORMAT=OFF` does not contain the library.

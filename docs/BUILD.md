@@ -137,36 +137,6 @@ cmake --preset x64-release
 cmake --build --preset x64-release
 ```
 
-## Profile-guided builds
-
-For a shared Windows x64 profile:
-
-```sh
-cmake --preset x64-release-pgo-shared
-cmake --build out/build/x64-release-pgo-shared
-```
-
-This profile is included for clang-cl 22.1.3 and is intended to improve builds that match representative workloads. It does not include firmware or games. See [profiles/README.md](../profiles/README.md) for collection and sharing instructions.
-
-To train and use a profile for your own workload:
-
-```sh
-cmake -S . -B build -G Ninja -DNGEMU_PGO=generate
-cmake --build build
-build/ngage-emu run game.zip
-cmake -DNGEMU_PGO=use build
-cmake --build build
-```
-
-Training builds run more slowly. To use an existing Clang profdata file:
-
-```sh
-cmake -S . -B build -G Ninja -DNGEMU_PGO=use -DNGEMU_PGO_PROFILE=<path-to-profdata>
-cmake --build build
-```
-
-Use a compiler and target compatible with the profile. Relative profile paths are resolved from the source directory.
-
 ## CI source packages
 
 A CI source package contains the project source and the patched AaruFormat source used for that build. Unpack it and configure with:

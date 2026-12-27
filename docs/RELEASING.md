@@ -1,12 +1,12 @@
-# Releases and profiles
+# Releases
 
 ## Pre-release downloads
 
-The [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) provides the latest successful Windows x64 profile-guided build and macOS application from `main`. It is only replaced when every build succeeds. The tests must pass too, except those on Apple silicon when GitHub has no machine for them; the release notes then say that they did not run. It is not an official release and contains no firmware or games.
+The [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) provides the latest successful Windows x64 build and macOS application from `main`. It is only replaced when every build succeeds. The tests must pass too, except those on Apple silicon when GitHub has no machine for them; the release notes then say that they did not run. It is not an official release and contains no firmware or games.
 
-On Windows, extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ x64 Redistributable may be required.
+On Windows, extract `ngage-emu-windows-x64.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ x64 Redistributable may be required.
 
-On macOS 11 or newer, extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. It holds programs for Apple silicon and Intel, built without a profile. It is signed ad hoc, not with an Apple Developer ID, and not notarized, so macOS refuses the first start of a downloaded copy. Go to System Settings, Privacy & Security, and choose Open Anyway, or remove the download mark in a terminal:
+On macOS 11 or newer, extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. It holds programs for Apple silicon and Intel. It is signed ad hoc, not with an Apple Developer ID, and not notarized, so macOS refuses the first start of a downloaded copy. Go to System Settings, Privacy & Security, and choose Open Anyway, or remove the download mark in a terminal:
 
 ```sh
 xattr -dr com.apple.quarantine ngage-emu.app

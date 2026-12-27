@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package the Windows PGO executable, the front-end and their corresponding source."""
+"""Package the Windows executable, the front-end and their corresponding source."""
 
 import argparse
 import os
@@ -27,8 +27,8 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="ngage-emu-package-", dir=output) as temp:
         temp = Path(temp)
-        binary = temp / "ngage-emu-windows-x64-pgo.zip"
-        source = temp / "ngage-emu-windows-x64-pgo-source.zip"
+        binary = temp / "ngage-emu-windows-x64.zip"
+        source = temp / "ngage-emu-windows-x64-source.zip"
         with zipfile.ZipFile(binary, "w", zipfile.ZIP_DEFLATED) as archive:
             for name in ("ngage-emu.exe", "ngage-emu-gui.exe"):
                 archive.write(build / name, name)
@@ -55,7 +55,7 @@ def main():
 
         binary.replace(output / binary.name)
         source.replace(output / source.name)
-    print("Created Windows PGO binary and source archives in", output)
+    print("Created Windows binary and source archives in", output)
 
 
 if __name__ == "__main__":
