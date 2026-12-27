@@ -1,18 +1,38 @@
 /* ngage-emu: what the block engine's front half (arm_block.c), which decodes
  * ARM and Thumb code and works out its cycles, and its back halves
- * (arm_jit_x64.c, arm_jit_a64.c), which make machine code from that, share. */
+ * (arm_jit_x64.c, arm_jit_a64.c, arm_jit_sh4.c), which make machine code from
+ * that, share. */
 #ifndef NG_ARM_JIT_H
 #define NG_ARM_JIT_H
 
 #include "arm920t.h"
 
-#if defined(__x86_64__) || defined(_M_X64) || defined(_M_ARM64) || (defined(__aarch64__) && !defined(__AARCH64EB__))
+/* SH-4: its code can also be made and run in a simulator (tests/sh4sim.c), in a
+ * 32-bit program for another processor, which defines NG_JIT_SH4 itself. */
+#ifndef NG_JIT_SH4
+#if defined(__sh__) && defined(__LITTLE_ENDIAN__) && \
+    (defined(__SH4__) || defined(__SH4_SINGLE__) || defined(__SH4_SINGLE_ONLY__) || defined(__SH4_NOFPU__))
+#define NG_JIT_SH4 1
+#else
+#define NG_JIT_SH4 0
+#endif
+#endif
+
+#if NG_JIT_SH4 || defined(__x86_64__) || defined(_M_X64) || defined(_M_ARM64) || (defined(__aarch64__) && !defined(__AARCH64EB__))
 #define NG_JIT 1
 #else
 #define NG_JIT 0
 #endif
 
-#define JIT_OPS    48 /* instructions in a block at most */
+#if NG_JIT_SH4       /* a computer with little memory, 32 bits and short jumps */
+#define JIT_OPS   24 /* instructions in a block at most */
+#define JIT_JUMPS 2048u
+typedef s32 JitLeft;
+#else
+#define JIT_OPS   48
+#define JIT_JUMPS 16384u
+typedef s64 JitLeft;
+#endif
 #define JIT_NO_REG 16u
 
 /* An instruction. Machine code does its work with registers and with memory
@@ -110,11 +130,10 @@ typedef struct JitStep
 typedef struct JitDTable
 {
     u32 key[JIT_DLINES];
-    u64 host[JIT_DLINES];
+    uintptr_t host[JIT_DLINES];
     u32 pages[JIT_DLINES / 64u]; /* for each KB of the table, which pages may have lines in it (page_bit) */
 } JitDTable;
 
-#define JIT_JUMPS 16384u
 #define JIT_NO_PC 2u
 
 typedef struct JitJump
@@ -131,7 +150,7 @@ struct JitState
     u8 n, z, c, v; /* the flags, each 0 or 1 */
     u8 stored;     /* it has written to memory */
     u8 pad[3];
-    s64 left;       /* ArmCpu.cycles less `end`; in a register while it runs */
+    JitLeft left;   /* ArmCpu.cycles less `end`; in a register while it runs */
     u64 end;        /* the cycle to stop at */
     u64 link;       /* where the jump that left it is, to be linked, or 0 */
     u32 next;       /* where it goes on, | 1 for Thumb; */
@@ -175,12 +194,19 @@ int arm_jit_run(ArmCpu *c, u64 end);
 
 /* ---- the back half ---- */
 
+#define JIT_TOO_LONG 1u
+
 /* Makes the common parts. */
 void arm_jit_begin(JitState *j);
-/* Makes a block; returns the offset of its code, or 0 if there is no room.
+/* Makes a block; returns the offset of its code, 0 if there is no room, or
+ * JIT_TOO_LONG if the host's jumps do not reach far enough for so many
+ * instructions (one alone is never too long).
  * ways[0]: where the first line is now (0 or 1), to look there first. */
 u32 arm_jit_make(JitState *j, const JitOp *ops, int n, const JitEnd *end, u32 id, int user, u32 way);
 void arm_jit_enter(JitState *j, u32 code);
+#if NG_JIT_SH4 && !defined(__sh__)
+void sh4_sim_call(const u8 *code, u32 r4, u32 r5);
+#endif
 /* Lets the jump at `link` go straight to code. */
 void arm_jit_link(JitState *j, u64 link, u32 code);
 

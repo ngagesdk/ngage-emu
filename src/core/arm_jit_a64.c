@@ -237,7 +237,7 @@ static void aim_code(u8 *code, u32 at, u32 target)
     ng_wr32le(code + at, insn);
 }
 
-void emit_aim(const Make *m, u32 at, u32 target) { aim_code(m->j->code, at, target); }
+void emit_aim(Make *m, u32 at, u32 target) { aim_code(m->j->code, at, target); }
 
 void emit_jump(Make *m, u32 target) { emit_aim(m, jump(m, 0x14000000u), target); }
 

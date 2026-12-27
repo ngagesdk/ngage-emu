@@ -40,6 +40,24 @@ build/nglockstep <data folder>/FLASH.BIN --adsp <data folder>/ADSP.USB --cycles 
 
 `--slice N` sets how often it compares (after 1 to N cycles, at random), `--press C KEY` holds a key from cycle C, and `--time` runs one engine alone and tells its speed. Run it without arguments for all options.
 
+## The SH-4 JIT
+
+The JIT's back half for the Hitachi SH-4 (`src/core/arm_jit_sh4.c`) is used when the core is built for a little-endian SH-4. To work on it without one, `NGEMU_SH4_SIM` builds it into a program for another processor, where a simulator of the SH-4 (`tests/sh4sim.c`) runs the code it makes. As its addresses have 32 bits, the program has to be a 32-bit one, for example from an x86 developer prompt:
+
+```sh
+cmake -S . -B build-sh4 -G Ninja -DCMAKE_BUILD_TYPE=Release -DNGEMU_SH4_SIM=ON
+cmake --build build-sh4 --target ngcore-tests nglockstep sh4check
+build-sh4/ngcore-tests
+```
+
+`ngcore-tests` and `nglockstep` then compare the SH-4 code with the interpreter. The simulator stops at what a real SH-4 would refuse, such as an address that is not aligned. It is much slower than the interpreter and says nothing about speed on an SH-4.
+
+`tests/sh4check.py` compares the simulator with QEMU's SH-4, one instruction after another with random registers. QEMU 9.0.0 and older get ADDV and SUBV wrong; the script counts those apart:
+
+```sh
+python tests/sh4check.py --qemu qemu-system-sh4 --sim build-sh4/sh4check
+```
+
 ## Windows clang-cl build
 
 clang-cl is generally faster than MSVC `cl`. Install the `C++ Clang tools for Windows` Visual Studio component, open a developer prompt, and run:

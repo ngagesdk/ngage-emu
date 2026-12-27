@@ -23,6 +23,20 @@ void arm_jit_release(u8 *code, size_t size)
     NG_UNUSED(size);
 }
 
+#elif defined(__DREAMCAST__) || defined(_arch_dreamcast)
+
+/* KallistiOS: any memory can run code. Not tried yet. */
+#include <arch/cache.h>
+#include <malloc.h>
+
+u8 *arm_jit_alloc(size_t size) { return (u8 *)memalign(32, size); }
+
+void arm_jit_release(u8 *code, size_t size)
+{
+    NG_UNUSED(size);
+    free(code);
+}
+
 #elif defined(_WIN32)
 
 #define WIN32_LEAN_AND_MEAN
@@ -57,6 +71,12 @@ void arm_jit_release(u8 *code, size_t size) { munmap(code, size); }
 
 #endif
 
+#if NG_JIT && defined(__linux__) && defined(__sh__)
+#include <asm/cachectl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+
 #if NG_JIT && defined(__APPLE__) && defined(__aarch64__)
 #include <pthread.h>
 
@@ -71,6 +91,11 @@ void arm_jit_flush(u8 *code, size_t size)
     FlushInstructionCache(GetCurrentProcess(), code, size);
 #elif NG_JIT && defined(__aarch64__)
     __builtin___clear_cache((char *)code, (char *)code + size);
+#elif NG_JIT && (defined(__DREAMCAST__) || defined(_arch_dreamcast))
+    dcache_flush_range((uintptr_t)code, size);
+    icache_flush_range((uintptr_t)code, size);
+#elif NG_JIT && defined(__linux__) && defined(__sh__)
+    (void)syscall(__NR_cacheflush, code, size, CACHEFLUSH_D_WB | CACHEFLUSH_I);
 #else
     NG_UNUSED(code); /* x86 keeps its caches in step */
     NG_UNUSED(size);

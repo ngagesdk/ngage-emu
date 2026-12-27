@@ -1,6 +1,6 @@
 /* ngage-emu: what the JIT's code makers share: arm_jit_make.c lays a block
- * out, the same for every host; arm_jit_x64.c and arm_jit_a64.c make the
- * instructions. */
+ * out, the same for every host; arm_jit_x64.c, arm_jit_a64.c and
+ * arm_jit_sh4.c make the instructions. */
 #ifndef NG_ARM_JIT_EMIT_H
 #define NG_ARM_JIT_EMIT_H
 
@@ -8,6 +8,8 @@
 
 #define MAKE_FAR  (JIT_OPS * 6)
 #define MAKE_FROM 12
+
+#define MAKE_LITERALS 64
 
 /* What the host's flags hold of the phone's. */
 enum
@@ -40,6 +42,16 @@ typedef struct Make
     int user;
     Far far[MAKE_FAR];
     int nfar;
+    int too_long; /* a jump does not reach its target: SH-4 only, as is the rest */
+#if NG_JIT_SH4
+    /* Constants that instructions at `at` load, still to be written. */
+    struct
+    {
+        u32 at, v;
+    } literal[MAKE_LITERALS];
+    int nliterals;
+    int held_a, held_b, held_result; /* registers: HELD_SUB's operands; the result */
+#endif
 } Make;
 
 static inline u32 emit_here(const Make *m) { return (u32)(m->p - m->j->code); }
@@ -50,7 +62,7 @@ static inline void far_from(Far *f, u32 at) { f->from[f->nfrom++] = at; }
 /* ---- the back half ---- */
 
 /* Jumps are places in the code (offsets); emit_aim fills in where one goes. */
-void emit_aim(const Make *m, u32 at, u32 target);
+void emit_aim(Make *m, u32 at, u32 target);
 void emit_jump(Make *m, u32 target);
 u32 emit_jump_if(Make *m, int cc); /* cc: a condition of the host's; cc ^ 1 is its opposite */
 /* Compares so that the host's condition returned holds when the phone's does. */

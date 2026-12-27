@@ -46,6 +46,7 @@ src/core/        emulation core: portable C99, no SDL, no OS headers but in
   arm_jit_make.c lays out a block's machine code, the same for every host
   arm_jit_x64.c  makes x86-64 instructions
   arm_jit_a64.c  makes AArch64 instructions
+  arm_jit_sh4.c  makes SH-4 instructions (little-endian)
   arm_jit_mem.c  asks the system for memory that code can run in
   alu.h          barrel shifter, flags, condition codes
   cp15.c         system control coprocessor, MMU, TLBs
@@ -230,6 +231,24 @@ interpreter's 24 s (i5-8250U).
   only when the line is written back.
 - Blocks jump straight to each other once both exist. An indirect jump
   looks its target up in a table.
+
+There is a third back half, for the Hitachi SH-4, meant for a port to the Sega
+Dreamcast. No such port exists yet, and the back half has not run on a real
+SH-4 or been built with a compiler for one: so far its code has run in a
+simulator (BUILD.md, "The SH-4 JIT"). It differs from the other two in this:
+
+- Nine of the phone's registers are in host registers (r0-r7 and r13), the
+  others stay in memory. `JitState.left` stays there too and has 32 bits;
+  `arm_jit_run` splits longer slices.
+- Constants lie between the code, within the 1 KB that a load reaches. A jump
+  between blocks takes its target from such a constant, so linking two blocks
+  changes data and needs no flush of the instruction cache.
+- Other jumps reach 4 KB. A block that turns out longer is made again with
+  half as many instructions.
+- The JIT's memory is smaller: about 3 MB with 2 MB of code, instead of the
+  32 MB of code and more on the other hosts. The phone's own SDRAM (16 MB) and
+  flash are as large as ever, and a Dreamcast has 16 MB in all: a port has to
+  solve that first.
 
 The JIT is checked against the interpreter in two ways. `ngcore-tests` runs
 random ARM and Thumb programs in both, in slices of random length, and

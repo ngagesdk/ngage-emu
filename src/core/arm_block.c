@@ -45,10 +45,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if NG_JIT_SH4 /* 3 MB in all, for a computer with 16 */
+#define LINES     (1u << 13)
+#define MORE      (1u << 11)
+#define CODE_SIZE (2u << 20)
+#define STEPS     (1u << 14)
+#else
 #define LINES     (1u << 16) /* different lines remembered, no more than 3/4 of it used */
 #define MORE      (1u << 14)
 #define CODE_SIZE (32u << 20)
 #define STEPS     (1u << 18)
+#endif
 #define MAX_BOUND 300 /* JitOp.bound, but for the last instructions */
 
 /* A block that begins in some line. */
@@ -146,7 +153,7 @@ static void table_set(const ArmCpu *c, JitDTable *t, u32 va, const u8 *host)
     u32 k = (va >> 4) & (JIT_DLINES - 1u);
     t->pages[k / 64u] |= page_bit(cp15_mva(c, va));
     t->key[k] = va & ~15u;
-    t->host[k] = (u64)(uintptr_t)host - va;
+    t->host[k] = (uintptr_t)host - va;
 }
 
 /* host: va's byte in ArmMem.ddata. Compiled code does an LDM or STM over
@@ -1105,19 +1112,17 @@ static u32 block_what(const Line *l, u32 pc, u32 thumb, u32 user, u32 state)
     return 1u << 31 | state << 8 | ((pc ^ l->tag) > 15u ? 1u << 5 : 0u) | user << 4 | (pc & 15u) | thumb;
 }
 
-/* Makes the block at pc, whose line in the I-cache has the given ID. The
- * lines after it are taken as they are in memory: if the I-cache turns out to
- * hold something else, the block is left there. Returns 0 if there is no room. */
-static int make(ArmCpu *c, const ArmFastPage *e, u32 pc, u32 thumb, u32 user, u32 state, u32 id, Block *k)
+/* Decodes a block of at most `most` instructions that begins at pc, in the
+ * line with the given ID. The lines after it are taken as they are in memory:
+ * if the I-cache turns out to hold something else, the block is left there.
+ * Returns how many instructions it has. */
+static int decode_block(ArmCpu *c, const ArmFastPage *e, u32 pc, u32 thumb, u32 id, JitOp *ops, int most)
 {
     Jit *b = jit_of(c);
-    JitOp ops[JIT_OPS];
-    JitEnd end;
     u32 step = thumb ? 2u : 4u, at = pc, line = id;
     const u8 *bytes = b->line[id].bytes;
     int n;
-    memset(&end, 0, sizeof end);
-    for (n = 0; n < JIT_OPS; n++, at += step) {
+    for (n = 0; n < most; n++, at += step) {
         JitOp *o = &ops[n];
         memset(o, 0, sizeof *o);
         if ((at == c->idle_pc) | (at == c->watch_pc)) {
@@ -1156,19 +1161,36 @@ static int make(ArmCpu *c, const ArmFastPage *e, u32 pc, u32 thumb, u32 user, u3
             break;
         }
     }
-    n = time_block(ops, n, state, &end);
-    k->code = 0;
-    k->bound = 0;
-    if (n) {
-        find_live_flags(ops, n);
-        k->bound = (u32)ops[0].bound;
+    return n;
+}
 
-        arm_jit_writable(1);
-        k->code = arm_jit_make(&b->j, ops, n, &end, id, (int)user, b->j.live[user][(pc >> 4) & (ARM_IC_SETS - 1u)][1] == id);
-        arm_jit_writable(0);
-        if (!k->code) {
-            return 0;
+/* Makes the block at pc, whose line in the I-cache has the given ID. Returns
+ * 0 if there is no room. */
+static int make(ArmCpu *c, const ArmFastPage *e, u32 pc, u32 thumb, u32 user, u32 state, u32 id, Block *k)
+{
+    Jit *b = jit_of(c);
+    JitOp ops[JIT_OPS];
+    JitEnd end;
+    int n, most = JIT_OPS;
+    do {
+        memset(&end, 0, sizeof end);
+        n = time_block(ops, decode_block(c, e, pc, thumb, id, ops, most), state, &end);
+        k->code = 0;
+        k->bound = 0;
+        if (n) {
+            find_live_flags(ops, n);
+            k->bound = (u32)ops[0].bound;
+
+            arm_jit_writable(1);
+            k->code = arm_jit_make(&b->j, ops, n, &end, id, (int)user, b->j.live[user][(pc >> 4) & (ARM_IC_SETS - 1u)][1] == id);
+            arm_jit_writable(0);
+            if (!k->code) {
+                return 0;
+            }
         }
+        most /= 2;
+    } while (k->code == JIT_TOO_LONG);
+    if (k->code) {
         arm_jit_flush(b->j.code + k->code, b->j.used - k->code);
     }
     k->what = block_what(&b->line[id], pc, thumb, user, state);
@@ -1295,7 +1317,7 @@ int arm_jit_step(JitState *j, u32 step)
     before(c, s->pc, s->thumb ? 2u : 4u);
     s->fn(c, s->insn);
     after(c);
-    j->left = (s64)(c->cycles - j->end);
+    j->left = (JitLeft)(c->cycles - j->end);
     /* Flags are as they were: no load or store sets them. */
     return j->left >= -(s64)s->bound || c->branched || c->bus->gen != b->gen || attention(c);
 }
@@ -1329,6 +1351,9 @@ int arm_jit_run(ArmCpu *c, u64 end)
         b->watch_pc = c->watch_pc;
         forget_all(b);
     }
+    if (sizeof j->left < sizeof end && end - c->cycles > 1u << 30) {
+        end = c->cycles + (1u << 30); /* arm_run comes back for the rest */
+    }
     j->end = end;
     c->insn_cycles = 0;
     while (c->cycles < end) {
@@ -1336,7 +1361,7 @@ int arm_jit_run(ArmCpu *c, u64 end)
         const u32 *live;
         JitJump *to = &j->jump[user][(pc >> 1) & (JIT_JUMPS - 1u)];
         u32 code, stored;
-        s64 left;
+        JitLeft left;
         if (b->gen != c->bus->gen) {
             forget_mapping(c, b);
         }
@@ -1390,7 +1415,7 @@ int arm_jit_run(ArmCpu *c, u64 end)
             arm_jit_link(j, link, code);
             arm_jit_writable(0);
         }
-        j->left = (s64)(c->cycles - end);
+        j->left = (JitLeft)(c->cycles - end);
         left = j->left;
         j->link = 0;
         j->stored = 0;

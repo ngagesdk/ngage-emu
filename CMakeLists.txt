@@ -174,6 +174,7 @@ add_library(ngcore STATIC
   src/core/arm_jit_make.c
   src/core/arm_jit_a64.c
   src/core/arm_jit_x64.c
+  src/core/arm_jit_sh4.c
   src/core/arm_exec.c
   src/core/thumb_exec.c
   src/core/romimage.c
@@ -198,6 +199,20 @@ add_library(ngcore STATIC
   src/core/machine.c
   src/core/log.c)
 target_include_directories(ngcore PUBLIC src/core)
+
+# The JIT's SH-4 half in a program for another processor of 32 bits, with a
+# simulator that runs its code (docs/BUILD.md, "The SH-4 JIT").
+option(NGEMU_SH4_SIM "Run the JIT's SH-4 half in a simulator (32-bit builds only)" OFF)
+if(NGEMU_SH4_SIM)
+  if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "NGEMU_SH4_SIM needs a 32-bit build")
+  endif()
+  target_sources(ngcore PRIVATE tests/sh4sim.c)
+  target_compile_definitions(ngcore PUBLIC NG_JIT_SH4=1)
+  add_executable(sh4check tests/sh4check.c tests/sh4sim.c)
+  target_link_libraries(sh4check PRIVATE ngcore)
+  target_compile_options(sh4check PRIVATE ${NGEMU_WARN})
+endif()
 target_compile_options(ngcore PRIVATE ${NGEMU_WARN})
 if(UNIX AND NOT APPLE)
   target_link_libraries(ngcore PUBLIC m)

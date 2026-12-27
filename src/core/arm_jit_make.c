@@ -87,7 +87,7 @@ u32 arm_jit_make(JitState *j, const JitOp *ops, int n, const JitEnd *end, u32 id
     JitEnd taken[JIT_OPS];
     Far *f;
     int i, skipped = 0, left = 0;
-    u32 start = (j->used + 15u) & ~15u, skip = 0;
+    u32 start = (j->used + 15u) & ~15u, skip = 0, nsteps = j->nsteps;
     if (start + MAKE_ROOM > j->size || j->nsteps + JIT_OPS > j->max_steps) {
         return 0;
     }
@@ -97,6 +97,10 @@ u32 arm_jit_make(JitState *j, const JitOp *ops, int n, const JitEnd *end, u32 id
     m->done = 0;
     m->user = user;
     m->nfar = 0;
+    m->too_long = 0;
+#if NG_JIT_SH4
+    m->nliterals = 0;
+#endif
     f = far_part(m, NULL, &ops[0].at, 0);
     far_from(f, emit_jump_if_late(m, ops[0].bound));
     emit_check_line(m, ops[0].pc, id, way, f);
@@ -144,6 +148,10 @@ u32 arm_jit_make(JitState *j, const JitOp *ops, int n, const JitEnd *end, u32 id
     }
     for (i = 0; i < m->nfar; i++) {
         far_code(m, &m->far[i]);
+    }
+    if (m->too_long) {
+        j->nsteps = nsteps;
+        return JIT_TOO_LONG;
     }
     j->used = emit_here(m);
     return start;

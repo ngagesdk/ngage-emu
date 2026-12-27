@@ -265,7 +265,7 @@ static u32 jmp(Make *m)
     return emit_here(m) - 4u;
 }
 
-void emit_aim(const Make *m, u32 at, u32 target) { ng_wr32le(m->j->code + at, target - (at + 4u)); }
+void emit_aim(Make *m, u32 at, u32 target) { ng_wr32le(m->j->code + at, target - (at + 4u)); }
 
 void emit_jump(Make *m, u32 target) { emit_aim(m, jmp(m), target); }
 
