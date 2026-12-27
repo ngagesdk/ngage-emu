@@ -27,21 +27,21 @@ static void draw(int food, int head, int score, int over)
     char b[24];
     int i;
 
-    ng_rect(0, 0, NG_W, TOP, 0x135);
+    ng_bar(0, TOP);
     snprintf(b, sizeof b, "Snake  %d", score);
-    ng_text(&ng_small, 4, 3, NG_W, 0xEEF, b);
-    ng_rect(0, TOP, NG_W, NG_H_PX - TOP, 0x012);
+    ng_text(&ng_small, 4, 3, NG_W, NG_TEXT, b);
+    ng_rect(0, TOP, NG_W, NG_H_PX - TOP, NG_BACK);
     for (i = 0; i < MAX; i++) {
         if (field[i] || i == food) {
             ng_rect(i % COLS * SIZE, TOP + i / COLS * SIZE, SIZE - 1, SIZE - 1,
-                    i == food ? 0xF44 : i == head ? 0xFF6
-                                                  : 0x7E7);
+                    i == food ? NG_RED : i == head ? NG_TEXT
+                                                   : NG_ACCENT);
         }
     }
     if (over) {
-        ng_rect(18, 84, NG_W - 36, 46, 0x357);
-        ng_text_mid(&ng_large, 18, 90, NG_W - 36, 0xEEF, "Game over");
-        ng_text_mid(&ng_small, 18, 112, NG_W - 36, 0xEEF, "Select: again");
+        ng_rect(18, 84, NG_W - 36, 46, NG_SELECT);
+        ng_text_mid(&ng_large, 18, 90, NG_W - 36, NG_TEXT, "Game over");
+        ng_text_mid(&ng_small, 18, 112, NG_W - 36, NG_TEXT, "Select: again");
     }
     ng_show();
 }
@@ -110,7 +110,7 @@ static int play(void)
         if (key == NG_RSOFT || key == NG_CLEAR) {
             return 0;
         }
-        if (key == NG_SELECT || key == NG_LSOFT) {
+        if (key == NG_OK || key == NG_LSOFT) {
             return 1;
         }
     }

@@ -12,13 +12,6 @@
 #define EVIOCGRAB _IOW('E', 0x90, int) /* linux/input.h */
 #endif
 
-#define C_BACK   0x012
-#define C_BAR    0x135
-#define C_TEXT   0xEEF
-#define C_DIM    0x89A
-#define C_ACCENT 0xF80
-#define C_SELECT 0x357
-
 #define TOP    16 /* status bar */
 #define BOTTOM 16 /* softkeys */
 #define AREA   (NG_H_PX - TOP - BOTTOM)
@@ -128,7 +121,7 @@ static void signal_bars(int x, int y)
     for (i = 0; i < 4; i++) {
         int on = registered() && ph.signal > i * 25;
 
-        ng_rect(x + i * 3, y + 6 - i * 2, 2, 4 + i * 2, on ? C_ACCENT : 0x357);
+        ng_rect(x + i * 3, y + 6 - i * 2, 2, 4 + i * 2, on ? NG_ACCENT : 0x666);
     }
 }
 
@@ -136,20 +129,20 @@ static void frame(const char *title, const char *left, const char *right)
 {
     char t[24];
 
-    ng_rect(0, 0, NG_W, NG_H_PX, C_BACK);
-    ng_rect(0, 0, NG_W, TOP, C_BAR);
-    ng_rect(0, TOP - 1, NG_W, 1, C_ACCENT);
+    ng_rect(0, 0, NG_W, NG_H_PX, NG_BACK);
+    ng_bar(0, TOP);
+    ng_rect(0, TOP - 1, NG_W, 1, NG_ACCENT);
     if (ph.fd >= 0) {
         signal_bars(3, 2);
-        ng_text(&ng_small, 19, 3, 99, C_TEXT, title);
+        ng_text(&ng_small, 19, 3, 99, NG_TEXT, title);
     } else {
-        ng_text(&ng_small, 4, 3, 114, C_TEXT, title);
+        ng_text(&ng_small, 4, 3, 114, NG_TEXT, title);
     }
     uptime(t, sizeof t);
-    ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, C_DIM, t);
-    ng_rect(0, NG_H_PX - BOTTOM, NG_W, BOTTOM, C_BAR);
-    ng_text(&ng_small, 4, NG_H_PX - 13, 84, C_TEXT, left);
-    ng_text(&ng_small, NG_W - 4 - (int)strlen(right) * 6, NG_H_PX - 13, 84, C_TEXT, right);
+    ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, NG_DIM, t);
+    ng_bar(NG_H_PX - BOTTOM, BOTTOM);
+    ng_text(&ng_small, 4, NG_H_PX - 13, 84, NG_TEXT, left);
+    ng_text(&ng_small, NG_W - 4 - (int)strlen(right) * 6, NG_H_PX - 13, 84, NG_TEXT, right);
 }
 
 static int is_back(int key)
@@ -159,7 +152,7 @@ static int is_back(int key)
 
 static int is_ok(int key)
 {
-    return key == NG_LSOFT || key == NG_SELECT || key == KEY_5;
+    return key == NG_LSOFT || key == NG_OK || key == KEY_5;
 }
 
 /* --- list: returns the item chosen, or -1 --- */
@@ -189,19 +182,19 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
         first = *at - *at % ROWS;
         frame(title, l->n ? ok : "", "Back");
         if (!l->n) {
-            ng_text_mid(&ng_small, 0, 96, NG_W, C_DIM, "Nothing here");
+            ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Nothing here");
         }
         for (i = first; i < l->n && i < first + ROWS; i++) {
             int y = TOP + (i - first) * ROW;
 
             if (i == *at) {
-                ng_rect(0, y, NG_W - 3, ROW, C_SELECT);
-                ng_rect(0, y, 3, ROW, C_ACCENT);
+                ng_rect(0, y, NG_W - 3, ROW, NG_SELECT);
+                ng_rect(0, y, 3, ROW, NG_ACCENT);
             }
-            ng_text(&ng_small, 8, y + 2, NG_W - 14, C_TEXT, l->name[i]);
+            ng_text(&ng_small, 8, y + 2, NG_W - 14, NG_TEXT, l->name[i]);
         }
         if (l->n > ROWS) {
-            ng_rect(NG_W - 2, TOP + AREA * first / l->n, 2, AREA * ROWS / l->n, C_DIM);
+            ng_rect(NG_W - 2, TOP + AREA * first / l->n, 2, AREA * ROWS / l->n, NG_DIM);
         }
         ng_show();
         key = ui_key(ms ? ms : -1);
@@ -261,7 +254,7 @@ static void view(const char *title, int from_end)
                                                                        : '.';
             }
             b[j] = 0;
-            ng_text(&ng_small, 1, TOP + 1 + i * LINE, NG_W, C_TEXT, b);
+            ng_text(&ng_small, 1, TOP + 1 + i * LINE, NG_W, NG_TEXT, b);
             p = n;
         }
         ng_show();
@@ -340,7 +333,7 @@ static void call_screen(void)
         unsigned int s = (ng_ms() - ph.since) / 1000;
 
         frame(in ? "Incoming call" : "Call", in ? "Answer" : "", in ? "Reject" : "End");
-        ng_text_mid(&ng_large, 0, 70, NG_W, C_TEXT, ph.number[0] ? ph.number : "No number");
+        ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, ph.number[0] ? ph.number : "No number");
         if (ph.call == PH_ACTIVE) {
             snprintf(t, sizeof t, "%u:%u%u", s / 60, s / 10 % 6, s % 10);
         } else {
@@ -348,7 +341,7 @@ static void call_screen(void)
                                                                  : "Calling...",
                     sizeof t);
         }
-        ng_text_mid(&ng_small, 0, 96, NG_W, C_ACCENT, t);
+        ng_text_mid(&ng_small, 0, 96, NG_W, NG_ACCENT, t);
         ng_show();
         if (in) {
             ring_start();
@@ -364,8 +357,8 @@ static void call_screen(void)
     }
     ring_stop();
     frame("Call", "", "");
-    ng_text_mid(&ng_large, 0, 70, NG_W, C_TEXT, ph.number);
-    ng_text_mid(&ng_small, 0, 96, NG_W, C_DIM, "Call ended");
+    ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, ph.number);
+    ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Call ended");
     ng_show();
     ui_key(1500);
     calling = 0;
@@ -409,20 +402,20 @@ static void dial(char first)
         int n = (int)strlen(number), key;
 
         frame("Phone", n ? "Call" : "", n ? "Clear" : "Back");
-        ng_text_mid(&ng_small, 0, 28, NG_W, C_DIM, registered() ? (ph.network[0] ? ph.network : "Network") : "No network yet");
+        ng_text_mid(&ng_small, 0, 28, NG_W, NG_DIM, registered() ? (ph.network[0] ? ph.network : "Network") : "No network yet");
         if (registered() && ph.signal >= 0) {
             snprintf(t, sizeof t, "Signal %d %% (%d dBm)", ph.signal, ph.dbm);
-            ng_text_mid(&ng_small, 0, 42, NG_W, C_DIM, t);
+            ng_text_mid(&ng_small, 0, 42, NG_W, NG_DIM, t);
         }
-        ng_rect(6, 84, NG_W - 12, 24, C_BAR);
-        ng_text_mid(&ng_large, 8, 88, NG_W - 16, C_TEXT, number);
-        ng_text_mid(&ng_small, 0, 130, NG_W, C_DIM, n ? "Send key: call" : "Type a number");
+        ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
+        ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, number);
+        ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, n ? "Send key: call" : "Type a number");
         ng_show();
         key = ui_key(-1);
         if (digit(key) && n < PH_DIGITS) {
             number[n] = digit(key);
             number[n + 1] = 0;
-        } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_SELECT) && n) {
+        } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && n) {
             if (!registered() || ph_dial(number)) {
                 message("Phone", "No call is possible now: there is no network.");
             } else {
@@ -510,11 +503,11 @@ static void bar(int y, const char *name, int part, int all, const char *unit)
 {
     char b[40];
 
-    ng_text(&ng_small, 8, y, 80, C_DIM, name);
+    ng_text(&ng_small, 8, y, 80, NG_DIM, name);
     snprintf(b, sizeof b, "%d of %d %s", part, all, unit);
-    ng_text(&ng_small, NG_W - 8 - (int)strlen(b) * 6, y, 120, C_TEXT, b);
-    ng_rect(8, y + 12, NG_W - 16, 6, C_BAR);
-    ng_rect(8, y + 12, all ? (NG_W - 16) * part / all : 0, 6, C_ACCENT);
+    ng_text(&ng_small, NG_W - 8 - (int)strlen(b) * 6, y, 120, NG_TEXT, b);
+    ng_rect(8, y + 12, NG_W - 16, 6, NG_PANEL);
+    ng_rect(8, y + 12, all ? (NG_W - 16) * part / all : 0, 6, NG_ACCENT);
 }
 
 /* Time the processor worked and all time since the start, in 1/100 s. */
@@ -543,8 +536,8 @@ static void cpu_time(unsigned int *busy, unsigned int *all)
 
 static void row(int y, const char *name, const char *value)
 {
-    ng_text(&ng_small, 8, y, 60, C_DIM, name);
-    ng_text(&ng_small, 62, y, NG_W - 62, C_TEXT, value);
+    ng_text(&ng_small, 8, y, 60, NG_DIM, name);
+    ng_text(&ng_small, 62, y, NG_W - 62, NG_TEXT, value);
 }
 
 static void system_info(void)
@@ -569,7 +562,7 @@ static void system_info(void)
         was_busy = busy;
         was_all = all;
         frame("System", "", "Back");
-        ng_text(&ng_large, 8, 24, NG_W, C_TEXT, "Nokia N-Gage");
+        ng_text(&ng_large, 8, 24, NG_W, NG_TEXT, "Nokia N-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
         row(108, "System", u.sysname);
@@ -654,28 +647,24 @@ static void power(void)
     }
 }
 
-/* --- home: 12 x 12 pictures, drawn twice as large --- */
+/* --- home --- */
 
 typedef struct Tile
 {
     const char *name;
     void (*open)(void);
-    int color;
-    unsigned short icon[12]; /* bit 11 is the left pixel */
+    const unsigned char *icon;
 } Tile;
 
 static const Tile tiles[] = {
-    { "Phone", phone, 0x5E9, { 0x700, 0xF80, 0xF80, 0xF00, 0xE00, 0xF00, 0x780, 0x3C6, 0x1FF, 0x0FF, 0x07E, 0x01C } }, /* first of all, if there is one */
-    { "Files", files, 0xFC4, { 0x000, 0x780, 0xFC0, 0xFFF, 0x801, 0xBFD, 0xBFD, 0xBFD, 0xBFD, 0x801, 0xFFF, 0x000 } },
-    { "System", system_info, 0x6CF, { 0x294, 0x294, 0xFFF, 0x402, 0xDFB, 0x50A, 0x50A, 0xDFB, 0x402, 0xFFF, 0x294, 0x294 } },
-    { "Tasks", tasks, 0x7E7, { 0x000, 0xCFF, 0xCFF, 0x000, 0xCFC, 0xCFC, 0x000, 0xCFF, 0xCFF, 0x000, 0xCF0, 0xCF0 } },
-    { "Log", kernel_log, 0xDDE, { 0x7F0, 0x418, 0x5CC, 0x40E, 0x5FA, 0x402, 0x5FA, 0x402, 0x5FA, 0x402, 0x7FE, 0x000 } },
-    { "Power", power, 0xF66, { 0x060, 0x060, 0x36C, 0x66E, 0xC63, 0xC63, 0xC03, 0xC03, 0xC03, 0x606, 0x3FC, 0x0F0 } },
+    { "Phone", phone, ng_icon_phone }, /* first of all, if there is one */
+    { "Files", files, ng_icon_folder },
+    { "System", system_info, ng_icon_cpu },
+    { "Tasks", tasks, ng_icon_activity },
+    { "Log", kernel_log, ng_icon_scroll_text },
+    { "Power", power, ng_icon_power },
 };
 #define TILES ((int)(sizeof tiles / sizeof tiles[0]))
-static const unsigned short app_icon[12] = {
-    0x000, 0x3FC, 0x7FE, 0xDFF, 0x8ED, 0xDFF, 0xFF7, 0xFFF, 0xF0F, 0xE07, 0x603, 0x000
-};
 
 #define COLS   3
 #define CELL_W 58
@@ -695,7 +684,7 @@ static void home(void)
     static int at;
 
     for (;;) {
-        int n, i, j, k, first, key, tel = ph.fd >= 0;
+        int n, i, first, key, named, tel = ph.fd >= 0;
 
         list_dir("/apps", &apps);
         n = tel + apps.n + TILES - 1;
@@ -703,25 +692,22 @@ static void home(void)
             at = 0;
         }
         first = at / (COLS * 3) * (COLS * 3);
-        frame(registered() && ph.network[0] ? ph.network : "N-Gage", "Open", n > COLS * 3 ? "More" : "");
+        named = registered() && ph.network[0];
+        frame(named ? ph.network : "N-GAGE", "Open", n > COLS * 3 ? "More" : "");
+        if (!named) {
+            ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, "N");
+        }
         for (i = first; i < n && i < first + COLS * 3; i++) {
             const Tile *t = home_tile(i, tel, apps.n);
-            const unsigned short *icon = t ? t->icon : app_icon;
             const char *name = t ? t->name : apps.name[i - tel];
             int x = 1 + (i - first) % COLS * CELL_W, y = TOP + 1 + (i - first) / COLS * CELL_H;
 
             if (i == at) {
-                ng_rect(x, y, CELL_W, CELL_H, C_ACCENT);
-                ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, C_SELECT);
+                ng_rect(x, y, CELL_W, CELL_H, NG_ACCENT);
+                ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, NG_SELECT);
             }
-            for (j = 0; j < 12; j++) {
-                for (k = 0; k < 12; k++) {
-                    if (icon[j] >> (11 - k) & 1) {
-                        ng_rect(x + 17 + k * 2, y + 10 + j * 2, 2, 2, t ? t->color : 0xF8C);
-                    }
-                }
-            }
-            ng_text_mid(&ng_small, x + 2, y + 42, CELL_W - 4, C_TEXT, name);
+            ng_icon(x + 17, y + 11, t ? t->icon : ng_icon_gamepad_2, i == at ? NG_ACCENT : NG_SILVER);
+            ng_text_mid(&ng_small, x + 2, y + 42, CELL_W - 4, NG_TEXT, name);
         }
         ng_show();
         key = ui_key(1000); /* the time in the corner moves */

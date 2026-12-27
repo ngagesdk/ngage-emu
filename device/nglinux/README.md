@@ -39,6 +39,12 @@ goes back. The home screen has the programs in `/apps`, then Files, System,
 Tasks, Log and Power. The End key ends a running program. Everything is kept
 in memory: there is no driver for the memory card yet, so nothing is saved.
 
+Its colours are those of an N-Gage QD: graphite and silver, the orange of its
+keys, the red N. `ui/ng.h` has them as `NG_BACK`, `NG_ACCENT` and so on, for
+programs too. The icons are [Lucide](https://lucide.dev)'s: to add one, put its
+SVG file into `ui/icons`; the build makes `ng_icon_NAME` of it, 24 x 24 with
+smooth edges, for `ng_icon()`.
+
 The FBUS port has a prompt with a few commands. A burst of typed characters
 can lose one when the phone is busy.
 
@@ -55,12 +61,14 @@ example. Programs use the kernel's nolibc, not a full C library.
 | `nglinux.py` | creates or updates a system; `build.sh` is its part on Linux |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
+| `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
 | `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `ring.h` its ring tone, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
-fonts that programs get from the kernel.
+fonts that programs get from the kernel. The icons have their licence beside
+them, `ui/icons/LICENSE` (ISC, some MIT).
 
 ## With the phone's cellular software (unfinished)
 

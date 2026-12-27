@@ -2,7 +2,7 @@
 
 The goal is Linux instead of Symbian, as an everyday phone with programs, and
 without flashing if possible. The memory card, with Symbian as the boot loader,
-does that; Linux in the flash, from power-on, stays possible later.
+does that; Linux in the flash, from power-on, is the other way and stays open.
 
 State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
 memory card by device/ngboot, with the port in device/nglinux. The processor is
@@ -254,7 +254,11 @@ Open:
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
 this can be tried without a phone and without a network.
 
-## Later, perhaps: from flash, without Symbian
+## The other way in: from flash, without Symbian
+
+This stays an option beside the memory card (Michael, 2026-12-27). It would
+boot into Linux by itself, without Symbian's start first, and code that runs
+in place from flash leaves more of the 16 MB free.
 
 The start-up code in sector 0 has to stay: a phone with a changed one never
 runs (FLASHING.md 12.1), and it sets up memory, clocks and display anyway. It
@@ -330,4 +334,6 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
    registered SIM card. This decides whether it gets a phone.
 4. Memory card driver, clock, sound, battery, sleep.
 5. Calls and messages in the user interface; start by itself.
-6. The QD. Linux from flash, if wanted.
+6. The QD.
+7. Linux from flash: the loader first in the emulator, then on a phone that
+   Michael names for it.

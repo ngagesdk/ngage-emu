@@ -29,6 +29,7 @@ fi
 # The kernel's headers for programs, not the computer's own
 mk headers
 python3 "$here/tools/fonts.py" "$tree" > "$out/ngfonts.h"
+python3 "$here/tools/icons.py" "$here/ui/icons" > "$out/ngicons.h"
 prog() { # source, result
 	clang --target=arm-linux-gnueabi -march=armv4t -marm -mfloat-abi=soft -Os -static -nostdlib -ffreestanding \
 		-Wall -Wextra -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fuse-ld=lld -Wl,-s \

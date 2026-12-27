@@ -5,6 +5,7 @@
 #define NG_H
 
 #include "ngfonts.h"
+#include "ngicons.h"
 #include "nolibc.h"
 #include <linux/input-event-codes.h>
 #include <linux/kd.h>
@@ -62,6 +63,17 @@ int __aeabi_idiv(int n, int d)
 #define NG_H_PX     208
 #define NG_RGB(rgb) ((unsigned short)(rgb)) /* 0xRGB */
 
+/* The colours of an N-Gage QD: graphite and silver, its orange keys, the red
+ * N of its name. */
+#define NG_BACK   0x111
+#define NG_PANEL  0x222 /* a box, and the dark end of a bar */
+#define NG_SELECT 0x444
+#define NG_SILVER 0xCCD
+#define NG_TEXT   0xEEE
+#define NG_DIM    0x999
+#define NG_ACCENT 0xF70
+#define NG_RED    0xE12
+
 typedef struct NgFont
 {
     const unsigned char *bits; /* 128 characters, a byte a line */
@@ -81,6 +93,41 @@ static __attribute__((unused)) void ng_rect(int x, int y, int w, int h, int colo
     for (j = y < 0 ? 0 : y; j < y + h && j < NG_H_PX; j++) {
         for (i = x < 0 ? 0 : x; i < x + w && i < NG_W; i++) {
             ng_px[j * NG_W + i] = NG_RGB(color);
+        }
+    }
+}
+
+/* A bar across the screen, lit from above. */
+static __attribute__((unused)) void ng_bar(int y, int h)
+{
+    int i;
+
+    for (i = 0; i < h; i++) {
+        ng_rect(0, y + i, NG_W, 1, i == 0 ? 0x777 : i < h / 3   ? 0x444
+                                                : i < 2 * h / 3 ? 0x333
+                                                                : NG_PANEL);
+    }
+}
+
+/* One of ngicons.h, 24 x 24. */
+static __attribute__((unused)) void ng_icon(int x, int y, const unsigned char *icon, int color)
+{
+    int i, j, k;
+
+    for (j = 0; j < 24; j++) {
+        for (i = 0; i < 24; i++) {
+            int a = icon[j * 12 + i / 2] >> (i & 1 ? 0 : 4) & 15;
+            unsigned short *p;
+
+            if (!a || x + i < 0 || x + i >= NG_W || y + j < 0 || y + j >= NG_H_PX) {
+                continue;
+            }
+            p = &ng_px[(y + j) * NG_W + x + i];
+            for (k = 0; k < 12; k += 4) {
+                int under = *p >> k & 15, v = ((color >> k & 15) * a + under * (15 - a) + 7) * 17 >> 8;
+
+                *p = (unsigned short)((*p & ~(15 << k)) | v << k);
+            }
         }
     }
 }
@@ -122,10 +169,10 @@ static __attribute__((unused)) void ng_show(void)
 
 /* --- keys: the KEY_ codes of linux/input-event-codes.h --- */
 
-#define NG_LSOFT  KEY_F1
-#define NG_RSOFT  KEY_F2
-#define NG_SELECT KEY_ENTER
-#define NG_CLEAR  KEY_BACKSPACE
+#define NG_LSOFT KEY_F1
+#define NG_RSOFT KEY_F2
+#define NG_OK    KEY_ENTER
+#define NG_CLEAR KEY_BACKSPACE
 
 typedef struct NgEvent
 {
