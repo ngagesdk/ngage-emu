@@ -282,6 +282,7 @@ if(NGEMU_GUI)
   target_include_directories(ngage-emu-gui PRIVATE src/frontend)
   target_link_libraries(ngage-emu-gui PRIVATE ngcore ngguilibs SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngage-emu-gui PRIVATE ${NGEMU_WARN})
+  add_dependencies(ngage-emu-gui ngage-emu) # it starts the one next to it
 endif()
 
 # Profile-guided optimisation (README, "A faster build"): configure with
