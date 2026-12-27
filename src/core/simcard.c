@@ -75,6 +75,9 @@ static NgSimFile files[] = {
 #define SW_BAD_P1P2   0x6B00
 #define SW_BAD_INS    0x6D00
 #define SW_BAD_CLA    0x6E00
+#define SW_CHV_WRONG  0x9804 /* or not given yet */
+#define SW_CHV_STATE  0x9808 /* not with the CHV as it is (switched off) */
+#define SW_CHV_BLOCK  0x9840
 
 #define CLA_GSM 0xA0
 
@@ -130,6 +133,24 @@ static void copy_digits(char *dst, size_t size, const char *src)
     memcpy(dst, src, n);
 }
 
+static void put_code(u8 *out, const char *digits)
+{
+    memset(out, 0xFF, 8);
+    memcpy(out, digits, strlen(digits));
+}
+
+int ng_simcard_set_pin(NgSimCard *c, const char *pin)
+{
+    size_t n = strlen(pin);
+    if (n < 4 || n > 8 || strspn(pin, "0123456789") != n) {
+        return -1;
+    }
+    put_code(c->chv[0].code, pin);
+    c->chv[0].enabled = 1;
+    c->chv[0].verified = 0;
+    return 0;
+}
+
 void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid)
 {
     u8 *p;
@@ -139,6 +160,13 @@ void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid)
     copy_digits(c->imsi, sizeof c->imsi, imsi ? imsi : NG_SIM_IMSI_DEFAULT);
     copy_digits(c->iccid, sizeof c->iccid, iccid ? iccid : NG_SIM_ICCID_DEFAULT);
     memset(c->store, 0xFF, sizeof c->store);
+    put_code(c->chv[0].code, NG_SIM_PIN);
+    put_code(c->chv[0].unblock, NG_SIM_PUK);
+    put_code(c->chv[1].code, NG_SIM_PIN2);
+    put_code(c->chv[1].unblock, NG_SIM_PUK2);
+    c->chv[0].tries = c->chv[1].tries = 3;
+    c->chv[0].unblock_tries = c->chv[1].unblock_tries = 10;
+    c->chv[1].enabled = 1;
 
     put_bcd(contents(c, 0x2FE2), c->iccid, 20);
 
@@ -185,6 +213,14 @@ void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid)
     for (n = 0; n < 5; n++) {
         p[n * 176] = 0x00;
     }
+    p = contents(c, 0x6F42); /* SMSP: only the service centre's number, +15550100, made up */
+    p[12] = 0xFD;
+    p[25] = 5;
+    p[26] = 0x91;
+    p[27] = 0x51;
+    p[28] = 0x55;
+    p[29] = 0x10;
+    p[30] = 0x00;
     p = contents(c, 0x6F43); /* SMSS */
     p[0] = 0xFF;
     p[1] = 0xFF;
@@ -203,6 +239,7 @@ int ng_simcard_reset(NgSimCard *c, u8 *out)
     c->ef = NULL;
     c->record = 0;
     c->resp_len = 0;
+    c->chv[0].verified = c->chv[1].verified = 0;
     memcpy(out, atr, sizeof atr);
     return (int)sizeof atr;
 }
@@ -218,7 +255,6 @@ static int sw(u8 *out, int n, u16 w)
 static int df_response(NgSimCard *c, const NgSimFile *f, u8 *r)
 {
     int i, ndf = 0, nef = 0;
-    (void)c;
     for (i = 0; i < NFILES; i++) {
         if (files[i].parent != f->id) {
             continue;
@@ -236,17 +272,29 @@ static int df_response(NgSimCard *c, const NgSimFile *f, u8 *r)
     r[5] = (u8)f->id;
     r[6] = f->type;
     r[12] = 9; /* bytes that follow */
-    /* File characteristics: CHV1 disabled (b8), 1.8 V and 3 V technology
+    /* File characteristics: CHV1 disabled if b8, 1.8 V and 3 V technology
      * (b6, b5) [SPEC: GSM 11.11 9.2.1, GSM 11.18]; clock stop not allowed. */
-    r[13] = 0xB0;
+    r[13] = c->chv[0].enabled ? 0x30 : 0xB0;
     r[14] = (u8)ndf;
     r[15] = (u8)nef;
-    r[16] = 4;    /* CHVs, unblock CHVs, admin */
-    r[18] = 0x83; /* CHV1: initialised, 3 tries */
-    r[19] = 0x8A; /* unblock CHV1: 10 tries */
-    r[20] = 0x83;
-    r[21] = 0x8A;
+    r[16] = 4;                /* CHVs, unblock CHVs, admin */
+    for (i = 0; i < 2; i++) { /* CHV1 and 2: initialised, tries left */
+        r[18 + 2 * i] = (u8)(0x80 | c->chv[i].tries);
+        r[19 + 2 * i] = (u8)(0x80 | c->chv[i].unblock_tries);
+    }
     return 22;
+}
+
+/* Whether anyone may read this file (TS 51.011 10): ICCID, LP, AD, Phase.
+ * The others want CHV1. */
+static int is_open(const NgSimFile *f)
+{
+    return f->id == 0x2FE2 || f->id == 0x6F05 || f->id == 0x6FAD || f->id == 0x6FAE;
+}
+
+static int chv1_ok(const NgSimCard *c)
+{
+    return !c->chv[0].enabled || c->chv[0].verified;
 }
 
 static int ef_response(const NgSimFile *f, u8 *r)
@@ -257,7 +305,7 @@ static int ef_response(const NgSimFile *f, u8 *r)
     r[4] = (u8)(f->id >> 8);
     r[5] = (u8)f->id;
     r[6] = T_EF;
-    r[8] = 0x01;
+    r[8] = is_open(f) ? 0x01 : 0x11; /* read, update: 1 CHV1 */
     r[9] = 0x11;
     r[10] = 0x44; /* read/update: CHV1, ... */
     r[11] = 0x01; /* not invalidated */
@@ -265,6 +313,59 @@ static int ef_response(const NgSimFile *f, u8 *r)
     r[13] = f->structure;
     r[14] = f->reclen;
     return 15;
+}
+
+/* A code against the right one; wrong ones cost a try. */
+static u16 try_code(u8 *tries, const u8 *right, const u8 *code)
+{
+    if (!*tries) {
+        return SW_CHV_BLOCK;
+    }
+    if (memcmp(right, code, 8)) {
+        return --*tries ? SW_CHV_WRONG : SW_CHV_BLOCK;
+    }
+    return SW_OK;
+}
+
+/* VERIFY, CHANGE, DISABLE, ENABLE and UNBLOCK CHV (TS 51.011 9.2.9-13) */
+static u16 do_chv(NgSimCard *c)
+{
+    u8 ins = c->hdr[1], p2 = c->hdr[3];
+    int len = ins == 0x24 || ins == 0x2C ? 16 : 8;
+    NgSimChv *v = &c->chv[p2 == 2];
+    u16 w;
+    if (c->hdr[4] != len) {
+        return (u16)SW_BAD_P3(len);
+    }
+    if (c->hdr[2] || (p2 != 2 && p2 != (ins == 0x2C ? 0 : 1)) || (p2 == 2 && (ins == 0x26 || ins == 0x28))) {
+        return SW_BAD_P1P2;
+    }
+    if (ins == 0x2C) {
+        w = try_code(&v->unblock_tries, v->unblock, c->data);
+        if (w == SW_OK) {
+            memcpy(v->code, c->data + 8, 8);
+            v->unblock_tries = 10;
+            v->tries = 3;
+            v->enabled = v->verified = 1;
+        }
+        return w;
+    }
+    if (v->tries && v->enabled == (ins == 0x28)) {
+        return SW_CHV_STATE;
+    }
+    w = try_code(&v->tries, v->code, c->data);
+    if (w == SW_OK) {
+        v->tries = 3;
+        v->verified = 1;
+        if (ins == 0x24) {
+            memcpy(v->code, c->data + 8, 8);
+        } else if (ins != 0x20) {
+            v->enabled = ins == 0x28;
+        }
+    } else {
+        v->verified = 0;
+    }
+    return w;
 }
 
 static u16 do_select(NgSimCard *c)
@@ -327,6 +428,9 @@ static int outgoing(NgSimCard *c, u8 *out)
         if (!f) {
             return sw(out, 0, SW_NO_EF);
         }
+        if (!is_open(f) && !chv1_ok(c)) {
+            return sw(out, 0, SW_CHV_WRONG);
+        }
         if (f->structure != S_TRANSPARENT) {
             return sw(out, 0, SW_FILE_TYPE);
         }
@@ -341,6 +445,9 @@ static int outgoing(NgSimCard *c, u8 *out)
         int recs, rec;
         if (!f) {
             return sw(out, 0, SW_NO_EF);
+        }
+        if (!is_open(f) && !chv1_ok(c)) {
+            return sw(out, 0, SW_CHV_WRONG);
         }
         if (f->structure == S_TRANSPARENT) {
             return sw(out, 0, SW_FILE_TYPE);
@@ -389,6 +496,9 @@ static u16 incoming(NgSimCard *c)
         if (!f) {
             return SW_NO_EF;
         }
+        if (!chv1_ok(c)) {
+            return SW_CHV_WRONG;
+        }
         if (f->structure != S_TRANSPARENT) {
             return SW_FILE_TYPE;
         }
@@ -403,6 +513,9 @@ static u16 incoming(NgSimCard *c)
         int recs, rec;
         if (!f) {
             return SW_NO_EF;
+        }
+        if (!chv1_ok(c)) {
+            return SW_CHV_WRONG;
         }
         if (f->structure == S_TRANSPARENT) {
             return SW_FILE_TYPE;
@@ -438,6 +551,9 @@ static u16 incoming(NgSimCard *c)
     case 0x88:
     { /* RUN GSM ALGORITHM */
         int i;
+        if (!chv1_ok(c)) {
+            return SW_CHV_WRONG;
+        }
         if (len != 16) {
             return (u16)SW_BAD_P3(16);
         }
@@ -453,6 +569,7 @@ static u16 incoming(NgSimCard *c)
     case 0x26:
     case 0x28:
     case 0x2C: /* CHV commands */
+        return do_chv(c);
     case 0x10:
     case 0x14: /* TERMINAL PROFILE/RESPONSE */
     case 0x04:

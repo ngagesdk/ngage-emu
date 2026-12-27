@@ -4846,6 +4846,7 @@ void ng_asic_reset(NgAsic *a)
     const char *imei = a->imei;
     NgSense sense = a->sense; /* the battery stays in */
     NgPnLog *log = a->pn_log;
+    NgSimCard sim = a->sim;   /* so does the SIM card, with what is on it */
     s8 level = a->cell.level; /* and the phone where it is */
     u32 cpu_dpll = a->cpu_dpll;
     u16 cause = a->reset_cause;
@@ -4929,7 +4930,11 @@ void ng_asic_reset(NgAsic *a)
     /* [DEV] the empty chip select's word (+1C) reads 0x00202112 on a
      * phone, and no code writes it [ROM]: [HYP] its reset value */
     a->memctl[0x1C >> 2] = 0x00202112u;
-    ng_simcard_init(&a->sim, NULL, NULL);
+    if (sim.iccid[0]) {
+        a->sim = sim;
+    } else {
+        ng_simcard_init(&a->sim, NULL, NULL);
+    }
     ng_mmc_reset(&a->mmc);
     mmc_lines(a);
 }

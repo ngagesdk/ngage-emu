@@ -197,6 +197,8 @@ static void usage(void)
             "  --cdsp-firmware  run the cellular DSP's own program, which is part of the\n"
             "                   phone's firmware, instead of a stand-in (real key tones and\n"
             "                   radio timing; slower)\n"
+            "  --sim-pin PIN    have the made-up SIM card ask for this PIN, 4 to 8 digits; its\n"
+            "                   PUK is 12345678 (without this it asks for none)\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
             "                   for 100 ms from CPU cycle C\n"
             "  --wav F          also write the phone's sound to the WAV file F\n"
@@ -2243,7 +2245,7 @@ static int net_to_phone(void *ctx, const u8 *pkt, u32 n)
 static int run_phone(int argc, char **argv)
 {
     NgHostOptions opt;
-    const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL;
+    const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL, *sim_pin = NULL;
     const char *bt_arg = NULL, *firmware = NULL;
     NgBtHostLink *bt_link = NULL;
     int net_on = -1; /* -1: as kept */
@@ -2357,6 +2359,8 @@ static int run_phone(int argc, char **argv)
             app = argv[++i];
         } else if (!strcmp(argv[i], "--recognizer") && i + 1 < argc) {
             recognizer = argv[++i];
+        } else if (!strcmp(argv[i], "--sim-pin") && i + 1 < argc) {
+            sim_pin = argv[++i];
         } else if (!strcmp(argv[i], "--imei") && i + 1 < argc) {
             imei_arg = argv[++i];
         } else if (!strcmp(argv[i], "--bsi") && i + 1 < argc) {
@@ -2473,6 +2477,10 @@ static int run_phone(int argc, char **argv)
     /* From here on it is this one, whatever is selected meanwhile. */
     chosen_firmware = firmware_number();
     if (chosen_firmware < 0) {
+        return 1;
+    }
+    if (sim_pin && (strspn(sim_pin, "0123456789") != strlen(sim_pin) || strlen(sim_pin) < 4 || strlen(sim_pin) > 8)) {
+        fprintf(stderr, "--sim-pin: a PIN has 4 to 8 digits\n");
         return 1;
     }
     if (imei_arg) {
@@ -2661,6 +2669,9 @@ static int run_phone(int argc, char **argv)
         ng_log(NG_LOG_INFO, "the cellular DSP runs its own program");
     }
     memcpy(m->imei, imei, sizeof m->imei);
+    if (sim_pin) {
+        ng_simcard_set_pin(&m->asic.sim, sim_pin); /* it was checked above */
+    }
     memcpy(m->mmc_cid, cid, sizeof m->mmc_cid);
     if (cpu_dpll) {
         ng_asic_set_cpu_clock(&m->asic, cpu_dpll);

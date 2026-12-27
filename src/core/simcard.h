@@ -3,8 +3,9 @@
  * T=0 protocol (ISO/IEC 7816-3) one byte at a time.
  *
  * The phone will not start without a SIM. This is a made-up test card: a
- * test-network IMSI (MCC 001, MNC 01), PIN (CHV1) disabled, empty phone
- * book and SMS store. It has no secret key: RUN GSM ALGORITHM answers with
+ * test-network IMSI (MCC 001, MNC 01), empty phone book and SMS store. Its
+ * PIN (CHV1) is 1234 and switched off unless ng_simcard_set_pin is called.
+ * It has no secret key: RUN GSM ALGORITHM answers with
  * values derived from RAND, which no real network would accept. */
 #ifndef NG_SIMCARD_H
 #define NG_SIMCARD_H
@@ -15,7 +16,21 @@
 #define NG_SIM_ICCID_DEFAULT "8900101234567890123"
 #define NG_SIM_MAX_OUT       300 /* bytes one received byte can produce */
 
+/* The codes of a card that nobody has changed */
+#define NG_SIM_PIN  "1234"
+#define NG_SIM_PUK  "12345678"
+#define NG_SIM_PIN2 "5678"
+#define NG_SIM_PUK2 "87654321"
+
 typedef struct NgSimFile NgSimFile;
+
+typedef struct NgSimChv
+{
+    u8 code[8], unblock[8]; /* digits in ASCII, 0xFF after them */
+    u8 tries, unblock_tries;
+    u8 enabled;
+    u8 verified; /* since the card's reset */
+} NgSimChv;
 
 typedef struct NgSimCard
 {
@@ -28,13 +43,18 @@ typedef struct NgSimCard
     int record;            /* current record (1-based), 0 if none */
     u8 resp[64];           /* response a GET RESPONSE returns */
     int resp_len;
-    u8 store[2048]; /* contents of the writable files */
-    char imsi[16];  /* digits */
-    char iccid[21]; /* digits */
+    NgSimChv chv[2]; /* PIN and PIN2 */
+    u8 store[2048];  /* contents of the writable files */
+    char imsi[16];   /* digits */
+    char iccid[21];  /* digits */
 } NgSimCard;
 
 /* Sets up a card with the given IMSI and ICCID (digits; NULL: defaults). */
 void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid);
+
+/* Gives the card this PIN (4 to 8 digits) and has it ask for it. Returns 0,
+ * or -1 if that is no PIN. */
+int ng_simcard_set_pin(NgSimCard *c, const char *pin);
 
 /* The card's reset: writes the ATR to out and returns its length. */
 int ng_simcard_reset(NgSimCard *c, u8 *out);

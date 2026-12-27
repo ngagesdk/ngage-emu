@@ -4,7 +4,7 @@
 
 #include "machine.h"
 
-#define NG_HOST_PRESSES  32
+#define NG_HOST_PRESSES  64
 #define NG_HOST_PRESS_US 100000u
 
 typedef struct NgHostOptions

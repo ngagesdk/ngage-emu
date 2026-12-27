@@ -122,6 +122,79 @@ static void test_sim_uart(void)
     CHECK_EQ("uart: UPDATE BINARY status", (in[0] << 8) | in[1], 0x9000);
 }
 
+/* The PIN: 5 bytes of header, the codes with 0xFF after the digits. */
+static void test_chv(void)
+{
+    static const u8 select[5] = { 0xA0, 0xA4, 0x00, 0x00, 0x02 };
+    static const u8 ef_imsi[2] = { 0x6F, 0x07 }, ef_iccid[2] = { 0x2F, 0xE2 };
+    static const u8 status[5] = { 0xA0, 0xF2, 0x00, 0x00, 0x16 };
+    static const u8 read9[5] = { 0xA0, 0xB0, 0x00, 0x00, 0x09 };
+    static const u8 verify[5] = { 0xA0, 0x20, 0x00, 0x01, 0x08 }, change[5] = { 0xA0, 0x24, 0x00, 0x01, 0x10 };
+    static const u8 disable[5] = { 0xA0, 0x26, 0x00, 0x01, 0x08 }, enable[5] = { 0xA0, 0x28, 0x00, 0x01, 0x08 };
+    static const u8 unblock[5] = { 0xA0, 0x2C, 0x00, 0x00, 0x10 };
+    static const u8 good[8] = { '2', '4', '6', '8', 0xFF, 0xFF, 0xFF, 0xFF };
+    static const u8 bad[8] = { '2', '4', '6', '9', 0xFF, 0xFF, 0xFF, 0xFF };
+    static const u8 both[16] = { '2', '4', '6', '8', 0xFF, 0xFF, 0xFF, 0xFF, '1', '3', '5', '7', '9', 0xFF, 0xFF, 0xFF };
+    static const u8 puk[16] = { '1', '2', '3', '4', '5', '6', '7', '8', '2', '4', '6', '8', 0xFF, 0xFF, 0xFF, 0xFF };
+    u8 atr[NG_SIM_MAX_OUT];
+    int i;
+
+    ng_simcard_init(&card, NULL, NULL);
+    ng_simcard_reset(&card, atr);
+    apdu(verify, good, 8);
+    sw("VERIFY CHV while it is off", 0x98, 0x08);
+    CHECK_EQ("a PIN of three digits", ng_simcard_set_pin(&card, "246"), -1);
+    CHECK_EQ("a PIN with a letter", ng_simcard_set_pin(&card, "246a"), -1);
+    CHECK_EQ("a PIN", ng_simcard_set_pin(&card, "2468"), 0);
+    apdu(status, NULL, 0);
+    CHECK_EQ("STATUS: CHV1 on", got[1 + 13], 0x30);
+    apdu(select, ef_iccid, 2);
+    apdu(read9, NULL, 0);
+    sw("ICCID without the PIN", 0x90, 0x00);
+    apdu(select, ef_imsi, 2);
+    sw("SELECT without the PIN", 0x9F, 0x0F);
+    apdu(read9, NULL, 0);
+    sw("IMSI without the PIN", 0x98, 0x04);
+    apdu(verify, bad, 8);
+    sw("wrong PIN", 0x98, 0x04);
+    apdu(status, NULL, 0);
+    CHECK_EQ("two tries left", got[1 + 18], 0x82);
+    apdu(verify, good, 8);
+    sw("right PIN", 0x90, 0x00);
+    apdu(status, NULL, 0);
+    CHECK_EQ("three tries again", got[1 + 18], 0x83);
+    apdu(read9, NULL, 0);
+    sw("IMSI with the PIN", 0x90, 0x00);
+    apdu(change, both, 16);
+    sw("CHANGE CHV", 0x90, 0x00);
+    ng_simcard_reset(&card, atr);
+    apdu(select, ef_imsi, 2);
+    apdu(read9, NULL, 0);
+    sw("IMSI after a reset", 0x98, 0x04);
+    for (i = 0; i < 3; i++) {
+        apdu(verify, good, 8); /* the old one */
+        sw("the PIN before", 0x98, i < 2 ? 0x04 : 0x40);
+    }
+    apdu(verify, both + 8, 8);
+    sw("the right PIN, too late", 0x98, 0x40);
+    apdu(unblock, both, 16);
+    sw("wrong PUK", 0x98, 0x04);
+    apdu(unblock, puk, 16);
+    sw("PUK", 0x90, 0x00);
+    apdu(read9, NULL, 0);
+    sw("IMSI after the PUK", 0x90, 0x00);
+    apdu(enable, good, 8);
+    sw("ENABLE CHV that is on", 0x98, 0x08);
+    apdu(disable, good, 8);
+    sw("DISABLE CHV", 0x90, 0x00);
+    ng_simcard_reset(&card, atr);
+    apdu(select, ef_imsi, 2);
+    apdu(read9, NULL, 0);
+    sw("IMSI with the PIN off", 0x90, 0x00);
+    apdu(enable, good, 8);
+    sw("ENABLE CHV", 0x90, 0x00);
+}
+
 void test_simcard(void)
 {
     static const u8 select[5] = { 0xA0, 0xA4, 0x00, 0x00, 0x02 };
@@ -173,5 +246,6 @@ void test_simcard(void)
     apdu(badcla, NULL, 0);
     sw("wrong class", 0x6E, 0x00);
 
+    test_chv();
     test_sim_uart();
 }

@@ -234,6 +234,7 @@ Common options include:
 --keep-damage
 --modem auto|off|PORT
 --network on|off
+--sim-pin PIN
 --cid CID
 --mmc-writable
 --firmware NAME
@@ -251,11 +252,13 @@ Common options include:
 --monitor [PORT]
 ```
 
-Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 100 ms. Repeat `--press` up to 32 times. Run `ngage-emu keys` to list key names.
+Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 100 ms. Repeat `--press` up to 64 times. Run `ngage-emu keys` to list key names.
 
 The audio DSP runs its own firmware when `E403A400H450.USB` is installed; the Music player needs it to play MP3 files. `--adsp-stand-in` lets a simple stand-in answer for the DSP instead, as when no image is installed: the phone starts and games run the same, but the Music player plays nothing. Use it if a slow computer stutters while music plays, or if the DSP stops the emulator at something not modelled yet.
 
 A stand-in also answers for the cellular DSP, the processor of the phone's radio and key tones. `--cdsp-firmware` runs that DSP's own program instead, which is part of the phone's firmware and needs no extra file: the key tones are the real ones, and the phone receives and sends real radio bursts with the simulated cell. GPRS works with it too. It needs a faster computer.
+
+The SIM card is a made-up one that asks for no PIN. With `--sim-pin PIN` (4 to 8 digits) it does, and behaves as a real one: three wrong ones block it until its PUK, 12345678, is entered. Each start of the emulator has a new card, with three tries.
 
 Use `--wav FILE.wav` to record 16-bit mono 48 kHz phone audio.
 
