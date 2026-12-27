@@ -1,6 +1,7 @@
 /* The front-end's options, readings and monitor client (src/gui), the
  * client against the emulator's own monitor server on 127.0.0.1. */
 #include "client.h"
+#include "host.h"
 #include "monnet.h"
 #include "msgname.h"
 #include "options.h"
@@ -169,7 +170,7 @@ static void test_options(void)
     SDL_strlcpy(o.presses, "menu", sizeof o.presses);
     CHECK("gui: press without a cycle", refused(&o), 1);
     o.presses[0] = 0;
-    for (i = 0; i < 33; i++) {
+    for (i = 0; i < NG_HOST_PRESSES + 1; i++) {
         SDL_strlcat(o.presses, "1 5;", sizeof o.presses);
     }
     CHECK("gui: too many presses", refused(&o), 1);

@@ -177,7 +177,7 @@ static void fuzz_firmware(void)
         module = (u8 *)need(NG_BT_FW_MAX);
     }
     if (ng_fw_check(fz_p, fz_n, &fw, err, (int)sizeof err)) {
-        ng_fw_apply(fz_p, fz_n, image);
+        ng_fw_apply(fz_p, fz_n, fw.hw ? fw.hw : ng_model(NG_MODEL_NEM4), image);
         ng_fw_bt_firmware(fz_p, fz_n, module);
     }
     ng_adsp_check(fz_p, fz_n, &adsp, err, (int)sizeof err);
