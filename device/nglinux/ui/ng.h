@@ -173,6 +173,8 @@ static __attribute__((unused)) void ng_show(void)
 #define NG_RSOFT KEY_F2
 #define NG_OK    KEY_ENTER
 #define NG_CLEAR KEY_BACKSPACE
+#define NG_TASKS 0x300 /* the menu key, held for NG_HOLD ms */
+#define NG_HOLD  600
 
 typedef struct NgEvent
 {
@@ -181,18 +183,34 @@ typedef struct NgEvent
     int value; /* 1 pressed, 2 repeated, 0 released */
 } NgEvent;
 
+static __attribute__((unused)) unsigned int ng_ms(void)
+{
+    struct timeval t;
+
+    gettimeofday(&t, NULL);
+    return (unsigned int)t.tv_sec * 1000u + (unsigned int)t.tv_usec / 1000u;
+}
+
 /* The next key pressed (or repeated, if held), or 0 after ms milliseconds;
  * waits for ever with -1. */
 static __attribute__((unused)) int ng_key(int ms)
 {
     struct pollfd p = { ng_keys, POLLIN, 0 };
+    static unsigned int menu; /* when it was pressed, or 0 */
     NgEvent e;
 
     while (poll(&p, 1, ms) > 0) {
         if (read(ng_keys, &e, sizeof e) != sizeof e) {
             return 0;
         }
-        if (e.type == EV_KEY && e.value) {
+        if (e.type == EV_KEY && e.code == KEY_MENU) {
+            if (e.value == 2 && menu && ng_ms() - menu >= NG_HOLD) {
+                menu = 0;
+                return NG_TASKS;
+            }
+            menu = e.value == 1 ? ng_ms() | 1 : e.value ? menu
+                                                        : 0;
+        } else if (e.type == EV_KEY && e.value) {
             return e.code;
         }
     }
@@ -208,14 +226,6 @@ static __attribute__((unused)) void ng_light(void)
         write(fd, "15", 2);
         close(fd);
     }
-}
-
-static __attribute__((unused)) unsigned int ng_ms(void)
-{
-    struct timeval t;
-
-    gettimeofday(&t, NULL);
-    return (unsigned int)t.tv_sec * 1000u + (unsigned int)t.tv_usec / 1000u;
 }
 
 /* 0, or -1 if there is no screen or no keys. */

@@ -64,6 +64,7 @@ int main(void)
     test_gsm();
     test_gprs();
     test_btmod();
+    test_calc();
     test_gdb();
     test_monitor();
     test_fault();

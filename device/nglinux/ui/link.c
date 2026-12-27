@@ -112,6 +112,7 @@ typedef struct Key
 } Key;
 
 static int mgmt = -1;
+static int usable; /* the module is on, and paired computers can connect */
 static Key keys[MAX_KEYS];
 static int key_n;
 static unsigned int pair_end; /* 0: not pairing */
@@ -284,7 +285,15 @@ static void mgmt_event(void)
         } else {
             mgmt_send(PIN_REPLY + 1, r, 7);
         }
-    } else if (event == EV_STATUS && n >= 9 && d[2]) {
+    } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9 && !d[2]) {
+        if ((d[0] | d[1] << 8) == SET_POWERED) {
+            usable = 1;
+            status("ready");
+        }
+    } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9) {
+        if (!usable) {
+            status("none");
+        }
         printf("bluetooth: command %x: error %d\n", d[0] | d[1] << 8, d[2]);
     }
 }
@@ -1050,7 +1059,6 @@ int main(void)
         printf("link: no sockets, error %d\n", errno);
         return 1;
     }
-    status("ready");
     for (;;) {
         struct pollfd p[5] = {
             { mgmt, POLLIN, 0 }, { sdp_wait, POLLIN, 0 }, { rf_wait, POLLIN, 0 }, { sdp_fd, POLLIN, 0 }, { host, POLLIN, 0 }
@@ -1081,7 +1089,7 @@ int main(void)
             status("connected");
         }
         child_look();
-        if (!access(LINK_PAIR, F_OK)) {
+        if (usable && !access(LINK_PAIR, F_OK)) {
             unlink(LINK_PAIR);
             pair_end = ng_ms() + PAIR_MS;
             pair_end += !pair_end;

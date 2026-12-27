@@ -63,6 +63,14 @@
 #define RESET_NOW	4
 #define RESET_REASON	26	/* as Symbian; with an unknown one the phone goes off */
 
+/*
+ * Nokia's phone software counts its starts here, and at the fourth in a row,
+ * or without the mark, it switches the phone off. See enos.c.
+ */
+#define STARTS		0x0c004200
+#define START_COUNT	0x00
+#define START_VALID	0x0c
+
 #define NOTE_MARK	0x00	/* "NGLX" */
 #define NOTE_SECONDS	0x04	/* at the last feeding */
 #define NOTE_END	0x08	/* one of these: */
@@ -79,7 +87,7 @@
 #define NOTE_CALLS	0x8c	/* code addresses on its stack, the last first */
 #define NOTE_SIZE	0x100
 
-static void __iomem *bus, *reset, *reason, *notes;	/* notes: once cleared */
+static void __iomem *bus, *reset, *reason, *starts, *notes;	/* notes: once cleared */
 static DEFINE_SPINLOCK(bus_lock);
 
 static u16 transfer(u16 address, unsigned int bits, u16 value)
@@ -228,6 +236,10 @@ static int uem_restart(struct sys_off_data *data)
 {
 	if (readl(notes + NOTE_END) == END_NONE)
 		writel(END_RESTART, notes + NOTE_END);
+	if (starts) {
+		writeb(1, starts + START_VALID);
+		writeb(0, starts + START_COUNT);
+	}
 	writeb(RESET_REASON, reason);
 	writew(RESET_NOW, reset);
 	mdelay(1000);
@@ -260,6 +272,7 @@ static int uem_probe(struct platform_device *pdev)
 	ram = devm_platform_ioremap_resource(pdev, 3);
 	if (IS_ERR(ram))
 		return PTR_ERR(ram);
+	starts = devm_ioremap(&pdev->dev, STARTS, 0x10);
 	memset_io(ram, 0, NOTE_SIZE);
 	notes = ram;
 	writel(0x584c474e, notes + NOTE_MARK);

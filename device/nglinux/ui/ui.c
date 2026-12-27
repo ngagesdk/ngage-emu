@@ -3,6 +3,7 @@
  * program is in /apps. The End key ends a running program. Where ENOS runs
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
+#include "calc.h"
 #include "contacts.h"
 #include "link.h"
 #include "phone.h"
@@ -99,9 +100,12 @@ static void card_look(void)
 
 static void take_call(void);
 static int calling; /* the call's own screen is up */
+static void tasks(void);
+static int no_tasks; /* they are on the screen, or the keys are locked */
+static int program;  /* the one that runs */
 
 /* As ng_key. */
-static int ui_key(int ms)
+static int wait_key(int ms)
 {
     unsigned int start = ng_ms();
 
@@ -139,6 +143,29 @@ static int ui_key(int ms)
             }
         }
     }
+}
+
+/* The same, and the menu key held opens the tasks anywhere, as in Nokia's
+ * software. A program stands still for that time. */
+static int ui_key(int ms)
+{
+    int key = wait_key(ms);
+
+    if (key != NG_TASKS) {
+        return key;
+    }
+    if (!no_tasks) {
+        int pid = program;
+
+        if (pid) {
+            kill(pid, SIGSTOP);
+        }
+        tasks();
+        if (pid) {
+            kill(pid, SIGCONT);
+        }
+    }
+    return UI_REDRAW;
 }
 
 /* --- frame: status bar, softkeys --- */
@@ -273,7 +300,7 @@ static const char *next_line(const char *p)
     return *p == '\n' ? p + 1 : p;
 }
 
-static void view(const char *title, int from_end)
+static void view(const char *title)
 {
     int total = 0, top, i, j;
     const char *p;
@@ -281,7 +308,7 @@ static void view(const char *title, int from_end)
     for (p = text; *p; p = next_line(p)) {
         total++;
     }
-    top = from_end && total > LINES ? total - LINES : 0;
+    top = 0;
     for (;;) {
         int key;
 
@@ -356,8 +383,6 @@ static void message(const char *title, const char *s)
 }
 
 /* --- starting programs --- */
-
-static int program; /* the one that runs */
 
 static void run_program(const char *path)
 {
@@ -1033,7 +1058,7 @@ static void files(void)
             if (read_file(path, text, sizeof text) < 0) {
                 strlcpy(text, "This file cannot be read.", sizeof text);
             }
-            view(l.name[i], 0);
+            view(l.name[i]);
         } else {
             message(l.name[i], "This is a device, not a file with text.");
         }
@@ -1122,6 +1147,7 @@ static void tasks(void)
     static List all, l;
     int at = 0, i;
 
+    no_tasks++;
     for (;;) {
         list_dir("/proc", &all);
         l.n = 0;
@@ -1149,6 +1175,7 @@ static void tasks(void)
         }
         i = list_run("Tasks", &l, &at, "End task", 2000);
         if (i == -1) {
+            no_tasks--;
             return;
         }
         if (i >= 0) {
@@ -1218,12 +1245,283 @@ static void bluetooth(void)
     }
 }
 
+/*
+ * Linux' log. A line of it is "<6>[    4.331431] mmc0: new MMC card": here a
+ * heading for each second, and the text wrapped between words, with a dot in
+ * front of each message and another colour for what went wrong.
+ */
+#define LOG_CHARS ((NG_W - 12) / 6)
+#define LOG_ROWS  1500
+
+typedef struct
+{
+    const char *at; /* NULL: a heading */
+    unsigned short n;
+    signed char level; /* of the message's first row, otherwise -1 */
+    unsigned char bad;
+    int second;
+} LogRow;
+
+static LogRow log_row[LOG_ROWS];
+
+static int log_rows(int bad_only)
+{
+    const char *p, *next;
+    int n = 0, second = -1;
+
+    for (p = text; *p; p = next) {
+        const char *q = p, *end = strchr(p, '\n');
+        int level = 6, at, first = 1;
+
+        end = end ? end : p + strlen(p);
+        next = *end ? end + 1 : end;
+        if (*q == '<') {
+            level = atoi(q + 1) & 7;
+            q = strchr(q, '>');
+            q = q && q < end ? q + 1 : p;
+        }
+        at = second < 0 ? 0 : second;
+        if (*q == '[') {
+            const char *e = strchr(q, ']');
+
+            if (e && e < end) {
+                for (q++; *q == ' '; q++) {
+                }
+                at = atoi(q);
+                q = e + 1;
+            }
+        }
+        while (end > q && end[-1] == ' ') {
+            end--;
+        }
+        while (q < end && *q == ' ') {
+            q++;
+        }
+        /* 7 is for those who look for a fault in Linux itself. */
+        if (q == end || level > (bad_only ? 4 : 6)) {
+            continue;
+        }
+        if (at != second && n < LOG_ROWS) {
+            log_row[n].at = NULL;
+            log_row[n++].second = second = at;
+        }
+        while (q < end && n < LOG_ROWS) {
+            int len = (int)(end - q), k;
+
+            if (len > LOG_CHARS) {
+                for (k = LOG_CHARS; k > LOG_CHARS / 2 && q[k] != ' '; k--) {
+                }
+                len = k > LOG_CHARS / 2 ? k : LOG_CHARS;
+            }
+            log_row[n].at = q;
+            log_row[n].n = (unsigned short)len;
+            log_row[n].bad = level < 4 ? 2 : level == 4;
+            log_row[n++].level = (signed char)(first ? level : -1);
+            first = 0;
+            for (q += len; q < end && *q == ' '; q++) {
+            }
+        }
+    }
+    return n;
+}
+
 static void kernel_log(void)
 {
-    int n = (int)syscall(__NR_syslog, 3, text, sizeof text - 1);
+    static const unsigned short color[] = { NG_TEXT, NG_ACCENT, NG_RED };
+    int n = (int)syscall(__NR_syslog, 3, text, sizeof text - 1), bad_only = 0, rows, top, i, j;
 
     text[n > 0 ? n : 0] = 0;
-    view("Log", 1);
+    rows = log_rows(0);
+    top = rows; /* the newest, at the end */
+    for (;;) {
+        int key;
+
+        if (top > rows - LINES) {
+            top = rows - LINES;
+        }
+        if (top < 0) {
+            top = 0;
+        }
+        frame(bad_only ? "Problems" : "Log", bad_only ? "All" : "Problems", "Back");
+        if (!rows) {
+            ng_text(&ng_small, 8, TOP + 8, NG_W, NG_DIM, bad_only ? "No problems" : "Nothing yet");
+        }
+        for (i = 0; i < LINES && top + i < rows; i++) {
+            const LogRow *r = &log_row[top + i];
+            int y = TOP + 1 + i * LINE;
+            char b[LOG_CHARS + 1];
+
+            if (!r->at) {
+                snprintf(b, sizeof b, "%d:%d%d", r->second / 60, r->second / 10 % 6, r->second % 10);
+                ng_text(&ng_small, 2, y, NG_W, NG_DIM, b);
+                j = 2 + (int)strlen(b) * 6 + 4;
+                ng_rect(j, y + 5, NG_W - 6 - j, 1, NG_SELECT);
+                continue;
+            }
+            for (j = 0; j < r->n; j++) {
+                b[j] = r->at[j] >= ' ' && r->at[j] < 127 ? r->at[j] : ' ';
+            }
+            b[j] = 0;
+            if (r->level >= 0) {
+                ng_rect(2, y + 4, 2, 2, r->bad ? color[r->bad] : NG_ACCENT);
+            }
+            ng_text(&ng_small, 8, y, NG_W, color[r->bad], b);
+        }
+        if (rows > LINES) { /* where in the log */
+            j = AREA * LINES / rows;
+            j = j < 8 ? 8 : j;
+            ng_rect(NG_W - 2, TOP + (AREA - j) * top / (rows - LINES), 2, j, NG_SILVER);
+        }
+        ng_show();
+        key = ui_key(-1);
+        if (key == KEY_UP || key == KEY_LEFT) {
+            top -= key == KEY_UP ? 1 : LINES - 1;
+        } else if (key == KEY_DOWN || key == KEY_RIGHT) {
+            top += key == KEY_DOWN ? 1 : LINES - 1;
+        } else if (key == NG_LSOFT) {
+            bad_only = !bad_only;
+            rows = log_rows(bad_only);
+            top = rows;
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+/* The calculator (calc.h). The digits type, the rocker chooses what is on the
+ * screen, star is the point and hash is =. */
+typedef struct CalcButton
+{
+    const char *name;
+    CalcKey key;
+} CalcButton;
+
+static void calculator(void)
+{
+    static const CalcButton normal[] = {
+        { "/", CALC_DIV },
+        { "x", CALC_MUL },
+        { "-", CALC_SUB },
+        { "+", CALC_ADD },
+        { "+/-", CALC_NEG },
+        { "%", CALC_MOD },
+        { "Clear", CALC_CLEAR },
+        { "=", CALC_EQUALS },
+    };
+    static const CalcButton bits[] = {
+        { "A", CALC_DIGIT + 10 },
+        { "B", CALC_DIGIT + 11 },
+        { "C", CALC_DIGIT + 12 },
+        { "D", CALC_DIGIT + 13 },
+        { "E", CALC_DIGIT + 14 },
+        { "F", CALC_DIGIT + 15 },
+        { "AND", CALC_AND },
+        { "OR", CALC_OR },
+        { "XOR", CALC_XOR },
+        { "NOT", CALC_NOT },
+        { "<<", CALC_SHL },
+        { ">>", CALC_SHR },
+        { "/", CALC_DIV },
+        { "x", CALC_MUL },
+        { "-", CALC_SUB },
+        { "+", CALC_ADD },
+        { "%", CALC_MOD },
+        { "=", CALC_EQUALS },
+    };
+    static const struct
+    {
+        int base;
+        const char *name;
+    } modes[] = { { 0, "Normal" }, { 16, "Hex" }, { 10, "Dec" }, { 8, "Oct" }, { 2, "Bin" } };
+    static const unsigned char next[] = { 1, 4, 0, 2, 3 }; /* Dec last: it keeps the sign */
+    static Calc c;                                         /* stays until the restart */
+    static int mode, at = 7;
+
+    for (;;) {
+        const CalcButton *button = mode ? bits : normal;
+        int columns = mode ? 6 : 4, buttons = mode ? 18 : 8, w = NG_W / columns, h = mode ? 24 : 32, i, key;
+        int top = NG_H_PX - BOTTOM - buttons / columns * h;
+        char b[CALC_TEXT + 8];
+
+        frame(mode ? modes[mode].name : "Calculator", modes[next[mode]].name, "Back");
+        calc_first_text(&c, b);
+        ng_text(&ng_small, NG_W - 6 - 6 * (int)strlen(b), TOP + 5, NG_W, NG_DIM, b);
+        if (c.error) {
+            ng_text_mid(&ng_large, 0, TOP + (mode ? 40 : 42), NG_W, NG_RED, c.error);
+        } else if (!mode) {
+            calc_text(&c, b);
+            ng_text(&ng_large, NG_W - 6 - 8 * (int)strlen(b), TOP + 42, NG_W, NG_TEXT, b);
+        } else {
+            for (i = 1; i < 5; i++) {
+                int y = TOP + 18 + (i - 1) * 15, j, n;
+
+                if (i == mode) {
+                    ng_rect(0, y - 2, NG_W, i == 4 ? 27 : 14, NG_SELECT);
+                    ng_rect(0, y - 2, 3, i == 4 ? 27 : 14, NG_ACCENT);
+                }
+                ng_text(&ng_small, 8, y, NG_W, NG_DIM, modes[i].name);
+                if (i < 4) {
+                    calc_base_text(c.u, modes[i].base, b);
+                    n = (int)strlen(b);
+                    ng_text(&ng_small, NG_W - 6 - 6 * n, y, NG_W, NG_TEXT, b);
+                    continue;
+                }
+                for (j = n = 0; j < 32; j++) { /* two lines, in groups of 4 */
+                    b[n++] = (char)('0' + (c.u >> (31 - j) & 1u));
+                    if (j % 16 == 15) {
+                        b[n] = 0;
+                        ng_text(&ng_small, NG_W - 6 - 6 * n, y + j / 16 * 12, NG_W, NG_TEXT, b);
+                        n = 0;
+                    } else if (j % 4 == 3) {
+                        b[n++] = ' ';
+                    }
+                }
+            }
+        }
+        for (i = 0; i < buttons; i++) {
+            int x = i % columns * w + (NG_W - columns * w) / 2, y = top + i / columns * h;
+            int off = button[i].key >= CALC_DIGIT && mode != 1;
+
+            ng_rect(x + 1, y + 1, w - 2, h - 2, i == at ? NG_ACCENT : NG_SELECT);
+            if (i == at) {
+                ng_rect(x + 2, y + 2, w - 4, h - 4, NG_SELECT);
+            }
+            ng_text_mid(&ng_small, x, y + h / 2 - 5, w, off ? NG_DIM : i == at ? NG_ACCENT
+                                                                               : NG_TEXT,
+                        button[i].name);
+        }
+        ng_show();
+        key = ui_key(-1);
+        if (key == KEY_LEFT) {
+            at = at ? at - 1 : buttons - 1;
+        } else if (key == KEY_RIGHT) {
+            at = at + 1 < buttons ? at + 1 : 0;
+        } else if (key == KEY_UP) {
+            at = at >= columns ? at - columns : at + buttons - columns;
+        } else if (key == KEY_DOWN) {
+            at = at + columns < buttons ? at + columns : at + columns - buttons;
+        } else if (key == KEY_ENTER) {
+            calc_key(&c, button[at].key);
+        } else if (key == KEY_NUMERIC_STAR) {
+            calc_key(&c, CALC_POINT);
+        } else if (key == KEY_NUMERIC_POUND) {
+            calc_key(&c, CALC_EQUALS);
+        } else if (key == NG_CLEAR) {
+            calc_key(&c, CALC_DELETE);
+        } else if (key == NG_LSOFT) {
+            int was = mode;
+
+            mode = next[mode];
+            calc_base(&c, modes[mode].base);
+            if (!was != !mode) {
+                at = mode ? 17 : 7; /* = */
+            }
+        } else if (digit(key)) {
+            calc_key(&c, (CalcKey)(CALC_DIGIT + digit(key) - '0'));
+        } else if (is_back(key)) {
+            return;
+        }
+    }
 }
 
 #define AUTOSTART "/card/System/Programs/SharedDataServer.exe" /* ngboot's, or ngreset's */
@@ -1276,6 +1574,7 @@ static const Tile tiles[] = {
     { "Phone", phone, ng_icon_phone }, /* these two only if there is one */
     { "Messages", messages, ng_icon_mail },
     { "Contacts", contact_list, ng_icon_users },
+    { "Calculator", calculator, ng_icon_calculator },
     { "Files", files, ng_icon_folder },
     { "Bluetooth", bluetooth, ng_icon_bluetooth },
     { "System", system_info, ng_icon_cpu },
@@ -1320,19 +1619,26 @@ static int star(void)
     return 0;
 }
 
+static void lock_page(const char *softkey, const char *text)
+{
+    frame("N-GAGE", softkey, "");
+    ng_icon((NG_W - 24) / 2, 66, ng_icon_lock, NG_ACCENT);
+    ng_text_mid(&ng_small, 0, 102, NG_W, NG_TEXT, text);
+    ng_show();
+}
+
 static void lock(void)
 {
     int asked = 0;
 
+    no_tasks++;
     for (;;) {
         int key;
 
-        frame("N-GAGE", "Unlock", "");
-        ng_icon((NG_W - 24) / 2, 66, ng_icon_lock, NG_ACCENT);
-        ng_text_mid(&ng_small, 0, 102, NG_W, NG_TEXT, asked ? "Now press *" : "Keypad locked");
-        ng_show();
+        lock_page("Unlock", asked ? "Now press *" : "Keypad locked");
         if (asked) {
             if (star()) {
+                no_tasks--;
                 return;
             }
             asked = 0;
@@ -1363,7 +1669,7 @@ static void home(void)
         }
         first = at / (COLS * 3) * (COLS * 3);
         named = registered() && ph.network[0];
-        frame(named ? ph.network : "N-GAGE", "Open", n > COLS * 3 ? "More" : "");
+        frame(named ? ph.network : "N-GAGE", "Lock", n > COLS * 3 ? "More" : "");
         if (!named) {
             ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, "N");
         }
@@ -1381,7 +1687,7 @@ static void home(void)
                 ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, NG_SELECT);
             }
             ng_icon(x + 17, y + 11, t ? t->icon : ng_icon_gamepad_2, i == at ? NG_ACCENT : NG_SILVER);
-            ng_text_mid(&ng_small, x + 2, y + 42, CELL_W - 4, NG_TEXT, name);
+            ng_text_mid(&ng_small, x - 1, y + 42, CELL_W + 2, NG_TEXT, name); /* 10 characters */
         }
         ng_show();
         key = ui_key(1000); /* the time in the corner moves */
@@ -1401,8 +1707,11 @@ static void home(void)
             } else {
                 sim_code();
             }
-        } else if (key == NG_LSOFT && star()) {
-            lock();
+        } else if (key == NG_LSOFT) {
+            lock_page("", "Now press * to lock");
+            if (star()) {
+                lock();
+            }
         } else if (is_ok(key)) {
             const Tile *t = home_tile(at, front, apps.n);
 

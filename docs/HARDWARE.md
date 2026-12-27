@@ -2012,6 +2012,18 @@ to the right for two equal bits.
 
 ## Bluetooth module
 
+The link as a phone's module drives it [DEV: a NEM-4 with V4.03, Linux'
+mach-ngage/bt.c, 2026-12-27; ROM: btldd.ldd waits the same times]. Registers are
+those of serial bus device 5:
+
+| Step | What the module does |
+| --- | --- |
+| Reset | register 6 = 0, then 1: 2.4 s later the status is 008Ch, reset over and awake, with reason 8 in register 9 |
+| Permission | after 8000h to register 10 it sends header 0208h, which allows all messages up to 520 bytes. It gives no answer to a question 8000h + n after that: the data follows at once, then C000h + n, which it confirms with 4000h + n |
+| Status, register 6 | bits 2 and 3 awake, 4 message, 5 going to sleep, 6 header, 7 reset over, 8 waking |
+| Sleep | with page or inquiry scan on it wakes every 1.28 s: 0100h, 9 ms later 010Ch, then 0024h, and 0000h asleep. It goes on only when the phone has read the status again at 0100h (Symbian after 9 ms) and at 0024h (after 1 ms); a driver that reads once does not hear from it again. Writing 0 and then 2 to register 6 wakes it |
+| ACL data | Read_Buffer_Size says four buffers of 512 bytes. Once, with four packets on their way, it fell silent for good; with two at most, 100 KB each way went through [HYP: that the fourth was the cause] |
+
 The LRB-2 module (N430) runs its own firmware, block 0x25 of the MCU file.
 `ngage-emu btfw nem440.3c1` runs it on an ARM core of its own (btcpu.c);
 `--io` logs every register access, `--break ADDR` stops at an address,

@@ -136,6 +136,13 @@ static void test_standin(void)
     release(&now);
     CHECK_EQ("bt stand-in: reset done", g_bt.status & 0x0080u, 0x0080u);
     CHECK_EQ("bt stand-in: reason", ng_bt_read(&g_bt, 9, now), 8);
+    ng_bt_write(&g_bt, 10, 0x8000u, now);
+    now += 1000000;
+    ng_bt_advance(&g_bt, now);
+    CHECK_EQ("bt stand-in: awake, with a header", ng_bt_read(&g_bt, 6, now), 0x004Cu);
+    CHECK_EQ("bt stand-in: may send 520 bytes at once", ng_bt_read(&g_bt, 8, now), 520);
+    ng_bt_write(&g_bt, 8, 0x8004u, now);
+    CHECK_EQ("bt stand-in: no answer to the question", ng_bt_read(&g_bt, 6, now), 0x000Cu);
     phone_send(bufsize, sizeof bufsize, now);
     n = phone_read(m, now);
     CHECK_EQ("bt stand-in: buffer size answer", n, 2 + 13);

@@ -7,6 +7,14 @@
  *	0x8000 | n ->	<- n		data ->
  *	0xc000 | n ->	<- 0x4000 | n
  *
+ * After the reset the module sends a header by itself. If that says 520 or
+ * more, it has agreed to all messages up to there: it does not answer the
+ * phone's question, and the data follows at once. A phone's module does so.
+ *
+ * The module sleeps when it has nothing to do, and wakes every 1.28 s to listen.
+ * It says so in the status, and goes on only once the phone has read there that
+ * it is awake or asleep: a phone that looks once does not hear from it again.
+ *
  * Both ways a message is packet type, 0, HCI packet; from the module there may
  * be several in one. How Symbian's btldd.ldd does it is in ngage-emu's
  * src/core/btmod.c.
@@ -18,6 +26,7 @@
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/unaligned.h>
 
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
@@ -27,10 +36,16 @@
 #define CHIP		(5 << 5)
 #define R_DATA		(CHIP | 0)	/* high byte first */
 #define R_LENGTH	(CHIP | 1)	/* of the module's message */
-#define R_STATUS	(CHIP | 6)	/* written: 0 holds it in reset, 1 lets it go */
+#define R_STATUS	(CHIP | 6)	/* written: 0 holds it in reset, 1 lets it go,
+					   0 and then 2 wake it */
+#define S_AWAKE		BIT(2)
+#define S_UP		(S_AWAKE | BIT(3))
 #define S_MESSAGE	BIT(4)
+#define S_TIRED		BIT(5)		/* it is going to sleep */
 #define S_HEADER	BIT(6)
 #define S_RESET		BIT(7)		/* the reset is over */
+#define S_WAKING	BIT(8)
+#define EVENTS		(S_MESSAGE | S_HEADER | S_RESET)
 #define R_HEADER	(CHIP | 8)
 #define H_TYPE		0xc000
 #define H_GO		0x0000
@@ -47,6 +62,8 @@
 #define EVENT		BIT(4)
 
 #define MAX_MESSAGE	2048
+#define MAX_SEND	520
+#define MAX_PACKETS	2		/* it says 4, but with 4 on their way it fell silent */
 
 struct bt {
 	struct hci_dev *hdev;
@@ -55,34 +72,70 @@ struct bt {
 	struct sk_buff_head queue;
 	struct sk_buff *sending;	/* asked for, not yet confirmed */
 	bool ready;
-	struct mutex lock;		/* the sending side */
+	bool at_once;			/* does not answer H_ASK */
+	bool sleeps;			/* it has said that it does */
+	u16 seen;			/* events read outside of the interrupt */
+	struct mutex lock;		/* all from here up, and the module */
 	u8 message[MAX_MESSAGE];
 };
 
-/* Asks to send the next packet. */
+static u16 bt_look(struct bt *b)
+{
+	u16 status = ngage_bus_read(R_STATUS);
+
+	b->seen |= status & EVENTS;
+	return status;
+}
+
+static void bt_wake(struct bt *b)
+{
+	int i;
+
+	if (!b->sleeps || (bt_look(b) & S_UP))
+		return;
+	ngage_bus_write(R_STATUS, 0);
+	ngage_bus_write(R_STATUS, 2);
+	for (i = 0; i < 100; i++) {
+		usleep_range(5000, 10000);
+		if (bt_look(b) & S_AWAKE)
+			return;
+	}
+	bt_dev_err(b->hdev, "the module does not wake up");
+}
+
+static void bt_data(struct bt *b)
+{
+	const u8 *p = b->sending->data;
+	unsigned int i, n = b->sending->len;
+
+	for (i = 0; i < n; i += 2)
+		ngage_bus_write(R_DATA, p[i] << 8 | (i + 1 < n ? p[i + 1] : 0));
+	ngage_bus_write(R_HEADER, H_SENT | n);
+}
+
+/* Sends the next packet, or asks to. */
 static void bt_next(struct bt *b)
 {
 	if (!b->ready || b->sending)
 		return;
 	b->sending = skb_dequeue(&b->queue);
-	if (b->sending)
-		ngage_bus_write(R_HEADER, H_ASK | b->sending->len);
+	if (!b->sending)
+		return;
+	bt_wake(b);
+	ngage_bus_write(R_HEADER, H_ASK | b->sending->len);
+	if (b->at_once)
+		bt_data(b);
 }
 
 static void bt_header(struct bt *b, u16 header)
 {
-	const u8 *p;
-	unsigned int i, n;
-
 	if (!b->ready) {		/* the answer to the waking */
 		b->ready = true;
+		b->at_once = (header & H_TYPE) == H_GO && (header & ~H_TYPE) >= MAX_SEND;
 		complete(&b->awake);
 	} else if (b->sending && (header & H_TYPE) == H_GO) {
-		p = b->sending->data;
-		n = b->sending->len;
-		for (i = 0; i < n; i += 2)
-			ngage_bus_write(R_DATA, p[i] << 8 | (i + 1 < n ? p[i + 1] : 0));
-		ngage_bus_write(R_HEADER, H_SENT | n);
+		if (!b->at_once)
+			bt_data(b);
 	} else if (b->sending && (header & H_TYPE) == H_GOT) {
 		kfree_skb(b->sending);
 		b->sending = NULL;
@@ -107,6 +160,10 @@ static void bt_message(struct bt *b)
 		b->hdev->stat.err_rx++;
 		return;
 	}
+	if (n >= 13 && b->message[2] == HCI_EV_CMD_COMPLETE &&
+	    get_unaligned_le16(b->message + 5) == HCI_OP_READ_BUFFER_SIZE &&
+	    b->message[11] > MAX_PACKETS)
+		b->message[11] = MAX_PACKETS;
 	while (at + 4 <= n) {
 		type = b->message[at];
 		at += 2;
@@ -137,23 +194,36 @@ static irqreturn_t bt_thread(int irq, void *data)
 	int tries;
 	u16 status;
 
+	mutex_lock(&b->lock);
 	for (tries = 0; tries < 50; tries++) {
 		writew(EVENT, b->pending);
 		status = ngage_bus_read(R_STATUS);
-		if (!(status & (S_RESET | S_MESSAGE | S_HEADER)))
-			break;
+		if (status & (S_WAKING | S_TIRED))
+			b->sleeps = true;
 		if (status & S_RESET) {
 			ngage_bus_read(R_REASON);
 			ngage_bus_write(R_WAKE, WAKE);
 		}
+		status |= b->seen;
+		b->seen = 0;
 		if (status & S_MESSAGE)
 			bt_message(b);
-		mutex_lock(&b->lock);
 		if (status & S_HEADER)
 			bt_header(b, ngage_bus_read(R_HEADER));
 		bt_next(b);
-		mutex_unlock(&b->lock);
+		/* Times as Symbian waits. */
+		if ((status & S_WAKING) && !(status & S_AWAKE)) {
+			usleep_range(9000, 12000);
+		} else if (status & S_TIRED) {
+			usleep_range(1000, 2000);
+			bt_look(b);
+			if (!b->seen)
+				break;
+		} else if (!(status & EVENTS)) {
+			break;
+		}
 	}
+	mutex_unlock(&b->lock);
 	writew(EVENT, b->enables + G_ENABLE);
 	return IRQ_HANDLED;
 }
@@ -173,6 +243,8 @@ static int bt_open(struct hci_dev *hdev)
 	struct bt *b = hci_get_drvdata(hdev);
 
 	b->ready = false;
+	b->sleeps = false;
+	b->seen = 0;
 	reinit_completion(&b->awake);
 	ngage_bus_write(R_STATUS, 0);
 	msleep(20);
@@ -266,6 +338,8 @@ static int bt_probe(struct platform_device *pdev)
 	hdev->close = bt_close;
 	hdev->flush = bt_flush;
 	hdev->send = bt_send;
+	/* It is reset when opened; Symbian sends no HCI reset after that. */
+	hci_set_quirk(hdev, HCI_QUIRK_RESET_ON_CLOSE);
 
 	writew(EVENT, b->enables + G_DISABLE);
 	err = devm_request_threaded_irq(&pdev->dev, irq, bt_irq, bt_thread, IRQF_SHARED,

@@ -48,8 +48,11 @@ in the on-chip RAM at 0x0C004300, which outlives a restart: how long it ran, how
 it ended, the panic's text, registers and calls (mach-ngage/uem.c). Symbian
 reads it with ngpeek.
 
-A contact was saved on the memory card. Not tried on a phone: sound, FBUS and
-ENOS beside Linux.
+A contact was saved on the memory card. Bluetooth works: a PC finds Linux in
+0.1 to 2.7 s and uses ngage-link with it, 100 KB each way unchanged at 29 KB/s.
+What the module wants for that is in HARDWARE.md, "Bluetooth module". The PC's
+key came from Symbian's registry (btregistry.dll), whose bytes are the other way
+round than HCI has them. Not tried on a phone: sound, FBUS and ENOS beside Linux.
 
 ## For development: Symbian as the boot loader
 
@@ -124,6 +127,9 @@ Learned on the way:
   and switches the phone off after five. ngboot had its code there; it now
   leaves 0x0C004204 to 0x0C00429F alone. The reason at 0x0C00428E is 26, as
   Symbian writes it.
+- **Four restarts in a row** switched the phone off: Nokia's start-up code counts
+  at 0x0C004200, if the mark at 0x0C00420C is there, and gives up at the fourth.
+  Linux' restart sets the count back [EMU: five in a row].
 - **Restart with ENOS beside Linux.** ENOS then starts twice, for Symbian and
   for Linux. After a restart it takes the state to start in from 0x0C004206,
   where its last start after power-on put it, if 0x0C00420C is 1 [ROM:
@@ -375,7 +381,7 @@ Open before that:
    controller, clock event and clock source, the UEM's watchdog, restart and
    power off, FBUS as serial port, the NEM-4's display, its light and keys,
    memory card with DMA, the Bluetooth module, by which ngage-link reaches it
-   [EMU].
+   [DEV].
 2. **For an everyday phone:** ENOS (above), sound,
    real-time clock, power key, battery and charger, deep sleep, without
    which the battery does not last.

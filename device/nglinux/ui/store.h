@@ -24,14 +24,26 @@ static int store_broken; /* a file could not be read to its end: do not write a 
  * for a while. 1 once it is there. */
 static int store_open(void)
 {
-    static const char *const dev[] = { "/dev/mmcblk0p1", "/dev/mmcblk0" }; /* with a partition table, or without */
-    int i;
+    static unsigned int seen; /* the card, but no partition so far */
+    const char *dev = "/dev/mmcblk0p1";
 
-    mkdir("/card", 0755);
-    for (i = 0; i < 2 && !store_mounted; i++) {
-        /* EBUSY: from before the user interface was started again */
-        store_mounted = !mount(dev[i], "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL) || errno == EBUSY;
+    if (store_mounted) {
+        return 1;
     }
+    mkdir("/card", 0755);
+    if (access(dev, F_OK)) {
+        /* Without a partition table, or Linux is still reading it. */
+        dev = "/dev/mmcblk0";
+        if (access(dev, F_OK)) {
+            return 0;
+        }
+        seen = seen ? seen : ng_ms() | 1;
+        if (ng_ms() - seen < 1000) {
+            return 0;
+        }
+    }
+    /* EBUSY: from before the user interface was started again */
+    store_mounted = !mount(dev, "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL) || errno == EBUSY;
     return store_mounted;
 }
 

@@ -5,16 +5,23 @@
  *     reg 0   data, 16-bit words, high byte first
  *     reg 1   length of the module's message (read once per message)
  *     reg 6   host writes: 0 then 1 = release reset. Reads: status
- *             bit 2 write finished, bit 4 message waiting, bit 6 header
- *             in reg 8, bit 7 reset done (reason in reg 9), bit 8 event
+ *             bits 2 and 3 awake, bit 4 message waiting, bit 5 going to
+ *             sleep, bit 6 header in reg 8, bit 7 reset done (reason in
+ *             reg 9), bit 8 waking up; writing 0 and then 2 wakes it
  *     reg 8   header: bits 14-15 type, 0-13 length. Host writes
  *             0x8000|n (wants to send n), 0xC000|n (n bytes written);
  *             the module answers type 0 (go ahead) and 0x4000|n (received)
  *     reg 9   reset reason, bit 3 = normal start
  *     reg 10  host writes 0x8000 to wake the module
- * Exchange: reset release -> reset done; wake -> grant (type 0, length 0);
- * 0x8000|n -> header n; data words; 0xC000|n -> 0x4000|n. The module sends
- * a message by setting status bit 4 with the length in reg 1.
+ * Exchange: reset release -> reset done; wake -> grant (type 0, length 520);
+ * 0x8000|n, data words, 0xC000|n -> 0x4000|n. After a grant of 520 the
+ * driver does not wait for a header n in answer to 0x8000|n, and a phone's
+ * module sends none [DEV, with Linux' driver]. The module sends a message by
+ * setting status bit 4 with the length in reg 1.
+ * A phone's module also takes 2.4 s from the release to reset done, and
+ * sleeps: with scans on it wakes every 1.28 s, status 0100, then 010C once
+ * that was read, then 0024 and 0000 [DEV]. Not modelled: this one stays
+ * awake.
  * Which read clears which status bit, and all timings, are [HYP].
  *
  * Messages both ways are [type][0x00][HCI packet], type 1 = command,
@@ -56,11 +63,11 @@
 
 #include <string.h>
 
-#define ST_WRITTEN 0x0004u
+#define ST_AWAKE   0x000Cu
 #define ST_MESSAGE 0x0010u
 #define ST_HEADER  0x0040u
 #define ST_RESET   0x0080u
-#define ST_EVENT   0x0100u
+#define GRANT      520u  /* [DEV] */
 #define RESET_US   2000u /* [HYP] */
 #define WAKE_US    1000u /* [HYP] */
 #define POLL_US    250u  /* how often the host's controller is looked at */
@@ -702,10 +709,7 @@ u16 ng_bt_read(NgBtModule *b, u32 reg, u64 now)
         b->len_read = 1;
         break;
     case 6:
-        /* btldd reads the status twice for a finished write: once for
-         * the event, once for the "written" bit [HYP]. */
-        v = b->status;
-        b->status &= (u16)((v & ST_EVENT) ? ~ST_EVENT : ~ST_WRITTEN);
+        v = (u16)(b->status | ((b->ctrl & 1u) ? ST_AWAKE : 0u));
         break;
     case 8:
         v = b->hdr;
@@ -747,8 +751,6 @@ void ng_bt_write(NgBtModule *b, u32 reg, u16 v, u64 now)
     case 8:
         if ((v & 0xC000u) == 0x8000u) { /* the phone wants to send */
             b->in_len = 0;
-            b->hdr = (u16)(v & 0x3FFFu);
-            bt_raise(b, ST_HEADER);
         } else if ((v & 0xC000u) == 0xC000u) { /* the phone has sent */
             b->hdr = (u16)(0x4000u | (v & 0x3FFFu));
             bt_raise(b, ST_HEADER);
@@ -781,7 +783,7 @@ void ng_bt_advance(NgBtModule *b, u64 now)
     }
     if (b->wake_at && now >= b->wake_at) {
         b->wake_at = 0;
-        b->hdr = 0; /* go ahead */
+        b->hdr = GRANT; /* go ahead */
         bt_raise(b, ST_HEADER);
     }
     if (using_host(b) && ng_bt_active(b) && now >= b->poll_at) {

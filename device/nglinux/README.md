@@ -38,11 +38,22 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 ## The user interface
 
-The rocker moves, select or the left softkey opens, the right softkey or C
-goes back. The home screen has Contacts, the programs in `/apps`, then Files,
-Bluetooth, System, Tasks, Log and Power. There the left softkey and then star
-within 1.5 s lock the keys and unlock them again. The End key ends a running
+The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
+the left softkey opens too. The home screen has Contacts, the programs in
+`/apps`, then Calculator, Files, Bluetooth, System, Tasks, Log and Power. There
+the left softkey and then star within 1.5 s lock the keys and unlock them again.
+The menu key, held, opens Tasks from anywhere. The End key ends a running
 program. With the autostart on the card, Power also has Symbian.
+
+The calculator counts from left to right, 2 + 3 x 4 is 20. The digits type, star
+is the point, hash is =, C deletes a digit, and the rocker chooses the rest. The
+left softkey goes on to Hex, Bin, Oct and Dec: 32 bits, shown in all four at
+once, with AND, OR, XOR, NOT and shifts. Dec takes the number as signed, the
+others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
+`ui/calc.h`, checked by `tests/test_calc.c` with the emulator's tests.
+
+Log shows the kernel's messages, errors in red and warnings in orange; its left
+softkey leaves only those.
 
 The memory card is at `/card`. Contacts and text messages are kept there, in
 the folder `nglinux`, 200 of each at most. A PC can read and change both files
