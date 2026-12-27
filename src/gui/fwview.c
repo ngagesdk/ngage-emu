@@ -51,12 +51,47 @@ void gui_firmware_changed(GuiApp *a) { a->fw.loaded = 0; }
 
 /* ---- installing ---- */
 
+/* A Linux image needs no installing: it is chosen where it is. */
+static void choose_linux(GuiApp *a, const char *path)
+{
+    a->opt.run_linux = 1;
+    SDL_strlcpy(a->opt.linux_image, path, sizeof a->opt.linux_image);
+    gui_say(a, 0, "Linux is chosen: %s", path);
+}
+
+/* Is it one, by its name? In a folder: is one there? */
+static int find_linux(const char *path, char *out, size_t cap, int *folder)
+{
+    static const char name[] = "nglinux.bin";
+    const size_t len = SDL_strlen(path), n = sizeof name - 1;
+    SDL_PathInfo info;
+    *folder = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
+    if (*folder) {
+        SDL_snprintf(out, cap, "%s%s%s", path, len && (path[len - 1] == '/' || path[len - 1] == '\\') ? "" : "/", name);
+    } else if (len > n && (path[len - n - 1] == '/' || path[len - n - 1] == '\\') && !SDL_strcasecmp(path + len - n, name)) {
+        SDL_strlcpy(out, path, cap);
+    } else {
+        out[0] = 0;
+    }
+    if (out[0] && SDL_GetPathInfo(out, &info) && info.type == SDL_PATHTYPE_FILE) {
+        return 1;
+    }
+    out[0] = 0;
+    return 0;
+}
+
 /* The paths chosen, one a line, as the arguments of ngage-emu install. */
 static void install(GuiApp *a)
 {
     GuiFirmware *f = &a->fw;
     char *args[GUI_FW_FILES + 3], verb[] = "install", *s = f->paths;
-    int n = 0;
+    int n = 0, folder = 0;
+    f->linux_image[0] = 0;
+    if (!SDL_strchr(f->paths, '\n') && find_linux(f->paths, f->linux_image, sizeof f->linux_image, &folder) && !folder) {
+        choose_linux(a, f->linux_image);
+        f->paths[0] = 0;
+        return;
+    }
     if (!a->opt.emulator[0] || !SDL_GetPathInfo(a->opt.emulator, NULL)) {
         gui_say(a, 1, "Choose the ngage-emu program under Files");
         f->paths[0] = 0;
@@ -129,6 +164,10 @@ void gui_firmware_poll(GuiApp *a)
     /* On Windows SDL has no exit code of a process without a console: the
      * last line says it (main.c, cmd_install). */
     if (code || (SDL_strncmp(last, "selected ", 9) != 0 && SDL_strncmp(last, "installed for ", 14) != 0)) {
+        if (f->linux_image[0]) {
+            choose_linux(a, f->linux_image);
+            return;
+        }
         gui_say(a, 1, "Not installed: %s", last);
     } else {
         a->opt.run_linux = 0; /* the new one is selected */
@@ -267,12 +306,12 @@ void gui_firmware_card(GuiApp *a, int arg)
     if (gui_button(ctx, "Install from a folder", !f->tool)) {
         gui_browse(a, f->paths, GUI_BROWSE_FOLDER);
     }
-    gui_hint(ctx, where, "A folder with one firmware: the MCU file, a language pack and the audio DSP's image. It goes next to those installed.");
+    gui_hint(ctx, where, "A folder with one firmware: the MCU file, a language pack and the audio DSP's image. It goes next to those installed. Or one with Linux: nglinux.bin.");
     where = gui_cell(ctx);
     if (gui_button(ctx, "Install files", !f->tool)) {
         gui_browse(a, f->paths, GUI_BROWSE_FILES);
     }
-    gui_hint(ctx, where, "The files themselves, such as nem440.3c1, nem440.326 and E403A400H450.USB: choose all of them at once.");
+    gui_hint(ctx, where, "The files themselves, such as nem440.3c1, nem440.326 and E403A400H450.USB: choose all of them at once. Or Linux: nglinux.bin.");
     where = gui_cell(ctx);
     if (gui_button(ctx, "Remove", it && off && !f->tool) && sure_to_remove(a, it)) {
         change(a, it->number, NULL, 1);

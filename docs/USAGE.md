@@ -48,7 +48,7 @@ A `SYM.ROM` dump is accepted, but it normally represents only the first flash ch
 
 Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first looks for a folder `NEM-4` next to the program, then for `RH-29`, and installs the firmware from the first of them that is not empty. With neither, or when that folder does not hold one complete firmware, it starts Linux ([LINUX.md](LINUX.md)) from `nglinux.bin` next to the program; `ngage-emu install` opens a folder selector and installs a firmware, which runs from then on. The packages have `nglinux.bin`; in a build of your own without it, a graphical run opens the folder selector at once, and a headless one prints installation instructions.
 
-Linux without a firmware has the menu, the programs in it and the keys, but no telephone: that needs Nokia's cellular software, which is part of the firmware. The phone's flash is empty then, and nothing that happens in it is kept. `--linux FILE` starts another image, also when a firmware is installed. In `ngage-emu-gui`, choose Linux under Runs on the Launch tab; it starts `nglinux.bin` next to the emulator unless another image is given.
+Linux without a firmware has the menu, the programs in it and the keys, but no telephone: that needs Nokia's cellular software, which is part of the firmware. The phone's flash is empty then, and nothing that happens in it is kept. `--linux FILE` starts another image, also when a firmware is installed. In `ngage-emu-gui`, choose Linux under Runs on the Launch tab; it starts `nglinux.bin` next to the emulator unless another image is given. The Install buttons there take an `nglinux.bin`, or a folder with one, too.
 
 ### Several firmwares
 

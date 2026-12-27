@@ -100,6 +100,7 @@ typedef struct GuiFirmware
     char error[512];
     char name[NG_FWLIB_NAME];            /* as typed */
     char paths[GUI_FW_FILES * GUI_PATH]; /* to install, one a line; empty: nothing */
+    char linux_image[GUI_PATH];          /* one in the folder to install from, taken if it has no firmware */
     SDL_Process *tool;                   /* ngage-emu install, or NULL */
     char line[256], why[256];            /* its output's last lines */
 } GuiFirmware;
