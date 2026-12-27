@@ -40,4 +40,9 @@ config NGAGE_LCD
 	select FB_SYSMEM_HELPERS_DEFERRED
 	default y
 
+config NGAGE_MMC
+	bool "Memory card"
+	depends on MMC=y
+	default y
+
 endif

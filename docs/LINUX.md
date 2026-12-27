@@ -69,6 +69,10 @@ built in:
   that each fill and check 64 KB of their own came out right, 26 rounds with
   the D-cache as write-back and 4 as write-through; a longer test is open.
   With nothing to do the processor is at 1 %;
+- the memory card (mach-ngage/mmc.c): one data line at 8.67 MHz, blocks through
+  DMA channel 5, in the steps that ngbench's mmcbench.c took on a phone.
+  Files written by Linux arrived right in the card's folder. The driver waits
+  by looking at the status, without interrupts, and has not run on a phone;
 - it stays on: over a minute, past the watchdog's 36 s;
 - `reboot` leads back into Symbian, `off` switches the phone off.
 
@@ -266,7 +270,7 @@ four, contents:
 
 The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
 network and signal, dials, takes calls, also while a program runs, and has text
-messages.
+messages and contacts, which it keeps on the memory card.
 
 **Sound** [EMU]. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
 channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
@@ -288,8 +292,7 @@ them]:
 
 Open:
 
-- what a phone needs on top: volume keys and vibration, contacts, battery
-  level, and text messages that outlast a restart;
+- what a phone needs on top: volume keys and vibration, and the battery level;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
@@ -334,8 +337,9 @@ Open before that:
 
 1. **Done in device/nglinux:** the machine and its device tree, interrupt
    controller, clock event and clock source, the UEM's watchdog, restart and
-   power off, FBUS as serial port, the NEM-4's display and keys.
-2. **For an everyday phone:** ENOS (above), memory card with DMA, sound,
+   power off, FBUS as serial port, the NEM-4's display and keys, memory card
+   with DMA.
+2. **For an everyday phone:** ENOS (above), sound,
    real-time clock, power key, light, battery and charger, deep sleep, without
    which the battery does not last, and a start by itself after power-on.
 3. **A project each:** MP3 through the audio DSP, Bluetooth.
@@ -382,7 +386,7 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 2. Then the Linux image that runs in the emulator, from the same card.
 3. ENOS beside Linux in the emulator: it runs; next the messages, up to a
    registered SIM card. This decides whether it gets a phone.
-4. Memory card driver, clock, sound, battery, sleep.
+4. Clock, sound, battery, sleep.
 5. Calls and messages in the user interface; start by itself.
 6. The QD.
 7. Linux from flash: the loader first in the emulator, then on a phone that

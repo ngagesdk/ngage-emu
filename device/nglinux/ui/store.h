@@ -1,0 +1,158 @@
+/* What outlasts a restart: messages.txt and contacts.txt in nglinux on the
+ * memory card, text that a PC can read and change too. The card is mounted at
+ * /card for reading only, and for writing just while a file is written, so
+ * that the battery can be taken out at any other time. A file is written whole
+ * under another name first and then takes the old one's place. */
+#ifndef STORE_H
+#define STORE_H
+
+#include "ng.h"
+
+#define STORE     "/card/nglinux/"
+#define STORE_NEW STORE "new.tmp"
+
+typedef struct Store
+{
+    int fd, n, at, bad;
+    char b[2048];
+} Store;
+
+static int store_mounted;
+static int store_broken; /* a file could not be read to its end: do not write a shorter one */
+
+/* The card is found some time after the start, so this is to be tried again
+ * for a while. 1 once it is there. */
+static int store_open(void)
+{
+    static const char *const dev[] = { "/dev/mmcblk0p1", "/dev/mmcblk0" }; /* with a partition table, or without */
+    int i;
+
+    mkdir("/card", 0755);
+    for (i = 0; i < 2 && !store_mounted; i++) {
+        /* EBUSY: from before the user interface was started again */
+        store_mounted = !mount(dev[i], "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL) || errno == EBUSY;
+    }
+    return store_mounted;
+}
+
+static int store_writable(int on)
+{
+    return mount("none", "/card", NULL, MS_REMOUNT | MS_NOATIME | (on ? 0 : MS_RDONLY), NULL);
+}
+
+/* 0, or -1 without the file. */
+static int store_read(Store *s, const char *path)
+{
+    s->n = s->at = 0;
+    s->fd = store_mounted ? open(path, O_RDONLY) : -1;
+    return s->fd < 0 ? -1 : 0;
+}
+
+/* The next line without its end, cut to max - 1 characters; 0 after the last
+ * one, which closes the file. */
+static int store_line(Store *s, char *line, int max)
+{
+    int n = 0, any = 0;
+
+    for (;;) {
+        char c;
+
+        if (s->at == s->n) {
+            s->at = 0;
+            s->n = (int)read(s->fd, s->b, sizeof s->b);
+            if (s->n <= 0) {
+                store_broken |= s->n < 0;
+                s->n = 0;
+                if (!any) {
+                    close(s->fd);
+                    return 0;
+                }
+                break;
+            }
+        }
+        c = s->b[s->at++];
+        any = 1;
+        if (c == '\n') {
+            break;
+        }
+        if (c && c != '\r' && n < max - 1) {
+            line[n++] = c;
+        }
+    }
+    line[n] = 0;
+    return 1;
+}
+
+/* Cuts a line at its next tab and returns what is before it. */
+static char *store_field(char **line)
+{
+    char *s = *line, *tab = strchr(s, '\t');
+
+    if (tab) {
+        *tab = 0;
+        *line = tab + 1;
+    } else {
+        *line = s + strlen(s);
+    }
+    return s;
+}
+
+/* Begins a new file; -1 if the card cannot be written. */
+static int store_begin(Store *s)
+{
+    s->n = s->bad = 0;
+    if (!store_mounted || store_broken || store_writable(1)) {
+        return -1;
+    }
+    mkdir("/card/nglinux", 0755);
+    s->fd = open(STORE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (s->fd < 0) {
+        store_writable(0);
+        return -1;
+    }
+    return 0;
+}
+
+static void store_flush(Store *s)
+{
+    s->bad |= write(s->fd, s->b, s->n) != s->n;
+    s->n = 0;
+}
+
+static void store_char(Store *s, char c)
+{
+    if (s->n == (int)sizeof s->b) {
+        store_flush(s);
+    }
+    s->b[s->n++] = c;
+}
+
+static void store_text(Store *s, const char *t)
+{
+    while (*t) {
+        store_char(s, *t++);
+    }
+}
+
+/* Puts the new file in the place of path; -1 if something went wrong, and
+ * then the old one is still there. With keep, the old one gets that name. */
+static int store_end(Store *s, const char *path, const char *keep)
+{
+    if (s->n) {
+        store_flush(s);
+    }
+    s->bad |= fsync(s->fd) != 0;
+    close(s->fd);
+    if (s->bad) {
+        unlink(STORE_NEW);
+    } else {
+        if (keep) {
+            syscall(__NR_rename, path, keep);
+        }
+        s->bad = syscall(__NR_rename, STORE_NEW, path) != 0;
+    }
+    store_writable(0); /* writes what is left, too */
+    return s->bad ? -1 : 0;
+}
+
+#endif

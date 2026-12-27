@@ -68,6 +68,12 @@
 			interrupts = <25>;
 		};
 
+		mmc@c120600 {
+			compatible = "nokia,upp-wd2-mmc";
+			reg = <0x0c120600 0x40>, <0x0c120014 0x8>,
+			      <0x0c120440 0x40>, <0x0c120060 0xc>;	/* DMA channel 5 */
+		};
+
 		fbus: serial@c150500 {
 			compatible = "nokia,upp-wd2-fbus";
 			reg = <0x0c150500 0x10>, <0x0c15000c 0x4>, <0x0c1500ba 0x2>;

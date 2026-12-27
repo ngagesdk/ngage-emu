@@ -1,12 +1,16 @@
 /* Text messages, through ENOS as the telephone's other parts (phone.h, which
  * includes this). The bytes are Symbian's own (docs/LINUX.md, "Messages");
  * within them are the transfer layer's of 3GPP TS 23.040 and the 7-bit
- * alphabet of TS 23.038. They are kept in memory only. */
+ * alphabet of TS 23.038. They are kept in messages.txt on the memory card, the
+ * newest first: a line for each with new, read or sent, the time, the number
+ * and the text, tabs between them. */
 #ifndef SMS_H
 #define SMS_H
 
+#include "store.h"
+
 #define SMS_TEXT 160
-#define SMS_BOX  40
+#define SMS_BOX  200
 
 typedef struct Sms
 {
@@ -58,6 +62,68 @@ static int sms_unread(void)
         n += sms.box[i].unread;
     }
     return n;
+}
+
+static void sms_load(void)
+{
+    static Store s;
+    char line[2 * SMS_TEXT + 80];
+
+    if (store_read(&s, STORE "messages.txt")) {
+        return;
+    }
+    while (store_line(&s, line, sizeof line)) {
+        char *p = line, *kind = store_field(&p), *time = store_field(&p), *number = store_field(&p);
+        Sms *m = &sms.box[sms.n]; /* after those that came before the card was there */
+        int k = 0;
+
+        if (!*number || sms.n == SMS_BOX) {
+            continue;
+        }
+        memset(m, 0, sizeof *m);
+        m->sent = !strcmp(kind, "sent");
+        m->unread = !strcmp(kind, "new");
+        strlcpy(m->time, time, sizeof m->time);
+        strlcpy(m->number, number, sizeof m->number);
+        for (; *p && k < SMS_TEXT; p++) {
+            char c = *p;
+
+            if (c == '\\' && p[1]) { /* \n is a new line, \\ the character itself */
+                c = *++p == 'n' ? '\n' : *p;
+            }
+            m->text[k++] = c == '\n' || (c >= ' ' && c <= '~') ? c : '?';
+        }
+        sms.n++;
+    }
+}
+
+static int sms_save(void)
+{
+    static Store s;
+    int i;
+
+    if (store_begin(&s)) {
+        return -1;
+    }
+    for (i = 0; i < sms.n; i++) {
+        const Sms *m = &sms.box[i];
+        const char *p;
+
+        store_text(&s, m->sent ? "sent\t" : m->unread ? "new\t"
+                                                      : "read\t");
+        store_text(&s, m->time);
+        store_char(&s, '\t');
+        store_text(&s, m->number);
+        store_char(&s, '\t');
+        for (p = m->text; *p; p++) {
+            if (*p == '\n' || *p == '\\') {
+                store_char(&s, '\\');
+            }
+            store_char(&s, *p == '\n' ? 'n' : *p);
+        }
+        store_text(&s, "\r\n");
+    }
+    return store_end(&s, STORE "messages.txt", NULL);
 }
 
 /* The alphabet's code for a character; -1 if it has none without an escape. */

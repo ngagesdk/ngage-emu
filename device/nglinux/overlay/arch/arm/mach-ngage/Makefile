@@ -4,3 +4,4 @@ obj-$(CONFIG_NGAGE_ENOS) += enos.o enos-phonet.o enos-sound.o enos-stubs.o
 obj-$(CONFIG_NGAGE_FBUS) += fbus.o
 obj-$(CONFIG_NGAGE_KEYPAD) += keypad.o
 obj-$(CONFIG_NGAGE_LCD) += lcd.o
+obj-$(CONFIG_NGAGE_MMC) += mmc.o

@@ -3,6 +3,7 @@
  * program is in /apps. The End key ends a running program. Where ENOS runs
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
+#include "contacts.h"
 #include "phone.h"
 #include "ring.h"
 #include <linux/reboot.h>
@@ -21,7 +22,7 @@
 #define LINES  (AREA / LINE)
 #define CHARS  (NG_W / 6)
 
-#define ITEMS    64
+#define ITEMS    201 /* 200 messages or contacts, and one to add another */
 #define NAME     40
 #define TEXT_MAX 32768
 
@@ -66,6 +67,31 @@ static void uptime(char *b, int max)
     snprintf(b, max, "%u:%u%u:%u%u", s / 3600, s / 600 % 6, s / 60 % 10, s / 10 % 6, s % 10);
 }
 
+/* --- what is kept on the memory card --- */
+
+/* Looks for the card, some times after the start, and reads what is on it. */
+static void card_look(void)
+{
+    static int tries = 20;
+    int came = sms.n, added = contacts.n; /* before the card was there */
+
+    if (!tries) {
+        return;
+    }
+    tries--;
+    if (store_open()) {
+        tries = 0;
+        contacts_load();
+        sms_load();
+        if (came) {
+            sms_save();
+        }
+        if (added) {
+            contacts_save();
+        }
+    }
+}
+
 /* --- keys, and calls that come in while waiting for one --- */
 
 #define UI_REDRAW (-1) /* no key, but something on the screen may be different */
@@ -93,6 +119,7 @@ static int ui_key(int ms)
         if (p[1].revents && ph_read()) {
             if (sms.came) {
                 sms.came = 0;
+                sms_save();
                 if (ph.call == PH_NONE) {
                     ring_message();
                 }
@@ -291,10 +318,40 @@ static void view(const char *title, int from_end)
     }
 }
 
+/* Text from y on, broken between words; returns the y after them. */
+static int text_box(int y, int color, const char *s)
+{
+    char line[CHARS + 1];
+    const char *next;
+
+    for (; *s && y + LINE <= NG_H_PX - BOTTOM; s = next, y += LINE) {
+        int n;
+
+        next = next_line(s);
+        if (*next && next[-1] != '\n' && *next != ' ') { /* back to the start of the word, if it fits a line */
+            const char *w = next;
+
+            while (w > s && w[-1] != ' ') {
+                w--;
+            }
+            next = w > s ? w : next;
+        }
+        n = (int)(next - s) - (next[-1] == '\n');
+        memcpy(line, s, n);
+        line[n] = 0;
+        next += n == CHARS && *next == ' '; /* the end of the line is space enough */
+        ng_text(&ng_small, 2, y, NG_W, color, line);
+    }
+    return y;
+}
+
 static void message(const char *title, const char *s)
 {
-    strlcpy(text, s, sizeof text);
-    view(title, 0);
+    do {
+        frame(title, "", "Back");
+        text_box(TOP + 6, NG_TEXT, s);
+        ng_show();
+    } while (!is_back(ui_key(-1)));
 }
 
 /* --- starting programs --- */
@@ -347,9 +404,14 @@ static void call_screen(void)
     while (ph.call != PH_NONE) {
         int in = ph.call == PH_INCOMING, key;
         unsigned int s = (ng_ms() - ph.since) / 1000;
+        const char *name = contact_name(ph.number);
 
         frame(in ? "Incoming call" : "Call", in ? "Answer" : "", in ? "Reject" : "End");
-        ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, ph.number[0] ? ph.number : "No number");
+        ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, name ? name : ph.number[0] ? ph.number
+                                                                                : "No number");
+        if (name) {
+            ng_text_mid(&ng_small, 0, 54, NG_W, NG_DIM, ph.number);
+        }
         if (ph.call == PH_ACTIVE) {
             snprintf(t, sizeof t, "%u:%u%u", s / 60, s / 10 % 6, s % 10);
         } else {
@@ -373,7 +435,7 @@ static void call_screen(void)
     }
     ring_stop();
     frame("Call", "", "");
-    ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, ph.number);
+    ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, contact_name(ph.number) ? contact_name(ph.number) : ph.number);
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Call ended");
     ng_show();
     ui_key(1500);
@@ -410,9 +472,32 @@ static char digit(int key)
                                                                                         : 0;
 }
 
+static void place_call(const char *number)
+{
+    if (!registered() || ph_dial(number)) {
+        message("Phone", "No call is possible now: there is no network.");
+    } else {
+        call_screen();
+    }
+}
+
+/* Lets one be chosen from the contacts; NULL if none was. */
+static const Contact *pick_contact(void)
+{
+    static List l;
+    int at = 0, i;
+
+    l.n = 0;
+    for (i = 0; i < contacts.n; i++) {
+        list_add(&l, contacts.c[i].name);
+    }
+    i = list_run("Contacts", &l, &at, "Choose", 0);
+    return i < 0 ? NULL : &contacts.c[i];
+}
+
 static void dial(char first)
 {
-    char number[PH_DIGITS + 1] = { first, 0 }, t[40];
+    char number[PH_DIGITS + 2] = { first, 0 }, t[40];
 
     for (;;) {
         int n = (int)strlen(number), key;
@@ -426,16 +511,21 @@ static void dial(char first)
         ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
         ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, number);
         ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, n ? "Send key: call" : "Type a number");
+        if (contacts.n) {
+            ng_text_mid(&ng_small, 0, 144, NG_W, NG_DIM, "Up or down: contacts");
+        }
         ng_show();
         key = ui_key(-1);
         if (digit(key) && n < PH_DIGITS) {
             number[n] = digit(key);
             number[n + 1] = 0;
         } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && n) {
-            if (!registered() || ph_dial(number)) {
-                message("Phone", "No call is possible now: there is no network.");
-            } else {
-                call_screen();
+            place_call(number);
+        } else if ((key == KEY_UP || key == KEY_DOWN) && contacts.n) {
+            const Contact *c = pick_contact();
+
+            if (c) {
+                strlcpy(number, c->number, sizeof number);
             }
         } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
             number[n - 1] = 0;
@@ -525,37 +615,11 @@ static void phone(void)
 
 /* --- text messages --- */
 
-/* Text from y on, broken between words; returns the y after them. */
-static int text_box(int y, int color, const char *s)
-{
-    char line[CHARS + 1];
-    const char *next;
-
-    for (; *s && y + LINE <= NG_H_PX - BOTTOM; s = next, y += LINE) {
-        int n;
-
-        next = next_line(s);
-        if (*next && next[-1] != '\n' && *next != ' ') { /* back to the start of the word, if it fits a line */
-            const char *w = next;
-
-            while (w > s && w[-1] != ' ') {
-                w--;
-            }
-            next = w > s ? w : next;
-        }
-        n = (int)(next - s) - (next[-1] == '\n');
-        memcpy(line, s, n);
-        line[n] = 0;
-        next += n == CHARS && *next == ' '; /* the end of the line is space enough */
-        ng_text(&ng_small, 2, y, NG_W, color, line);
-    }
-    return y;
-}
-
 /* Writing with the number keys: each press of the same key takes the next of
  * its characters, until another key or a second. # changes to capitals and
- * back. Returns 1 for the left softkey, 0 if it was given up. */
-static int write_text(char *s, const char *ok)
+ * back. At most max characters. Returns 1 for the left softkey, 0 if it was
+ * given up. */
+static int write_text(char *s, const char *ok, int max)
 {
     static const char *const keys[10] = { " 0\n", ".,?!1'@-:/()&%+=*#$_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
     unsigned int since = 0;
@@ -568,7 +632,7 @@ static int write_text(char *s, const char *ok)
         if (last >= 0 && ng_ms() - since >= 1000) {
             last = -1;
         }
-        snprintf(t, sizeof t, "%s %d", capital ? "Abc" : "abc", SMS_TEXT - n);
+        snprintf(t, sizeof t, "%s %d", capital ? "Abc" : "abc", max - n);
         frame(t, n ? ok : "", n ? "Clear" : "Back");
         strlcpy(text, s, sizeof text);
         strlcat(text, last < 0 ? "_" : "", sizeof text);
@@ -580,9 +644,9 @@ static int write_text(char *s, const char *ok)
             char c;
 
             if (key == last) {
-                turn = k[turn + 1] ? turn + 1 : 0;
+                turn = k[turn + 1] && (k[turn + 1] != '\n' || max == SMS_TEXT) ? turn + 1 : 0; /* one line in a name */
                 n--;
-            } else if (n < SMS_TEXT) {
+            } else if (n < max) {
                 turn = 0;
                 capital = n && capital == 1 ? 0 : capital; /* 1: only the first is one */
             } else {
@@ -596,8 +660,8 @@ static int write_text(char *s, const char *ok)
         } else if (key == KEY_NUMERIC_POUND) {
             capital = capital ? 0 : 2; /* 2: until it is changed again */
             last = -1;
-        } else if (key == KEY_NUMERIC_STAR && n < SMS_TEXT) {
-            strlcat(s, "+", SMS_TEXT + 1);
+        } else if (key == KEY_NUMERIC_STAR && n < max) {
+            strlcat(s, "+", max + 1);
             last = -1;
         } else if ((key == NG_LSOFT || key == NG_OK) && n) {
             return 1;
@@ -611,19 +675,31 @@ static int write_text(char *s, const char *ok)
 }
 
 /* A number into to, which may have one already; ** makes a +. */
-static int ask_number(char *to)
+static int ask_number(char *to, const char *title, const char *ok, int from_contacts)
 {
     for (;;) {
         int n = (int)strlen(to), key;
 
-        frame("To", n ? "Send" : "", n ? "Clear" : "Back");
+        frame(title, n ? ok : "", n ? "Clear" : "Back");
         ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
         ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, to);
         ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, "** for +");
+        if (from_contacts) {
+            const char *name = n ? contact_name(to) : NULL;
+
+            ng_text_mid(&ng_small, 0, 112, NG_W, NG_ACCENT, name ? name : "");
+            ng_text_mid(&ng_small, 0, 144, NG_W, NG_DIM, "Up or down: contacts");
+        }
         ng_show();
         key = ui_key(-1);
         if (key == KEY_NUMERIC_STAR && n == 1 && *to == '*') {
             *to = '+';
+        } else if ((key == KEY_UP || key == KEY_DOWN) && from_contacts) {
+            const Contact *c = pick_contact();
+
+            if (c) {
+                strlcpy(to, c->number, PH_DIGITS + 2);
+            }
         } else if (digit(key) && n < PH_DIGITS) {
             to[n] = digit(key);
             to[n + 1] = 0;
@@ -637,6 +713,28 @@ static int ask_number(char *to)
     }
 }
 
+/* The card did not take it. */
+static void not_kept(void)
+{
+    message("Memory card", store_mounted ? "The memory card cannot be written. This is lost when the phone is switched off."
+                                         : "There is no memory card. This is lost when the phone is switched off.");
+}
+
+/* Asks for what c does not have yet, and adds it. */
+static void new_contact(Contact *c)
+{
+    while (write_text(c->name, "Next", CONTACT_NAME)) {
+        if (ask_number(c->number, c->name, "Save", 0) && is_number(c->number)) {
+            if (contact_add(c) < 0) {
+                message("Contacts", "There is no room for another one.");
+            } else if (contacts_save()) {
+                not_kept();
+            }
+            return;
+        }
+    }
+}
+
 /* Writes a message and sends it; to: the number, or empty to ask for it. */
 static void new_message(const char *to)
 {
@@ -646,10 +744,10 @@ static void new_message(const char *to)
 
     strlcpy(number, to, sizeof number);
     for (;;) {
-        if (!write_text(s, *to ? "Send" : "Next")) {
+        if (!write_text(s, *to ? "Send" : "Next", SMS_TEXT)) {
             return;
         }
-        if (!*to && !ask_number(number)) {
+        if (!*to && !ask_number(number, "To", "Send", contacts.n)) {
             continue; /* back to the text */
         }
         if (!registered()) {
@@ -678,6 +776,7 @@ static void new_message(const char *to)
     strlcpy(m->number, number, sizeof m->number);
     strlcpy(m->text, s, sizeof m->text);
     m->sent = 1;
+    sms_save();
     frame("Messages", "", "");
     ng_icon((NG_W - 24) / 2, 60, ng_icon_mail, NG_ACCENT);
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_TEXT, "Sent");
@@ -691,18 +790,26 @@ static void show_message(int i)
     Sms m = sms.box[i];
     int asked = 0;
 
-    sms.box[i].unread = 0;
+    if (sms.box[i].unread) {
+        sms.box[i].unread = 0;
+        sms_save();
+    }
     for (;;) {
+        const char *name = contact_name(m.number);
         int key;
 
         frame(m.sent ? "Sent message" : "Message", asked ? "Delete" : m.sent ? "Again"
                                                                              : "Reply",
               "Back");
-        ng_text(&ng_large, 2, TOP + 4, NG_W, NG_TEXT, m.number);
-        ng_text(&ng_small, 2, TOP + 21, NG_W, NG_DIM, m.sent ? "sent" : m.time);
+        ng_text(&ng_large, 2, TOP + 4, NG_W, NG_TEXT, name ? name : m.number);
+        ng_text(&ng_small, 2, TOP + 21, 80, NG_DIM, m.sent ? "sent" : m.time);
+        if (name) {
+            ng_text(&ng_small, NG_W - 2 - (int)strlen(m.number) * 6, TOP + 21, NG_W, NG_DIM, m.number);
+        }
         ng_rect(0, TOP + 33, NG_W, 1, NG_SELECT);
         text_box(TOP + 38, NG_TEXT, m.text);
-        ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, asked ? NG_ACCENT : NG_DIM, asked ? "Delete this message?" : "C: delete");
+        ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, asked ? NG_ACCENT : NG_DIM, asked ? "Delete this message?" : name || !is_number(m.number) ? "C: delete"
+                                                                                                                                                         : "C: delete  *: add contact");
         ng_show();
         key = ui_key(-1);
         if (is_ok(key) && asked) {
@@ -710,11 +817,17 @@ static void show_message(int i)
             }
             if (i < sms.n) {
                 sms_delete(i);
+                sms_save();
             }
             return;
         } else if (is_ok(key)) {
             new_message(m.number);
             return;
+        } else if (key == KEY_NUMERIC_STAR && !name && is_number(m.number)) {
+            Contact c = { "", "" };
+
+            strlcpy(c.number, m.number, sizeof c.number);
+            new_contact(&c);
         } else if (key == NG_CLEAR && !asked) {
             asked = 1;
         } else if (is_back(key)) {
@@ -741,11 +854,12 @@ static void messages(void)
         l.n = 0;
         list_add(&l, "Write a message");
         for (i = 0; i < n; i++) {
+            const char *name = contact_name(sms.box[i].number);
             char t[NAME];
 
             k = snprintf(t, sizeof t, "%s%s ", sms.box[i].unread ? "* " : sms.box[i].sent ? "> "
                                                                                           : "  ",
-                         sms.box[i].number);
+                         name ? name : sms.box[i].number);
             if (k < (int)sizeof t) {
                 strlcat(t, sms.box[i].text, sizeof t);
             }
@@ -764,6 +878,101 @@ static void messages(void)
             new_message("");
         } else if (i > 0) {
             show_message(i - 1 + (sms.n > n ? sms.n - n : 0));
+        }
+    }
+}
+
+/* --- contacts --- */
+
+static void show_contact(int i)
+{
+    static List l;
+    int at = 0;
+
+    for (;;) {
+        Contact c = contacts.c[i];
+        char t[NAME];
+
+        l.n = 0;
+        snprintf(t, sizeof t, "Call %s", c.number);
+        list_add(&l, t);
+        list_add(&l, "Write a message");
+        list_add(&l, "Change the name");
+        list_add(&l, "Change the number");
+        list_add(&l, "Delete");
+        switch (list_run(c.name, &l, &at, "Choose", 0)) {
+        case 0:
+        case 1:
+            if (ph.fd < 0) {
+                message("Contacts", "There is no telephone here: the phone's own software does not run.");
+                break;
+            }
+            sim_code();
+            if (ph.code == PH_NO_CODE && at) {
+                new_message(c.number);
+            } else if (ph.code == PH_NO_CODE) {
+                place_call(c.number);
+            }
+            break;
+        case 2:
+            if (!write_text(c.name, "Save", CONTACT_NAME)) {
+                break;
+            }
+            contact_delete(i);
+            i = contact_add(&c); /* where its new name belongs */
+            if (contacts_save()) {
+                not_kept();
+            }
+            break;
+        case 3:
+            if (!ask_number(c.number, c.name, "Save", 0) || !is_number(c.number)) {
+                break;
+            }
+            contacts.c[i] = c;
+            if (contacts_save()) {
+                not_kept();
+            }
+            break;
+        case 4:
+            l.n = 0;
+            list_add(&l, "No, keep it");
+            list_add(&l, "Yes, delete it");
+            at = 0;
+            if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
+                contact_delete(i);
+                if (contacts_save()) {
+                    not_kept();
+                }
+                return;
+            }
+            at = 4;
+            break;
+        default:
+            return;
+        }
+    }
+}
+
+static void contact_list(void)
+{
+    static List l;
+    int at = contacts.n ? 1 : 0, i;
+
+    for (;;) {
+        l.n = 0;
+        list_add(&l, "Add a contact");
+        for (i = 0; i < contacts.n; i++) {
+            list_add(&l, contacts.c[i].name);
+        }
+        i = list_run("Contacts", &l, &at, "Open", 0);
+        if (i < 0) {
+            return;
+        } else if (i) {
+            show_contact(i - 1);
+        } else {
+            Contact c = { "", "" };
+
+            new_contact(&c);
         }
     }
 }
@@ -991,8 +1200,9 @@ typedef struct Tile
 } Tile;
 
 static const Tile tiles[] = {
-    { "Phone", phone, ng_icon_phone }, /* these two first of all, if there is one */
+    { "Phone", phone, ng_icon_phone }, /* these two only if there is one */
     { "Messages", messages, ng_icon_mail },
+    { "Contacts", contact_list, ng_icon_users },
     { "Files", files, ng_icon_folder },
     { "System", system_info, ng_icon_cpu },
     { "Tasks", tasks, ng_icon_activity },
@@ -1005,14 +1215,16 @@ static const Tile tiles[] = {
 #define CELL_W 58
 #define CELL_H 58
 
-#define TEL 2 /* tiles that need a telephone */
+#define TEL   2 /* tiles that need a telephone */
+#define FIRST 3 /* these and the others before the programs */
 
-/* The telephone's, the programs (NULL), then the others. */
-static const Tile *home_tile(int i, int tel, int programs)
+/* The first ones, of which not all may be there, the programs (NULL), then the
+ * others. */
+static const Tile *home_tile(int i, int first, int programs)
 {
-    i -= tel;
-    return i < 0 ? &tiles[i + TEL] : i < programs ? NULL
-                                                  : &tiles[TEL + i - programs];
+    i -= first;
+    return i < 0 ? &tiles[i + FIRST] : i < programs ? NULL
+                                                    : &tiles[FIRST + i - programs];
 }
 
 static void home(void)
@@ -1021,14 +1233,15 @@ static void home(void)
     static int at, asked;
 
     for (;;) {
-        int n, i, first, key, named, tel = ph.fd >= 0 ? TEL : 0;
+        int n, i, first, key, named, tel = ph.fd >= 0 ? TEL : 0, front = FIRST - TEL + tel;
 
+        card_look();
         if (ph.code != PH_NO_CODE && !asked) {
             asked = 1; /* once: the Phone tile asks again */
             sim_code();
         }
         list_dir("/apps", &apps);
-        n = tel + apps.n + TILES - TEL;
+        n = front + apps.n + TILES - FIRST;
         if (at >= n) {
             at = 0;
         }
@@ -1039,11 +1252,11 @@ static void home(void)
             ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, "N");
         }
         for (i = first; i < n && i < first + COLS * 3; i++) {
-            const Tile *t = home_tile(i, tel, apps.n);
+            const Tile *t = home_tile(i, front, apps.n);
             char name[NAME];
             int x = 1 + (i - first) % COLS * CELL_W, y = TOP + 1 + (i - first) / COLS * CELL_H;
 
-            strlcpy(name, t ? t->name : apps.name[i - tel], sizeof name);
+            strlcpy(name, t ? t->name : apps.name[i - front], sizeof name);
             if (*name >= 'a' && *name <= 'z') { /* programs: the file's name, with a capital */
                 *name -= 32;
             }
@@ -1073,14 +1286,14 @@ static void home(void)
                 sim_code();
             }
         } else if (is_ok(key)) {
-            const Tile *t = home_tile(at, tel, apps.n);
+            const Tile *t = home_tile(at, front, apps.n);
 
             if (t) {
                 t->open();
             } else {
                 char path[NAME + 8];
 
-                snprintf(path, sizeof path, "/apps/%s", apps.name[at - tel]);
+                snprintf(path, sizeof path, "/apps/%s", apps.name[at - front]);
                 run_program(path);
             }
         }

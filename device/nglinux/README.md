@@ -35,9 +35,23 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 ## The user interface
 
 The rocker moves, select or the left softkey opens, the right softkey or C
-goes back. The home screen has the programs in `/apps`, then Files, System,
-Tasks, Log and Power. The End key ends a running program. Everything is kept
-in memory: there is no driver for the memory card yet, so nothing is saved.
+goes back. The home screen has Contacts, the programs in `/apps`, then Files,
+System, Tasks, Log and Power. The End key ends a running program.
+
+The memory card is at `/card`. Contacts and text messages are kept there, in
+the folder `nglinux`, 200 of each at most. A PC can read and change both files
+while the phone is off:
+
+| File | A line |
+| --- | --- |
+| `contacts.txt` | name, tab, number |
+| `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
+
+The card is open for writing only while one of them is written, and the new
+file takes the place of the old one when it is complete. If `contacts.txt` has
+lines that are no contact, or more than fit, it stays as `contacts.old` when a
+new one is written. Without a card, or with one that cannot be written, both
+are kept until the phone is switched off.
 
 Its colours are those of an N-Gage QD: graphite and silver, the orange of its
 keys, the red N. `ui/ng.h` has them as `NG_BACK`, `NG_ACCENT` and so on, for
@@ -59,11 +73,11 @@ example. Programs use the kernel's nolibc, not a full C library.
 | Path | What |
 | --- | --- |
 | `nglinux.py` | creates or updates a system; `build.sh` is its part on Linux |
-| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys) and the device tree |
+| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `ring.h` its ring tone, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` its ring tone, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -92,9 +106,13 @@ a new PIN. There is no volume setting yet.
 The Messages tile lists the text messages, reads, answers, writes and deletes
 them. Writing is with the number keys, each press the next character on the key;
 `#` changes between capitals and small letters. An envelope in the title bar
-shows that there is an unread one. They are kept in memory only, 40 at most, so
-they are gone after a restart; a longer message comes in its parts, and
-characters that the font does not have show as the nearest letter or `?`.
+shows that there is an unread one. When there are 200, a new one takes the
+oldest one's place. A longer message comes in its parts, and characters that
+the font does not have show as the nearest letter or `?`.
+
+Contacts show with their names in calls and messages, also if one of the two
+numbers has the country's code and the other a 0. Up or down chooses one where
+a number is asked for, and `*` in a message adds its sender.
 
 This has run in the emulator only. `build.sh` takes more lines for the
 kernel's configuration:
