@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The UEM, Nokia's power management chip, on the UPP_WD2's serial bus. Its
- * watchdog cannot be turned off: this feeds it for as long as timers run.
+ * watchdog cannot be turned off: this feeds it for as long as timers run, and
+ * the UPP_WD2's own, which restarts the phone some seconds after its last feed.
  * Restart is the UPP_WD2's own, power off a watchdog time of zero.
  */
 #include <linux/delay.h>
@@ -22,6 +23,10 @@
 #define UEM_WATCHDOG	0x32	/* 8 bits only: a longer frame switches off */
 #define WATCHDOG_TIME	0x20	/* about 36 s, as Symbian writes it */
 #define FEED_EVERY	(3 * HZ)
+
+#define ASIC_WATCHDOG	0x06	/* after the restart register */
+#define ASIC_TIME	0x28	/* as Symbian writes it, every 2.9 s */
+#define ASIC_LONGEST	0xFF	/* and before it switches off */
 
 #define RESET_NOW	4
 #define RESET_REASON	26	/* as Symbian; with an unknown one the phone goes off */
@@ -45,6 +50,7 @@ static void uem_write8(u8 address, u8 value)
 
 static void feed(struct timer_list *t)
 {
+	writew(ASIC_TIME, reset + ASIC_WATCHDOG);
 	uem_write8(UEM_WATCHDOG, WATCHDOG_TIME);
 	mod_timer(t, jiffies + FEED_EVERY);
 }
@@ -61,6 +67,7 @@ static int uem_restart(struct sys_off_data *data)
 static int uem_power_off(struct sys_off_data *data)
 {
 	timer_delete(&feeder);
+	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);
 	uem_write8(UEM_WATCHDOG, 0);
 	mdelay(1000);
 	return NOTIFY_DONE;

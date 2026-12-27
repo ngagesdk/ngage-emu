@@ -57,7 +57,7 @@
 
 		uem@c150420 {
 			compatible = "nokia,uem";
-			reg = <0x0c150420 0x8>, <0x0c150000 0x2>,
+			reg = <0x0c150420 0x8>, <0x0c150000 0x8>,
 			      <0x0c00428e 0x1>;	/* on-chip RAM */
 		};
 

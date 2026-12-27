@@ -36,6 +36,7 @@ typedef volatile unsigned int vu32;
 #define INTC_VA    0x58120100u /* three banks for IRQ, three for FIQ */
 #define INTC_STEP  0x40u
 #define INTC_COUNT 6u
+#define WATCHDOG   (*(volatile unsigned short *)0x58150006u) /* the ASIC's; Symbian writes 0x28 every 2.9 s */
 #define SECTION_RW 0x00000C02u /* section, domain 0, all may read and write, not cached */
 
 extern const u32 ngboot_tramp[], ngboot_tramp_end[];
@@ -160,6 +161,7 @@ void *ngboot_kernel(const volatile NgBootRequest *req)
         ch[2] = 0; /* stop */
         ch[1] = 0; /* off */
     }
+    WATCHDOG = 0x28; /* the image has the whole time to take over the feeding */
     for (i = 0; ngboot_tramp + i < ngboot_tramp_end; i++) {
         to[i] = ngboot_tramp[i];
     }

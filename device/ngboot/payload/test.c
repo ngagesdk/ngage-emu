@@ -1,8 +1,19 @@
-/* ngboot's test system: shows that nothing of Symbian is needed any more.
- * With the MMU off it checks its own image, tests the SDRAM, draws color
- * bars on the NEM-4's screen, counts timer 3's requests at the interrupt
- * controller and feeds the UEM's watchdog. The strip at the bottom of the
- * screen shows the result; the FBUS port has it in words, and the seconds. */
+/* ngboot's test system: shows that nothing of Symbian is needed any more,
+ * with the MMU off. It goes in steps, with the step's number large on the
+ * screen and the seconds since the start below it, so that the last picture
+ * tells what a phone did not survive:
+ *   1  the picture only, for five seconds
+ *   2  one write to the UEM's watchdog, and five seconds
+ *   3  this image is checked, and the rest of the SDRAM tested
+ *   4  timer 2's requests are counted at the interrupt controller, for five
+ *      seconds
+ *   5  it stays on, feeding the watchdog, until 90 seconds have passed
+ *   6  it switches the phone off
+ * Green is good; red from step 3 on: words in the wrong place or lost, or a
+ * timer that does not count. The FBUS port has it in words.
+ *
+ * The on-chip RAM outlives a restart, so every step also notes itself there,
+ * for ngpeek: see note(). */
 typedef unsigned int u32;
 typedef unsigned short u16;
 
@@ -12,8 +23,10 @@ typedef unsigned short u16;
 #define ASIC       0x0C000000u
 #define INTC       (ASIC + 0x120100u)
 #define LCD        (ASIC + 0x121200u)
-#define TIMER3     (ASIC + 0x120A60u)
+#define TIMER2     (ASIC + 0x120A40u) /* not timer 3: a phone restarted after a write to it */
+#define TIMER5     (ASIC + 0x120AA0u) /* counts down at 32768 Hz, always */
 #define GROUPS     (ASIC + 0x150000u)
+#define WATCHDOG   (ASIC + 0x150006u) /* the ASIC's own: about 6.5 s after Symbian's last 0x28 a phone restarted */
 #define CBUS       (ASIC + 0x150420u)
 #define FBUS       (ASIC + 0x150500u)
 #define SDRAM      0x0A000000u
@@ -21,13 +34,16 @@ typedef unsigned short u16;
 #define WIDTH      176u
 #define HEIGHT     208u
 #define HZ         100u
+#define NOTES      (ASIC + 0x4300u) /* what of the on-chip RAM a phone was seen to leave alone when it restarts */
+#define NOTES_END  (ASIC + 0x4400u)
+#define NOTE_MAGIC 0x4E470000u
 #define BUS_HZ     26000000u /* NEM-4 at 104 MHz */
-#define TIMER_IRQ  (1u << 3)
+#define TIMER_IRQ  (1u << 2)
 #define KEEP_ON    0x20u /* what Symbian writes to the watchdog, about 36 s */
 
 extern u32 __stack[];
 
-static volatile u32 ticks;
+static u32 started, bad, step;
 
 static void put(char c)
 {
@@ -68,6 +84,8 @@ static void line(const char *name, u32 v)
 static u32 cbus_write(u32 reg, u32 v) /* 8 bits; a wider frame to 0x32 switches off */
 {
     u32 i;
+    for (i = 0; i < 100000u && !(R16(CBUS + 2u) & 0x400u); i++) { /* one of Symbian's may be on its way */
+    }
     R16(CBUS) = 7;
     R16(CBUS + 2u) = (u16)reg;
     R16(CBUS + 6u) = (u16)v;
@@ -96,49 +114,123 @@ static void window(u32 top, u32 end) /* rows, the end not included */
     lcd(0x09200000u, 0x5C);
 }
 
-static void bars(void)
+static void fill(u32 left, u32 top, u32 end_x, u32 end_y, u32 color)
 {
-    static const u16 color[8] = { 0xFFF, 0xFF0, 0x0FF, 0x0F0, 0xF0F, 0xF00, 0x00F, 0x000 };
     u32 x, y;
-    window(0, HEIGHT);
-    for (y = 0; y < HEIGHT; y++) {
+    for (y = top; y < end_y; y++) {
+        window(y, y + 1u);
         for (x = 0; x < WIDTH; x += 2) {
-            u32 c = color[(x / 22u) & 7u];
+            u32 c = x >= left && x < end_x ? color : 0;
             lcd(0x8924D67Fu, c | c << 16);
         }
     }
 }
 
-/* The lowest 32 rows: green if all was well, else red; black from the left,
- * two columns a second. */
-static void strip(u32 bad, u32 seconds)
+/* Two digits of seven lines each, over the whole width. */
+static void number(u32 v, u32 top, u32 height, u32 color)
 {
+    static const unsigned char lines[10] = { 0x77, 0x24, 0x5D, 0x6D, 0x2E, 0x6B, 0x7B, 0x25, 0x7F, 0x6F };
+    const u32 thick = height / 8u, wide = height / 2u;
     u32 x, y;
-    window(HEIGHT - 32u, HEIGHT);
-    for (y = 0; y < 32u; y++) {
+    window(top, top + height);
+    for (y = 0; y < height; y++) {
+        u32 half = y >= height / 2u, level = y < thick ? 1u : y >= height - thick ? 0x40u
+                                                                                  : 0;
+        if (y >= (height - thick) / 2u && y < (height + thick) / 2u) {
+            level = 8;
+        }
         for (x = 0; x < WIDTH; x += 2) {
-            u32 c = x / 2u < seconds % (WIDTH / 2u) ? 0 : bad ? 0xF00u
-                                                              : 0x0F0u;
-            lcd(0x89242BFFu, c | c << 16);
+            u32 right = x >= WIDTH / 2u, at = x - (right ? WIDTH / 2u + 6u : WIDTH / 2u - 6u - wide), on = 0, l, c;
+            l = lines[(right ? v : v / 10u) % 10u];
+            if (at < wide) {
+                on = l & level;
+                if (at < thick) {
+                    on |= l & (half ? 0x10u : 2u);
+                } else if (at >= wide - thick) {
+                    on |= l & (half ? 0x20u : 4u);
+                }
+            }
+            c = on ? color : 0;
+            lcd(0x8924D67Fu, c | c << 16);
         }
     }
 }
 
-/* Every word outside this program gets its address, then its inverse. */
+static u32 seconds(void)
+{
+    return (started - R32(TIMER5 + 0x10u)) >> 15;
+}
+
+/* The same four words over and over, in case the start-up code uses some of the
+ * place: a mark with the offset, the step, the ticks of 1/32768 s since the
+ * start, and how far the step is. */
+static void note(u32 done)
+{
+    u32 a, t = started - R32(TIMER5 + 0x10u);
+    for (a = NOTES; a < NOTES_END; a += 16u) {
+        R32(a) = NOTE_MAGIC | (a & 0xFFFFu);
+        R32(a + 4u) = step;
+        R32(a + 8u) = t;
+        R32(a + 12u) = done;
+    }
+}
+
+static void show(void)
+{
+    R16(WATCHDOG) = 0x28;
+    note(1);
+    number(seconds(), 152, 48, 0xFFF);
+}
+
+static void next_step(void)
+{
+    step++;
+    note(0);
+    fill(0, 0, WIDTH, 16, bad ? 0xF00u : 0x0F0u);
+    number(step, 28, 112, bad ? 0xF00u : 0x0F0u);
+    show();
+    line("step             ", step);
+}
+
+static void wait(u32 n)
+{
+    u32 end = seconds() + n, last = 0;
+    while (seconds() < end) {
+        note(2);
+        if (seconds() != last) {
+            last = seconds();
+            show();
+        }
+    }
+}
+
+static void every_megabyte(u32 a)
+{
+    if (!(a & 0xFFFFFu)) {
+        show();
+        note(a);
+    }
+}
+
+/* Every word outside this program gets its address, then its inverse. A phone
+ * takes 6 s and more for each time through, with the caches off. */
 static u32 memory_test(void)
 {
-    u32 from = ((u32)__stack + 0xFFFu) & ~0xFFFu, a, bad = 0;
+    u32 from = ((u32)__stack + 0xFFFu) & ~0xFFFu, a, lost = 0;
     for (a = from; a < SDRAM + SDRAM_SIZE; a += 4) {
+        every_megabyte(a);
         R32(a) = a;
     }
     for (a = from; a < SDRAM + SDRAM_SIZE; a += 4) {
-        bad += R32(a) != a;
+        every_megabyte(a);
+        lost += R32(a) != a;
         R32(a) = ~a;
     }
     for (a = from; a < SDRAM + SDRAM_SIZE; a += 4) {
-        bad += R32(a) != ~a;
+        every_megabyte(a);
+        lost += R32(a) != ~a;
     }
-    return bad;
+    return lost;
 }
 
 static u32 read_id(void)
@@ -155,42 +247,64 @@ void main(void);
 void main(void)
 {
     const u32 *p;
-    u32 bank, bad = 0, last = 0, words;
+    u32 bank, words = 0, ticks = 0, last, end;
     for (bank = 0; bank < 3; bank++) { /* all sources off, IRQ and FIQ */
         R32(INTC + bank * 0x40u + 0xCu) = 0xFFFFFFFFu;
         R32(INTC + 0xC0u + bank * 0x40u + 0xCu) = 0xFFFFFFFFu;
     }
-    for (p = image_words; p < image_words_end; p++) {
-        bad += *p != (u32)(p - image_words) * 0x9E3779B1u;
-    }
+    started = R32(TIMER5 + 0x10u);
+    fill(0, 0, WIDTH, HEIGHT, 0);
     print("\r\nngboot: Symbian is gone, this is the test system.\r\n");
     line("CPU ID           ", read_id());
-    line("bad image words  ", bad);
+    next_step();
+    wait(5);
+
+    next_step();
     line("watchdog written ", cbus_write(0x32, KEEP_ON));
-    bars();
+    wait(5);
+
+    next_step();
+    for (p = image_words; p < image_words_end; p++) {
+        words += *p != (u32)(p - image_words) * 0x9E3779B1u;
+    }
+    line("bad image words  ", words);
+    bad = words;
     words = memory_test();
     line("bad SDRAM words  ", words);
     bad |= words;
-    strip(bad, 0);
 
-    R32(TIMER3 + 4u) = 0;
-    R32(TIMER3 + 0xCu) = 0;
-    R32(TIMER3 + 0x18u) = BUS_HZ / HZ - 1u;
-    R32(TIMER3 + 0x10u) = BUS_HZ / HZ - 1u;
-    R32(TIMER3 + 4u) = 2;
+    next_step();
+    (void)cbus_write(0x32, KEEP_ON);
+    R32(TIMER2 + 4u) = 0;
+    R32(TIMER2 + 0xCu) = 0;
+    R32(TIMER2 + 0x18u) = BUS_HZ / HZ - 1u;
+    R32(TIMER2 + 0x10u) = BUS_HZ / HZ - 1u;
+    R32(TIMER2 + 4u) = 2;
     R32(INTC + 8u) = TIMER_IRQ;
-    for (;;) { /* interrupts are polled at the controller: no vectors in RAM while the MMU is off */
-        if (R32(INTC + 0x14u) == 4u) {
-            R32(TIMER3 + 8u) = 0;
+    for (end = seconds() + 5u; seconds() < end;) { /* polled at the controller: no vectors in RAM while the MMU is off */
+        if (R32(INTC + 0x14u) == 3u) {
+            R32(TIMER2 + 8u) = 0;
             ticks++;
         }
-        if (ticks - last >= HZ) {
-            last = ticks;
-            line("seconds          ", ticks / HZ);
-            strip(bad, ticks / HZ);
-            if (!(ticks / HZ % 3u)) {
+    }
+    R32(TIMER2 + 4u) = 0;
+    R32(INTC + 0xCu) = TIMER_IRQ;
+    line("timer 2's ticks  ", ticks);
+    bad |= ticks < 4u * HZ || ticks > 6u * HZ;
+
+    next_step();
+    for (last = 0; seconds() < 90u;) {
+        if (seconds() != last) {
+            last = seconds();
+            show();
+            if (!(last % 3u)) {
                 (void)cbus_write(0x32, KEEP_ON);
             }
         }
+    }
+
+    next_step();
+    (void)cbus_write(0x32, 0);
+    for (;;) {
     }
 }
