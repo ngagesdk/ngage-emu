@@ -39,8 +39,10 @@ enum
 
 typedef struct GuiOptions
 {
-    char emulator[GUI_PATH]; /* the ngage-emu program */
-    char data_dir[GUI_PATH]; /* NGAGE_EMU_DATA; empty: as it is */
+    char emulator[GUI_PATH];    /* the ngage-emu program */
+    char data_dir[GUI_PATH];    /* NGAGE_EMU_DATA; empty: as it is */
+    int run_linux;              /* Linux instead of a firmware */
+    char linux_image[GUI_PATH]; /* its image; empty: the one next to the program */
     char card[GUI_PATH], app[GUI_PATH], recognizer[GUI_PATH];
     char imei[32], cid[48], modem[64], bluetooth[GUI_PATH];
     char wav[GUI_PATH], screenshot[GUI_PATH];
@@ -67,6 +69,9 @@ void gui_options_default(GuiOptions *o);
 void gui_options_parse(GuiOptions *o, const char *text);
 /* The text of the options, to be freed with SDL_free; NULL on no memory. */
 char *gui_options_text(const GuiOptions *o);
+
+/* The Linux image that is started if run_linux is set. */
+void gui_linux_path(const GuiOptions *o, char *out, size_t cap);
 
 /* The battery model's settings as its text. */
 const char *gui_battery_text(const GuiOptions *o, char *out, int cap);

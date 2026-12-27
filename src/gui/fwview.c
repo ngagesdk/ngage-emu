@@ -1,6 +1,7 @@
-/* ngage-emu-gui: the installed firmwares, a panel of the launch tab. They
- * are looked up and selected in the data directory itself (fwlib.h);
- * ngage-emu installs a new one, which it alone knows how to. */
+/* ngage-emu-gui: what the phone runs, a panel of the launch tab: Linux, or
+ * one of the installed firmwares. Those are looked up and selected in the
+ * data directory itself (fwlib.h); ngage-emu installs a new one, which it
+ * alone knows how to. */
 #include "app.h"
 
 char *gui_data_dir(const GuiApp *a)
@@ -130,6 +131,7 @@ void gui_firmware_poll(GuiApp *a)
     if (code || (SDL_strncmp(last, "selected ", 9) != 0 && SDL_strncmp(last, "installed for ", 14) != 0)) {
         gui_say(a, 1, "Not installed: %s", last);
     } else {
+        a->opt.run_linux = 0; /* the new one is selected */
         gui_say(a, 0, "Done: %s", last);
     }
 }
@@ -187,9 +189,10 @@ static void change(GuiApp *a, int number, const char *name, int remove)
 
 void gui_firmware_card(GuiApp *a, int arg)
 {
-    static const GuiCell named[] = { { 170, GUI_GROW }, { 70, 0 } };
+    static const GuiCell field[] = { { 170, GUI_GROW }, { 70, 0 } };
     struct nk_context *ctx = a->ctx;
     GuiFirmware *f = &a->fw;
+    GuiOptions *o = &a->opt;
     GuiCell cells[3];
     struct nk_rect where;
     const NgFirmware *it;
@@ -200,36 +203,54 @@ void gui_firmware_card(GuiApp *a, int arg)
     if (!f->tool && (!f->loaded || SDL_strcmp(f->loaded_dir, a->opt.data_dir) != 0)) {
         load(a);
     }
-    it = f->at >= 0 ? &f->list[f->at] : NULL;
-    if (f->n) {
-        gui_row(ctx, "Runs", "The installed firmware that starts from now on. Each keeps a C: drive and phone settings of its own.");
-        at = f->at;
-        if (nk_combo_begin_label(ctx, it ? it->name : "Choose one", nk_vec2(nk_widget_width(ctx), 240))) {
-            int i;
-            nk_layout_row_dynamic(ctx, 24, 1);
-            for (i = 0; i < f->n; i++) {
-                if (nk_combo_item_label(ctx, f->list[i].name, NK_TEXT_LEFT)) {
-                    at = i;
-                }
+    it = f->at >= 0 && !o->run_linux ? &f->list[f->at] : NULL;
+    gui_row(ctx, "Runs", "What starts from now on: an installed firmware, each with a C: drive and phone settings of its own, or Linux.");
+    at = -1;
+    if (nk_combo_begin_label(ctx, o->run_linux || !f->n ? "Linux" : it ? it->name
+                                                                       : "Choose one",
+                             nk_vec2(nk_widget_width(ctx), 240))) {
+        int i;
+        nk_layout_row_dynamic(ctx, 24, 1);
+        for (i = 0; i < f->n; i++) {
+            if (nk_combo_item_label(ctx, f->list[i].name, NK_TEXT_LEFT)) {
+                at = i;
             }
-            nk_combo_end(ctx);
         }
-        if (at != f->at && !f->tool) {
-            change(a, f->list[at].number, NULL, 0);
-            it = f->at >= 0 ? &f->list[f->at] : NULL;
+        if (nk_combo_item_label(ctx, "Linux", NK_TEXT_LEFT)) {
+            o->run_linux = 1;
+            it = NULL;
         }
+        nk_combo_end(ctx);
     }
-    if (f->error[0]) {
+    if (at >= 0 && !f->tool) {
+        o->run_linux = 0;
+        if (at != f->at) {
+            change(a, f->list[at].number, NULL, 0);
+        }
+        it = f->at >= 0 ? &f->list[f->at] : NULL;
+    }
+    if (o->run_linux) {
+        gui_note(ctx, "Linux in the place of Symbian, with a menu of its own. It has no telephone this way, and what happens in the phone's flash is not kept. "
+                      "Contacts are kept on a memory card folder that changes are written back to.",
+                 gui_color(GUI_MUTED));
+        gui_fields(ctx, "Image", "Another Linux image. Empty: nglinux.bin next to the emulator.", field, 2);
+        gui_cell(ctx);
+        nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, o->linux_image, (int)sizeof o->linux_image, nk_filter_default);
+        gui_cell(ctx);
+        if (gui_button(ctx, "Browse", 1)) {
+            gui_browse(a, o->linux_image, GUI_BROWSE_OPEN);
+        }
+    } else if (f->error[0]) {
         gui_note(ctx, f->error, gui_color(GUI_BAD));
     } else if (!f->n) {
-        gui_note(ctx, "No firmware is installed yet, so the phone starts Linux if nglinux.bin is next to the program. To install one, choose the folder with "
+        gui_note(ctx, "No firmware is installed yet, so Linux starts. To install one, choose the folder with "
                       "the phone's two firmware files and the audio DSP's image, or the files.",
                  gui_color(GUI_TEXT));
     }
     if (it) {
         ng_fwlib_describe(it, text, (int)sizeof text);
         gui_note(ctx, text, gui_color(GUI_MUTED));
-        gui_fields(ctx, "Name", "To tell the installed ones apart.", named, 2);
+        gui_fields(ctx, "Name", "To tell the installed ones apart.", field, 2);
         gui_cell(ctx);
         nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, f->name, (int)sizeof f->name, nk_filter_ascii);
         gui_cell(ctx);

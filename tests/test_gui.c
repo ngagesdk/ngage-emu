@@ -156,6 +156,21 @@ static void test_options(void)
     SDL_strlcpy(o.faults, "cbus uem", sizeof o.faults);
     CHECK("gui: bad fault", refused(&o), 1);
 
+    /* Linux instead of a firmware: the one next to the program, or another */
+    gui_options_default(&o);
+    SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);
+    SDL_strlcpy(o.linux_image, "other.bin", sizeof o.linux_image);
+    check_command("gui: a firmware, not Linux", &o, "ngage-emu run --monitor 2347");
+    o.run_linux = 1;
+    check_command("gui: another Linux", &o, "ngage-emu run --linux other.bin --monitor 2347");
+    o.linux_image[0] = 0;
+    check_command("gui: Linux", &o, "ngage-emu run --linux nglinux.bin --monitor 2347");
+    SDL_strlcpy(o.emulator, "C:\\a b/bin\\ngage-emu.exe", sizeof o.emulator);
+    check_command("gui: Linux next to the program", &o,
+                  "\"C:\\a b/bin\\ngage-emu.exe\" run --linux \"C:\\a b/bin\\nglinux.bin\" --monitor 2347");
+    SDL_strlcpy(o.app, "game.app", sizeof o.app);
+    CHECK("gui: Linux with an application", refused(&o), 1);
+
     /* key presses, only without a window */
     gui_options_default(&o);
     SDL_strlcpy(o.emulator, "ngage-emu", sizeof o.emulator);

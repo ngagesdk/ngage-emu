@@ -31,6 +31,8 @@ typedef struct Field
 static const Field fields[] = {
     TEXT(emulator),
     TEXT(data_dir),
+    NUMBER(run_linux, 0, 1),
+    TEXT(linux_image),
     TEXT(card),
     TEXT(app),
     TEXT(recognizer),
@@ -299,6 +301,21 @@ static int add_faults(Args *a, const char *text, char *err, int errlen)
     return 1;
 }
 
+void gui_linux_path(const GuiOptions *o, char *out, size_t cap)
+{
+    const char *p, *name = o->emulator;
+    if (o->linux_image[0]) {
+        SDL_strlcpy(out, o->linux_image, cap);
+        return;
+    }
+    for (p = o->emulator; *p; p++) {
+        if (*p == '/' || *p == '\\') {
+            name = p + 1;
+        }
+    }
+    SDL_snprintf(out, cap, "%.*snglinux.bin", (int)(name - o->emulator), o->emulator);
+}
+
 const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
 {
     char load[16] = "auto", charger[48] = "", capacity[24] = "";
@@ -334,6 +351,8 @@ static int check(const GuiOptions *o, char *err, int errlen)
         why = "Choose the ngage-emu program first";
     } else if (o->card[0] == '-') {
         why = "The memory card's path cannot start with a dash";
+    } else if (o->run_linux && o->app[0]) {
+        why = "An application needs a firmware: choose one instead of Linux, or leave the application empty";
     } else if (o->writable && !o->card[0]) {
         why = "Writing changes back needs a memory card folder";
     } else if (o->writable && o->app[0]) {
@@ -382,6 +401,11 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
         add_flag(&a, "--fullscreen", o->fullscreen);
         add_flag(&a, "--lcd-only", o->screen == GUI_SCREEN_LCD);
         add_flag(&a, "--lcd-fit", o->screen == GUI_SCREEN_FIT);
+    }
+    if (o->run_linux) {
+        char path[GUI_PATH + 16];
+        gui_linux_path(o, path, sizeof path);
+        add_text(&a, "--linux", path);
     }
     add_text(&a, "--cycles", o->cycles);
     add_text(&a, "--app", o->app);

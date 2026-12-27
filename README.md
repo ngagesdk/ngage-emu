@@ -111,7 +111,7 @@ See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on ma
 
 [![Screenshot Linux](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png?raw=true "Screenshot Linux")
 
-- **Without a firmware:** the emulator starts the Linux it comes with (`nglinux.bin`) when no firmware is installed. `ngage-emu run --linux <image>` starts another one. It has the menu, contacts, files and Snake, but no telephone.
+- **Without a firmware:** the emulator starts the Linux it comes with (`nglinux.bin`) when no firmware is installed. With one installed, choose Linux on the Launch tab of `ngage-emu-gui`, or use `ngage-emu run --linux <image>`. It has the menu, contacts, files and Snake, but no telephone.
 - **With the firmware:** started from the memory card by [ngboot](device/ngboot/README.md), Linux can run Nokia's own cellular software (V4.03) beside it. It then makes and takes calls, and sends and receives text messages. This needs an image built for it: see [With the phone's cellular software](device/nglinux/README.md#with-the-phones-cellular-software-unfinished).
 
 Contacts and text messages are kept on the memory card. All of this has run in the emulator only, not on a real phone yet. Symbian's programs and N-Gage games do not run on it. How it works and what is missing: [Linux on the N-Gage](docs/LINUX.md).

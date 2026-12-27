@@ -316,7 +316,7 @@ static void file_options(GuiApp *a, int arg)
 static void launch_tab(GuiApp *a)
 {
     static const GuiCard cards[] = {
-        { "Firmware", NK_MAXIMIZED, 160, gui_firmware_card, 0 },
+        { "Firmware or Linux", NK_MAXIMIZED, 160, gui_firmware_card, 0 },
         { "Card and application", NK_MAXIMIZED, 160, card_and_app, 0 },
         { "Phone", NK_MAXIMIZED, 298, phone_options, 0 },
         { "Window", NK_MAXIMIZED, 160, window_options, 0 },

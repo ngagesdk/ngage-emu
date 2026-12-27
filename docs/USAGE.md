@@ -48,7 +48,7 @@ A `SYM.ROM` dump is accepted, but it normally represents only the first flash ch
 
 Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first looks for a folder `NEM-4` next to the program, then for `RH-29`, and installs the firmware from the first of them that is not empty. With neither, or when that folder does not hold one complete firmware, it starts Linux ([LINUX.md](LINUX.md)) from `nglinux.bin` next to the program; `ngage-emu install` opens a folder selector and installs a firmware, which runs from then on. The packages have `nglinux.bin`; in a build of your own without it, a graphical run opens the folder selector at once, and a headless one prints installation instructions.
 
-Linux without a firmware has the menu, the programs in it and the keys, but no telephone: that needs Nokia's cellular software, which is part of the firmware. The phone's flash is empty then, and nothing that happens in it is kept. `--linux FILE` starts another image, also when a firmware is installed.
+Linux without a firmware has the menu, the programs in it and the keys, but no telephone: that needs Nokia's cellular software, which is part of the firmware. The phone's flash is empty then, and nothing that happens in it is kept. `--linux FILE` starts another image, also when a firmware is installed. In `ngage-emu-gui`, choose Linux under Runs on the Launch tab; it starts `nglinux.bin` next to the emulator unless another image is given.
 
 ### Several firmwares
 
@@ -76,7 +76,7 @@ ngage-emu install --replace --name "My phone" <files>
 
 The first firmware is in the data directory itself, where the only one was before, so an older installation goes on as number 1 with all it has saved. The others are in `firmware/2`, `firmware/3` and so on in the data directory, each with the same files. `SELECTED.txt` has the number of the selected one. An older ngage-emu knows only the first.
 
-In `ngage-emu-gui`, the Firmware panel of the Launch tab does the same.
+In `ngage-emu-gui`, the Firmware or Linux panel of the Launch tab does the same.
 
 ## Commands
 
@@ -114,7 +114,7 @@ shows 8, 16 or 32 bytes in a row. A click on a panel's title folds it.
 
 | Tab | What it does |
 |---|---|
-| Launch | The installed firmwares: which one runs, and installing, renaming and removing them, see [Several firmwares](#several-firmwares). The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
+| Launch | What the phone runs: Linux, or one of the installed firmwares, and installing, renaming and removing those, see [Several firmwares](#several-firmwares). The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
 | Tasks | The processes and threads that the phone's Symbian kernel has at that moment: each one's state, priority, share of the CPU and memory, see [Tasks](#tasks) |

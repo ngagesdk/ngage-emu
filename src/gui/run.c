@@ -140,6 +140,14 @@ void gui_start(GuiApp *a)
         gui_say(a, 1, "There is no program %s", a->opt.emulator);
         return;
     }
+    if (a->opt.run_linux) {
+        char path[GUI_PATH + 16];
+        gui_linux_path(&a->opt, path, sizeof path);
+        if (!SDL_GetPathInfo(path, NULL)) {
+            gui_say(a, 1, "There is no Linux image %s", path);
+            return;
+        }
+    }
     for (i = 0; i < PORTS_TRIED && port <= 65535 && !gui_port_free(port); i++) {
         port++;
     }
