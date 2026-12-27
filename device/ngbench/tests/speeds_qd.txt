@@ -1,0 +1,13 @@
+# ngbench: the clocks of speeds.txt for an N-Gage QD, whose own is 104 / 3
+# (mkbench.py --speeds, see speeds.txt). Those above 104 overclock the phone.
+speed 104/3 2210 10000
+speed 104/4 2210 18000
+speed 78/4 2190 18000
+speed 117/4 2970 18000
+speed 123/4 29F0 18000
+speed 130/5 2A70 20000
+speed 136/4 2AF0 18000
+speed 143/4 2B70 18000
+speed 147/4 28D0 18000
+speed 149/4 2BF0 18000
+speed 156/6 2C70 28000

@@ -2077,9 +2077,8 @@ the power key are in one matrix, the rocker too:
 
 ### Timing against the NEM-4 (ngbench)
 
-[DEV] All lists of device/ngbench/tests ran but `flashid`, `watchdog`, which
-switches the phone off, and those that change clocks or voltages (`speeds`,
-`busspeeds`, `volt`, `clock`, `hold`). V4.10 maps the memory controller at
+[DEV] All lists of device/ngbench/tests ran but `flashid_qd`, `hold_qd` above
+123.5 MHz and `watchdog`, which switches the phone off. V4.10 maps the memory controller at
 virtual 0x59A00000, not at 0x59E00000, and `flashtype` tells nothing there: its
 address holds something else. No test's
 registers or flags, and no instruction's cycles, differ from the NEM-4's. SDRAM,
@@ -2125,8 +2124,49 @@ eight wide accesses and more; at a quarter, which the QD's firmware does not
 use, within 7 %.
 
 [OPEN] The slow registers (DPLLs, interrupt groups, chip revision, MDI) vary
-from one run to the next on the same QD: the DPLL took 44.75 cycles in `bus`,
-as in the emulator, and 46.3 in `cpu3`.
+from one run to the next on the same QD: the DPLL took 44.75 cycles in one run
+of `bus`, as in the emulator, 47 in another and 46.3 in `cpu3`. The store to
+0x0C150030 took 41.5 cycles at 104 / 3, 3 less than in the emulator.
+
+### Other clocks (ngbench)
+
+[DEV] With `speeds_qd.txt`, `cpu` to `cpu12` and `periph` ran at 104 / 3, the
+QD's own, and at 78 / 4, 104 / 4, 117 / 4, 123.5 / 4, 130 / 5, 136.5 / 4,
+143 / 4, 147.33 / 4, 149.5 / 4 and 156 / 6, `cpu13` and `cpu14` up to 123.5
+only. `bus` ran with `busspeeds_qd.txt` and at 117 / 4 and 123.5 / 4, and `clock`
+as it is. Every test had its clock for some milliseconds with interrupts off,
+and none failed.
+
+- Instructions, caches, SDRAM and flash take the same number of CPU cycles at
+  every clock, as on the NEM-4. The exceptions are accesses to peripherals,
+  which go by the bus's ticks, and a few cache tests whose first run differs
+  (`evict_dirty`, `str_after_fill`, `ifetch_24k`, `clean_all_8dirty`,
+  `dset_axbyaz`): what the caches held before decides.
+- The CPU runs at 26 MHz x M / D as decoded from the DPLL, timers 0 to 4 at
+  that / (bits 15-19 + 1), against timer 5 within 0.02 % of the emulator.
+- The DPLL's lock takes the timer ticks that the emulator gives it, within 3 %.
+- `hold_qd` kept 104, 117, 121.33 and 123.5 MHz for 30 seconds busy and 10 idle
+  each, the bus at a quarter (104 at a third too), without an error in RAM or
+  flash, and the kernel's tick kept time. The rounds went up with the clock:
+  1923, 2164, 2244 and 2287.
+
+The emulated QD ran the same lists. All of `cpu`, `cpu7`, `cpu8`, `cpu9` and
+`cpu11` agree within 2 % at every clock they were compared at, 78 to 156 MHz.
+What does not is the same at every clock: the slow registers above, the D-cache's
+replacement (`dset_*`, `evict_*`, `ifetch_24k`), and the tests that end with a
+read of the page directory (`row_*`, `cinv_*_wait`, `pd_after_str`), 7 to 18
+cycles longer in the emulator. [HYP] Those last are the pages' places: the
+buffer lies in another SDRAM bank than the page directory on the phone (0x0A4AA000
+against 0x0A074000), and in the same one in the emulator (0x0A3F1000).
+
+### Battery and charger (volt)
+
+[DEV] `volt`, with the battery and the charger in. The two writes of ENOS do on
+the QD what they do on the NEM-4: channel 12 reads 9 or 10 without them, 550 to
+553 after both and 15 to 17 with 0x09 back at 8. By ENOS's default values that
+is 4.01 V; the phone's own were not found, V4.10 keeps them elsewhere than
+0x800225DC. Channel 9 read 360 to 376, 5.6 to 5.9 V by the default, and channel
+6 (BSI) 451. UEM 0x1F read 092C, bit 3 (charger present) set.
 
 ### ADC
 
@@ -2159,7 +2199,9 @@ Channel 12 is not VBAT here, as its set-up was not done ("UEM ADC channels").
 - The firmware measured was V4.10; the emulator was run with V4.60 only.
 - The LRB-4 module's own firmware and its differences from the LRB-2.
 - The BL-6C's capacity and curve: the battery model stays a BL-5C.
-- Anything above 104 MHz, and the flash chips' ID words read directly.
+- Clocks above 123.5 MHz held for longer than some milliseconds (`hold_qd`),
+  `cpu13` and `cpu14` above 123.5 MHz, and the flash chips' ID words read
+  directly (`flashid_qd`).
 - The camera interface at 0x0C121000: camerapdd.pdd looks for a sensor,
   finds none and turns it off. Its registers are storage.
 - The unit at 0x0C14C000, of which the on-chip ROM's routines (+908 and
