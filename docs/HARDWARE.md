@@ -774,8 +774,8 @@ bytes and the seven interrupt groups' words [DEV].
 
 | Memory controller | Phone | Emulator |
 | --- | --- | --- |
-| +00 | 0x70371040 | 0x7037F800, as the bootstrap writes it |
-| +04 | 0xBAAA0589 | the same, now (written 0xBAAA0D89) |
+| +00 | 0x70371040 | the same, now (written 0x7037F800) |
+| +04 | 0xBAAA0589 | the same after the first deep sleep, 0xBAAA0D89 before |
 | +08, +48 | 0x37 | the same |
 | +0C | 0xBABF6DFF | the same, now |
 | +10 (chip select 0) | 0x10222132 | the same |
@@ -792,13 +792,16 @@ apart.
 
 +04 bits 10-11 carry the SDRAM commands the bootstrap issues (0x50003794
 and the routines after it set them to 11 for each command, then put 0x200
-back, always by read-modify-write). Its last write leaves 0xBAAA0D89 and a
-phone reads 0xBAAA0589, so the emulator reads bit 11 as 0 ([HYP] it clears
-once the command is done). +00's low half is not storage either: the
-bootstrap writes 0x7037F800, needs bit 11 set when it reads +00 after an
-SDRAM command (0x500037F8, else it stops), and a phone reads 0x1040 there
-later. Those bits are status whose meaning is not known; the emulator keeps
-returning what was written, which satisfies the bootstrap.
+back, always by read-modify-write). Its last write leaves 0xBAAA0D89, and
+ENOS's wake from deep sleep leaves 0xBAAA0589 [ROM] [run], so +04 is plain
+storage: an N-Gage QD read each of the two at a time [DEV].
+
++00's low half is not storage: the bootstrap writes 0x7037F800, and a phone
+reads 0x1040 there. Both places that wait for its bit 11, the bootstrap
+(0x500037F8, it stops when the bit is 0) and ENOS's wake from deep sleep
+(V4.60 for the RH-29, flash 0xB0008), set +04 bit 6 just before and clear it
+after. [HYP] The low half is a status, and bit 11 is set while +04 bit 6 is.
+The emulator does that, and gives 0x1040 otherwise.
 
 Each group's enable word reads its mask and its disable word the inverse,
 in all seven groups (group 2 0x8586 and 0x7A79, group 3 0x00FE and
@@ -2205,17 +2208,29 @@ Channel 12 is not VBAT here, as its set-up was not done ("UEM ADC channels").
 
 ### Registers that read otherwise
 
-[DEV] `memctl` and `qdregs`. The emulator does not have these values:
+[DEV] `memctl` and `qdregs`. The emulator has these values too, now:
 
-| Register | N-Gage QD | Emulator |
-| --- | --- | --- |
-| memory controller +00 | 70371040 | 7037F800 (so on the NEM-4 too) |
-| +0C | BABF7FFF | BABF6DFF |
-| +18 | 00100000 | 01100000 |
-| +2C | 001D52FF | 001D4CFF |
-| +4C | 003D73FF | 003D6DFF |
-| pin functions 0x0C14F000 | 0A00 | 0 |
-| GPIO 0x0C120C00 | 000000F0 | not modelled: strict mode stops |
+| Register | N-Gage QD |
+| --- | --- |
+| memory controller +00 | 70371040, as on the NEM-4 |
+| +0C | BABF7FFF with +04 at BAAA0D89, BABF77FF with BAAA0589 |
+| +18, the empty chip select | 00100000 (written 01100000 [ROM]) |
+| +2C, +6C | 001D52FF |
+| +4C | 003D73FF |
+| pin functions 0x0C14F000 | 0A00; [HYP] the reset value, as the code changes bit 6 only |
+| GPIO 0x0C120C00 | 000000F0 |
+| GPIO +08 | 00060000: the outputs that are high |
+| GPIO +0C, +10 (set, clear) | 0001000F, meaning unknown |
+
+GPIO +14, the directions, read 00880121; the emulator has 00000021 on the home
+screen, so pins 8, 19 and 23 are not inputs there [OPEN].
+
+### Games
+
+[run] Three games from images of their original cards, on V4.60: Glimmerati
+(1605THR, copy-protected) to the naming of a character, SonicN 1.0.14 into the
+first level, One (3705THA) to the choice of a fighter's clothes, all with sound
+and without an access the emulator does not know.
 
 ### Not measured, or not known [OPEN]
 

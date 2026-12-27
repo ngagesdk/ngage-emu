@@ -3778,23 +3778,28 @@ static int memctl_known(u32 off)
            off == 0x40 || off == 0x44 || off == 0x50;
 }
 
+#define MEMCTL_RUN 0x40u  /* +04: [HYP] the SDRAM clock's delay line runs */
+#define MEMCTL_CMD 0x800u /* +04: bits 10-11 take the SDRAM's commands */
+
 /* [DEV] The rest of the first 0x80 bytes, as a phone reads them
- * (device/ngbench/tests/memctl.txt): +0C 0xBABF6DFF, +2C 0x001D4CFF, +3C
- * 0x001FF5FF, +4C 0x003D6DFF, everything else 0; +48, +5C, +6C and +7C
- * read as +08, +1C, +2C and +3C. [HYP] status words, read-only. */
+ * (device/ngbench/tests/memctl.txt): +0C, +2C and +4C differ between the
+ * models, +3C is 0x001FF5FF, everything else 0; +48, +5C, +6C and +7C read
+ * as +08, +1C, +2C and +3C. [HYP] status words, read-only. */
 static u32 memctl_other(const NgAsic *a, u32 off)
 {
     switch (off) {
     case 0x0C:
-        return 0xBABF6DFFu;
+        /* [DEV] An RH-29 read 0xBABF7FFF with +04 at 0xBAAA0D89 and
+         * 0xBABF77FF with it at 0xBAAA0589 */
+        return a->model->memctl[0] | (a->memctl[1] & MEMCTL_CMD);
     case 0x2C:
     case 0x6C:
-        return 0x001D4CFFu;
+        return a->model->memctl[1];
     case 0x3C:
     case 0x7C:
         return 0x001FF5FFu;
     case 0x4C:
-        return 0x003D6DFFu;
+        return a->model->memctl[2];
     case 0x48:
         return a->memctl[0x08 >> 2];
     case 0x5C:
@@ -3814,19 +3819,22 @@ static u32 memctl_read(void *ctx, u32 off, int size)
         ng_bus_unhandled(a->bus, "memctl", NG_MEMCTL_PA + off, 0, size, 0);
         return 0;
     }
+    /* [DEV] A running phone of either model reads 0x70371040, though the
+     * bootstrap wrote 0x7037F800. [ROM] The bootstrap (0x500037F8) and
+     * ENOS's wake from deep sleep (V4.60 for the RH-29, flash 0xB0008) set
+     * +04 bit 6, wait for bit 11 here and clear bit 6 again: [HYP] the low
+     * half is a status, and bit 11 is set while +04 bit 6 is. */
+    if (off == 0x00) {
+        return (a->memctl[0] & 0xFFFF0000u) | 0x1040u | (a->memctl[1] & MEMCTL_RUN ? 0x800u : 0);
+    }
     /* [DEV] bits 28-30 of the chip select words read 0 but for chip
      * select 0: the bootstrap (0x50005E64) writes 0x10202132 to +14 and
      * +18, and a phone reads 0x00022132 and 0x00222132 there; at +10, where
-     * the same field is written, it reads back */
+     * the same field is written, it reads back. An RH-29's bootstrap writes
+     * 0x01100000 to +18, its empty chip select, and the phone reads
+     * 0x00100000: [HYP] bit 24 reads 0 as well. */
     if (off >= 0x14 && off <= 0x1C) {
-        return a->memctl[off >> 2] & ~0x70000000u;
-    }
-    /* [DEV] +04 bits 10-11 take the SDRAM commands the bootstrap issues
-     * (0x50003794: 11 for each command, then back to 0x200); its last
-     * write leaves 0xBAAA0D89, and a phone reads 0xBAAA0589. [HYP] bit 11
-     * clears once the command is done; every writer masks the field. */
-    if (off == 0x04) {
-        return a->memctl[1] & ~0x800u;
+        return a->memctl[off >> 2] & ~0x71000000u;
     }
     return a->memctl[off >> 2];
 }
@@ -3904,6 +3912,15 @@ static u32 periph_read(void *ctx, u32 off, int size)
         }
         if (off == 0x120038) {
             return a->clk_38;
+        }
+        if (off == GPIO && a->model->id == NG_MODEL_RH29) {
+            return 0xF0; /* [DEV]; not read on a NEM-4. [HYP] an identification, as in the timers */
+        }
+        if (off == GPIO + 0x08 && a->model->id == NG_MODEL_RH29) {
+            return a->gpio_out; /* [DEV] 0x00060000, the outputs that are high */
+        }
+        if ((off == GPIO + 0x0C || off == GPIO + 0x10) && a->model->id == NG_MODEL_RH29) {
+            return 0x0001000Fu; /* [DEV] both, not the outputs; meaning unknown */
         }
         if (off == GPIO + 0x04) {
             return gpio_levels(a);
@@ -4828,6 +4845,10 @@ void ng_asic_reset(NgAsic *a)
     a->lcd_x1 = NG_LCD_COLS - 1;
     a->lcd_y1 = (u16)(pixels ? pixels / NG_LCD_COLS - 1 : 0);
     a->plain[plain_find(RESET_CTRL, 2)] = cause; /* see plain_regs */
+    /* [DEV] an RH-29 reads 0x0A00 with bit 6 clear; every writer found
+     * changes bit 6 only (read-modify-write), so [HYP] the rest is the
+     * reset value */
+    a->plain[plain_find(0x14F000, 2)] = model->pins;
     a->cpu_hz = SYSCLK_HZ;
     a->now = cpu->cycles;
     a->adc_vbat = a->adc_vbat_set = 1;
