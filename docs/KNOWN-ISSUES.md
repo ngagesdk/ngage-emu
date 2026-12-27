@@ -115,7 +115,8 @@ GPRS. What is missing:
 
 - Coding schemes CS-2 to CS-4 for packet data. The cell sends CS-1 and asks
   the phone for it, so nothing uses them.
-- Calls and SMS, as with the stand-in.
+- Traffic channels. Calls stay on the signalling channel and were not tried;
+  SMS is missing as with the stand-in.
 - Speed: the DSP is a second processor that runs all the time, so the
   emulator takes about twice as long as with the stand-in.
 - The radio path has no noise, no fading and no frequency error, and there
@@ -131,8 +132,9 @@ reports a received level of -60 dBm each multiframe, and the home screen
 shows full signal bars and the SIM's service provider name, "EmuTel" (the
 test network itself has no name, so without it ENOS shows "001 01"). Data
 connections (GPRS) work, see "Data connections are slow and partly simplified". There is
-no SACCH, so nothing is measured in dedicated mode, and there are no calls
-or SMS. What follows is how this was found and what is still missing.
+no SACCH, so nothing is measured in dedicated mode, and no SMS. Calls have
+their signalling, both ways, but no sound: any number answers after three
+seconds, and `call from NUMBER` on the monitor calls the phone. What follows is how this was found and what is still missing.
 
 What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 

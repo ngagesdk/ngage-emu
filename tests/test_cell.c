@@ -76,12 +76,14 @@ static int wait_msg(u64 *t, u64 frame, u32 hz, u8 id, u8 sub, u8 out[40])
 }
 
 /* Sends an uplink LAPDm frame (F0/0x1B) on the SDCCH. */
+static u8 g_chan = 0x80; /* its sub-type; 0xB0 on the traffic channel */
+
 static void uplink(u64 t, u32 hz, const u8 *l2, u32 n)
 {
     u8 cmd[4 + 23 + 1];
     memset(cmd, 0x2B, sizeof cmd);
     cmd[0] = 0;
-    cmd[1] = 0x80;
+    cmd[1] = g_chan;
     cmd[2] = cmd[3] = 0;
     memcpy(cmd + 4, l2, n);
     cmd[sizeof cmd - 1] = 0;
@@ -117,6 +119,145 @@ static void test_scan(void)
         CHECK_EQ("scan: no other", (s8)g_scan.pl[9] == -128 && (s8)g_scan.pl[161] == -128, 1);
         CHECK_EQ("scan: nothing more due", ng_cell_next(c) == ~(u64)0, 1);
     }
+}
+
+/* Opens the SDCCH with a first message, as the phone does. */
+static void open_channel(u64 *t, u64 f, u32 h, const u8 *l3, u32 n)
+{
+    u8 cmd[13] = { 0 }, l2[23], m[40];
+    cmd[8] = 0x80;
+    ng_cell_command(&g_cell, *t, h, 0x02, cmd, 13, rx, &g_rx);
+    l2[0] = 0x01;
+    l2[1] = 0x3F;
+    l2[2] = (u8)(n << 2 | 1u);
+    memcpy(l2 + 3, l3, n);
+    uplink(*t, h, l2, n + 3u);
+    CHECK_EQ("call: UA", wait_msg(t, f, h, 0x80, 0x80, m) && m[11] == 0x73, 1);
+}
+
+/* The phone's I frame number ns, which acknowledges nr; more: goes on in the next. */
+static void i_frame(u64 t, u32 h, u32 ns, u32 nr, const u8 *l3, u32 n, u32 more)
+{
+    u8 l2[23];
+    l2[0] = 0x01;
+    l2[1] = (u8)(nr << 5 | ns << 1);
+    l2[2] = (u8)(n << 2 | more << 1 | 1u);
+    memcpy(l2 + 3, l3, n);
+    uplink(t, h, l2, n + 3u);
+}
+
+/* The next message from the network within some multiframes: its type; 0 for none. */
+static u32 next_l3(u64 *t, u64 f, u32 h, u8 m[40])
+{
+    u32 k;
+    for (k = 0; k < 20u; k++) {
+        if (wait_msg(t, f, h, 0x80, g_chan, m) && !(m[11] & 1u)) {
+            return m[14];
+        }
+    }
+    return 0;
+}
+
+/* Follows the assignment: a new link on the traffic channel. */
+static void take_tch(u64 *t, u64 f, u32 h)
+{
+    static const u8 sabm[] = { 0x01, 0x3F, 0x01 }, complete[] = { 0x06, 0x29, 0x00 };
+    u8 cmd[13] = { 0 }, m[40];
+    cmd[8] = 0xC1;
+    g_chan = 0xB0;
+    ng_cell_command(&g_cell, *t, h, 0x02, cmd, 13, rx, &g_rx);
+    uplink(*t, h, sabm, sizeof sabm);
+    CHECK_EQ("call: UA on the traffic channel", wait_msg(t, f, h, 0x80, 0xB0, m) && m[11] == 0x73, 1);
+    i_frame(*t, h, 0, 0, complete, sizeof complete, 0);
+}
+
+static void go_idle(u64 t, u32 h)
+{
+    static const u8 disc[] = { 0x01, 0x53, 0x01 };
+    u8 cmd[13] = { 0 };
+    uplink(t, h, disc, sizeof disc);
+    g_chan = 0x80;
+    cmd[8] = 0x60;
+    ng_cell_command(&g_cell, t, h, 0x02, cmd, 13, rx, &g_rx);
+}
+
+/* Voice calls. Goes on from a camped, registered phone. */
+static void test_calls(u64 t, u64 f, u32 h)
+{
+    static const u8 service[] = { 0x05, 0x24, 0x71, 0x03, 0x33, 0x19, 0x81, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
+    static const u8 sms[] = { 0x05, 0x24, 0x74, 0x03, 0x33, 0x19, 0x81 };
+    static const u8 setup1[20] = { 0x03, 0x45, 0x04, 0x06, 0x60, 0x04, 0x02, 0x00, 0x05, 0x81, 0x5E, 0x04, 0x81, 0x21, 0x43, 0xF5, 0x15, 0x01, 0x01, 0x7F };
+    static const u8 setup2[2] = { 0x01, 0x00 };
+    static const u8 ack[] = { 0x03, 0x0F }, bye[] = { 0x03, 0x65, 0x02, 0xE0, 0x90 }, done[] = { 0x03, 0x2A };
+    static const u8 paged[] = { 0x06, 0x27, 0x07, 0x03, 0x33, 0x19, 0x81, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
+    static const u8 confirmed[] = { 0x83, 0x08 }, alerting[] = { 0x83, 0x01 }, connect[] = { 0x83, 0x47 }, release[] = { 0x83, 0x2D };
+    static const u8 page[] = { 0x31, 0x06, 0x21, 0x00, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98, 0x2B };
+    static const u8 call[] = { 0x03, 0x05, 0x04, 0x01, 0xA0, 0x34, 0x01, 0x5C, 0x03, 0x81, 0x21, 0xF3, 0x2B };
+    NgCell *c = &g_cell;
+    u8 m[40];
+    u32 k;
+
+    /* From the phone; its set-up comes in two pieces. */
+    open_channel(&t, f, h, service, sizeof service);
+    CHECK_EQ("call: service accepted", next_l3(&t, f, h, m), 0x21);
+    i_frame(t, h, 0, 1, setup1, sizeof setup1, 1);
+    CHECK_EQ("call: nothing on half a set-up", c->call, NG_CALL_NONE);
+    i_frame(t, h, 1, 1, setup2, sizeof setup2, 0);
+    CHECK_EQ("call: the number called", strcmp(c->call_number, "12345"), 0);
+    CHECK_EQ("call: proceeding", next_l3(&t, f, h, m) == 0x02 && m[13] == 0x83, 1);
+    CHECK_EQ("call: one frame at a time", next_l3(&t, f, h, m), 0);
+    i_frame(t, h, 2, 2, setup2, 0, 0);
+    CHECK_EQ("call: a traffic channel", next_l3(&t, f, h, m) == 0x2E && m[13] == 0x06 && m[15] == 0x0A, 1);
+    take_tch(&t, f, h);
+    CHECK_EQ("call: alerting", next_l3(&t, f, h, m), 0x01);
+    CHECK_EQ("call: none for the phone meanwhile", ng_cell_call(c, "1"), 0);
+    i_frame(t, h, 1, 1, setup2, 0, 0);
+    CHECK_EQ("call: answered", next_l3(&t, f, h, m), 0x07);
+    i_frame(t, h, 2, 2, ack, sizeof ack, 0);
+    CHECK_EQ("call: on", c->call, NG_CALL_ACTIVE);
+    i_frame(t, h, 3, 2, bye, sizeof bye, 0);
+    CHECK_EQ("call: the phone hangs up", next_l3(&t, f, h, m), 0x2D);
+    i_frame(t, h, 4, 3, done, sizeof done, 0);
+    CHECK_EQ("call: channel released", next_l3(&t, f, h, m) == 0x0D && m[13] == 0x06, 1);
+    go_idle(t, h);
+    CHECK_EQ("call: over", c->call, NG_CALL_NONE);
+
+    /* Text messages are not there yet. */
+    open_channel(&t, f, h, sms, sizeof sms);
+    CHECK_EQ("call: other services rejected", next_l3(&t, f, h, m), 0x22);
+    go_idle(t, h);
+
+    /* For the phone; the other side hangs up. */
+    CHECK_EQ("call: wrong number", ng_cell_call(c, "12x"), 0);
+    CHECK_EQ("call: to the phone", ng_cell_call(c, "123"), 1);
+    for (k = 0; k < 20u && !(wait_msg(&t, f, h, 0x80, 0x60, m) && !memcmp(m + 10, page, sizeof page)); k++) {
+    }
+    CHECK_EQ("call: pages the phone", k < 20u, 1);
+    open_channel(&t, f, h, paged, sizeof paged);
+    CHECK_EQ("call: set-up", next_l3(&t, f, h, m) == 0x05 && !memcmp(m + 13, call, sizeof call), 1);
+    i_frame(t, h, 0, 1, confirmed, sizeof confirmed, 0);
+    CHECK_EQ("call: a traffic channel for it", next_l3(&t, f, h, m), 0x2E);
+    take_tch(&t, f, h);
+    i_frame(t, h, 1, 0, alerting, sizeof alerting, 0);
+    CHECK_EQ("call: rings", c->call, NG_CALL_RINGING);
+    CHECK_EQ("call: waits for the phone", next_l3(&t, f, h, m), 0);
+    i_frame(t, h, 2, 0, connect, sizeof connect, 0);
+    CHECK_EQ("call: answer acknowledged", next_l3(&t, f, h, m) == 0x0F && m[13] == 0x03, 1);
+    CHECK_EQ("call: other side ends it", ng_cell_hang_up(c), 1);
+    i_frame(t, h, 3, 1, setup2, 0, 0);
+    CHECK_EQ("call: disconnect", next_l3(&t, f, h, m) == 0x25 && m[17] == 0x90, 1);
+    i_frame(t, h, 4, 2, release, sizeof release, 0);
+    CHECK_EQ("call: release complete", next_l3(&t, f, h, m), 0x2A);
+    i_frame(t, h, 5, 3, setup2, 0, 0);
+    CHECK_EQ("call: then the channel's release", next_l3(&t, f, h, m), 0x0D);
+    go_idle(t, h);
+
+    /* A phone that does not answer is given up. */
+    CHECK_EQ("call: once more", ng_cell_call(c, ""), 1);
+    for (k = 0; k < 500u && c->call; k++) {
+        (void)wait_msg(&t, f, h, 0x80, 0x60, m);
+    }
+    CHECK_EQ("call: paging ends", k > 300u && k < 500u, 1);
 }
 
 void test_cell(void)
@@ -283,6 +424,9 @@ void test_cell(void)
         g_cell.level = 0;
         lfn = ng_cell_fn(c);
         CHECK_EQ("next a multiframe later", wait_msg(&t, f, h, 0xA0, 0, m) && ng_cell_fn(c) - lfn == 51u, 1);
+
+        test_calls(t, f, h);
+        t = g_cell.base_at + (g_cell.frame - g_cell.base_frame + 1u) * f;
 
         /* A one-phase packet access: a packet channel, whose blocks bring
          * dummy control blocks and calls for the phone's. */

@@ -101,7 +101,19 @@
  * location updating accept, the channel release once that is
  * acknowledged, and a UA to the DISC that follows. ENOS then camps again,
  * registered. While camped it reports the received level (ng_cell_level)
- * once per 51-multiframe. There is no SACCH yet. */
+ * once per 51-multiframe. There is no SACCH yet.
+ *
+ * Voice calls (24.008 5.2, 7.3): the cell sends the phone on to a TCH/F on
+ * timeslot 2, as ENOS reports a call it made as answered only on one [EMU].
+ *   The assignment command brings F0/0x1F, F0/0x3E and an F0/0x02 with
+ *       payload byte 8 0xC1. ENOS then sends its LAPDm frames for the
+ *       channel's FACCH in F0/0x1B with sub-type 0xB0, without being asked,
+ *       and takes the network's in frame messages (F0/0x80) of that
+ *       sub-type.
+ * The speech itself is missing, so a call has all its signalling but no
+ * sound. The air interface for the DSP's real program (ng_cell_block) has no
+ * TCH yet: there calls stay on the SDCCH. Whatever number the phone calls
+ * rings for three seconds and answers. */
 #include "cell.h"
 
 #include <string.h>
@@ -110,6 +122,7 @@
 #define FRAME_DEN   650u
 #define BLOCK       23u
 #define FILL        0x2Bu
+#define SETUP_TCH   0xC1u /* F0/0x02, byte 8: a TCH/F for speech */
 #define OBJ_PH      0x03u
 #define OBJ_RLC     0x25u
 #define SCAN_FRAMES 217u  /* 1 s [HYP] */
@@ -206,6 +219,233 @@ static void l2_send_i(NgCell *c, const u8 *l3, u32 n)
 {
     l2_queue(c, 0x03, (u8)(c->vr << 5 | c->vs << 1), l3, n);
     c->vs = (u8)((c->vs + 1u) & 7u);
+    c->unacked = 1;
+}
+
+/* Sends a layer-3 message, after those that still wait: LAPDm's window on
+ * the SDCCH is one frame (44.006 5.8.4). */
+static void l3_send(NgCell *c, const u8 *m, u32 n)
+{
+    if (!c->unacked) {
+        l2_send_i(c, m, n);
+    } else if (c->l3_n < NG_CELL_L3Q && n <= sizeof c->l3[0]) {
+        memcpy(c->l3[c->l3_n], m, n);
+        c->l3_len[c->l3_n++] = (u8)n;
+    }
+}
+
+/* Sends the first of the messages that wait, once it may. */
+static void l3_next(NgCell *c)
+{
+    if (!c->unacked && c->l3_n) {
+        l2_send_i(c, c->l3[0], c->l3_len[0]);
+        c->l3_n--;
+        memmove(c->l3[0], c->l3[1], sizeof c->l3 - sizeof c->l3[0]);
+        memmove(c->l3_len, c->l3_len + 1, sizeof c->l3_len - 1u);
+    }
+}
+
+/* The phone has acknowledged the network's frames before N(R) nr. */
+static void l2_acked(NgCell *c, u8 nr)
+{
+    if (c->unacked && nr == c->vs) {
+        c->unacked = 0;
+        l3_next(c);
+    }
+}
+
+/* A channel begins: nothing is left of the last one. */
+static void l3_clear(NgCell *c)
+{
+    c->dl_n = c->l3_n = c->ul_n = 0;
+    c->unacked = c->lu = 0;
+}
+
+/* Channel release (44.018 9.1.7), cause normal event. */
+static void channel_release(NgCell *c)
+{
+    static const u8 release[3] = { 0x06, 0x0D, 0x00 };
+    l3_send(c, release, sizeof release);
+}
+
+/* Call control (24.008 9.3), message types. */
+#define CC_ALERTING    0x01u
+#define CC_PROCEEDING  0x02u
+#define CC_SETUP       0x05u
+#define CC_CONNECT     0x07u
+#define CC_CONFIRMED   0x08u
+#define CC_EMERGENCY   0x0Eu
+#define CC_CONNECT_ACK 0x0Fu
+#define CC_DISCONNECT  0x25u
+#define CC_COMPLETE    0x2Au /* release complete */
+#define CC_RELEASE     0x2Du
+
+/* Assignment command (44.018 9.1.2): a TCH/F on timeslot 2, speech. */
+static void assign_tch(NgCell *c)
+{
+    static const u8 m[8] = { 0x06, 0x2E, 0x0A, (u8)((NG_CELL_BSIC & 7u) << 5 | (NG_CELL_ARFCN >> 8)), (u8)NG_CELL_ARFCN,
+                             SACCH_POWER, 0x63, 0x01 };
+    if (c->has_tch) {
+        l3_send(c, m, sizeof m);
+    }
+}
+
+/* In 51-multiframes (235 ms) from the phone's set-up. */
+#define CALL_RINGS   4u
+#define CALL_ANSWERS 17u
+#define PAGE_BLOCKS  400u /* paging goes on for some 10 s */
+
+static const char bcd_digits[] = "0123456789*#abc";
+
+static void cc_send(NgCell *c, u8 type)
+{
+    u8 m[2];
+    m[0] = c->call_cc;
+    m[1] = type;
+    l3_send(c, m, sizeof m);
+}
+
+/* The number in a set-up from the phone: the called party's (10.5.4.7). */
+static void cc_called(NgCell *c, const u8 *m, u32 n)
+{
+    u32 i = 2, k = 0, j;
+    c->call_number[0] = 0;
+    while (i + 1u < n) {
+        if (m[i] & 0x80u) { /* an element of one octet */
+            i++;
+            continue;
+        }
+        if (m[i] == 0x5Eu) {
+            for (j = i + 3u; j < n && j < i + 2u + m[i + 1u]; j++) {
+                u32 d[2], h;
+                d[0] = m[j] & 15u;
+                d[1] = m[j] >> 4;
+                for (h = 0; h < 2u && d[h] != 15u && k < NG_CELL_DIGITS; h++) {
+                    c->call_number[k++] = bcd_digits[d[h]];
+                }
+            }
+            c->call_number[k] = 0;
+            return;
+        }
+        i += 2u + m[i + 1u];
+    }
+}
+
+/* Set-up of a call for the phone: speech, a signal, the caller's number.
+ * Without the signal element the phone rings only once it has a traffic
+ * channel (24.008 5.2.2.3.2). */
+static void cc_setup(NgCell *c)
+{
+    u8 m[20] = { 0x03, CC_SETUP, 0x04, 0x01, 0xA0, 0x34, 0x01 };
+    u32 n = 7, i, len = (u32)strlen(c->call_number);
+    if (len) {
+        m[n++] = 0x5C; /* calling party's number (10.5.4.9) */
+        m[n++] = (u8)(1u + (len + 1u) / 2u);
+        m[n++] = 0x81; /* type unknown, telephone numbering plan */
+        for (i = 0; i < len; i++) {
+            u8 d = (u8)(strchr(bcd_digits, c->call_number[i]) - bcd_digits);
+            if (i & 1u) {
+                m[n++] |= (u8)(d << 4);
+            } else {
+                m[n] = d;
+            }
+        }
+        if (len & 1u) {
+            m[n++] |= 0xF0u;
+        }
+    }
+    c->call_cc = m[0];
+    c->call = NG_CALL_SETUP;
+    l3_send(c, m, n);
+}
+
+/* A call control message from the phone. */
+static void cc_uplink(NgCell *c, const u8 *m, u32 n)
+{
+    c->call_cc = m[0] ^ 0x80u; /* the same transaction, seen from here */
+    switch (m[1] & 0x3Fu) {
+    case CC_SETUP:
+    case CC_EMERGENCY:
+        cc_called(c, m, n);
+        c->call = NG_CALL_SETUP;
+        c->call_in = 0;
+        c->call_t = 0;
+        cc_send(c, CC_PROCEEDING);
+        assign_tch(c);
+        break;
+    case CC_CONFIRMED:
+        assign_tch(c);
+        break;
+    case CC_ALERTING:
+        c->call = NG_CALL_RINGING;
+        break;
+    case CC_CONNECT:
+        c->call = NG_CALL_ACTIVE;
+        cc_send(c, CC_CONNECT_ACK);
+        break;
+    case CC_CONNECT_ACK:
+        c->call = NG_CALL_ACTIVE;
+        break;
+    case CC_DISCONNECT:
+        c->call = NG_CALL_ENDING;
+        cc_send(c, CC_RELEASE);
+        break;
+    case CC_RELEASE:
+        c->call = NG_CALL_ENDING;
+        cc_send(c, CC_COMPLETE);
+        channel_release(c);
+        break;
+    case CC_COMPLETE:
+        c->call = NG_CALL_ENDING;
+        channel_release(c);
+        break;
+    default:
+        break;
+    }
+}
+
+/* The network's part of a call the phone made, once a multiframe. */
+static void cc_tick(NgCell *c)
+{
+    if (c->call_in || (c->call != NG_CALL_SETUP && c->call != NG_CALL_RINGING)) {
+        return;
+    }
+    c->call_t++;
+    if (c->call_t == CALL_RINGS) {
+        c->call = NG_CALL_RINGING;
+        cc_send(c, CC_ALERTING);
+    } else if (c->call_t == CALL_ANSWERS) {
+        cc_send(c, CC_CONNECT);
+    }
+}
+
+int ng_cell_call(NgCell *c, const char *number)
+{
+    size_t n = strlen(number);
+    if (n > NG_CELL_DIGITS || strspn(number, "0123456789*#") != n || c->call != NG_CALL_NONE || !c->imsi_n) {
+        return 0;
+    }
+    memcpy(c->call_number, number, n + 1u);
+    c->call = NG_CALL_PAGING;
+    c->call_in = 1;
+    c->call_t = 0;
+    return 1;
+}
+
+int ng_cell_hang_up(NgCell *c)
+{
+    u8 m[5] = { 0, CC_DISCONNECT, 0x02, 0xE0, 0x90 }; /* cause: normal clearing */
+    if (c->call == NG_CALL_PAGING) {
+        c->call = NG_CALL_NONE;
+        return 1;
+    }
+    if (c->call == NG_CALL_NONE || c->call == NG_CALL_ENDING) {
+        return 0;
+    }
+    m[0] = c->call_cc;
+    c->call = NG_CALL_ENDING;
+    l3_send(c, m, sizeof m);
+    return 1;
 }
 
 /* A layer-3 message from the phone. */
@@ -213,20 +453,39 @@ static void l3_uplink(NgCell *c, const u8 *m, u32 n)
 {
     /* Location updating accept (24.008 9.2.13): the cell's LAI. */
     static const u8 lu_accept[7] = { 0x05, 0x02, 0x00, 0xF1, 0x10, 0x00, 0x01 };
-    if (n >= 2 && (m[0] & 0x0Fu) == 0x05u && (m[1] & 0x3Fu) == 0x08u && !c->lu) {
-        c->lu = 1;
-        l2_send_i(c, lu_accept, sizeof lu_accept);
+    static const u8 cm_accept[2] = { 0x05, 0x21 };
+    static const u8 cm_reject[3] = { 0x05, 0x22, 0x20 }; /* service option not supported */
+    u32 pd, type;
+    if (n < 2) {
+        return;
     }
-}
-
-/* The phone has acknowledged the network's frames before N(R) nr. */
-static void l2_acked(NgCell *c, u8 nr)
-{
-    /* Channel release (44.018 9.1.7), cause normal event. */
-    static const u8 release[3] = { 0x06, 0x0D, 0x00 };
-    if (c->lu == 1 && nr == c->vs) {
-        c->lu = 2;
-        l2_send_i(c, release, sizeof release);
+    pd = m[0] & 0x0Fu;
+    type = m[1] & 0x3Fu;
+    if (pd == 0x05u && type == 0x08u && !c->lu) {
+        c->lu = 1;
+        if (n > 10u && m[9] && m[9] <= sizeof c->imsi && 10u + m[9] <= n && (m[10] & 7u) == 1u) {
+            c->imsi_n = m[9];
+            memcpy(c->imsi, m + 10, m[9]);
+        }
+        l3_send(c, lu_accept, sizeof lu_accept);
+        channel_release(c);
+    } else if (pd == 0x05u && type == 0x24u && n >= 3) {    /* CM service request */
+        if ((m[2] & 0x0Fu) == 1u || (m[2] & 0x0Fu) == 2u) { /* a call, an emergency call */
+            l3_send(c, cm_accept, sizeof cm_accept);
+        } else {
+            l3_send(c, cm_reject, sizeof cm_reject);
+            channel_release(c);
+        }
+    } else if (pd == 0x06u && m[1] == 0x27u) { /* paging response */
+        if (c->call == NG_CALL_PAGING) {
+            cc_setup(c);
+        } else {
+            channel_release(c);
+        }
+    } else if (pd == 0x06u && (m[1] == 0x29u || m[1] == 0x2Fu)) { /* assignment complete, or failed */
+        l3_next(c);
+    } else if (pd == 0x03u) {
+        cc_uplink(c, m, n);
     }
 }
 
@@ -242,23 +501,56 @@ static void l2_uplink(NgCell *c, const u8 *f)
         n = BLOCK - 3u;
     }
     if ((ctl & 0xEFu) == 0x2Fu) { /* SABM: UA echoes the information */
-        c->vs = c->vr = 0;
+        c->vs = c->vr = c->unacked = 0;
         l2_queue(c, 0x01, (u8)(0x63u | (ctl & 0x10u)), f + 3, n);
         l3_uplink(c, f + 3, n);
     } else if ((ctl & 1u) == 0) { /* I */
-        l2_acked(c, (u8)(ctl >> 5));
         if (((ctl >> 1) & 7u) == c->vr) {
             u8 sent = c->dl_n;
             c->vr = (u8)((c->vr + 1u) & 7u);
-            l3_uplink(c, f + 3, n);
+            l2_acked(c, (u8)(ctl >> 5));
+            if (c->ul_n + n <= sizeof c->ul) {
+                memcpy(c->ul + c->ul_n, f + 3, n);
+                c->ul_n = (u8)(c->ul_n + n);
+            }
+            if (!(f[2] & 2u)) { /* no more pieces */
+                l3_uplink(c, c->ul, c->ul_n);
+                c->ul_n = 0;
+            }
             if (c->dl_n == sent) {
                 l2_queue(c, 0x01, (u8)((u32)c->vr << 5 | 0x01u), NULL, 0); /* RR */
             }
+        } else {
+            l2_acked(c, (u8)(ctl >> 5));
         }
     } else if ((ctl & 3u) == 1u) { /* RR, RNR, REJ */
         l2_acked(c, (u8)(ctl >> 5));
     } else if ((ctl & 0xEFu) == 0x43u) { /* DISC */
         l2_queue(c, 0x01, (u8)(0x63u | (ctl & 0x10u)), NULL, 0);
+        if (c->call != NG_CALL_PAGING) {
+            c->call = NG_CALL_NONE;
+        }
+    }
+}
+
+/* The next downlink frame, if one waits. */
+static int l2_next(NgCell *c, u8 blk[BLOCK])
+{
+    if (!c->dl_n) {
+        return 0;
+    }
+    memcpy(blk, c->dl[c->dl_head], BLOCK);
+    c->dl_head = (u8)((c->dl_head + 1u) % NG_CELL_DLQ);
+    c->dl_n--;
+    return 1;
+}
+
+/* The SDCCH's next block: it always has one. */
+static void l2_downlink(NgCell *c, u8 blk[BLOCK])
+{
+    cc_tick(c);
+    if (!l2_next(c, blk)) {
+        memcpy(blk, l2_fill, BLOCK);
     }
 }
 
@@ -302,7 +594,7 @@ static void send_block(NgCell *c, u8 sub, u32 fn, const u8 *blk, NgCellSend *sen
     send(ctx, OBJ_PH, 0x80u, pl, sizeof pl);
 }
 
-/* Whether frame fn ends a radio block of the packet data channel: three
+/* Whether frame fn ends a block of a packet data or traffic channel: three
  * blocks of four frames in every 13 (45.002 clause 7, table 6). */
 static int pdch_end(u32 fn)
 {
@@ -324,6 +616,9 @@ static int frame_work(const NgCell *c, u32 fn)
         return 1;
     }
     /* Broadcast block 2-5; paging blocks 6-9, 12-15, ... 46-49. */
+    if (c->dedicated == 2u) {
+        return t51 == 3u || (c->dl_n && pdch_end(fn));
+    }
     if (c->dedicated) {
         return t51 == 3u || t51 == 12u;
     }
@@ -389,6 +684,19 @@ static void paging_block(NgCell *c, u32 fn, u8 blk[BLOCK])
         blk[8] = (u8)(((rf / 1326u) % 32u) << 3 | ((rf % 51u) >> 3));
         blk[9] = (u8)(((rf % 51u) & 7u) << 5 | (rf % 26u));
         c->assign_want = 0;
+    } else if (c->call == NG_CALL_PAGING && !c->pdch && !c->access_want &&
+               (!c->call_t || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
+        /* Paging request type 1 (44.018 9.1.22) with the phone's IMSI, any channel. */
+        memset(blk, FILL, BLOCK);
+        blk[0] = (u8)((4u + c->imsi_n) << 2 | 1u);
+        blk[1] = 0x06;
+        blk[2] = 0x21;
+        blk[3] = 0x00;
+        blk[4] = c->imsi_n;
+        memcpy(blk + 5, c->imsi, c->imsi_n);
+        if (++c->call_t > PAGE_BLOCKS) {
+            c->call = NG_CALL_NONE;
+        }
     } else if (ng_gprs_waiting(&c->gprs) && !c->pdch && !c->access_want &&
                (!c->gprs.ul || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
         /* Data for a phone that is idle. */
@@ -486,13 +794,7 @@ int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
         return pdch_block(c, fn, blk);
     }
     if (tn == 1 && t51 == 0u) { /* subchannel 0 of the SDCCH/8 */
-        if (c->dl_n) {
-            memcpy(blk, c->dl[c->dl_head], BLOCK);
-            c->dl_head = (u8)((c->dl_head + 1u) % NG_CELL_DLQ);
-            c->dl_n--;
-        } else {
-            memcpy(blk, l2_fill, BLOCK);
-        }
+        l2_downlink(c, blk);
         return 1;
     }
     if (tn == 1 && fn % 102u == 32u) {
@@ -507,8 +809,7 @@ void ng_cell_access(NgCell *c, u32 fn, u8 ra)
     c->ra = ra;
     c->access_fn = fn;
     c->assign_want = 1;
-    c->dl_n = 0;
-    c->lu = 0;
+    l3_clear(c);
 }
 
 int ng_cell_uplink_burst(const NgCell *c, u32 fn, u32 tn)
@@ -571,15 +872,19 @@ static void frame_end(NgCell *c, u32 fn, NgCellSend *send, void *ctx)
     if (c->pdch && pdch_end(fn)) {
         packet_block(c, fn, send, ctx);
     }
-    if (c->dedicated) {
+    if (c->dedicated == 2u) {
+        u8 blk[BLOCK];
         if (t51 == 3u) {
-            if (c->dl_n) {
-                send_block(c, 0x80, fn - 3u, c->dl[c->dl_head], send, ctx);
-                c->dl_head = (u8)((c->dl_head + 1u) % NG_CELL_DLQ);
-                c->dl_n--;
-            } else {
-                send_block(c, 0x80, fn - 3u, l2_fill, send, ctx);
-            }
+            cc_tick(c);
+        }
+        if (pdch_end(fn) && l2_next(c, blk)) { /* the FACCH takes speech's place */
+            send_block(c, 0xB0, (fn + NG_CELL_HYPER - 3u) % NG_CELL_HYPER, blk, send, ctx);
+        }
+    } else if (c->dedicated) {
+        if (t51 == 3u) {
+            u8 blk[BLOCK];
+            l2_downlink(c, blk);
+            send_block(c, 0x80, fn - 3u, blk, send, ctx);
         } else if (t51 == 12u) {
             static const u8 rts[1] = { 0x80 };
             c->sent++;
@@ -711,10 +1016,15 @@ void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
             u8 ack = (u8)((pl[12] >> 6) & 1u);
             c->camped = 1;
             if (pl[8] == 0x80u && !c->dedicated) {
+                l3_clear(c);
+            } else if (pl[8] == SETUP_TCH) {
                 c->dl_n = 0;
-                c->lu = 0;
+            } else if (pl[8] != 0x80u && c->dedicated && c->call != NG_CALL_PAGING) {
+                c->call = NG_CALL_NONE; /* the phone left the channel */
             }
-            c->dedicated = pl[8] == 0x80u;
+            c->dedicated = pl[8] == 0x80u ? 1u : pl[8] == SETUP_TCH ? 2u
+                                                                    : 0u;
+            c->has_tch = 1;
             if (c->pdch && pl[8] != 0x91u) {
                 ng_gprs_idle(&c->gprs);
                 c->answer_on = c->dl_begun = 0;
@@ -725,7 +1035,7 @@ void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
         }
         break;
     case 0x1B: /* an uplink block: byte 1 the channel, 4-26 the frame */
-        if (n >= 4u + BLOCK && c->dedicated && pl[1] == 0x80u) {
+        if (n >= 4u + BLOCK && ((c->dedicated == 1u && pl[1] == 0x80u) || (c->dedicated == 2u && pl[1] == 0xB0u))) {
             l2_uplink(c, pl + 4);
         } else if (n >= 4u + BLOCK && c->pdch && pl[1] == 0x91u) {
             /* The answer to a poll, for the block at the frame in bytes 2-3. */

@@ -21,12 +21,25 @@
 #define NG_CELL_LEVEL_MAX (-47)
 #define NG_CELL_HYPER     2715648u                     /* frame numbers wrap here */
 #define NG_CELL_DLQ       4u                           /* downlink frames that can wait */
+#define NG_CELL_L3Q       4u                           /* messages that wait for the phone's acknowledgement */
+#define NG_CELL_DIGITS    20u                          /* the longest telephone number */
 #define NG_CELL_SCAN_MAX  40u                          /* carriers a band scan reports */
 #define NG_CELL_SEND_MAX  (2u + 4u * NG_CELL_SCAN_MAX) /* the longest payload NgCellSend gets */
 
 /* Sends a DSP-to-MCU F0 message: the PhoNet object it is for, id, payload
  * (up to NG_CELL_SEND_MAX bytes). */
 typedef void NgCellSend(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n);
+
+/* The one voice call there can be. */
+typedef enum NgCall
+{
+    NG_CALL_NONE,
+    NG_CALL_PAGING,  /* for the phone, which has not answered the paging yet */
+    NG_CALL_SETUP,   /* set up, neither side rings yet */
+    NG_CALL_RINGING, /* at the phone, or at the number it called */
+    NG_CALL_ACTIVE,
+    NG_CALL_ENDING
+} NgCall;
 
 typedef struct NgCell
 {
@@ -46,10 +59,21 @@ typedef struct NgCell
     u8 access_want; /* F0/0x0C: burst to confirm */
     u8 ra;          /* the access burst's value */
     u32 access_fn;  /* frame the last burst went out in */
-    u8 dedicated;   /* on the assigned SDCCH */
+    u8 dedicated;   /* 1 on the assigned SDCCH, 2 on the traffic channel after it */
+    u8 has_tch;     /* the DSP can be given one: only the stand-in's, not the air's */
     u8 assign_want; /* answer it at the next paging block */
     u8 vs, vr;      /* the network's LAPDm send and receive state variables */
-    u8 lu;          /* location update: 1 accepted, 2 channel released */
+    u8 lu;          /* the location update was accepted */
+    u8 unacked;     /* an I frame waits for its acknowledgement: only one may */
+    u8 l3_n, l3_len[NG_CELL_L3Q];
+    u8 l3[NG_CELL_L3Q][20]; /* messages for the I frames after it */
+    u8 ul_n, ul[128];       /* the phone's message so far, sent in pieces */
+    u8 imsi_n, imsi[9];     /* whom to page: the identity of the last location update */
+    u8 call;                /* NgCall */
+    u8 call_cc;             /* the first octet of the network's messages on it */
+    u8 call_in;             /* it is for the phone */
+    u16 call_t;             /* its age: multiframes on the channel, blocks while paging */
+    char call_number[NG_CELL_DIGITS + 1u];
     u8 dl_head, dl_n;
     u8 dl[NG_CELL_DLQ][23]; /* LAPDm frames waiting for the SDCCH */
     u8 pdch;                /* on a packet data channel */
@@ -77,6 +101,13 @@ void ng_cell_data(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n, Ng
 
 /* The received level, dBm. */
 int ng_cell_level(const NgCell *c);
+
+/* Calls the phone from this number (digits, * and #; may be empty). 0 if the
+ * number is no good, a call is on already or the phone is not registered. */
+int ng_cell_call(NgCell *c, const char *number);
+
+/* The other side ends the call; 0 if there is none that can be ended. */
+int ng_cell_hang_up(NgCell *c);
 
 /* Runs the frame clock to cycle now. */
 void ng_cell_run(NgCell *c, u64 now, u32 cpu_hz, NgCellSend *send, void *ctx);

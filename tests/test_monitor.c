@@ -384,6 +384,12 @@ void test_monitor(void)
         CHECK_EQ("monitor: as many as fit", atoi(strstr(out, "next=") + 5) - atoi(out + 14) > 10 && out_len < NG_MON_LINE, 1);
     }
 
+    /* calls: none to a phone that is not registered */
+    check_line("call\n", "ok call state=none way=- number=\n");
+    check_line("call from 123\n", "err ");
+    check_line("call end\n", "err ");
+    check_line("call to\n", "err ");
+
     /* the signal */
     check_line("level\n", "ok level -60\n");
     check_line("level -101\n", "ok level -101\n");

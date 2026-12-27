@@ -30,6 +30,9 @@
  *   msgs N                 ok msgs first=N next=N [CYCLE,TICKS,WAY,BYTES ...]
  *   msg BYTES              ok msg
  *   level [DBM]            ok level DBM
+ *   call                   ok call state=S way=W number=N
+ *   call from [NUMBER]     as call; the network calls the phone
+ *   call end               as call; the other side hangs up
  *   points                 ok points ticks=N J=STATE J=STATE ...
  *   tasks                  ok tasks more=0 cycles=N shared=N [TASK|TASK ...]
  *   pause, run             as status
@@ -40,6 +43,9 @@
  * is the first one's number, next what to ask for then. WAY is 0 from the
  * phone, 1 to it, 2 to it by msg, which puts one in the phone's mailbox.
  * level is the signal's strength at the phone, -110 to -47.
+ *
+ * call: S is none, paging, setup, ringing, active or ending, W in, out or -.
+ * Calls have their signalling only, no sound (cell.c).
  *
  * points gives the service manual's test points by their J numbers
  * (testpoint.h): 0 or 1 for a level, a raw reading, a rate in Hz or a

@@ -109,7 +109,7 @@ static void test_access(void)
 static void test_channels(void)
 {
     static NgCell c;
-    static const u8 sabm[23] = { 0x01, 0x3F, 0x0D, 0x05, 0x24, 0x31 };
+    static const u8 sabm[23] = { 0x01, 0x3F, 0x0D, 0x05, 0x01, 0x31 }; /* an IMSI detach: no answer */
     u8 blk[23];
     u32 fn, assigned = 0, ua = 0, si = 0, fill = 0;
     memset(&c, 0, sizeof c);

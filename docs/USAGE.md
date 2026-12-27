@@ -213,8 +213,9 @@ so the list shows what the phone really sends, and what the stand-in answers.
   confuse or restart the phone.
 
 A message put in does not change the simulated network, which knows nothing
-of it. An incoming call needs a network that goes on with the call after
-paging the phone; the simulated one does not do that yet.
+of it. To call the phone, use the monitor's `call from NUMBER`
+([Monitor](#monitor)); a call the phone makes is answered after
+three seconds, whatever the number. Calls have no sound.
 
 ## Run options
 
@@ -598,6 +599,9 @@ fault clear            as faults
 msgs N                 ok msgs first=N next=N CYCLE,TICKS,WAY,BYTES ...   from message number N on
 msg BYTES              ok msg                     puts a message in, see Messages
 level [DBM]            ok level DBM               the signal at the phone
+call                   ok call state=S way=W number=N
+call from [NUMBER]     as call; the network calls the phone
+call end               as call; the other side hangs up
 points                 ok points ticks=N J=STATE J=STATE ...   the test points: a level, a rate in Hz, a count, or - for none
 tasks                  ok tasks more=0 cycles=N shared=N TASK|TASK ...   the processes, each followed by its threads
 pause, run             as status

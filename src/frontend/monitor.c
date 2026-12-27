@@ -366,6 +366,31 @@ static void cmd_level(NgMonitor *mon, const char *dbm)
     reply(mon, "ok level %d", ng_cell_level(c));
 }
 
+/* call: the state; call from [NUMBER]: rings the phone; call end */
+static void cmd_call(NgMonitor *mon, const char *what, const char *number)
+{
+    static const char *const states[] = { "none", "paging", "setup", "ringing", "active", "ending" };
+    NgCell *c = &mon->m->asic.cell;
+    if (what && !strcmp(what, "from")) {
+        if (!ng_cell_call(c, number ? number : "")) {
+            reply(mon, "err no call: a wrong number, a call is on, or the phone is not registered");
+            return;
+        }
+    } else if (what && !strcmp(what, "end") && !number) {
+        if (!ng_cell_hang_up(c)) {
+            reply(mon, "err no call");
+            return;
+        }
+    } else if (what) {
+        reply(mon, "err call, call from [NUMBER] or call end");
+        return;
+    }
+    reply(mon, "ok call state=%s way=%s number=%s", states[c->call],
+          c->call == NG_CALL_NONE ? "-" : c->call_in ? "in"
+                                                     : "out",
+          c->call == NG_CALL_NONE ? "" : c->call_number);
+}
+
 static void command(NgMonitor *mon, char *line)
 {
     NgSense *s = &mon->m->asic.sense;
@@ -411,6 +436,8 @@ static void command(NgMonitor *mon, char *line)
         cmd_msgs(mon, a);
     } else if (!strcmp(word[0], "msg") && n == 2) {
         cmd_msg(mon, word[1]);
+    } else if (!strcmp(word[0], "call") && n <= 3) {
+        cmd_call(mon, word[1], word[2]);
     } else if (!strcmp(word[0], "level") && n <= 2) {
         cmd_level(mon, word[1]);
     } else if (!strcmp(word[0], "points") && n == 1) {
