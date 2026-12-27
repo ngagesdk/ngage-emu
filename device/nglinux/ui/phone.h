@@ -42,6 +42,7 @@ static struct
 } ph = { .fd = -1, .status = -1, .signal = -1 };
 
 #define PH_CALL    0x01 /* resources */
+#define PH_SMS     0x02
 #define PH_SIM     0x08
 #define PH_NETWORK 0x0A
 #define PH_AUDIO   0x0B
@@ -51,9 +52,12 @@ static struct
 /* A request: the transaction number is put in at the front. */
 static int ph_send(int channel, int object, int resource, const unsigned char *m, int n)
 {
-    unsigned char b[80] = { 0 };
+    unsigned char b[256] = { 0 };
     int i;
 
+    if (n > (int)sizeof b - 10) {
+        return -1;
+    }
     b[0] = (unsigned char)channel;
     b[4] = (unsigned char)resource;
     b[5] = (unsigned char)(n + 3);
@@ -84,7 +88,7 @@ static void ph_text(char *to, int max, const unsigned char *s, int n)
 static void ph_open(void)
 {
     static const unsigned char on[] = { 0x01, 0x01, 0x00 };
-    static const unsigned char channels[] = { 10, 2 };
+    static const unsigned char channels[] = { 10, 2, 7 };
     int i;
 
     ph.fd = open("/dev/phonet", O_RDWR | O_NONBLOCK);
@@ -243,6 +247,8 @@ static void ph_event(const unsigned char *m, int n)
     ph_ringing(ph.call == PH_RINGING);
 }
 
+#include "sms.h"
+
 /* Takes what has arrived; returns whether something changed. */
 static int ph_read(void)
 {
@@ -251,11 +257,18 @@ static int ph_read(void)
 
     while ((n = read(ph.fd, b, sizeof b)) > 0) {
         /* The channel, then six bytes of header, two objects, the message */
+        if (n >= 13 && b[0] == 7) {
+            sms_read(b[4], b + 9, n - 9);
+            changed = 1;
+        }
         if (n < 13 || b[0] != 2) {
             continue;
         }
         if (b[4] == PH_NETWORK) {
             ph_network(b + 9, n - 9);
+            if (ph.status == 0 || ph.status == 1) {
+                sms_ask_centre();
+            }
             changed = 1;
         } else if (b[4] == PH_SIM) {
             ph_sim(b + 9);

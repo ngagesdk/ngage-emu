@@ -19,7 +19,8 @@ static int ring_wave(unsigned int phase)
     return phase >> 31 ? -y : y;
 }
 
-static void ring_play(int fd)
+/* For ever, or only the first notes. */
+static void ring_play(int fd, int notes)
 {
     /* In hertz; 0 is a rest, in which the last note dies away */
     static const unsigned short tune[RING_NOTES] = { 784, 988, 1175, 1568, 0, 1175, 1568, 0,
@@ -28,7 +29,7 @@ static void ring_play(int fd)
     unsigned int phase = 0, step = 0;
     int i, n, loud = 0;
 
-    for (i = 0;; i = (i + 1) % RING_NOTES) {
+    for (i = 0; i != notes; i = (i + 1) % RING_NOTES) {
         if (tune[i]) {
             step = tune[i] * RING_STEP;
             loud = 20000 << 8;
@@ -44,23 +45,6 @@ static void ring_play(int fd)
     }
 }
 
-static void ring_start(void)
-{
-    int fd;
-
-    if (ring_process > 0) {
-        return;
-    }
-    ring_process = fork();
-    if (!ring_process) {
-        fd = open("/dev/sound", O_WRONLY);
-        if (fd >= 0) {
-            ring_play(fd);
-        }
-        _exit(0);
-    }
-}
-
 static void ring_stop(void)
 {
     if (ring_process > 0) {
@@ -68,6 +52,34 @@ static void ring_stop(void)
         waitpid(ring_process, NULL, 0);
     }
     ring_process = 0;
+}
+
+static void ring_notes(int notes)
+{
+    int fd;
+
+    ring_process = fork();
+    if (!ring_process) {
+        fd = open("/dev/sound", O_WRONLY);
+        if (fd >= 0) {
+            ring_play(fd, notes);
+        }
+        _exit(0);
+    }
+}
+
+static void ring_start(void)
+{
+    if (ring_process <= 0) {
+        ring_notes(-1);
+    }
+}
+
+/* Four notes, for a text message. */
+static void ring_message(void)
+{
+    ring_stop();
+    ring_notes(5);
 }
 
 #endif

@@ -233,8 +233,32 @@ Symbian with `--sim-pin`:
 Without the PIN ENOS does not register. A call to 112 without it is not
 possible from the Linux user interface yet.
 
-The user interface (device/nglinux/ui/phone.h) uses these: it shows network and
-signal, dials, and takes calls, also while a program runs.
+**Messages** [EMU]. Channel 7 (object 0x50), resource 0x02. Recorded from Symbian,
+which received a text message and answered it:
+
+| From | Message | Is |
+| --- | --- | --- |
+| phone's software | `T 06 01 01 0D 08 06 06 00 00 00 00`; answer `T 07` | pass text messages on; sent once the radio is on (resource 0x15, `T C0 01 04`) |
+| ENOS | `T 08`, five bytes, number of blocks, blocks | a message for the phone |
+| phone's software | `T 09`, six zeros | taken; without it the network sends it again [HYP] |
+| phone's software | `T 02 01 01 00 00 00 01 02 n 15 00 00 00 00 04`, four blocks | send one; n is the length from the 02 before it on [HYP: the rest] |
+| ENOS | `T 03 S ..` | S 0: the network has taken it |
+| phone's software | `T 14 01 00`; answer `T 15 S ..` | the settings on the SIM card (EF SMSP): S 0 and a block with the centre's number. ENOS refuses until the phone is registered |
+
+The blocks are type, length with these two bytes and filled up to a multiple of
+four, contents:
+
+- 0x82: a number. Whose (1 the receiver's, 2 the service centre's), length, then
+  as on the air: the receiver's with the number of its digits in front, the
+  centre's with the number of its bytes;
+- 0x80: the message. When it comes in: length, one byte, and the whole
+  SMS-DELIVER of 3GPP TS 23.040. When it goes out: length in bytes, length in
+  characters, and only the text, in the 7-bit alphabet;
+- 0x08: `08 04 01 A7`, how long the centre may try (A7: a day).
+
+The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
+network and signal, dials, takes calls, also while a program runs, and has text
+messages.
 
 **Sound** [EMU]. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
 channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
@@ -256,8 +280,8 @@ them]:
 
 Open:
 
-- what a phone needs on top: volume keys and vibration, text messages,
-  contacts, battery level;
+- what a phone needs on top: volume keys and vibration, contacts, battery
+  level, and text messages that outlast a restart;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in

@@ -91,7 +91,14 @@ static int ui_key(int ms)
             return 0;
         }
         if (p[1].revents && ph_read()) {
+            if (sms.came) {
+                sms.came = 0;
+                if (ph.call == PH_NONE) {
+                    ring_message();
+                }
+            }
             if (ph.call == PH_INCOMING && !calling) {
+                ring_stop();
                 take_call();
             }
             return UI_REDRAW;
@@ -128,6 +135,7 @@ static void signal_bars(int x, int y)
 static void frame(const char *title, const char *left, const char *right)
 {
     char t[24];
+    int i;
 
     ng_rect(0, 0, NG_W, NG_H_PX, NG_BACK);
     ng_bar(0, TOP);
@@ -137,6 +145,14 @@ static void frame(const char *title, const char *left, const char *right)
         ng_text(&ng_small, 19, 3, 99, NG_TEXT, title);
     } else {
         ng_text(&ng_small, 4, 3, 114, NG_TEXT, title);
+    }
+    if (sms_unread()) { /* an envelope */
+        ng_rect(NG_W - 66, 4, 11, 8, NG_ACCENT);
+        for (i = 0; i < 5; i++) {
+            ng_rect(NG_W - 66 + i, 5 + i * 4 / 5, 1, 1, NG_PANEL);
+            ng_rect(NG_W - 56 - i, 5 + i * 4 / 5, 1, 1, NG_PANEL);
+        }
+        ng_rect(NG_W - 61, 9, 1, 1, NG_PANEL);
     }
     uptime(t, sizeof t);
     ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, NG_DIM, t);
@@ -507,6 +523,251 @@ static void phone(void)
     }
 }
 
+/* --- text messages --- */
+
+/* Text from y on, broken between words; returns the y after them. */
+static int text_box(int y, int color, const char *s)
+{
+    char line[CHARS + 1];
+    const char *next;
+
+    for (; *s && y + LINE <= NG_H_PX - BOTTOM; s = next, y += LINE) {
+        int n;
+
+        next = next_line(s);
+        if (*next && next[-1] != '\n' && *next != ' ') { /* back to the start of the word, if it fits a line */
+            const char *w = next;
+
+            while (w > s && w[-1] != ' ') {
+                w--;
+            }
+            next = w > s ? w : next;
+        }
+        n = (int)(next - s) - (next[-1] == '\n');
+        memcpy(line, s, n);
+        line[n] = 0;
+        next += n == CHARS && *next == ' '; /* the end of the line is space enough */
+        ng_text(&ng_small, 2, y, NG_W, color, line);
+    }
+    return y;
+}
+
+/* Writing with the number keys: each press of the same key takes the next of
+ * its characters, until another key or a second. # changes to capitals and
+ * back. Returns 1 for the left softkey, 0 if it was given up. */
+static int write_text(char *s, const char *ok)
+{
+    static const char *const keys[10] = { " 0\n", ".,?!1'@-:/()&%+=*#$_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
+    unsigned int since = 0;
+    int last = -1, turn = 0, capital = 1;
+
+    for (;;) {
+        int n = (int)strlen(s), key;
+        char t[24];
+
+        if (last >= 0 && ng_ms() - since >= 1000) {
+            last = -1;
+        }
+        snprintf(t, sizeof t, "%s %d", capital ? "Abc" : "abc", SMS_TEXT - n);
+        frame(t, n ? ok : "", n ? "Clear" : "Back");
+        strlcpy(text, s, sizeof text);
+        strlcat(text, last < 0 ? "_" : "", sizeof text);
+        text_box(TOP + 6, NG_TEXT, text);
+        ng_show();
+        key = ui_key(last < 0 ? -1 : 100);
+        if (digit(key) >= '0') { /* not * and # */
+            const char *k = keys[digit(key) - '0'];
+            char c;
+
+            if (key == last) {
+                turn = k[turn + 1] ? turn + 1 : 0;
+                n--;
+            } else if (n < SMS_TEXT) {
+                turn = 0;
+                capital = n && capital == 1 ? 0 : capital; /* 1: only the first is one */
+            } else {
+                continue;
+            }
+            c = k[turn];
+            s[n] = capital && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+            s[n + 1] = 0;
+            last = key;
+            since = ng_ms();
+        } else if (key == KEY_NUMERIC_POUND) {
+            capital = capital ? 0 : 2; /* 2: until it is changed again */
+            last = -1;
+        } else if (key == KEY_NUMERIC_STAR && n < SMS_TEXT) {
+            strlcat(s, "+", SMS_TEXT + 1);
+            last = -1;
+        } else if ((key == NG_LSOFT || key == NG_OK) && n) {
+            return 1;
+        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+            s[n - 1] = 0;
+            last = -1;
+        } else if (is_back(key)) {
+            return 0;
+        }
+    }
+}
+
+/* A number into to, which may have one already; ** makes a +. */
+static int ask_number(char *to)
+{
+    for (;;) {
+        int n = (int)strlen(to), key;
+
+        frame("To", n ? "Send" : "", n ? "Clear" : "Back");
+        ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
+        ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, to);
+        ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, "** for +");
+        ng_show();
+        key = ui_key(-1);
+        if (key == KEY_NUMERIC_STAR && n == 1 && *to == '*') {
+            *to = '+';
+        } else if (digit(key) && n < PH_DIGITS) {
+            to[n] = digit(key);
+            to[n + 1] = 0;
+        } else if ((key == NG_LSOFT || key == NG_OK || key == KEY_SEND) && n) {
+            return 1;
+        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+            to[n - 1] = 0;
+        } else if (is_back(key)) {
+            return 0;
+        }
+    }
+}
+
+/* Writes a message and sends it; to: the number, or empty to ask for it. */
+static void new_message(const char *to)
+{
+    char s[SMS_TEXT + 1] = "", number[PH_DIGITS + 2];
+    unsigned int start;
+    Sms *m;
+
+    strlcpy(number, to, sizeof number);
+    for (;;) {
+        if (!write_text(s, *to ? "Send" : "Next")) {
+            return;
+        }
+        if (!*to && !ask_number(number)) {
+            continue; /* back to the text */
+        }
+        if (!registered()) {
+            message("Not sent", "There is no network now.");
+            continue;
+        }
+        if (sms_send(number, s)) {
+            message("Not sent", sms.centre[0] ? "This cannot be sent." : "The SIM card has no number of a message centre.");
+            continue;
+        }
+        frame("Messages", "", "");
+        ng_icon((NG_W - 24) / 2, 60, ng_icon_mail, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 96, NG_W, NG_TEXT, "Sending...");
+        ng_show();
+        for (start = ng_ms(); sms.state == SMS_SENDING && ng_ms() - start < 60000;) {
+            ui_key(500);
+        }
+        if (sms.state == SMS_SENT) {
+            break;
+        }
+        sms.state = SMS_IDLE;
+        message("Not sent", "The network did not take the message.");
+    }
+    sms.state = SMS_IDLE;
+    m = sms_new();
+    strlcpy(m->number, number, sizeof m->number);
+    strlcpy(m->text, s, sizeof m->text);
+    m->sent = 1;
+    frame("Messages", "", "");
+    ng_icon((NG_W - 24) / 2, 60, ng_icon_mail, NG_ACCENT);
+    ng_text_mid(&ng_small, 0, 96, NG_W, NG_TEXT, "Sent");
+    ng_show();
+    ui_key(1500);
+}
+
+/* One message. It is copied: another may come in and move them. */
+static void show_message(int i)
+{
+    Sms m = sms.box[i];
+    int asked = 0;
+
+    sms.box[i].unread = 0;
+    for (;;) {
+        int key;
+
+        frame(m.sent ? "Sent message" : "Message", asked ? "Delete" : m.sent ? "Again"
+                                                                             : "Reply",
+              "Back");
+        ng_text(&ng_large, 2, TOP + 4, NG_W, NG_TEXT, m.number);
+        ng_text(&ng_small, 2, TOP + 21, NG_W, NG_DIM, m.sent ? "sent" : m.time);
+        ng_rect(0, TOP + 33, NG_W, 1, NG_SELECT);
+        text_box(TOP + 38, NG_TEXT, m.text);
+        ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, asked ? NG_ACCENT : NG_DIM, asked ? "Delete this message?" : "C: delete");
+        ng_show();
+        key = ui_key(-1);
+        if (is_ok(key) && asked) {
+            for (i = 0; i < sms.n && memcmp(&m.number, &sms.box[i].number, sizeof m - 2); i++) {
+            }
+            if (i < sms.n) {
+                sms_delete(i);
+            }
+            return;
+        } else if (is_ok(key)) {
+            new_message(m.number);
+            return;
+        } else if (key == NG_CLEAR && !asked) {
+            asked = 1;
+        } else if (is_back(key)) {
+            if (!asked) {
+                return;
+            }
+            asked = 0;
+        }
+    }
+}
+
+static void messages(void)
+{
+    static List l;
+    int at = sms.n ? 1 : 0, i, k;
+
+    sim_code();
+    if (ph.code != PH_NO_CODE) {
+        return;
+    }
+    for (;;) {
+        int n = sms.n;
+
+        l.n = 0;
+        list_add(&l, "Write a message");
+        for (i = 0; i < n; i++) {
+            char t[NAME];
+
+            k = snprintf(t, sizeof t, "%s%s ", sms.box[i].unread ? "* " : sms.box[i].sent ? "> "
+                                                                                          : "  ",
+                         sms.box[i].number);
+            if (k < (int)sizeof t) {
+                strlcat(t, sms.box[i].text, sizeof t);
+            }
+            for (k = 0; t[k]; k++) {
+                t[k] = t[k] == '\n' ? ' ' : t[k];
+            }
+            list_add(&l, t);
+        }
+        i = list_run("Messages", &l, &at, "Open", 1000);
+        if (at && sms.n > n) {
+            at += sms.n - n; /* stay on the same one */
+        }
+        if (i == -1) {
+            return;
+        } else if (!i) {
+            new_message("");
+        } else if (i > 0) {
+            show_message(i - 1 + (sms.n > n ? sms.n - n : 0));
+        }
+    }
+}
+
 /* --- files --- */
 
 static void list_dir(const char *path, List *l)
@@ -730,7 +991,8 @@ typedef struct Tile
 } Tile;
 
 static const Tile tiles[] = {
-    { "Phone", phone, ng_icon_phone }, /* first of all, if there is one */
+    { "Phone", phone, ng_icon_phone }, /* these two first of all, if there is one */
+    { "Messages", messages, ng_icon_mail },
     { "Files", files, ng_icon_folder },
     { "System", system_info, ng_icon_cpu },
     { "Tasks", tasks, ng_icon_activity },
@@ -743,12 +1005,14 @@ static const Tile tiles[] = {
 #define CELL_W 58
 #define CELL_H 58
 
-/* The telephone, the programs (NULL), then the others. */
+#define TEL 2 /* tiles that need a telephone */
+
+/* The telephone's, the programs (NULL), then the others. */
 static const Tile *home_tile(int i, int tel, int programs)
 {
     i -= tel;
-    return i < 0 ? &tiles[0] : i < programs ? NULL
-                                            : &tiles[1 + i - programs];
+    return i < 0 ? &tiles[i + TEL] : i < programs ? NULL
+                                                  : &tiles[TEL + i - programs];
 }
 
 static void home(void)
@@ -757,14 +1021,14 @@ static void home(void)
     static int at, asked;
 
     for (;;) {
-        int n, i, first, key, named, tel = ph.fd >= 0;
+        int n, i, first, key, named, tel = ph.fd >= 0 ? TEL : 0;
 
         if (ph.code != PH_NO_CODE && !asked) {
             asked = 1; /* once: the Phone tile asks again */
             sim_code();
         }
         list_dir("/apps", &apps);
-        n = tel + apps.n + TILES - 1;
+        n = tel + apps.n + TILES - TEL;
         if (at >= n) {
             at = 0;
         }

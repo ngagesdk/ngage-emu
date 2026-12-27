@@ -63,7 +63,7 @@ example. Programs use the kernel's nolibc, not a full C library.
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `ring.h` its ring tone, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `ring.h` its ring tone, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -79,7 +79,16 @@ screen to dial. A call that comes in shows over whatever is on the screen; a
 program that runs stands still until it is over. The phone rings with a tune of
 its own (`ui/ring.h`), and programs can play samples through `/dev/sound`. If the SIM
 card has a PIN, it is asked for at the start; a blocked card takes its PUK and
-a new PIN. There is no volume setting yet and there are no text messages. It has run in the emulator only. `build.sh` takes more lines for the
+a new PIN. There is no volume setting yet.
+
+The Messages tile lists the text messages, reads, answers, writes and deletes
+them. Writing is with the number keys, each press the next character on the key;
+`#` changes between capitals and small letters. An envelope in the title bar
+shows that there is an unread one. They are kept in memory only, 40 at most, so
+they are gone after a restart; a longer message comes in its parts, and
+characters that the font does not have show as the nearest letter or `?`.
+
+This has run in the emulator only. `build.sh` takes more lines for the
 kernel's configuration:
 
 ```
