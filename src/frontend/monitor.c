@@ -392,6 +392,21 @@ static void cmd_call(NgMonitor *mon, const char *what, const char *number)
           c->call == NG_CALL_NONE ? "" : c->call_number);
 }
 
+/* The computer's local time; 0 if it has none. */
+static int local_time(struct tm *t)
+{
+    const time_t now = time(NULL);
+#ifdef _MSC_VER
+    return !localtime_s(t, &now);
+#else
+    const struct tm *it = localtime(&now);
+    if (it) {
+        *t = *it;
+    }
+    return it != NULL;
+#endif
+}
+
 /* sms: the state; sms NUMBER TEXT: a text message for the phone */
 static void cmd_sms(NgMonitor *mon, char *rest)
 {
@@ -400,18 +415,17 @@ static void cmd_sms(NgMonitor *mon, char *rest)
     char *p;
     size_t n = strcspn(rest, " ");
     if (rest[n]) {
-        time_t now = time(NULL);
-        const struct tm *t = localtime(&now);
+        struct tm t;
         int v[6], i;
         u8 stamp[7] = { 0 }; /* year to second, digits swapped, no time zone */
         rest[n] = 0;
-        if (t) {
-            v[0] = t->tm_year % 100;
-            v[1] = t->tm_mon + 1;
-            v[2] = t->tm_mday;
-            v[3] = t->tm_hour;
-            v[4] = t->tm_min;
-            v[5] = t->tm_sec;
+        if (local_time(&t)) {
+            v[0] = t.tm_year % 100;
+            v[1] = t.tm_mon + 1;
+            v[2] = t.tm_mday;
+            v[3] = t.tm_hour;
+            v[4] = t.tm_min;
+            v[5] = t.tm_sec;
             for (i = 0; i < 6; i++) {
                 stamp[i] = (u8)(v[i] % 10 << 4 | v[i] / 10);
             }

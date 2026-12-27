@@ -3469,7 +3469,7 @@ static u32 dcs_read(NgAsic *a)
 {
     const u32 m = a->lcd_madctl, n = a->lcd_param;
     u32 v = 0;
-    a->lcd_param += a->lcd_param < 5u;
+    a->lcd_param = (u8)(a->lcd_param + (a->lcd_param < 5u));
     if (a->lcd_cmd == DCS_READ_ID) {
         v = a->model->lcd_id << 8;
     } else if (a->lcd_cmd == DCS_STATUS) {

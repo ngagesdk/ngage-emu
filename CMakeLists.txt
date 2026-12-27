@@ -117,6 +117,16 @@ foreach(lib SDL3-static SDL3_Headers SDL3_net-static aaruformat)
   endif()
 endforeach()
 
+# The dependencies are pinned and not ours to change: theirs would only hide
+# the warnings of our own code.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  foreach(lib SDL3-static SDL3_net-static aaruformat blake3 xxhash zstd_static)
+    if(TARGET ${lib})
+      target_compile_options(${lib} PRIVATE -w)
+    endif()
+  endforeach()
+endif()
+
 # The front-end, ngage-emu-gui, draws its window with Nuklear and its SDL3
 # backend, and Clay works out where things go: headers only, fetched the same
 # way and pinned to a release.
