@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* [ROM] Flash: three 8 MB AMD chips at physical 0x00000000, 0x02000000
+/* [ROM] Flash (model.c). The NEM-4 has three 8 MB AMD chips at 0x00000000, 0x02000000
  * and 0x04000000, the addresses Nokia's firmware files write to (see
  * nokiafw.h); the bootstrap also probes 0x06000000, which has no chip.
  * The Symbian ROM image (linked at 0x50000000) is spread over them: its
@@ -27,8 +27,7 @@
 
 /* [ROM] RAM: kind-2 region at 0x0A000000, 16 MB, the size of the NEM-4's
  * 128 Mbit SDRAM. The bootstrap probes it with test patterns. */
-#define SDRAM_PA     0x0A000000u
-#define ENOS_IDLE_PC 0x514AF5C8u
+#define SDRAM_PA 0x0A000000u
 
 /* --- first boot: C: drive -------------------------------------------------
  *
@@ -57,19 +56,16 @@
  * already exists is never touched, so an erased C: under it ends as on
  * phone C.
  *
- * The PMM: ENOS's 16 KB boot sectors at chip 0 0x7F0000 [ROM]. Each
+ * The PMM: ENOS's 16 KB boot sectors at the end of chip 0 [ROM]. Each
  * starts with a header (bytes as ENOS writes them in the emulator [EMU]),
  * records from +0x20: status 0xF4, item, sub-index (u16), 55 FF FF FF,
  * length (u16), the offset of the next record (u16), the data [DEV]. */
-#define PMM_OFFSET       0x007F0000u
 #define PMM_SIZE         0x00010000u
 #define PMM_SECTOR       0x4000u
 #define PMM_RECORDS      0x20u
 #define AUX_START_ITEM   0xD4u
 #define AUX_START_SUB    3u
 #define AUX_START_FORMAT 105u
-#define CDRIVE_CHIP      1
-#define CDRIVE_OFFSET    0x00400000u
 #define CDRIVE_SIZE      0x00400000u
 
 static const u8 pmm_head_active[16] = { 0xF0, 0xF0, 0xF8, 0xFF, 0x02, 0x00, 'P', 'M',
@@ -93,10 +89,10 @@ static int all_erased(const u8 *p, u32 n)
  * that the phone formats C: on its first boot (see above). */
 static void cdrive_first_boot(NgMachine *m)
 {
-    u8 *pmm = m->rom + PMM_OFFSET;
+    u8 *pmm = m->rom + m->model->pmm;
     u8 *rec = pmm + PMM_RECORDS;
     u32 next = PMM_RECORDS + 12u + 2u;
-    if (!all_erased(m->rom + (size_t)CDRIVE_CHIP * NG_FLASH_CHIP_SIZE + CDRIVE_OFFSET, CDRIVE_SIZE) ||
+    if (!all_erased(m->rom + m->model->cdrive, CDRIVE_SIZE) ||
         !all_erased(pmm, PMM_SIZE)) {
         return;
     }
@@ -190,16 +186,71 @@ int ng_machine_trace_mmcif(NgMachine *m, char *err, int errlen)
     return 0;
 }
 
+/* A flash chip select without a chip. [ROM] The RH-29's bootstrap looks for a
+ * third chip at 0x04000000 (0x50005D44) and goes on without one when no ID
+ * that it knows comes back. [HYP] Nothing drives the multiplexed address and
+ * data lines then, and they keep the halfword's address. */
+#define EMPTY_CS_PA   0x04000000u
+#define EMPTY_CS_SIZE 0x02000000u
+
+static u32 empty_read(void *ctx, u32 off, int size)
+{
+    u32 v = (off >> 1) & 0xFFFFu;
+    (void)ctx;
+    if (size == 4) {
+        return v | ((v + 1u) & 0xFFFFu) << 16;
+    }
+    return size == 2 ? v : (v >> (8u * (off & 1u))) & 0xFFu;
+}
+
+static void empty_write(void *ctx, u32 off, u32 v, int size)
+{
+    (void)ctx;
+    (void)off;
+    (void)v;
+    (void)size;
+}
+
+/* [ROM] ENOS's idle loop starts with this read of its interrupt controller
+ * (0x514AF5C8 in V4.03, 0x514B0868 in the RH-29's V4.60): argument, call and
+ * result six times, then the ORs. The calls' targets differ. */
+#define ENOS_VA     0x51400000u /* flash 0 there */
+#define ENOS_SPAN   0x00300000u
+#define IDLE_CALL   0xEB000000u
+#define IDLE_LENGTH 22u
+static const u32 idle_code[IDLE_LENGTH] = {
+    0xE3A00080u, IDLE_CALL, 0xE1A04000u, 0xE3A00040u, IDLE_CALL, 0xE1A08000u, 0xE3A00000u, IDLE_CALL,
+    0xE1A07000u, 0xE3A00080u, IDLE_CALL, 0xE1A06000u, 0xE3A00040u, IDLE_CALL, 0xE1A05000u, 0xE3A00000u,
+    IDLE_CALL, 0xE1844008u, 0xE1844007u, 0xE1844006u, 0xE1844005u, 0xE1944000u
+};
+
+static u32 find_idle_loop(const u8 *flash)
+{
+    u32 off, k;
+    for (off = 0; off + 4u * IDLE_LENGTH <= ENOS_SPAN; off += 4u) {
+        for (k = 0; k < IDLE_LENGTH; k++) {
+            u32 v = ng_rd32le(flash + off + 4u * k);
+            if (idle_code[k] == IDLE_CALL ? (v & 0xFF000000u) != IDLE_CALL : v != idle_code[k]) {
+                break;
+            }
+        }
+        if (k == IDLE_LENGTH) {
+            return ENOS_VA + off;
+        }
+    }
+    return 0;
+}
+
 int ng_machine_init(NgMachine *m, const u8 *flash)
 {
-    static const char *names[NG_FLASH_CHIPS] = { "flash0", "flash1", "flash2" };
     char err[160];
     int i;
     memset(m, 0, sizeof *m);
+    m->model = ng_model_of_image(flash);
     memcpy(m->imei, NG_IMEI_DEFAULT, sizeof m->imei);
     memcpy(m->mmc_cid, ng_cid_default, sizeof m->mmc_cid);
     ng_battery_init(&m->battery);
-    if (!ng_rom_parse_header(flash, NG_FLASH_CHIP_SIZE, &m->rom_info, err, sizeof err)) {
+    if (!ng_rom_parse_header(flash, NG_FLASH_IMAGE_SIZE, &m->rom_info, err, sizeof err)) {
         ng_log(NG_LOG_ERROR, "flash: %s", err);
         return 0;
     }
@@ -216,10 +267,14 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
         m->rom = NULL;
         return 0;
     }
-    for (i = 0; i < NG_FLASH_CHIPS; i++) {
-        ng_flash_map(&m->flash[i], &m->bus, names[i], (u32)i * NG_FLASH_CHIP_STRIDE,
-                     m->rom + (size_t)i * NG_FLASH_CHIP_SIZE, NG_FLASH_CHIP_SIZE,
-                     FLASH_COST_N, FLASH_COST_S);
+    for (i = 0; i < m->model->chips; i++) {
+        const NgFlashPart *part = &m->model->chip[i];
+        ng_flash_map_part(&m->flash[i], &m->bus, part, part->name, part->base, m->rom + part->image, part->size,
+                          FLASH_COST_N, FLASH_COST_S);
+    }
+    if (m->model->chips < NG_FLASH_CHIPS) {
+        ng_bus_map_io(&m->bus, "no-chip", EMPTY_CS_PA, EMPTY_CS_SIZE, empty_read, empty_write, NULL,
+                      FLASH_COST_N, FLASH_COST_S);
     }
     /* [DEV] The 8 MB chips decode 23 address bits, so chip 0 shows again at
      * 0x00800000: the bootstrap maps ROM 0x50300000 there (docs/HARDWARE.md,
@@ -227,7 +282,9 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
      * [DEV]. User code that reads the ROM's directory pages from
      * 0x50300000 (device/ngromdump) stopped the emulator without it. The
      * mirrors further up each chip select's 32 MB are not mapped [HYP]. */
-    ng_flash_map_mirror(&m->flash[0], "flash0-mirror", NG_FLASH_CHIP_SIZE, FLASH_COST_N, FLASH_COST_S);
+    if (m->model->chip[0].mirrors) {
+        ng_flash_map_mirror(&m->flash[0], "flash0-mirror", m->model->chip[0].size, FLASH_COST_N, FLASH_COST_S);
+    }
     {
         NgRegion *r = ng_bus_map(&m->bus, "sdram", SDRAM_PA, SDRAM_SIZE, m->sdram, 1, SDRAM_COST_N, SDRAM_COST_S);
         if (r) {
@@ -236,14 +293,14 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     }
 
     arm_init(&m->cpu, &m->bus);
-    /* [ROM] ENOS's idle loop (0x514AF5C8-0x514AF620) reads +14 of the
-     * interrupt controller's three IRQ and three FIQ banks until one has
-     * something pending. Its passes are counted instead of run while
+    /* [ROM] ENOS's idle loop reads +14 of the interrupt controller's three
+     * IRQ and three FIQ banks until one has something pending. Its passes are counted instead of run while
      * nothing is (arm920t.c: the skip is exact, so this only says where
      * to look for it). */
-    m->cpu.idle_pc = ENOS_IDLE_PC;
+    m->cpu.idle_pc = find_idle_loop(flash);
+    m->asic.model = m->model;
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
-    for (i = 0; i < NG_FLASH_CHIPS; i++) {
+    for (i = 0; i < m->model->chips; i++) {
         ng_flash_set_clock(&m->flash[i], &m->cpu.cycles, &m->asic.cpu_hz);
     }
     m->asic.imei = m->imei;
@@ -257,7 +314,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
 void ng_machine_free(NgMachine *m)
 {
     int i;
-    for (i = 0; i < NG_FLASH_CHIPS; i++) {
+    for (i = 0; i < m->model->chips; i++) {
         ng_flash_free(&m->flash[i]);
     }
     ng_adsp_free(&m->adsp);
@@ -278,7 +335,7 @@ void ng_machine_reset(NgMachine *m)
         ng_mmc_insert(&m->asic.mmc, m->card, m->card_blocks, m->mmc_cid, m->card_read_only);
         ng_mmc_card_registers(&m->asic.mmc, m->card_has_csd ? m->card_csd : NULL, m->card_ocr, m->card_read_only);
     }
-    for (i = 0; i < NG_FLASH_CHIPS; i++) {
+    for (i = 0; i < m->model->chips; i++) {
         ng_flash_reset(&m->flash[i]);
     }
     m->cpu_hz = NG_SYSCLK_HZ;
@@ -292,7 +349,7 @@ void ng_machine_reset(NgMachine *m)
 void ng_machine_power_cut(NgMachine *m, int again)
 {
     int i;
-    for (i = 0; i < NG_FLASH_CHIPS; i++) {
+    for (i = 0; i < m->model->chips; i++) {
         ng_flash_power_loss(&m->flash[i]);
     }
     m->asic.power_off = 1;
@@ -387,6 +444,7 @@ static ArmStop cdsp_follow(NgMachine *m)
             ng_log(NG_LOG_ERROR, "the cellular DSP does not start: out of memory");
             return ARM_STOP_UNSUPPORTED;
         }
+        d->chip_rev = m->model->chip_rev; /* [HYP] on the RH-29, as the MCU reads it */
         ng_cell_start(&a->cell, now, a->cpu_hz);
         ng_air_start(&m->air, &a->cell, CDSP_HZ);
         d->sdram = m->sdram;

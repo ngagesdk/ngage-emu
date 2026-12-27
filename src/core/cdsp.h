@@ -89,6 +89,7 @@ typedef struct NgCdsp
     u64 event_at; /* and of the last compare event */
     int to_mcu;   /* NG_CDSP_SENT, NG_CDSP_TOOK since they were last taken */
     u16 mdi_w, mdi_r;
+    u16 chip_rev; /* what port 5800h reads: the chip's revision (model.h) */
 } NgCdsp;
 
 #define NG_CDSP_SENT 1 /* a message to the main processor is in the ring */

@@ -247,6 +247,7 @@ void test_fault(void)
     ng_bus_map(&m->bus, "sdram", RAM_PA, RAM_N, ram, 1, 1, 1);
     m->sdram = ram;
     arm_init(&m->cpu, &m->bus);
+    m->model = ng_model(NG_MODEL_NEM4);
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     ng_flash_set_clock(&m->flash[0], &m->cpu.cycles, &hz);
     specs(m);

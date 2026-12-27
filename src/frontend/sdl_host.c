@@ -11,6 +11,7 @@
 #include <stdio.h>
 
 #include "frame_png.h"
+#include "frame_qd_png.h"
 
 /* Host frame period: events, keys and the screen are handled this often,
  * on the window's thread, whatever the emulation does on its own. */
@@ -248,10 +249,13 @@ static void prof_print(const NgMachine *m)
     }
 }
 
-/* Loads the device bezel and finds the magenta area the LCD goes into. */
-static SDL_Texture *load_frame(SDL_Renderer *ren, SDL_FRect *screen)
+/* Loads the model's bezel and finds the magenta area the LCD goes into. */
+static SDL_Texture *load_frame(SDL_Renderer *ren, const NgModel *model, SDL_FRect *screen)
 {
-    SDL_Surface *png = SDL_LoadPNG_IO(SDL_IOFromConstMem(frame_png, sizeof frame_png), true);
+    const int qd = model->id == NG_MODEL_RH29;
+    SDL_Surface *png = SDL_LoadPNG_IO(qd ? SDL_IOFromConstMem(frame_qd_png, sizeof frame_qd_png)
+                                         : SDL_IOFromConstMem(frame_png, sizeof frame_png),
+                                      true);
     SDL_Surface *rgba;
     SDL_Texture *tex;
     int x, y, x0 = FRAME_W, y0 = FRAME_H, x1 = -1, y1 = -1;
@@ -736,7 +740,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         return 1;
     }
     SDL_SetDefaultTextureScaleMode(ren, SDL_SCALEMODE_NEAREST);
-    tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB4444, SDL_TEXTUREACCESS_STREAMING, NG_LCD_W, NG_LCD_H);
+    tex = SDL_CreateTexture(ren, m->model->lcd_bits == 16 ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB4444, SDL_TEXTUREACCESS_STREAMING, NG_LCD_W, NG_LCD_H);
     if (!tex) {
         ng_log(NG_LOG_ERROR, "phone screen: %s", SDL_GetError());
         SDL_DestroyRenderer(ren);
@@ -745,7 +749,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         return 1;
     }
     SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
-    frame = lcd ? NULL : load_frame(ren, &screen);
+    frame = lcd ? NULL : load_frame(ren, m->model, &screen);
     if (lcd) {
         screen.x = 0.0f;
         screen.y = 0.0f;

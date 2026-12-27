@@ -231,9 +231,11 @@ static void save_screen(const NgMachine *m, const char *path)
     }
     fprintf(f, "P6 %d %d 15\n", NG_LCD_W, NG_LCD_H);
     for (i = 0; i < NG_LCD_W * NG_LCD_H; i++) {
-        fputc((m->framebuffer[i] >> 8) & 15, f);
-        fputc((m->framebuffer[i] >> 4) & 15, f);
-        fputc(m->framebuffer[i] & 15, f);
+        const u16 p = m->framebuffer[i];
+        const int deep = m->model->lcd_bits == 16; /* RGB565 */
+        fputc((p >> (deep ? 12 : 8)) & 15, f);
+        fputc((p >> (deep ? 7 : 4)) & 15, f);
+        fputc((p >> (deep ? 1 : 0)) & 15, f);
     }
     fclose(f);
 }

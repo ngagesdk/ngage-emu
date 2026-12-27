@@ -76,10 +76,14 @@ static int cycle(const char *s, u64 *out)
     return 1;
 }
 
+/* The largest chip of any model (model.c); ng_fault_add checks it against the
+ * phone at hand. */
+#define FLASH_PART_MAX 0x01000000u
+
 static const char *parse_flash(NgFault *f, char *const *w, int n)
 {
-    if (!number(w[1], 10, NG_FLASH_CHIPS - 1u, &f->v[0]) || !number(w[3], 16, NG_FLASH_CHIP_SIZE - 1u, &f->v[1])) {
-        return "flash: give the chip, 0-2, and an offset below 800000";
+    if (!number(w[1], 10, NG_FLASH_CHIPS - 1u, &f->v[0]) || !number(w[3], 16, FLASH_PART_MAX - 1u, &f->v[1])) {
+        return "flash: give the chip, 0-2, and an offset below 1000000";
     }
     if (n == 6 && !strcmp(w[2], "stuck")) {
         f->kind = FAULT_FLASH_STUCK;
@@ -180,6 +184,12 @@ static const char *parse(NgFault *f, char *const *w, int n)
 
 /* ---- the parts ---- */
 
+/* Whether the phone has the chip and offset of a flash fault. */
+static int has_flash(const NgMachine *m, const NgFault *f)
+{
+    return f->v[0] < (u32)m->model->chips && f->v[1] < m->model->chip[f->v[0]].size;
+}
+
 void ng_fault_apply(NgMachine *m)
 {
     static const u8 device[] = { 1, 4, 5 }; /* UEM, Zocus, Bluetooth */
@@ -213,10 +223,16 @@ void ng_fault_apply(NgMachine *m)
             }
             break;
         case FAULT_FLASH_STUCK:
+            if (!has_flash(m, f)) {
+                break;
+            }
             ng_stuck_add(&m->flash[f->v[0]].stuck, f->v[1] + (f->v[2] >> 3), f->v[2] & 7u, (int)f->v[3]);
             break;
         case FAULT_FLASH_LOCK:
         case FAULT_FLASH_FAIL:
+            if (!has_flash(m, f)) {
+                break;
+            }
             ng_flash_bad_sector(&m->flash[f->v[0]], f->v[1],
                                 f->kind == FAULT_FLASH_LOCK ? NG_FLASH_LOCKED : NG_FLASH_FAILS);
             break;
@@ -348,6 +364,10 @@ int ng_fault_add(NgMachine *m, const char *spec, char *err, int errlen)
     NgFault f;
     const char *wrong = read_spec(&f, spec);
     int i;
+    if (!wrong && (f.kind == FAULT_FLASH_STUCK || f.kind == FAULT_FLASH_LOCK || f.kind == FAULT_FLASH_FAIL) &&
+        !has_flash(m, &f)) {
+        wrong = "flash: this phone has no such chip or offset";
+    }
     if (!wrong && l->n == NG_FAULT_MAX) {
         wrong = "too many faults";
     }

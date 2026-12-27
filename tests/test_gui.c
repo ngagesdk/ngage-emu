@@ -295,6 +295,7 @@ static void test_client(void)
     ng_bus_init(&m->bus);
     ng_bus_map(&m->bus, "ram", RAM_PA, MEM_LEN, ram, 1, 1, 1);
     arm_init(&m->cpu, &m->bus);
+    m->model = ng_model(NG_MODEL_NEM4);
     ng_battery_init(&m->battery);
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     for (port = 23470; port < 23500 && !gui_port_free(port); port++) {

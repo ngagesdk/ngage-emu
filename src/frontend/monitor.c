@@ -55,12 +55,13 @@ static void reply(NgMonitor *mon, const char *fmt, ...)
 static void reply_status(NgMonitor *mon)
 {
     const NgMachine *m = mon->m;
-    reply(mon, "ok status state=%s cycles=%llu hz=%lu ticks=%llu",
+    reply(mon, "ok status state=%s cycles=%llu hz=%lu ticks=%llu model=%s",
           mon->stopped    ? "stopped"
           : mon->debugger ? "debugger"
           : mon->paused   ? "paused"
                           : "running",
-          (unsigned long long)m->cpu.cycles, (unsigned long)m->asic.cpu_hz, (unsigned long long)m->asic.clock32k);
+          (unsigned long long)m->cpu.cycles, (unsigned long)m->asic.cpu_hz, (unsigned long long)m->asic.clock32k,
+          m->model->type);
 }
 
 /* The registers as the program sees them between two instructions: r15 is
@@ -426,7 +427,7 @@ static void command(NgMonitor *mon, char *line)
         reply_sense(mon);
     } else if (!strcmp(word[0], "sense") && n == 2 && !strcmp(word[1], "default")) {
         NgSense d;
-        ng_asic_sense_defaults(&d);
+        ng_asic_sense_defaults(&d, mon->m->model);
         if (mon->m->battery.on) { /* its readings are not to be set */
             d.adc[NG_ADC_VBAT] = s->adc[NG_ADC_VBAT];
             d.adc[NG_ADC_VCHAR] = s->adc[NG_ADC_VCHAR];

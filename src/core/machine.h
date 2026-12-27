@@ -44,10 +44,12 @@ typedef struct NgMachine
     NgCdsp cdsp;
     NgAir air; /* what it receives */
     u64 cdsp_mcu_at, cdsp_frac;
+    const NgModel *model; /* which phone the firmware is for */
     NgRomInfo rom_info;
     u8 *rom;   /* flash contents, NG_FLASH_IMAGE_SIZE bytes */
     u8 *sdram; /* 16 MB */
-    /* 12-bit display contents as 0x0RGB per pixel, for the host. */
+    /* Display contents, for the host: per pixel 0x0RGB (12 bits, NEM-4) or
+     * RGB565 (RH-29), as the model's lcd_bits says. */
     u16 framebuffer[NG_LCD_W * NG_LCD_H];
     /* Keys held on the device: NG_KEY_BIT(NgKey) set while down. */
     u32 keys;

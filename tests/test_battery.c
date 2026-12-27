@@ -23,7 +23,7 @@ static int set(const char *text)
 static void start(const char *text)
 {
     ng_battery_init(&b);
-    ng_asic_sense_defaults(&s);
+    ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     CHECK_EQ(text, set(text), 1);
 }
 
@@ -48,7 +48,7 @@ static void texts(void)
                                        LONG_TEXT };
     size_t i;
     ng_battery_init(&b);
-    ng_asic_sense_defaults(&s);
+    ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK_EQ(bad[i], set(bad[i]), 0);
     }

@@ -1,4 +1,7 @@
-# NEM-4 hardware facts
+# Hardware facts of the NEM-4 and the N-Gage QD
+
+The NEM-4 is meant unless another phone is named. What is known to differ on
+the N-Gage QD is in "N-Gage QD (RH-29)" at the end.
 
 From the Nokia NEM-4 service manual (baseband, parts list, troubleshooting
 chapters, issue 1 09/2003; baseband, troubleshooting and schematics, issue 2
@@ -1999,3 +2002,134 @@ features (BFh 28h 21h) and its built-in name, "Nokia 3650", sets the
 phone's own and switches scanning on and off. The radio is missing: an
 inquiry starts but finds nothing and does not end by itself (Inquiry
 Cancel ends it).
+
+## N-Gage QD (RH-29)
+
+Sources: the V4.60 firmware files `RH2946.0C1` and `RH2946.0S5` [FILE][ROM],
+Nokia's RH-29 service manual (parts list, baseband troubleshooting, system
+module) [DOC], and an N-Gage QD with V4.10 (09-09-2004) that ran ngbench and
+ngromdump over Bluetooth [DEV]. Nothing was written to its flash. Addresses are
+those of V4.60. src/core/model.c holds what the emulator goes by.
+
+### Parts
+
+| Part | N-Gage QD | NEM-4 |
+| --- | --- | --- |
+| Engine ASIC (D100) | UPP_WD2 V3.2E [DOC]; revision register 0x0C14B000 reads 1081 [DEV] | UPP_WD2 V2.5, 0082 |
+| Power ASIC (D190) | UEMK 4.4 [DOC] | the same |
+| Flash | 128 Mbit (D311) at 0x00000000 and 64 Mbit (D312) at 0x02000000 [DOC][FILE] | three of 64 Mbit |
+| SDRAM (D310) | 8M x 16 [DOC] | the same size |
+| Display | 176 x 208, 65536 colours, other commands [ROM] | 4096 colours, Epson commands |
+| Audio DSP, FM radio | none | TMS320DA250, Nectar |
+| Bluetooth | LRB-4 module [DOC] | LRB-2 |
+| Battery | BL-6C [DOC] | BL-5C |
+
+The CPU is the same ARM core at 104 MHz (DPLL 2213). The clock register reads
+2A110480: the peripheral bus and timers 0 to 4 run at 104 / 3 = 34.67 MHz where
+the NEM-4 has 26 MHz [DEV].
+
+### Flash
+
+| Physical | What |
+| --- | --- |
+| 0x00000000-0x00F8EFFF | the ROM image's first part, seen at 0x50000000 |
+| 0x00FF0000 | ENOS's settings, in 8 KB sectors |
+| 0x02000000 | the ROM image goes on at 0x50F00000, with the language pack |
+| 0x02400000 | the C: drive, 4 MB |
+| 0x04000000 | the bootstrap looks for a third chip (0x50005D44) and goes on without one |
+
+[DEV] The phone keeps the types 11 and 10 (hex) for its two chips, and 14 for
+the empty select, at RAM 0x804040C0. The bootstrap gives those (flash 0x5A44) for
+maker 00EC (Samsung) with device 22F8 and 22FA. [DS: Samsung K8S2815ET(B)C, revision 1.2]
+The 128 Mbit part has 16 banks of 1 MB, 64 KB sectors, the top 64 KB in eight
+of 8 KB, takes 0.7 s to erase a 64 KB sector (14 s at most) and 0.2 s an 8 KB
+one, 11.5 us to program a word, and protects every sector at power-on. 0x60 is
+written twice and then to the sector, with A6 high to open it and low to
+protect it. medint.pdd (0x50380020) and ENOS (flash 0x27AE6A) do so. [HYP] That
+sheet is of a later die, whose device word is 2404; the 64 Mbit part is taken
+to be alike, with banks of 512 KB.
+
+### Display
+
+[ROM: lcd.ldd, 0x50401F28-0x50402520] The panel takes the commands that later
+became MIPI's display command set: 11 sleep out, 29 display on, 2A and 2B
+columns and pages, 2C write memory, 36 scan directions, 3A pixel format, 04
+identification, 09 status. Pixels are 5:6:5. The driver knows two panels by the
+first identification byte, 29 and 83. [DEV] The phone's is 29.
+
+### Keypad
+
+[ROM: ekeyb.dll, 0x5041C068; ecust.dll chooses table 3, 0x50343FF4] All keys but
+the power key are in one matrix, the rocker too:
+
+| | D0 | D1 | D2 | D3 | D4 |
+| --- | --- | --- | --- | --- | --- |
+| E0 | Up | Left | Right softkey | Clear | Menu |
+| E1 | Down | Right | End | Edit | Select |
+| E2 | Left softkey | | 1 | 6 | 8 |
+| E3 | Send | | 5 | 7 | # |
+| E4 | | | 9 | 0 | 3 |
+| E5 | | | * | 2 | 4 |
+
+### Timing against the NEM-4 (ngbench)
+
+[DEV] All lists of device/ngbench/tests ran but `flashid` and those that change
+clocks or voltages (`speeds`, `busspeeds`, `volt`, `clock`, `hold`). No test's
+registers or flags, and no instruction's cycles, differ from the NEM-4's. SDRAM,
+write buffer and caches take the same time. These differ:
+
+| What | N-Gage QD | NEM-4 |
+| --- | --- | --- |
+| Peripheral register | the same bus ticks, of 3 cycles | of 4 cycles |
+| D-cache line fill from flash, with its load | 44.06 cycles, from either chip | 47 |
+| I-cache line fill from flash | 64 cycles | 67 |
+| DMA, a word in memory | 22 ticks + 50 cycles | 18 ticks + 50 cycles |
+| DMA, each further access of the narrower side | 8 ticks | 6 ticks |
+| DMA, between two rows of one SDRAM bank | 13 cycles more | 16 cycles more |
+| DMA, from flash | 24 cycles more | 36 cycles more |
+| DMA, a word to the display | 10 ticks | 9 ticks at the same divider |
+
+The emulator gives the DMA times of `dma3` within 2 %, but halfwords from flash
+within 5 %, and `w16_32`, whose addresses stand still, takes 1183 ticks on the
+phone and 866 in the emulator [OPEN].
+
+[OPEN] The slow registers (DPLLs, interrupt groups, chip revision, MDI) vary
+from one run to the next on the same QD: the DPLL took 44.75 cycles in `bus`,
+as in the emulator, and 46.3 in `cpu3`.
+
+### ADC
+
+[DEV] `adc` on the running phone, raw, next to the NEM-4's:
+
+| UEM channel | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| N-Gage QD | 21 | 302 | 1001 | 301 | 1004 | 6 | 451 | 463 | 453 | 384 | 3 | 10 | 9 | 999 |
+| NEM-4 | 0 | 288 | 1007 | 1010 | 682 | 5 | 461 | 505 | 328 | 1 | 14 | 0 | (VBAT) | 1002 |
+
+Channel 12 is not VBAT here, as its set-up was not done ("UEM ADC channels").
+[HYP] Channel 9, 6.0 V, is a charger's.
+
+### Registers that read otherwise
+
+[DEV] `memctl` and `qdregs`. The emulator does not have these values:
+
+| Register | N-Gage QD | Emulator |
+| --- | --- | --- |
+| memory controller +00 | 70371040 | 7037F800 (so on the NEM-4 too) |
+| +0C | BABF7FFF | BABF6DFF |
+| +18 | 00100000 | 01100000 |
+| +2C | 001D52FF | 001D4CFF |
+| +4C | 003D73FF | 003D6DFF |
+| pin functions 0x0C14F000 | 0A00 | 0 |
+| GPIO 0x0C120C00 | 000000F0 | not modelled: strict mode stops |
+
+### Not measured, or not known [OPEN]
+
+- The firmware measured was V4.10; the emulator was run with V4.60 only.
+- The LRB-4 module's own firmware and its differences from the LRB-2.
+- The BL-6C's capacity and curve: the battery model stays a BL-5C.
+- Anything above 104 MHz, and the flash chips' ID words read directly.
+- The camera interface at 0x0C121000: camerapdd.pdd looks for a sensor,
+  finds none and turns it off. Its registers are storage.
+- The unit at 0x0C14C000, of which the on-chip ROM's routines (+908 and
+  +F28) are told on this chip revision only: [HYP] it does the ciphers.

@@ -2,7 +2,7 @@
 
 [![Continuous Integration](https://github.com/ngagesdk/ngage-emu/actions/workflows/continuous-integration.yml/badge.svg)](https://github.com/ngagesdk/ngage-emu/actions/workflows/continuous-integration.yml)
 
-A Nokia N-Gage emulator for the NEM-4 model, running Symbian OS 6.1 / Series 60 v1. It boots the genuine system ROM on an emulated ARM processor and emulates the phone hardware underneath.
+A Nokia N-Gage emulator for the N-Gage (NEM-4) and the N-Gage QD (RH-29), running Symbian OS 6.1 / Series 60 v1. It boots the genuine system ROM on an emulated ARM processor and emulates the phone hardware underneath.
 
 [![Screenshot PTG](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-ptg.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-ptg.png?raw=true "Screenshot PTG")
 
@@ -15,6 +15,7 @@ It boots to the home screen and runs games from a memory card.
 | ARM9 processor (ARM, Thumb, MMU) | Done; cycle counts measured on a real N-Gage |
 | Caches, write buffer, RAM and flash timing | Done; measured on a real N-Gage |
 | Timers and interrupts | Done |
+| N-Gage QD | Boots V4.60 to the home screen and runs programs from a memory card; timing measured on a real QD |
 | Screen | Works |
 | Keypad | Works |
 | Memory card (MMC) | Works |
@@ -70,6 +71,15 @@ Obtain the official firmware package for the device you want to emulate:
 | `nem440.326` | Language pack | `ca1d2e809b2eced4fb2ebfabdc006563` |
 | `E403A400H450.USB` | Audio DSP firmware | `fdc81bed746245621f1e4cb677aac589` |
 
+For the N-Gage QD:
+
+| File | Role | MD5 |
+|---|---|---|
+| `RH2946.0C1` | MCU | `d75d37cb4a3cffe48c881c1754de5810` |
+| `RH2946.0S5` | Language pack (Spanish, Movistar) | `d65fdde7287947efb66cec137f1378e7` |
+
+Which phone the emulator is follows from the installed firmware. The QD has no audio DSP and needs no file for one.
+
 ```sh
 ngage-emu install <folder-containing-firmware>
 ngage-emu info
@@ -123,7 +133,7 @@ A phone stuck at a white screen because its drive C: will not mount can be reviv
 - [Releases](docs/RELEASING.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Accuracy and limitations](docs/ACCURACY.md)
-- [NEM-4 hardware facts](docs/HARDWARE.md)
+- [Hardware facts of the NEM-4 and the N-Gage QD](docs/HARDWARE.md)
 - [Flashing and the ngflash recovery tool](docs/FLASHING.md)
 - [Known issues](docs/KNOWN-ISSUES.md)
 - [Pulse analysis](docs/PULSE.md)

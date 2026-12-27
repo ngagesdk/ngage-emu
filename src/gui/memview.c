@@ -17,20 +17,25 @@ typedef struct Place
     const char *name;
     int virt;
     Uint32 addr;
+    int models; /* bits by NgModelId */
 } Place;
+
+#define ON_NEM4 (1 << NG_MODEL_NEM4)
+#define ON_RH29 (1 << NG_MODEL_RH29)
+#define ON_BOTH (ON_NEM4 | ON_RH29)
 
 /* docs/HARDWARE.md, "Memory map" */
 static const Place places[] = {
-    { "SDRAM, 16 MB", 0, 0x0A000000u },
-    { "SDRAM: page directory", 0, 0x0A074000u },
-    { "Flash 1: first part of the ROM", 0, 0x00000000u },
-    { "Flash 2: second part of the ROM", 0, 0x02000000u },
-    { "Flash 2: drive C", 0, 0x02400000u },
-    { "Flash 3: third part of the ROM", 0, 0x04000000u },
-    { "Flash 3: language pack", 0, 0x04730000u },
-    { "ROM as programs see it (virtual)", 1, 0x50000000u },
-    { "Exception vectors (virtual)", 1, 0x00000000u },
-    { "Page tables (virtual)", 1, 0x42000000u },
+    { "SDRAM, 16 MB", 0, 0x0A000000u, ON_BOTH },
+    { "SDRAM: page directory", 0, 0x0A074000u, ON_BOTH },
+    { "Flash 1: first part of the ROM", 0, 0x00000000u, ON_BOTH },
+    { "Flash 2: second part of the ROM", 0, 0x02000000u, ON_BOTH },
+    { "Flash 2: drive C", 0, 0x02400000u, ON_BOTH },
+    { "Flash 3: third part of the ROM", 0, 0x04000000u, ON_NEM4 },
+    { "Flash 3: language pack", 0, 0x04730000u, ON_NEM4 },
+    { "ROM as programs see it (virtual)", 1, 0x50000000u, ON_BOTH },
+    { "Exception vectors (virtual)", 1, 0x00000000u, ON_BOTH },
+    { "Page tables (virtual)", 1, 0x42000000u, ON_BOTH },
 };
 
 static void go(GuiApp *a, int virt, Uint32 addr)
@@ -399,7 +404,7 @@ void gui_memory_tab(GuiApp *a)
     if (nk_combo_begin_label(ctx, "Go to a known place", nk_vec2(300, 330))) {
         nk_layout_row_dynamic(ctx, 24, 1);
         for (i = 0; i < (int)SDL_arraysize(places); i++) {
-            if (nk_combo_item_label(ctx, places[i].name, NK_TEXT_LEFT)) {
+            if ((places[i].models >> gui_client_model(&a->client)->id & 1) && nk_combo_item_label(ctx, places[i].name, NK_TEXT_LEFT)) {
                 go(a, places[i].virt, places[i].addr);
                 m->selected = 0;
             }

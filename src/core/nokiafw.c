@@ -22,22 +22,48 @@ static u8 sum8(const u8 *p, size_t n)
     return s;
 }
 
-long ng_flash_image_offset(u32 pa)
+/* Checks a chunk {0x20, BE u32 length, 0xFF - sum of the length bytes, data}
+ * of the Bluetooth module's firmware at p, of which got bytes of total are
+ * there already, and copies it into bt if set. Returns its length, 0 if it is
+ * damaged. */
+static u32 bt_chunk(const u8 *f, size_t size, size_t p, u32 got, u32 total, u8 *bt)
 {
-    u32 chip = pa / NG_FLASH_CHIP_STRIDE, off = pa % NG_FLASH_CHIP_STRIDE;
-    if (chip >= NG_FLASH_CHIPS || off >= NG_FLASH_CHIP_SIZE) {
-        return -1;
+    u32 len;
+    if (p + 6 > size || f[p] != 0x20 || (u8)(0xFF - sum8(f + p + 1, 4)) != f[p + 5]) {
+        return 0;
     }
-    return (long)(chip * NG_FLASH_CHIP_SIZE + off);
+    len = be(f + p + 1, 4);
+    if (len > size - p - 6 || len > total - got) {
+        return 0;
+    }
+    if (bt && got + len <= NG_BT_FW_MAX) {
+        memcpy(bt + got, f + p + 6, len);
+    }
+    return len;
 }
 
-/* Walks the file; with image set, writes the data blocks into it. */
-/* With bt set, also copies the 0x25 block's data (the Bluetooth module's
- * firmware) into it: at most NG_BT_FW_MAX bytes. */
-static int walk(const u8 *f, size_t size, NgFwInfo *info, u8 *image, u8 *bt, char *err, int errlen)
+/* Which models have flash at pa to pa + len - 1, as a bit each. */
+static unsigned models_with(u32 pa, u32 len)
+{
+    unsigned fit = 0;
+    int i;
+    for (i = 0; i < NG_MODEL_COUNT; i++) {
+        long off = ng_model_offset(ng_model((NgModelId)i), pa);
+        if (len && off >= 0 && ng_model_offset(ng_model((NgModelId)i), pa + len - 1) == off + (long)len - 1) {
+            fit |= 1u << i;
+        }
+    }
+    return fit;
+}
+
+/* Walks the file; with image set, writes the data blocks into it, a flash
+ * image of model hw. With bt set, also copies the Bluetooth module's firmware
+ * into it: at most NG_BT_FW_MAX bytes. */
+static int walk(const u8 *f, size_t size, NgFwInfo *info, const NgModel *hw, u8 *image, u8 *bt, char *err, int errlen)
 {
     size_t p, end;
-    u32 i, count;
+    u32 i, count, bt_got = 0;
+    unsigned fit = (1u << NG_MODEL_COUNT) - 1u;
     memset(info, 0, sizeof *info);
     if (size < 9 || f[0] != 0xA2) {
         snprintf(err, (size_t)errlen, "not a Nokia firmware file (it does not start with A2)");
@@ -77,25 +103,33 @@ static int walk(const u8 *f, size_t size, NgFwInfo *info, u8 *image, u8 *bt, cha
             total = be(f + p + 6, 4);
             p += 15;
             while (got < total) {
-                u32 len;
-                if (p + 6 > size || f[p] != 0x20) {
+                u32 len = bt_chunk(f, size, p, got, total, bt);
+                if (!len) {
                     goto bad;
-                }
-                if ((u8)(0xFF - sum8(f + p + 1, 4)) != f[p + 5]) {
-                    goto bad;
-                }
-                len = be(f + p + 1, 4);
-                if (len > size - p - 6 || len > total - got) {
-                    goto bad;
-                }
-                if (bt && got + len <= NG_BT_FW_MAX) {
-                    memcpy(bt + got, f + p + 6, len);
                 }
                 p += 6 + (size_t)len;
                 got += len;
             }
+            bt_got = got;
             info->has_loader = 1;
             info->bt_size = total;
+        } else if (f[p] == 0x21) {
+            if (p + 6 > size) {
+                goto truncated;
+            }
+            if (info->has_loader || (u8)(0xFF - sum8(f + p + 1, 4)) != f[p + 5]) {
+                goto bad;
+            }
+            info->has_loader = 1;
+            info->bt_size = be(f + p + 1, 4);
+            p += 6;
+        } else if (f[p] == 0x20) {
+            u32 len = bt_chunk(f, size, p, bt_got, info->bt_size, bt);
+            if (!len) {
+                goto bad;
+            }
+            p += 6 + (size_t)len;
+            bt_got += len;
         } else if (f[p] == 0x14) {
             u32 pa, len;
             long off;
@@ -114,13 +148,17 @@ static int walk(const u8 *f, size_t size, NgFwInfo *info, u8 *image, u8 *bt, cha
                 snprintf(err, (size_t)errlen, "the data of the block for %08X is damaged (checksum)", pa);
                 return 0;
             }
-            off = ng_flash_image_offset(pa);
-            if (len == 0 || off < 0 || ng_flash_image_offset(pa + len - 1) != off + (long)len - 1) {
+            if (!models_with(pa, len)) {
                 snprintf(err, (size_t)errlen, "a block for %08X-%08X lies outside the N-Gage's flash",
                          pa, pa + len - 1);
                 return 0;
             }
-            if (image) {
+            fit &= models_with(pa, len);
+            if (!fit) {
+                snprintf(err, (size_t)errlen, "the block for %08X does not belong to the same model as the others", pa);
+                return 0;
+            }
+            if (image && (off = ng_model_offset(hw, pa)) >= 0 && ng_model_offset(hw, pa + len - 1) >= 0) {
                 memcpy(image + off, f + p + 10, len);
             }
             info->blocks++;
@@ -135,6 +173,14 @@ static int walk(const u8 *f, size_t size, NgFwInfo *info, u8 *image, u8 *bt, cha
         snprintf(err, (size_t)errlen, "the file holds no flash data");
         return 0;
     }
+    if (bt_got != info->bt_size) {
+        goto truncated;
+    }
+    for (i = 0; i < NG_MODEL_COUNT; i++) {
+        if (fit == 1u << i) {
+            info->hw = ng_model((NgModelId)i);
+        }
+    }
     return 1;
 truncated:
     snprintf(err, (size_t)errlen, "the file is cut short");
@@ -146,21 +192,21 @@ bad:
 
 int ng_fw_check(const u8 *file, size_t size, NgFwInfo *info, char *err, int errlen)
 {
-    return walk(file, size, info, NULL, NULL, err, errlen);
+    return walk(file, size, info, NULL, NULL, NULL, err, errlen);
 }
 
-void ng_fw_apply(const u8 *file, size_t size, u8 *image)
+void ng_fw_apply(const u8 *file, size_t size, const NgModel *hw, u8 *image)
 {
     NgFwInfo info;
     char err[160];
-    walk(file, size, &info, image, NULL, err, (int)sizeof err);
+    walk(file, size, &info, hw, image, NULL, err, (int)sizeof err);
 }
 
 u32 ng_fw_bt_firmware(const u8 *file, size_t size, u8 *out)
 {
     NgFwInfo info;
     char err[160];
-    if (!walk(file, size, &info, NULL, out, err, (int)sizeof err) || info.bt_size > NG_BT_FW_MAX) {
+    if (!walk(file, size, &info, NULL, NULL, out, err, (int)sizeof err) || info.bt_size > NG_BT_FW_MAX) {
         return 0;
     }
     return info.bt_size;

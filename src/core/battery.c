@@ -105,7 +105,7 @@ static void settle(NgBattery *b, NgSense *sense)
     }
     sense->charger = b->charger;
     sense->adc[NG_ADC_VBAT] = ng_battery_raw(b->mv);
-    ng_asic_sense_defaults(&fixed);
+    ng_asic_sense_defaults(&fixed, sense->model);
     sense->adc[NG_ADC_VCHAR] = fixed.adc[NG_ADC_VCHAR];
     sense->adc[NG_ADC_ICHAR] = fixed.adc[NG_ADC_ICHAR];
     if (b->charger) {
@@ -297,7 +297,7 @@ int ng_battery_set(NgBattery *b, NgSense *sense, const char *text, char *err, in
     if (off) {
         if (b->on) {
             NgSense fixed;
-            ng_asic_sense_defaults(&fixed);
+            ng_asic_sense_defaults(&fixed, sense->model);
             sense->adc[NG_ADC_VBAT] = fixed.adc[NG_ADC_VBAT];
             sense->adc[NG_ADC_VCHAR] = fixed.adc[NG_ADC_VCHAR];
             sense->adc[NG_ADC_ICHAR] = fixed.adc[NG_ADC_ICHAR];
@@ -318,6 +318,6 @@ int ng_battery_check(const char *text, char *err, int errlen)
     NgBattery b;
     NgSense sense;
     ng_battery_init(&b);
-    ng_asic_sense_defaults(&sense);
+    ng_asic_sense_defaults(&sense, ng_model(NG_MODEL_NEM4));
     return ng_battery_set(&b, &sense, text, err, errlen);
 }

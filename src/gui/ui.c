@@ -367,7 +367,7 @@ static void readings_now(const GuiApp *a, NgSense *s)
         *s = a->client.sense;
         return;
     }
-    ng_asic_sense_defaults(s);
+    ng_asic_sense_defaults(s, gui_client_model(&a->client));
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         if (a->opt.adc[i] >= 0) {
             s->adc[i] = (u16)a->opt.adc[i];
@@ -594,7 +594,7 @@ static void keep_readings(GuiApp *a)
     NgSense usual;
     int i;
     SDL_zero(usual);
-    ng_asic_sense_defaults(&usual);
+    ng_asic_sense_defaults(&usual, gui_client_model(&a->client));
     for (i = 0; i < (int)NG_ADC_CHANNELS; i++) {
         a->opt.adc[i] = a->client.sense.adc[i] == usual.adc[i] ? -1 : a->client.sense.adc[i];
     }

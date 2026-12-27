@@ -44,6 +44,7 @@
 #define CHANGES_FILE  "FLASH-CHANGES.BIN"
 #define CHANGES_MAGIC "NGFLCHG1"
 #define CHANGES_BLOCK 0x10000u
+#define ROM_DUMP_MAX  0x00800000u /* of a SYM.ROM dump: the NEM-4's first chip */
 /* The audio DSP's flash image, as installed (adsp.h). */
 #define ADSP_FILE "ADSP.USB"
 #define IMEI_FILE "IMEI.txt"
@@ -1127,6 +1128,7 @@ static int install_firmware(Input *in, int n)
     char err[160], *dst;
     int i, mcu = -1, packs = 0, replacing;
     u8 *image;
+    const NgModel *hw = NULL;
     NgRomInfo ri;
     for (i = 0; i < n; i++) {
         if (!in[i].fw.has_loader) {
@@ -1141,11 +1143,27 @@ static int install_firmware(Input *in, int n)
         mcu = i;
     }
     if (mcu < 0) {
-        fprintf(stderr, "the MCU file is missing (for V4.03: nem440.3c1)\n");
+        fprintf(stderr, "the MCU file is missing (for V4.03: nem440.3c1, for the QD's V4.60: RH2946.0C1)\n");
+        return 1;
+    }
+    for (i = 0; i < n; i++) {
+        if (!in[i].fw.hw) {
+            continue;
+        }
+        if (hw && in[i].fw.hw != hw) {
+            fprintf(stderr, "%s is for the %s (%s), but the files before it are for the %s (%s)\n", in[i].path,
+                    in[i].fw.hw->name, in[i].fw.hw->type, hw->name, hw->type);
+            return 1;
+        }
+        hw = in[i].fw.hw;
+    }
+    if (!hw) {
+        fprintf(stderr, "%s does not show which N-Gage it is for\n", in[mcu].path);
         return 1;
     }
     if (!packs) {
-        fprintf(stderr, "the language pack is missing (for V4.03: nem440.326); the phone needs both\n");
+        fprintf(stderr, "the language pack is missing (for V4.03: nem440.326, for the QD's V4.60: RH2946.0S5); "
+                        "the phone needs both\n");
         return 1;
     }
     image = (u8 *)malloc(NG_FLASH_IMAGE_SIZE);
@@ -1156,10 +1174,10 @@ static int install_firmware(Input *in, int n)
     memset(image, 0xFF, NG_FLASH_IMAGE_SIZE);
     /* The phone is flashed with the MCU file first; the language pack
      * then replaces some of its blocks. */
-    ng_fw_apply(in[mcu].data, in[mcu].size, image);
+    ng_fw_apply(in[mcu].data, in[mcu].size, hw, image);
     for (i = 0; i < n; i++) {
         if (i != mcu) {
-            ng_fw_apply(in[i].data, in[i].size, image);
+            ng_fw_apply(in[i].data, in[i].size, hw, image);
         }
     }
     if (ng_fw_decode(image, err, (int)sizeof err) < 0) {
@@ -1167,7 +1185,7 @@ static int install_firmware(Input *in, int n)
         free(image);
         return 1;
     }
-    if (!ng_rom_parse_header(image, NG_FLASH_CHIP_SIZE, &ri, err, sizeof err)) {
+    if (!ng_rom_parse_header(image, NG_FLASH_IMAGE_SIZE, &ri, err, sizeof err)) {
         fprintf(stderr, "these files do not make an N-Gage system ROM: %s\n", err);
         free(image);
         return 1;
@@ -1207,7 +1225,7 @@ static int install_firmware(Input *in, int n)
         printf("%s %s (%s, %lu blocks)\n", i == mcu ? "MCU file     " : "language pack",
                in[i].path, in[i].fw.name, (unsigned long)in[i].fw.blocks);
     }
-    printf("installed the flash of all three chips\n  -> %s\n", dst);
+    printf("installed the flash of the %s (%s), %d chips\n  -> %s\n", hw->name, hw->type, hw->chips, dst);
     print_info(&ri);
     SDL_free(dst);
     return 0;
@@ -1318,7 +1336,7 @@ static int cmd_install(int argc, char **argv, int require_main)
     if (!code) {
         if (have_adsp) {
             code = install_adsp(&adsp);
-        } else {
+        } else if (!in[0].fw.hw || in[0].fw.hw->has_adsp) {
             note_missing_adsp();
         }
     }
@@ -1460,7 +1478,7 @@ static u8 *load_installed_flash(int *from_rom)
     image = (u8 *)SDL_malloc(NG_FLASH_IMAGE_SIZE);
     if (image) {
         memset(image, 0xFF, NG_FLASH_IMAGE_SIZE);
-        memcpy(image, data, size < NG_FLASH_CHIP_SIZE ? size : NG_FLASH_CHIP_SIZE);
+        memcpy(image, data, size < ROM_DUMP_MAX ? size : ROM_DUMP_MAX);
         *from_rom = 1;
     }
     SDL_free(data);
@@ -1800,7 +1818,7 @@ static int cmd_info(void)
     if (!image) {
         return 1;
     }
-    if (!ng_rom_parse_header(image, NG_FLASH_CHIP_SIZE, &ri, err, sizeof err)) {
+    if (!ng_rom_parse_header(image, NG_FLASH_IMAGE_SIZE, &ri, err, sizeof err)) {
         fprintf(stderr, "the installed firmware is damaged: %s\n", err);
         SDL_free(image);
         return 1;
@@ -1867,7 +1885,6 @@ static void save_flash_changes(NgMachine *m, const u8 *installed)
     u8 *out = (u8 *)malloc(head + rec * (NG_FLASH_IMAGE_SIZE / CHANGES_BLOCK));
     size_t n = head;
     u32 off;
-    int i;
     if (!path || !out) {
         SDL_free(path);
         free(out);
@@ -1877,9 +1894,9 @@ static void save_flash_changes(NgMachine *m, const u8 *installed)
     for (off = 0; off < NG_FLASH_IMAGE_SIZE; off += CHANGES_BLOCK) {
         const NgFlash *f;
         const u8 *now;
-        i = (int)(off / NG_FLASH_CHIP_SIZE);
-        f = &m->flash[i];
-        now = f->ram ? f->ram + (off % NG_FLASH_CHIP_SIZE) : m->rom + off;
+        u32 at;
+        f = &m->flash[ng_model_chip(m->model, off, &at)];
+        now = f->ram ? f->ram + at : m->rom + off;
         if (!memcmp(now, installed + off, CHANGES_BLOCK)) {
             continue;
         }
@@ -1905,7 +1922,8 @@ static void save_flash_changes(NgMachine *m, const u8 *installed)
 /* Writes the LCD picture to a BMP file. */
 static void save_screenshot(NgMachine *m, const char *path)
 {
-    SDL_Surface *s = SDL_CreateSurfaceFrom(NG_LCD_W, NG_LCD_H, SDL_PIXELFORMAT_XRGB4444,
+    SDL_Surface *s = SDL_CreateSurfaceFrom(NG_LCD_W, NG_LCD_H,
+                                           m->model->lcd_bits == 16 ? SDL_PIXELFORMAT_RGB565 : SDL_PIXELFORMAT_XRGB4444,
                                            m->framebuffer, NG_LCD_W * 2);
     if (!s || !SDL_SaveBMP(s, path)) {
         fprintf(stderr, "cannot save %s: %s\n", path, SDL_GetError());
@@ -2323,8 +2341,12 @@ static int cmd_run(int argc, char **argv)
         ng_log(NG_LOG_WARN, "running a SYM.ROM dump: only the first flash chip is filled; "
                             "install the firmware files for a complete phone");
     }
-    m->adsp_real = load_installed_adsp(m) && !adsp_stand_in;
-    ng_log(NG_LOG_INFO, m->adsp_real ? "the audio DSP runs its firmware" : "a stand-in answers for the audio DSP");
+    if (m->model->has_adsp) {
+        m->adsp_real = load_installed_adsp(m) && !adsp_stand_in;
+        ng_log(NG_LOG_INFO, m->adsp_real ? "the audio DSP runs its firmware" : "a stand-in answers for the audio DSP");
+    } else {
+        ng_log(NG_LOG_INFO, "the %s has no audio DSP", m->model->name);
+    }
     m->cdsp_real = cdsp_real;
     if (cdsp_real) {
         ng_log(NG_LOG_INFO, "the cellular DSP runs its own program");

@@ -56,6 +56,7 @@ typedef struct GuiClient
     char run[16]; /* "running" and so on, monitor.h */
     Uint64 cycles, ticks;
     unsigned long hz;
+    const NgModel *model; /* of the phone, the last one's when none runs; NULL: never known */
     Uint32 reg[18];
     NgSense sense;
     NgBattery battery;
@@ -101,6 +102,8 @@ int gui_client_poll(GuiClient *c);
 /* Requests; 0 when not connected or too many are waiting for an answer. */
 int gui_client_status(GuiClient *c);
 int gui_client_regs(GuiClient *c);
+/* The phone's model, the NEM-4 when none has been heard of. */
+const NgModel *gui_client_model(const GuiClient *c);
 int gui_client_sense(GuiClient *c);
 int gui_client_mem(GuiClient *c, int virt, Uint32 addr, int len);
 int gui_client_poke(GuiClient *c, int virt, Uint32 addr, const Uint8 *data, int len);

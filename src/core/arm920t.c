@@ -359,8 +359,9 @@ static inline void wr_host(u8 *p, u32 v, int size)
  * physical address bits 23:22, each with its own open row (stores and the
  * page directory's uncached reads did not disturb each other's rows).
  *
- * Flash [DEV]: a line fill takes 46, an uncached word read 27, a halfword
- * or byte 24, sequential or not (cpu12.txt).
+ * Flash [DEV]: a line fill takes 46 on the NEM-4 and 43 on the RH-29
+ * (model.c), an uncached word read 27, a halfword or byte 24, sequential or
+ * not (cpu12.txt), on both.
  *
  * Fetches without the I-cache [DEV: cpu12.txt]: one uncached read an
  * instruction, and two more for each jump, which drops the two instructions
@@ -374,9 +375,7 @@ static inline void wr_host(u8 *p, u32 v, int size)
  * and take a number of ticks by block (the region's or io_ticks). The core
  * goes on before that, and the bus rests after it; see io_access. */
 #define MEM_LINE_FILL_SDRAM 20  /* [DEV] 21.2 with the LDR's own cycle */
-#define MEM_LINE_FILL_FLASH 46  /* [DEV] 47 with the LDR's own cycle */
 #define MEM_IFILL_SDRAM     17  /* [DEV] instruction fetch: 16.3-17.7 a line */
-#define MEM_IFILL_FLASH     67  /* [DEV] instruction fetch from the ROM: 68 a line */
 #define MEM_WRITE_BACK      33  /* [DEV] a dirty victim before a fill */
 #define MEM_SDRAM_READ      13  /* [DEV] uncached word; 14 with the LDR */
 #define MEM_SDRAM_READ_SUB  12  /* [DEV] uncached byte or halfword */
@@ -576,7 +575,7 @@ static void line_fill(ArmCpu *c, const NgRegion *r, u32 pa, int victim_dirty, in
                           (sdram_row(&c->mem, pa) ? MEM_SDRAM_ROW_READ : 0);
         break;
     case NG_MEM_FLASH:
-        c->insn_cycles += insn ? MEM_IFILL_FLASH : MEM_LINE_FILL_FLASH;
+        c->insn_cycles += insn ? r->ifill : r->fill;
         if (r->uses) {
             ++*r->uses;
         }
@@ -1503,7 +1502,7 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 if (c->rom_hle && (c->pc & ~0xFFFu) == 0x58000000u) {
                     u32 off = c->pc & 0xFFFu;
                     c->bus->effects++;
-                    if (off >= 0xCF4u && off <= 0xF38u &&
+                    if (((off >= 0xCF4u && off <= 0xF38u) || off == 0x908u) &&
                         c->rom_hle(c, c->rom_hle_ctx, off)) {
                         c->cycles += (u64)(c->insn_cycles > 0 ? c->insn_cycles : 1);
                         if (c->stop) {

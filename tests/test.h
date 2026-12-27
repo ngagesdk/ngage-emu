@@ -27,6 +27,7 @@ void test_cpu(void);
 void test_monitor(void);
 void test_fault(void);
 void test_battery(void);
+void test_model(void);
 void test_gprs(void);
 void test_mmu(void);
 void test_mem(void);

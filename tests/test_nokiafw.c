@@ -58,26 +58,58 @@ static size_t make_file(u8 *f, u32 pa)
     return p;
 }
 
+/* One 4-byte chunk of a Bluetooth module's firmware. */
+static size_t put_chunk(u8 *f, const char *data)
+{
+    f[0] = 0x20;
+    put_be(f + 1, 4, 4);
+    f[5] = 0xFF - 4;
+    memcpy(f + 6, data, 4);
+    return 10;
+}
+
+/* The same as the RH-29's MCU file has it: the length alone, then the chunks
+ * between the data blocks. */
+static size_t make_file_qd(u8 *f, u32 pa)
+{
+    u8 old[128];
+    size_t n = make_file(old, pa), p = 16;
+    memcpy(f, old, p); /* the header */
+    f[p++] = 0x21;
+    p += put_be(f + p, 8, 4);
+    f[p++] = 0xFF - 8;
+    p += put_chunk(f + p, "LOAD");
+    memcpy(f + p, old + n - 16, 16); /* the data block */
+    p += 16;
+    p += put_chunk(f + p, "MORE");
+    return p;
+}
+
 void test_nokiafw(void)
 {
+    static u8 bt[NG_BT_FW_MAX];
     u8 f[128];
     char err[96];
     NgFwInfo info;
     u8 *image = (u8 *)malloc(NG_FLASH_IMAGE_SIZE);
+    const NgModel *nem = ng_model(NG_MODEL_NEM4), *qd = ng_model(NG_MODEL_RH29);
     size_t n = make_file(f, 0x02000010u);
 
-    CHECK_EQ("chip 1 offset", ng_flash_image_offset(0x02000010u), (long)NG_FLASH_CHIP_SIZE + 0x10);
-    CHECK_EQ("no chip 3", ng_flash_image_offset(0x06000000u), -1);
-    CHECK_EQ("past a chip", ng_flash_image_offset(0x00800000u), -1);
+    CHECK_EQ("chip 1 offset", ng_model_offset(nem, 0x02000010u), 0x00800010);
+    CHECK_EQ("no chip 3", ng_model_offset(nem, 0x06000000u), -1);
+    CHECK_EQ("past a chip", ng_model_offset(nem, 0x00800000u), -1);
+    CHECK_EQ("QD's chip 0", ng_model_offset(qd, 0x00FF0000u), 0x00FF0000);
+    CHECK_EQ("QD's chip 1", ng_model_offset(qd, 0x02400000u), 0x01400000);
+    CHECK_EQ("QD has no chip 2", ng_model_offset(qd, 0x04000000u), -1);
     CHECK_EQ("good file", ng_fw_check(f, n, &info, err, sizeof err), 1);
     CHECK_EQ("has loader", info.has_loader, 1);
     CHECK_EQ("one block", info.blocks, 1);
     CHECK_EQ("name", strcmp(info.name, "TEST"), 0);
     if (image) {
         memset(image, 0xFF, NG_FLASH_IMAGE_SIZE);
-        ng_fw_apply(f, n, image);
-        CHECK_EQ("written", image[NG_FLASH_CHIP_SIZE + 0x10 + 5], 6);
-        CHECK_EQ("rest erased", image[NG_FLASH_CHIP_SIZE + 0x10 + 6], 0xFF);
+        ng_fw_apply(f, n, nem, image);
+        CHECK_EQ("written", image[0x00800010 + 5], 6);
+        CHECK_EQ("rest erased", image[0x00800010 + 6], 0xFF);
         CHECK_EQ("no coded area", ng_fw_decode(image, err, sizeof err), 0);
         {
             /* V4.03's ROM header words at 0x174, and the first coded words
@@ -110,8 +142,24 @@ void test_nokiafw(void)
     CHECK_EQ("data damaged", ng_fw_check(f, n, &info, err, sizeof err), 0);
     f[n - 1] ^= 1;
     CHECK_EQ("cut short", ng_fw_check(f, n - 1, &info, err, sizeof err), 0);
-    n = make_file(f, 0x007FFFFCu);
+    n = make_file(f, 0x01FFFFFCu);
+    CHECK_EQ("outside every chip", ng_fw_check(f, n, &info, err, sizeof err), 0);
+    n = make_file(f, 0x027FFFFCu);
     CHECK_EQ("crosses a chip end", ng_fw_check(f, n, &info, err, sizeof err), 0);
+    n = make_file(f, 0x00010000u);
+    CHECK_EQ("either model", ng_fw_check(f, n, &info, err, sizeof err), 1);
+    CHECK_EQ("model open", info.hw == NULL, 1);
+    n = make_file(f, 0x007FFFFCu);
+    CHECK_EQ("in the QD's larger chip", ng_fw_check(f, n, &info, err, sizeof err), 1);
+    CHECK_EQ("a QD's file", info.hw == qd, 1);
+    n = make_file(f, 0x04000000u);
+    CHECK_EQ("in the third chip", ng_fw_check(f, n, &info, err, sizeof err), 1);
+    CHECK_EQ("a NEM-4's file", info.hw == nem, 1);
+    n = make_file_qd(f, 0x00F00000u);
+    CHECK_EQ("interleaved Bluetooth firmware", ng_fw_check(f, n, &info, err, sizeof err), 1);
+    CHECK_EQ("its size", info.bt_size, 8);
+    CHECK_EQ("its bytes", ng_fw_bt_firmware(f, n, bt) == 8 && !memcmp(bt, "LOADMORE", 8), 1);
+    CHECK_EQ("its chunk missing", ng_fw_check(f, n - 10, &info, err, sizeof err), 0);
     f[0] = 0x00;
     CHECK_EQ("not firmware", ng_fw_check(f, n, &info, err, sizeof err), 0);
 }

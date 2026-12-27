@@ -8,6 +8,7 @@
 #define KEY_COUNT 128
 #define KEY_BYTES 9
 #define KEY_STEP  12
+#define KEY_SPAN  0x00800000u /* where in the flash image to look */
 
 static u32 rol(u32 x, int n)
 {
@@ -102,7 +103,7 @@ static int key_table(const u8 *p)
 
 int ng_nokiadat_mid(const u8 *flash, size_t size, const u8 dat[NG_NOKIADAT_SIZE], const u8 cid[16], u8 *mid)
 {
-    size_t span = size < NG_FLASH_CHIP_SIZE ? size : NG_FLASH_CHIP_SIZE, at;
+    size_t span = size < KEY_SPAN ? size : KEY_SPAN, at;
     int tables = 0, m;
     u8 in[1 + 6 + KEY_BYTES], h[20];
     if (span < KEY_COUNT * KEY_STEP) {

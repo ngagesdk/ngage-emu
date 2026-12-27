@@ -410,7 +410,7 @@ static int io_read(void *ctx, u16 p, u16 *v)
     *v = d->io[p];
     switch (p) {
     case 0x5800:
-        *v = 0x0082;
+        *v = d->chip_rev;
         break;
     case 0x8072:
         *v = (u16)tdma(d);
@@ -608,6 +608,7 @@ int ng_cdsp_start(NgCdsp *d, const u8 *dspmem, u32 size, const u8 *flash, u32 fl
     d->flash = flash;
     d->flash_size = flash_size;
     d->hz = hz;
+    d->chip_rev = 0x0082;
     c55x_init(&d->cpu, d->ram, NULL, 0);
     c55x_rev1(&d->cpu, NG_CDSP_RAM_WORDS);
     d->cpu.io_ctx = d;

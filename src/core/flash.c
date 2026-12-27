@@ -41,7 +41,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FLASH_PART_SIZE 0x00800000u
+/* The NEM-4's part, for a flash mapped without a description of its own. */
+static const NgFlashPart part_64mbit = {
+    "flash", 0, 0x00800000u, 0, 0x00200000u, 0x00004000u, 400000u, 400000u, 5000000u, 46, 67, 0, { 0x0001, 0x257E, 0x2502, 0x2500, 0x0040 }, 0
+};
 
 /* The sectors a sector erase (0x30) clears. [DS] The Am29BDS643G has 126
  * sectors of 32 Kwords (64 KB) and eight boot sectors of 8 Kwords (16 KB);
@@ -57,24 +60,22 @@
  * top 64 KB, so that is the layout here. With the data sheet's eight, a
  * C: that filled up programmed over the old data in 0x7E4000-0x7EFFFF and
  * the phone hung in the driver's FIQ handler. */
-#define FLASH_SECTOR      0x00010000u
-#define FLASH_BOOT_SECTOR 0x00004000u
-#define FLASH_BOOT_START  (FLASH_PART_SIZE - 4u * FLASH_BOOT_SECTOR)
+#define FLASH_SECTOR 0x00010000u
 
-/* [DS] Sector erase time, typical (data sheet "Erase and Programming
- * Performance": 0.4 s typical, 5 s maximum, per 32 Kword sector). */
-#define FLASH_ERASE_US 400000u
+/* [DS] The sector erase times are in the part's description: 0.4 s typical
+ * and 5 s maximum for the Am29BDS643G (data sheet "Erase and Programming
+ * Performance", per 32 Kword sector). */
 
 /* [DS] Word programming time, typical ("Erase and Programming
  * Performance": 11.5 us typical, 210 us maximum, excluding the command
  * cycles), in nanoseconds. */
 #define FLASH_PROGRAM_NS 11500u
 
-/* [DS] The longest a program and an erase may take (same table). [HYP] A
+/* [DS] The longest a program may take (same table, and the same in the data
+ * sheet of the RH-29's Samsung parts, as is the typical time). [HYP] A
  * sector that fails sets DQ5 then: the "internal pulse count limit" itself is
  * not given. */
 #define FLASH_PROGRAM_MAX_NS 210000u
-#define FLASH_ERASE_MAX_US   5000000u
 
 /* [DS] How long a protected sector gives status before the bank reads the
  * array again, unchanged (DQ7, DQ6). */
@@ -85,29 +86,53 @@
  * information); an erase makes only its own bank read status, the others
  * still read the array (simultaneous read/write). On the NEM-4 the C:
  * drive fills the two upper banks of the chip at 0x02000000, the ROM code
- * the lower two. */
-#define FLASH_BANK 0x00200000u
-
-/* [ROM] Word 03: bit 0 must be clear for this part (see above). */
-#define BDS643_WORD3 0x0040u
+ * the lower two. The RH-29's chips have 16 banks each (model.c). */
+static u32 bank_of(const NgFlash *f, u32 off) { return off & ~(f->part->bank - 1u); }
 
 /* The size of the sector holding `off`. */
-static u32 sector_size(u32 off)
+static u32 sector_size(const NgFlash *f, u32 off)
 {
-    return off >= FLASH_BOOT_START ? FLASH_BOOT_SECTOR : FLASH_SECTOR;
+    return off >= f->part->size - FLASH_SECTOR ? f->part->boot : FLASH_SECTOR;
 }
 
 /* The first byte of the sector holding `off`. */
-static u32 sector_base(u32 off)
+static u32 sector_base(const NgFlash *f, u32 off)
 {
-    return off & ~(sector_size(off) - 1u);
+    return off & ~(sector_size(f, off) - 1u);
+}
+
+/* The number of the sector holding `off`. */
+static u32 sector_index(const NgFlash *f, u32 off)
+{
+    const u32 top = f->part->size - FLASH_SECTOR;
+    return off < top ? off / FLASH_SECTOR : top / FLASH_SECTOR + (off - top) / f->part->boot;
+}
+
+/* [DS] The RH-29's parts protect every sector at reset. 0x60 to any two
+ * addresses, then 0x60 to the sector with A6 high opens it, with A6 low
+ * protects it again; further third cycles do more sectors, 0xF0 ends it
+ * (K8S2815ET(B)C, "Block Protection & Unprotection"). [ROM] medint.pdd opens
+ * its drive's sectors with byte offset 0x84 (0x50380020), ENOS its settings'
+ * sector before a write and protects it after with 0x84 and 0 (flash
+ * 0x27AE6A). [HYP] 0 has A1 low, where the data sheet wants it high: only A6
+ * is looked at. */
+static void sector_open(NgFlash *f, u32 off, int open)
+{
+    const u32 n = sector_index(f, off);
+    if (n < NG_FLASH_SECTOR_MAX) {
+        f->open[n / 8] = (u8)((f->open[n / 8] & ~(1u << n % 8)) | (open ? 1u << n % 8 : 0u));
+    }
 }
 
 static int sector_state(const NgFlash *f, u32 off)
 {
+    const u32 n = sector_index(f, off);
     int i;
+    if (f->part->protects && n < NG_FLASH_SECTOR_MAX && !(f->open[n / 8] >> n % 8 & 1)) {
+        return NG_FLASH_LOCKED;
+    }
     for (i = 0; i < f->bad_n; i++) {
-        if (f->bad[i].sector == sector_base(off)) {
+        if (f->bad[i].sector == sector_base(f, off)) {
             return f->bad[i].what;
         }
     }
@@ -117,26 +142,26 @@ static int sector_state(const NgFlash *f, u32 off)
 void ng_flash_bad_sector(NgFlash *f, u32 off, int what)
 {
     if (f->bad_n < NG_FLASH_BAD_MAX) {
-        f->bad[f->bad_n].sector = sector_base(off);
+        f->bad[f->bad_n].sector = sector_base(f, off);
         f->bad[f->bad_n++].what = what;
     }
 }
 
-static u16 id_word(u32 w)
+static u16 id_word(const NgFlash *f, u32 w)
 {
     switch (w & 0xFFu) {
     case 0x00:
-        return 0x0001;
+        return f->part->id[0];
     case 0x01:
-        return 0x257E;
+        return f->part->id[1];
     case 0x02:
         return 0x0000; /* sector unlocked */
     case 0x03:
-        return BDS643_WORD3;
+        return f->part->id[4];
     case 0x0E:
-        return 0x2502;
+        return f->part->id[2];
     case 0x0F:
-        return 0x2500;
+        return f->part->id[3];
     default:
         return 0xFFFF;
     }
@@ -180,8 +205,7 @@ static int ensure_ram(NgFlash *f)
 /* The bank that holds off starts or stops to read status. */
 static void bank_changed(NgFlash *f, u32 off)
 {
-    off &= ~(FLASH_BANK - 1u);
-    ng_bus_part_changed(f->bus, f, off, FLASH_BANK);
+    ng_bus_part_changed(f->bus, f, bank_of(f, off), f->part->bank);
 }
 
 /* Ends the erase once its time is up. */
@@ -214,7 +238,7 @@ static u16 dq5(const NgFlash *f, u64 end)
 static int reads_program_status(NgFlash *f, u32 off)
 {
     program_update(f);
-    return f->programming && (off & ~(FLASH_BANK - 1u)) == (f->prog_off & ~(FLASH_BANK - 1u));
+    return f->programming && bank_of(f, off) == bank_of(f, f->prog_off);
 }
 
 /* [DS] Status word read from the programming bank (Table 12): DQ7 is the
@@ -236,7 +260,7 @@ static u16 program_status(NgFlash *f)
  * read 0 [HYP]. */
 static u16 erase_status(NgFlash *f, u32 off)
 {
-    int in_sector = sector_base(off) == f->erase_sector;
+    int in_sector = sector_base(f, off) == f->erase_sector;
     u16 s;
     if (f->suspended) {
         if (in_sector) {
@@ -260,9 +284,9 @@ static int reads_status(NgFlash *f, u32 off)
         return 0;
     }
     if (f->suspended) {
-        return sector_base(off) == f->erase_sector;
+        return sector_base(f, off) == f->erase_sector;
     }
-    return (off & ~(FLASH_BANK - 1u)) == (f->erase_sector & ~(FLASH_BANK - 1u));
+    return bank_of(f, off) == bank_of(f, f->erase_sector);
 }
 
 static u32 flash_read(void *ctx, u32 off, int size)
@@ -307,7 +331,7 @@ static u32 flash_read(void *ctx, u32 off, int size)
         if (((off >> 1) & 0xFFu) == 2u && sector_state(f, off) == NG_FLASH_LOCKED) {
             return 0x0001; /* [DS] sector lock verify */
         }
-        return id_word(off >> 1);
+        return id_word(f, off >> 1);
     }
     lo = array_word(f, off & ~1u);
     if (size == 1) {
@@ -336,7 +360,7 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
             return NULL;
         }
         if (f->programming) {
-            end = (off & ~(FLASH_BANK - 1u)) + FLASH_BANK;
+            end = bank_of(f, off) + f->part->bank;
             end = end > f->size ? f->size : end;
         }
     }
@@ -345,7 +369,7 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
         if (reads_status(f, off)) {
             return NULL;
         }
-        end = sector_base(off) + sector_size(off);
+        end = sector_base(f, off) + sector_size(f, off);
         if (end > f->size) {
             end = f->size;
         }
@@ -457,7 +481,9 @@ static void command(NgFlash *f, u32 off, u32 v, int size)
      * on this part. Lock changes are no-ops; the status is always ready. */
     if (f->cycle == 0) {
         if (v == 0x60) {
-            f->lock_setup = 1;
+            if (++f->lock_setup >= 3 && f->part->protects) {
+                sector_open(f, off, (off & 0x80u) != 0);
+            }
             return;
         } /* lock/config setup */
         if (f->lock_setup && (v == 0xD0 || v == 0x01 || v == 0x2F)) {
@@ -527,9 +553,10 @@ static void command(NgFlash *f, u32 off, u32 v, int size)
             memset(f->ram, 0xFF, f->size);
         } else if (v == 0x30) { /* sector erase */
             const int state = sector_state(f, off);
-            u32 s = sector_base(off), n = sector_size(off);
-            u32 us = state == NG_FLASH_LOCKED ? FLASH_LOCKED_ERASE_US : state ? FLASH_ERASE_MAX_US
-                                                                              : FLASH_ERASE_US;
+            u32 s = sector_base(f, off), n = sector_size(f, off);
+            const u32 typical = n == FLASH_SECTOR ? f->part->erase_us : f->part->boot_us;
+            u32 us = state == NG_FLASH_LOCKED ? FLASH_LOCKED_ERASE_US : state ? f->part->erase_max_us
+                                                                              : typical;
             /* [DS] An erase first programs the whole sector to 0. [HYP] One
              * that fails has got that far. */
             if (s < f->size && state != NG_FLASH_LOCKED) {
@@ -586,6 +613,7 @@ void ng_flash_reset(NgFlash *f)
     f->config = 0;
     f->status = 0;
     f->lock_setup = 0;
+    memset(f->open, 0, sizeof f->open);
     f->erasing = 0;
     f->suspended = 0;
     f->programming = 0;
@@ -604,7 +632,7 @@ void ng_flash_power_loss(NgFlash *f)
     /* The same run again falls the same way. */
     x = (u32)*f->now ^ f->base ^ 0x6D2B79F5u;
     if (f->erasing && sector_state(f, f->erase_sector) != NG_FLASH_LOCKED) {
-        u32 end = f->erase_sector + sector_size(f->erase_sector);
+        u32 end = f->erase_sector + sector_size(f, f->erase_sector);
         for (off = f->erase_sector; off < end && off < f->size; off++) {
             x = x * 1664525u + 1013904223u;
             f->ram[off] = (u8)(x >> 24);
@@ -641,10 +669,12 @@ void ng_flash_free(NgFlash *f)
 
 void ng_flash_map_mirror(NgFlash *f, const char *name, u32 base, int cost_n, int cost_s)
 {
-    NgRegion *r = ng_bus_map_io(f->bus, name, base, FLASH_PART_SIZE, flash_read, flash_write, f, cost_n, cost_s);
+    NgRegion *r = ng_bus_map_io(f->bus, name, base, f->part->size, flash_read, flash_write, f, cost_n, cost_s);
     if (r) {
         r->io_direct = flash_direct;
         r->kind = NG_MEM_FLASH;
+        r->fill = f->part->fill;
+        r->ifill = f->part->ifill;
         r->uses = &f->reads;
     }
 }
@@ -652,7 +682,14 @@ void ng_flash_map_mirror(NgFlash *f, const char *name, u32 base, int cost_n, int
 void ng_flash_map(NgFlash *f, NgBus *bus, const char *name, u32 base,
                   const u8 *array, u32 size, int cost_n, int cost_s)
 {
+    ng_flash_map_part(f, bus, &part_64mbit, name, base, array, size, cost_n, cost_s);
+}
+
+void ng_flash_map_part(NgFlash *f, NgBus *bus, const NgFlashPart *part, const char *name, u32 base,
+                       const u8 *array, u32 size, int cost_n, int cost_s)
+{
     NgRegion *r;
+    f->part = part;
     f->bus = bus;
     f->name = name;
     f->base = base;
@@ -661,12 +698,14 @@ void ng_flash_map(NgFlash *f, NgBus *bus, const char *name, u32 base,
         free(f->ram);
         f->ram = NULL;
     }
-    f->size = size > FLASH_PART_SIZE ? FLASH_PART_SIZE : size;
+    f->size = size > part->size ? part->size : size;
     ng_flash_reset(f);
-    r = ng_bus_map_io(bus, name, base, FLASH_PART_SIZE, flash_read, flash_write, f, cost_n, cost_s);
+    r = ng_bus_map_io(bus, name, base, part->size, flash_read, flash_write, f, cost_n, cost_s);
     if (r) {
         r->io_direct = flash_direct;
         r->kind = NG_MEM_FLASH;
+        r->fill = f->part->fill;
+        r->ifill = f->part->ifill;
         r->uses = &f->reads;
     }
 }

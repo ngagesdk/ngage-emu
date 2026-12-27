@@ -10,25 +10,29 @@
 #define NG_FLASH_H
 
 #include "bus.h"
+#include "model.h"
 
 /* What is wrong with a sector (fault.h). */
-#define NG_FLASH_LOCKED  1 /* protected: it takes no program or erase */
-#define NG_FLASH_FAILS   2 /* a program or erase in it never completes */
-#define NG_FLASH_BAD_MAX 16
+#define NG_FLASH_LOCKED     1 /* protected: it takes no program or erase */
+#define NG_FLASH_FAILS      2 /* a program or erase in it never completes */
+#define NG_FLASH_BAD_MAX    16
+#define NG_FLASH_SECTOR_MAX 512
 
 typedef struct NgFlash
 {
     NgBus *bus;
+    const NgFlashPart *part; /* size, banks and IDs */
     const char *name;
-    u32 base;        /* physical address of the part */
-    const u8 *array; /* initial contents (little-endian 16-bit words) */
-    u8 *ram;         /* writable overlay, allocated on first program/erase */
-    u32 size;        /* bytes of array present */
-    int cycle;       /* position in a command sequence */
-    int autoselect;  /* 1 while in autoselect (ID) mode */
-    u32 config;      /* burst configuration register (A12-A19) */
-    int status;      /* 1 while reads return the Intel ready status */
-    int lock_setup;  /* 1 after an Intel 0x60 lock/config setup */
+    u32 base;                         /* physical address of the part */
+    const u8 *array;                  /* initial contents (little-endian 16-bit words) */
+    u8 *ram;                          /* writable overlay, allocated on first program/erase */
+    u32 size;                         /* bytes of array present */
+    int cycle;                        /* position in a command sequence */
+    int autoselect;                   /* 1 while in autoselect (ID) mode */
+    u32 config;                       /* burst configuration register (A12-A19) */
+    int status;                       /* 1 while reads return the Intel ready status */
+    int lock_setup;                   /* 0x60 writes so far: an Intel lock/config setup, Samsung's protection command */
+    u8 open[NG_FLASH_SECTOR_MAX / 8]; /* a bit per sector the software unprotected (protects parts) */
     /* Embedded sector erase in progress (see flash.c). */
     const u64 *now;   /* CPU cycle counter; NULL = erase is instant */
     const u32 *hz;    /* CPU clock, to turn erase time into cycles */
@@ -58,8 +62,11 @@ typedef struct NgFlash
     u64 reads, writes;
 } NgFlash;
 
-/* Maps the part at `base` with room for 8 MB; `array` may be shorter (the
- * rest reads as erased, 0xFFFF). */
+/* Maps a part of the given kind at `base`, whatever base the kind names;
+ * `array` may be shorter than the part (the rest reads as erased, 0xFFFF). */
+void ng_flash_map_part(NgFlash *f, NgBus *bus, const NgFlashPart *part, const char *name, u32 base,
+                       const u8 *array, u32 size, int cost_n, int cost_s);
+/* The same with the NEM-4's 8 MB part. */
 void ng_flash_map(NgFlash *f, NgBus *bus, const char *name, u32 base,
                   const u8 *array, u32 size, int cost_n, int cost_s);
 /* Maps the part a second time at base, as a mirror: the same array and

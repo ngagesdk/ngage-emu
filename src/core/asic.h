@@ -16,6 +16,7 @@
 #include "bus.h"
 #include "cell.h"
 #include "mmc.h"
+#include "model.h"
 #include "simcard.h"
 #include "tone.h"
 
@@ -89,6 +90,7 @@ typedef struct NgTimer
 
 typedef struct NgSense
 {
+    const NgModel *model;           /* whose readings these are; NULL: the NEM-4's */
     u16 adc[NG_ADC_CHANNELS];       /* raw readings of the UEM's ADC */
     u32 adc_reads[NG_ADC_CHANNELS]; /* how often the phone took each */
     u16 zocus_ref, zocus_sample;    /* the current sensor's reference and sample */
@@ -106,6 +108,7 @@ typedef struct NgAsic
 {
     NgBus *bus;
     ArmCpu *cpu;
+    const NgModel *model; /* set before ng_asic_init */
     u32 memctl[NG_MEMCTL_SIZE / 4];
     u8 sram[NG_SRAM_SIZE]; /* on-chip RAM, see above */
     u8 dspmem[NG_DSPMEM_SIZE];
@@ -141,12 +144,15 @@ typedef struct NgAsic
     /* Display interface at 0x121200, see asic.c. */
     u32 lcd_cfg, lcd_ctrl, lcd_data;
     u64 lcd_words;                      /* data words sent, for the log */
-    u16 *lcd_fb;                        /* the panel's picture (XRGB4444), set by the machine */
+    u16 *lcd_fb;                        /* the panel's picture (XRGB4444, RGB565 on the RH-29), set by the machine */
     u32 lcd_pixels;                     /* pixels in lcd_fb */
     u16 lcd_x0, lcd_x1, lcd_y0, lcd_y1; /* the panel's write window, inclusive */
     u16 lcd_x, lcd_y;                   /* next pixel the panel writes */
     u8 lcd_param;                       /* parameter words since the command */
     u8 lcd_cmd;                         /* last panel command */
+    u8 lcd_args[4];                     /* first parameter bytes, for the RH-29's panel */
+    u8 lcd_madctl, lcd_colmod;          /* its scan directions and pixel format */
+    u32 lcd_state;                      /* its status word, but for those two */
     /* DMA controller at 0x120060 and 0x120300, see asic.c. */
     u32 dma_cfg; /* 0x120060: 4 bits per channel */
     u32 dma_reg[NG_DMA_CHANNELS][NG_DMA_REGS];
@@ -280,7 +286,7 @@ void ng_asic_sim_contact(NgAsic *a, int closed);
  * lost, except the clock and what else the backup battery holds. */
 void ng_asic_power_on(NgAsic *a);
 /* The readings a phone on its battery gives (see asic.c). */
-void ng_asic_sense_defaults(NgSense *s);
+void ng_asic_sense_defaults(NgSense *s, const NgModel *model);
 /* The CPU's clock where the firmware asks for its usual 104 MHz: the DPLL value
  * for the clock nearest to mhz that it can give, with *hz that clock; 0 if mhz
  * is outside NG_CPU_MHZ_MIN to NG_CPU_MHZ_MAX. */

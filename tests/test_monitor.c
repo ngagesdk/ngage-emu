@@ -282,6 +282,7 @@ void test_monitor(void)
     ng_bus_map(&m->bus, "ram", RAM_PA, MEM_LEN, ram, 1, 1, 1);
     ng_bus_map(&m->bus, "rom", ROM_PA, MEM_LEN, rom, 0, 1, 1);
     arm_init(&m->cpu, &m->bus);
+    m->model = ng_model(NG_MODEL_NEM4);
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     ng_mon_init(&mon, m, capture, NULL);
 
@@ -293,7 +294,7 @@ void test_monitor(void)
     ng_mon_attach(&mon);
     check_line("NGMON 1\r\n", "ok ngage-emu\n");
 
-    check_line("status\n", "ok status state=running cycles=0 hz=26000000 ticks=0\n");
+    check_line("status\n", "ok status state=running cycles=0 hz=26000000 ticks=0 model=NEM-4\n");
     m->cpu.r[1] = 0x1234ABCDu;
     m->cpu.next_pc = 0x50000000u;
     check_line("regs\n", "ok regs 00000000 1234ABCD ");

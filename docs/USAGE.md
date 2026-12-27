@@ -27,6 +27,15 @@ Get-FileHash .\E403A400H450.USB -Algorithm MD5
 
 Compare each result with the MD5 value in the table above. These checksums identify the NEM-4 V4.03 firmware package files.
 
+For the N-Gage QD (RH-29) V4.60, use these. It has no audio DSP and no file for one:
+
+| File | Role | MD5 |
+|---|---|---|
+| `RH2946.0C1` | MCU firmware | `d75d37cb4a3cffe48c881c1754de5810` |
+| `RH2946.0S5` | Language pack (Spanish, Movistar) | `d65fdde7287947efb66cec137f1378e7` |
+
+There is no option for the model: the emulator is the phone whose firmware is installed, and shows the QD's frame around the screen for a QD. Files of the two models cannot be mixed. The QD's firmware asks for the time and the date at each start: press the left softkey for each.
+
 The emulator writes the installed flash image to:
 
 - Windows: `%APPDATA%\ngage-emu\FLASH.BIN`
@@ -538,7 +547,7 @@ it; a script can as well. It is a line protocol: every line gets one answer
 line, `ok ...` or `err <reason>`. The first line has to be `NGMON 1`.
 
 ```text
-status                 ok status state=running cycles=N hz=N ticks=N
+status                 ok status state=running cycles=N hz=N ticks=N model=NEM-4 (or RH-29)
 regs                   ok regs R0 ... R15 CPSR SPSR
 mem v|p ADDR LEN       ok mem ADDR BYTES          virtual or physical, up to 4096 bytes
 poke v|p ADDR BYTES    ok poke N                  RAM only; N bytes were changed

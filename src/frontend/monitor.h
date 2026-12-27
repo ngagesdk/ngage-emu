@@ -11,7 +11,7 @@
  * answer line, in order, "ok ..." or "err <reason>". Numbers are decimal,
  * addresses, registers and bytes hexadecimal.
  *
- *   status                 ok status state=S cycles=N hz=N ticks=N
+ *   status                 ok status state=S cycles=N hz=N ticks=N model=NEM-4|RH-29
  *   regs                   ok regs R0 ... R15 CPSR SPSR
  *   mem v|p ADDR LEN       ok mem ADDR BYTES
  *   poke v|p ADDR BYTES    ok poke N

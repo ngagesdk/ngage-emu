@@ -156,7 +156,7 @@ int gui_client_battery(GuiClient *c, const char *what)
     if (!ask(c, ASK_BATTERY_SET, s)) {
         return 0;
     }
-    ng_asic_sense_defaults(&unused);
+    ng_asic_sense_defaults(&unused, gui_client_model(c));
     ng_battery_set(&c->battery, &unused, what, why, (int)sizeof why);
     return 1;
 }
@@ -258,13 +258,21 @@ static int take_sense(GuiClient *c, const char *s)
     return 1;
 }
 
+const NgModel *gui_client_model(const GuiClient *c) { return c->model ? c->model : ng_model(NG_MODEL_NEM4); }
+
 static int take_status(GuiClient *c, const char *s)
 {
-    char run[16];
+    char run[16], type[16] = "";
     unsigned long long cycles, ticks;
     unsigned long hz;
-    if (SDL_sscanf(s, "ok status state=%15s cycles=%llu hz=%lu ticks=%llu", run, &cycles, &hz, &ticks) != 4) {
+    int i;
+    if (SDL_sscanf(s, "ok status state=%15s cycles=%llu hz=%lu ticks=%llu model=%15s", run, &cycles, &hz, &ticks, type) < 4) {
         return 0;
+    }
+    for (i = 0; i < NG_MODEL_COUNT; i++) {
+        if (!SDL_strcmp(type, ng_model((NgModelId)i)->type)) {
+            c->model = ng_model((NgModelId)i);
+        }
     }
     SDL_strlcpy(c->run, run, sizeof c->run);
     c->cycles = cycles;

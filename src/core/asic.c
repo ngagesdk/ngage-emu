@@ -393,10 +393,9 @@
 #define CLK_MMC_SLOW 0x00000100u
 #define CLK_MMC_180  0x00000200u
 static void dma_finish(NgAsic *a, int ch);
-#define CHIP_REV       0x14B000u
-#define CHIP_REV_VALUE 0x0082u
-#define FRAME          0x150112u
-#define GENIO          0x150200u
+#define CHIP_REV 0x14B000u
+#define FRAME    0x150112u
+#define GENIO    0x150200u
 static const u32 grp_pending[NG_IRQ_GROUPS] = {
     0x1500B8u, 0x1500BAu, 0x150100u, 0x150102u, 0x150104u, 0x150106u, 0x150108u
 };
@@ -430,11 +429,11 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
  * charger or alarm started the phone (UEM 0x35 bits 3-4, 0x2ECC), it
  * switches the phone off (0x2F60). [HYP] bit 1 is the power key, held
  * down for the first 1.5 s after power-on: the press that switched the
- * phone on. */
-#define UEM_STATUS     0x3Fu
-#define UEM_POWER_KEY  0x0002u
-#define UEM_CHARGER    0x0008u /* see "charging" */
-#define POWER_KEY_HOLD (3u * 32768u / 2u)
+ * phone on. The RH-29 looks 1.85 s after power-on, as its display takes
+ * two waits of 0.1 s first, so its key is held for 2.5 s. */
+#define UEM_STATUS    0x3Fu
+#define UEM_POWER_KEY 0x0002u
+#define UEM_CHARGER   0x0008u /* see "charging" */
 
 /* UEM ADC [ROM]: software writes the channel to bits 11-15 of register
  * 0x39 (or 0x139: the bootstrap and the Symbian kernel use that one) and
@@ -463,7 +462,7 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
 #define UEM_ADC_SET     0x29u
 #define UEM_ADC_NO_VBAT 13u
 
-static const u16 adc_uem_value[NG_ADC_CHANNELS] = {
+static const u16 adc_nem4[NG_ADC_CHANNELS] = {
     0,                  /* 0: not read by ENOS */
     288,                /* 1: logical 5 / battery temperature, 301 K */
     1007,               /* 2: logical 9 */
@@ -479,6 +478,12 @@ static const u16 adc_uem_value[NG_ADC_CHANNELS] = {
     0x28A,              /* 12: logical 0 and 1, VBAT, 3.9 V */
     1002,               /* 13: logical 7 / VBACK? */
 };
+
+/* [DEV] The RH-29: adc.txt on an N-Gage QD that ran Symbian. Its channel 3
+ * reads as its battery temperature does, and 4, 7 and 8 differ from the
+ * NEM-4's too. Channel 9 gave 384, 6.0 V: [HYP] it was on a charger; without
+ * one it is taken to read as the NEM-4's does. [HYP] VBAT is 3.9 V as there. */
+static const u16 adc_rh29[NG_ADC_CHANNELS] = { 21, 302, 1001, 301, 1004, 6, 451, 463, 453, 1, 3, 10, 0x28A, 999 };
 
 static u32 uem_adc(NgAsic *a)
 {
@@ -546,7 +551,18 @@ static u16 loop_bit(u16 in, unsigned to, unsigned from, u16 latch)
  * Rocker [ROM: 0x50419770 and the group 3 enables at 0x5041A760]: up
  * GENIO 1, right 2, down 10, select 11, left 13 (all port A), active low,
  * and their group 3 bits 5, 7, 1, 2 and 3. [HYP] Interrupts are raised
- * when a line goes low: the matrix one when an enabled row does. */
+ * when a line goes low: the matrix one when an enabled row does.
+ *
+ * The RH-29 has no pins of its own for the rocker and does without GPIO 19
+ * [ROM: V4.60's ekeyb.dll, 0x5041C068, knows four wirings, and its ecust.dll
+ * always answers 3 for the one to use (0x50343FF4): the table at 0x5041D350]:
+ *          D0     D1     D2     D3     D4
+ *   E0     Up     Left   RSK    C      Menu
+ *   E1     Down   Right  End    Edit   Select
+ *   E2     LSK           1      6      8
+ *   E3     Send          5      7      #
+ *   E4                   9      0      3
+ *   E5                   *      2      4 */
 #define KP_D(n)      (1u << (n))       /* port D pin n */
 #define KP_E(n)      (1u << (5 + (n))) /* port E pin n */
 #define KP_G19       (1u << 11)
@@ -558,11 +574,13 @@ static u16 loop_bit(u16 in, unsigned to, unsigned from, u16 latch)
 #define KP_GROUP_BIT 0x0004u
 #define ROCKER_GROUP 3
 
-static const struct
+typedef struct KpKey
 {
     u8 key;
     u16 row, col;
-} kp_matrix[] = {
+} KpKey;
+
+static const KpKey kp_matrix[] = {
     { NG_KEY_LSOFT, KP_E(0), KP_D(0) },
     { NG_KEY_MENU, KP_E(0), KP_D(1) },
     { NG_KEY_CLEAR, KP_E(1), KP_D(0) },
@@ -584,6 +602,33 @@ static const struct
     { NG_KEY_END, KP_E(5), KP_G19 },
 };
 
+static const KpKey kp_matrix_rh29[] = {
+    { NG_KEY_UP, KP_E(0), KP_D(0) },
+    { NG_KEY_LEFT, KP_E(0), KP_D(1) },
+    { NG_KEY_RSOFT, KP_E(0), KP_D(2) },
+    { NG_KEY_CLEAR, KP_E(0), KP_D(3) },
+    { NG_KEY_MENU, KP_E(0), KP_D(4) },
+    { NG_KEY_DOWN, KP_E(1), KP_D(0) },
+    { NG_KEY_RIGHT, KP_E(1), KP_D(1) },
+    { NG_KEY_END, KP_E(1), KP_D(2) },
+    { NG_KEY_EDIT, KP_E(1), KP_D(3) },
+    { NG_KEY_SELECT, KP_E(1), KP_D(4) },
+    { NG_KEY_LSOFT, KP_E(2), KP_D(0) },
+    { NG_KEY_1, KP_E(2), KP_D(2) },
+    { NG_KEY_6, KP_E(2), KP_D(3) },
+    { NG_KEY_8, KP_E(2), KP_D(4) },
+    { NG_KEY_SEND, KP_E(3), KP_D(0) },
+    { NG_KEY_5, KP_E(3), KP_D(2) },
+    { NG_KEY_7, KP_E(3), KP_D(3) },
+    { NG_KEY_HASH, KP_E(3), KP_D(4) },
+    { NG_KEY_9, KP_E(4), KP_D(2) },
+    { NG_KEY_0, KP_E(4), KP_D(3) },
+    { NG_KEY_3, KP_E(4), KP_D(4) },
+    { NG_KEY_STAR, KP_E(5), KP_D(2) },
+    { NG_KEY_2, KP_E(5), KP_D(3) },
+    { NG_KEY_4, KP_E(5), KP_D(4) },
+};
+
 static const struct
 {
     u8 key;
@@ -596,6 +641,12 @@ static const struct
     { NG_KEY_SELECT, 1u << 11, 0x04u },
     { NG_KEY_LEFT, 1u << 13, 0x08u },
 };
+
+/* The keys with a GENIO pin: none on the RH-29. */
+static size_t kp_rockers(const NgAsic *a)
+{
+    return a->model->id == NG_MODEL_RH29 ? 0 : sizeof kp_rocker / sizeof kp_rocker[0];
+}
 
 static void grp_raise(NgAsic *a, int g, u16 bits);
 
@@ -620,13 +671,16 @@ static u32 kp_driven_low(const NgAsic *a)
 /* Key lines that read low: driven low, or joined to a low one by keys. */
 static u32 kp_lines_low(const NgAsic *a)
 {
+    const int rh29 = a->model->id == NG_MODEL_RH29;
+    const KpKey *k = rh29 ? kp_matrix_rh29 : kp_matrix;
+    const size_t n = rh29 ? sizeof kp_matrix_rh29 / sizeof *k : sizeof kp_matrix / sizeof *k;
     u32 low = kp_driven_low(a), before;
     size_t i;
     do {
         before = low;
-        for (i = 0; i < sizeof kp_matrix / sizeof kp_matrix[0]; i++) {
-            if ((a->keys & NG_KEY_BIT(kp_matrix[i].key)) && (low & (kp_matrix[i].row | kp_matrix[i].col))) {
-                low |= kp_matrix[i].row | kp_matrix[i].col;
+        for (i = 0; i < n; i++) {
+            if ((a->keys & NG_KEY_BIT(k[i].key)) && (low & (k[i].row | k[i].col))) {
+                low |= k[i].row | k[i].col;
             }
         }
     } while (low != before);
@@ -674,7 +728,7 @@ void ng_asic_set_keys(NgAsic *a, u32 keys)
     u16 bits = 0;
     size_t i;
     a->keys = keys;
-    for (i = 0; i < sizeof kp_rocker / sizeof kp_rocker[0]; i++) {
+    for (i = 0; i < kp_rockers(a); i++) {
         if (pressed & NG_KEY_BIT(kp_rocker[i].key)) {
             bits |= kp_rocker[i].bit;
         }
@@ -733,7 +787,7 @@ static u16 genio_input(const NgAsic *a, int port)
     u16 in = a->genio_in[port], latch = a->genio_latch[port];
     size_t i;
     if (port == 0) {
-        for (i = 0; i < sizeof kp_rocker / sizeof kp_rocker[0]; i++) {
+        for (i = 0; i < kp_rockers(a); i++) {
             if (a->keys & NG_KEY_BIT(kp_rocker[i].key)) {
                 in = (u16)(in & ~kp_rocker[i].genio);
             }
@@ -907,7 +961,7 @@ static void sbus_command(NgAsic *a, u16 cmd)
         sbus_start(a);
     } else if (cmd & SBUS_READ) {
         u32 v = a->sbus_regs[sbus_index(cmd)];
-        if (sbus_index(cmd) == UEM_STATUS && (a->clock32k < POWER_KEY_HOLD || (a->keys & NG_KEY_BIT(NG_KEY_POWER)))) {
+        if (sbus_index(cmd) == UEM_STATUS && (a->clock32k < a->model->key_hold || (a->keys & NG_KEY_BIT(NG_KEY_POWER)))) {
             v |= UEM_POWER_KEY;
         }
         if (sbus_index(cmd) == UEM_STATUS && a->sense.charger) {
@@ -1380,6 +1434,10 @@ static const PlainReg plain_regs[] = {
     { 0x1204C4, 4, "[ROM] the start register of an eighth DMA channel: before it puts the SDRAM into self-refresh (flash 0xAED10), ENOS checks that eight are off; the Symbian kernel uses seven" },
     { 0x120078, 4, "[ROM] ENOS's sleep set-up (flash 0xAF2F8) writes 3 before it loads the TLBs for the sleep code, then 3 to +120074 (0xAF3EC) [HYP] the clear word of +120074; storage" },
     { 0x14D006, 2, "[ROM] ENOS Hw_sti.c (the trace port at +14D000): 0 at start-up (flash 0x128B4C), or a command's 16-bit argument (0x128D46)" },
+    { 0x14F00C, 2, "[DEV] no code found that uses it; an RH-29 reads 0" },
+    { 0x14F014, 2, "[DEV] no code found that uses it; an RH-29 reads 0" },
+    { 0x14F016, 2, "[DEV] no code found that uses it; an RH-29 reads 0" },
+    { 0x14F01E, 2, "[DEV] no code found that uses it; an RH-29 reads 0" },
     { 0x14F002, 2, "[ROM] ENOS's pin table (flash 0x30CDE8): four 2-bit fields" },
     { 0x150066, 2, "[ROM] ENOS Hw_sti.c writes 0x80 or 0x100, as to +15001E" },
     { 0x150068, 2, "[ROM] ENOS Hw_sti.c writes 0x80 or 0x100, as to +15001C" },
@@ -1392,6 +1450,27 @@ static const PlainReg plain_regs[] = {
     { 0x150580, 2, "[ROM] second FBUS channel (flash 0x1BE034): bytes to send minus one; its queue is never seen busy here [HYP]" },
     { 0x150586, 2, "[ROM] second FBUS channel: a word by its caller (flash 0x1BE05A)" },
     { 0x150588, 2, "[ROM] second FBUS channel (flash 0x1BE088): receive queue pointers, write in bits 4-7 and read in bits 0-3; 0: empty" },
+    /* [ROM] The camera interface, by the table camerapdd.pdd of the RH-29 loads
+     * it from (V4.60, 0x503EF8FC). +38 turns it on, +30 is its status, +34 its
+     * interrupt mask, and +28 and +34 are written with 0x3FF at last. The driver
+     * looks for a sensor, finds none and turns it off again. Storage. */
+    { 0x121000, 4, "[ROM] camera interface" },
+    { 0x121004, 4, "[ROM] camera interface" },
+    { 0x121008, 4, "[ROM] camera interface" },
+    { 0x12100C, 4, "[ROM] camera interface" },
+    { 0x121010, 4, "[ROM] camera interface" },
+    { 0x121014, 4, "[ROM] camera interface" },
+    { 0x121018, 4, "[ROM] camera interface" },
+    { 0x12101C, 4, "[ROM] camera interface" },
+    { 0x121020, 4, "[ROM] camera interface" },
+    { 0x121024, 4, "[ROM] camera interface" },
+    { 0x121028, 4, "[ROM] camera interface" },
+    { 0x12102C, 4, "[ROM] camera interface" },
+    { 0x121030, 4, "[ROM] camera interface" },
+    { 0x121034, 4, "[ROM] camera interface" },
+    { 0x121038, 4, "[ROM] camera interface" },
+    { 0x12103C, 4, "[ROM] camera interface" },
+    { 0x15042C, 2, "[ROM] camerapdd.pdd of the RH-29 (V4.60, 0x503EF0AC) writes 4 as it sets up the pins of a camera the phone does not have" },
     { 0x150B00, 2, "[ROM] ENOS Hw_gprs.c (flash 0x29CBFC), the GPRS cipher: algorithm, start and stop; bit 2 busy, see HARDWARE.md. Storage: no network here ciphers" },
     { 0x150B02, 2, "[ROM] GPRS cipher: input, high half" },
     { 0x150B04, 2, "[ROM] GPRS cipher: input, low half" },
@@ -3103,7 +3182,6 @@ u64 ng_asic_next_event(const NgAsic *a)
  */
 #define GPIO_ADSP_ACK 0x00000001u
 #define GPIO_ADSP_REQ 0x00000002u
-#define GPIO_PIN23    0x00800000u /* reads high on a phone [DEV]; what for? */
 
 static u32 gpio_levels(const NgAsic *a)
 {
@@ -3158,23 +3236,200 @@ static void lcd_window(NgAsic *a, u32 v)
     }
 }
 
+/* The RH-29's panel [ROM: lcd.ldd of V4.60, 0x50401F28-0x50402520, and the
+ * kernel's own start-up code from 0x50344DAC]. It takes the commands that
+ * later became MIPI's display command set: 0x11 sleep out, 0x29 display on,
+ * 0x2A and 0x2B columns and pages as big-endian first and last, 0x2C write
+ * memory, 0x36 scan directions, 0x3A pixel format (3: 4:4:4, 5: 5:6:5), 0x04
+ * identification and 0x09 status, both read back after one word that does
+ * not count. The interface packs bytes into the 32-bit data words, the first
+ * lowest: with mode 0x92C four to a word, with 0x924 three, 12 bits in each
+ * half, which is also how it carries two 4:4:4 pixels.
+ * lcd.ldd knows two panels by the first identification byte, 0x29 and 0x83,
+ * and mirrors the window's addresses for the second only, while its 0x36
+ * parameter is 0xD4, columns and pages backwards, for both. [HYP] So the
+ * panel is mounted upside down, and the addresses of 0x83 do not turn with
+ * the scan directions but those of 0x29 do.
+ * The driver checks the status before each start of the display and goes
+ * through its set-up again if a bit is wrong (0x50402E74). */
+#define DCS_READ_ID   0x04u
+#define DCS_STATUS    0x09u
+#define DCS_CASET     0x2Au
+#define DCS_PASET     0x2Bu
+#define DCS_RAMWR     0x2Cu
+#define DCS_MADCTL    0x36u
+#define DCS_COLMOD    0x3Au
+#define DCS_MY        0x80u
+#define DCS_MX        0x40u
+#define DCS_BOOSTER   0x80000000u
+#define DCS_IDLE      0x00080000u
+#define DCS_PARTIAL   0x00040000u
+#define DCS_AWAKE     0x00020000u
+#define DCS_NORMAL    0x00010000u
+#define DCS_INVERTED  0x00002000u
+#define DCS_SHOWN     0x00000400u
+#define LCD_MODE_BYTE 0x92Cu /* four bytes to a word */
+
+static void dcs_reset(NgAsic *a)
+{
+    a->lcd_madctl = 0;
+    a->lcd_colmod = 5u; /* [HYP] */
+    a->lcd_state = DCS_NORMAL;
+}
+
+static void dcs_command(NgAsic *a, u8 cmd)
+{
+    a->lcd_cmd = cmd;
+    a->lcd_param = 0;
+    switch (cmd) {
+    case 0x01: /* software reset */
+        dcs_reset(a);
+        break;
+    case 0x10: /* sleep in, out */
+        a->lcd_state &= ~(DCS_AWAKE | DCS_BOOSTER);
+        break;
+    case 0x11:
+        a->lcd_state |= DCS_AWAKE | DCS_BOOSTER;
+        break;
+    case 0x12: /* partial, normal mode */
+        a->lcd_state = (a->lcd_state & ~DCS_NORMAL) | DCS_PARTIAL;
+        break;
+    case 0x13:
+        a->lcd_state = (a->lcd_state & ~DCS_PARTIAL) | DCS_NORMAL;
+        break;
+    case 0x20: /* inversion off, on */
+        a->lcd_state &= ~DCS_INVERTED;
+        break;
+    case 0x21:
+        a->lcd_state |= DCS_INVERTED;
+        break;
+    case 0x28: /* display off, on */
+        a->lcd_state &= ~DCS_SHOWN;
+        break;
+    case 0x29:
+        a->lcd_state |= DCS_SHOWN;
+        break;
+    case 0x38: /* idle mode off, on */
+        a->lcd_state &= ~DCS_IDLE;
+        break;
+    case 0x39:
+        a->lcd_state |= DCS_IDLE;
+        break;
+    case DCS_RAMWR:
+        a->lcd_x = a->lcd_x0;
+        a->lcd_y = a->lcd_y0;
+        break;
+    default:
+        break;
+    }
+}
+
+/* Two addresses of a window, inside 0 to n - 1 and in the order of writing. */
+static void dcs_window(const NgAsic *a, u8 mirror, u32 n, u16 *first, u16 *last)
+{
+    const u8 *b = a->lcd_args;
+    int lo = (s16)(b[0] << 8 | b[1]), hi = (s16)(b[2] << 8 | b[3]);
+    if ((a->model->lcd_id >> 16) == 0x83u && (a->lcd_madctl & mirror)) {
+        const int t = (int)n - 1 - hi;
+        hi = (int)n - 1 - lo;
+        lo = t;
+    }
+    *first = (u16)(lo < 0 ? 0 : lo < (int)n ? lo
+                                            : (int)n - 1);
+    *last = (u16)(hi < 0 ? 0 : hi < (int)n ? hi
+                                           : (int)n - 1);
+}
+
+static void dcs_param(NgAsic *a, u8 v)
+{
+    if (a->lcd_param >= sizeof a->lcd_args) {
+        return;
+    }
+    a->lcd_args[a->lcd_param++] = v;
+    if (a->lcd_cmd == DCS_MADCTL && a->lcd_param == 1) {
+        a->lcd_madctl = v;
+    } else if (a->lcd_cmd == DCS_COLMOD && a->lcd_param == 1) {
+        a->lcd_colmod = v & 7u;
+    } else if (a->lcd_cmd == DCS_CASET && a->lcd_param == 4) {
+        dcs_window(a, DCS_MX, NG_LCD_COLS, &a->lcd_x0, &a->lcd_x1);
+    } else if (a->lcd_cmd == DCS_PASET && a->lcd_param == 4 && a->lcd_pixels) {
+        dcs_window(a, DCS_MY, a->lcd_pixels / NG_LCD_COLS, &a->lcd_y0, &a->lcd_y1);
+    }
+}
+
+static void lcd_put(NgAsic *a, u32 x, u32 y, u16 pixel)
+{
+    const u32 at = y * NG_LCD_COLS + x;
+    if (at < a->lcd_pixels) {
+        a->lcd_fb[at] = pixel;
+    }
+    if (a->lcd_x < a->lcd_x1) {
+        a->lcd_x++;
+    } else {
+        a->lcd_x = a->lcd_x0;
+        a->lcd_y = (u16)(a->lcd_y < a->lcd_y1 ? a->lcd_y + 1 : a->lcd_y0);
+    }
+}
+
+static void dcs_data(NgAsic *a, u32 v)
+{
+    const u32 mode = LCD_CFG_MODE(a->lcd_cfg);
+    int i, n;
+    if (mode == LCD_MODE_CMD || mode == LCD_MODE_CMD + 8u) {
+        dcs_command(a, (u8)v);
+        return;
+    }
+    if (a->lcd_cmd == DCS_RAMWR) {
+        for (i = 0; i < 2 && a->lcd_fb && a->lcd_pixels; i++) {
+            const u32 p = v >> (16 * i);
+            const u32 r = p >> 8 & 15u, g = p >> 4 & 15u, b = p & 15u;
+            const u32 x = a->lcd_madctl & DCS_MX ? a->lcd_x : NG_LCD_COLS - 1u - a->lcd_x;
+            const u32 y = a->lcd_madctl & DCS_MY ? a->lcd_y : a->lcd_pixels / NG_LCD_COLS - 1u - a->lcd_y;
+            lcd_put(a, x, y,
+                    (u16)(a->lcd_colmod == 3u ? (r << 1 | r >> 3) << 11 | (g << 2 | g >> 2) << 5 | (b << 1 | b >> 3) : p));
+        }
+        return;
+    }
+    n = 4;
+    if (mode != LCD_MODE_BYTE) {
+        n = 3;
+        v = (v & 0xFFFu) | (v >> 4 & 0xFFF000u);
+    }
+    if ((a->lcd_cfg & 0xFFFFu) + 1u < (u32)(a->lcd_param + n)) {
+        n = (int)(a->lcd_cfg & 0xFFFFu) + 1 - a->lcd_param;
+    }
+    for (i = 0; i < n; i++) {
+        dcs_param(a, (u8)(v >> (8 * i)));
+    }
+}
+
+/* One word of a read-back; the first after the command does not count. */
+static u32 dcs_read(NgAsic *a)
+{
+    const u32 m = a->lcd_madctl, n = a->lcd_param;
+    u32 v = 0;
+    a->lcd_param += a->lcd_param < 5u;
+    if (a->lcd_cmd == DCS_READ_ID) {
+        v = a->model->lcd_id << 8;
+    } else if (a->lcd_cmd == DCS_STATUS) {
+        /* 0x36's bits 7-2 at 30-25, 0x3A's at 22-20 */
+        v = a->lcd_state | (m & 0xFCu) << 23 | (u32)a->lcd_colmod << 20;
+    }
+    return n >= 1u && n <= 4u ? v >> (32u - 8u * n) & 0xFFu : 0u;
+}
+
 static void lcd_data(NgAsic *a, u32 v)
 {
     a->lcd_data = v;
     a->lcd_words++;
+    if (a->model->lcd_id) {
+        dcs_data(a, v);
+        return;
+    }
     if (a->lcd_cfg & LCD_CFG_PIXELS) {
         int i;
         for (i = 0; i < 2 && a->lcd_fb && a->lcd_pixels; i++) {
-            u32 at = (u32)a->lcd_y * NG_LCD_COLS + a->lcd_x;
-            if (at < a->lcd_pixels) {
-                a->lcd_fb[at] = (u16)((v >> (16 * i)) & 0x0FFFu);
-            }
-            if (a->lcd_x < a->lcd_x1) {
-                a->lcd_x++;
-            } else {
-                a->lcd_x = a->lcd_x0;
-                a->lcd_y = (u16)(a->lcd_y < a->lcd_y1 ? a->lcd_y + 1 : a->lcd_y0);
-            }
+            lcd_put(a, a->lcd_x, a->lcd_y, (u16)((v >> (16 * i)) & 0x0FFFu));
         }
         return;
     }
@@ -3299,21 +3554,27 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
  *   A read and a write in memory: 18 ticks and 50 cycles; 16 more when both
  * are in one SDRAM bank but in different rows, 36 when the source is flash.
  *   Each further narrow write takes 6 ticks, a further narrow read 6 more
- * cycles than that. */
+ * cycles than that.
+ * [DEV] An RH-29 is slower with its bus at a third, where the other accesses
+ * to the bus take what they do on the NEM-4: 10 ticks a word to the LCD, 22
+ * ticks and 50 cycles for a word in memory, 13 cycles more between rows, 24
+ * from flash, 8 ticks a further narrow access. All of dma3.txt is within 2 %
+ * of that but for halfwords from flash (5 %). */
 static u32 dma_group_cycles(const NgAsic *a, int ch)
 {
+    const NgDmaSpeed *speed = &a->model->dma;
     const u32 *r = a->dma_reg[ch];
     u32 src = dma_addr(r[5]), dst = dma_addr(r[8]), div = bus_div(a), cyc, more = dma_group(r) - 1u;
     if (dst == NG_PERIPH_PA + LCD_IF + 8u) {
-        return (4u + (14u + div - 1u) / div) * div;
+        return (speed->lcd + (14u + div - 1u) / div) * div;
     }
-    cyc = 18u * div + 50u;
+    cyc = speed->word * div + 50u;
     if (src >> 24 == 0x0Au && dst >> 24 == 0x0Au) {
-        cyc += !((src ^ dst) & 0x00C00000u) && (src ^ dst) & 0x003FFC00u ? 16u : 0u;
+        cyc += !((src ^ dst) & 0x00C00000u) && (src ^ dst) & 0x003FFC00u ? speed->row : 0u;
     } else if (src < 0x08000000u) {
-        cyc += 36u;
+        cyc += speed->flash;
     }
-    return cyc + more * (6u * div + (dma_width(r[7]) < dma_width(r[10]) ? 6u : 0u));
+    return cyc + more * (speed->narrow * div + (dma_width(r[7]) < dma_width(r[10]) ? 6u : 0u));
 }
 
 /* The CPU cycles until channel ch has moved all of its transfer. A card
@@ -3561,6 +3822,15 @@ static void memctl_write(void *ctx, u32 off, u32 v, int size)
 
 /* The register part of the window starts after the on-chip RAM; offsets
  * below are from the start of the whole window. */
+/* The pin functions at 0x14F000 are halfword registers, but [ROM] the
+ * RH-29's ENOS clears bits 10 and 11 of +10 with a word access (flash
+ * 0xA69A0). [HYP] It reaches the two halfwords. */
+static int pin_mux(u32 off) { return off >= 0x14F000u && off < 0x14F020u; }
+
+/* The camera interface (plain_regs) has word registers, of which the driver
+ * also reads and writes the low halves. */
+static int camera(u32 off) { return off >= 0x121000u && off < 0x121040u; }
+
 static u32 periph_read(void *ctx, u32 off, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
@@ -3570,6 +3840,13 @@ static u32 periph_read(void *ctx, u32 off, int size)
      * word (device/ngbench read the low half of timer 0's counter) */
     if (size == 2 && off >= TIMER_BASE && off < TIMER_BASE + NG_TIMERS * TIMER_STEP) {
         return (periph_read(ctx, (off & ~3u) - (NG_REGS_PA - NG_PERIPH_PA), 4) >> ((off & 2u) * 8u)) & 0xFFFFu;
+    }
+    if (size == 2 && camera(off)) {
+        return (periph_read(ctx, (off & ~3u) - (NG_REGS_PA - NG_PERIPH_PA), 4) >> ((off & 2u) * 8u)) & 0xFFFFu;
+    }
+    if (size == 4 && !(off & 3) && pin_mux(off)) {
+        const u32 port = off - (NG_REGS_PA - NG_PERIPH_PA);
+        return periph_read(ctx, port, 2) | periph_read(ctx, port + 2u, 2) << 16;
     }
     if (size == 2 && off >= SIM && off < SIM + 2u * NG_SIM_REGS) {
         u32 sv;
@@ -3634,10 +3911,10 @@ static u32 periph_read(void *ctx, u32 off, int size)
         /* [ROM] lcd.ldd reads the panel back after a command written with
          * cfg 0x0784xxxx or 0x0780xxxx: its stored setting (command 0x66,
          * 0x50400978, values above 127 mean "none, use 72") and a status byte
-         * (0x504006CC). [HYP] No panel model yet: the bus reads 0xFF, which
-         * gives the driver's own defaults. */
+         * (0x504006CC). [HYP] That panel's answers are not known: the bus reads
+         * 0xFF, which gives the driver's own defaults. */
         if (off == LCD_IF + 8) {
-            return 0xFFu;
+            return a->model->lcd_id ? dcs_read(a) : 0xFFu;
         }
         if (off >= INTC_IRQ && off < INTC_IRQ + NG_INTC_BANKS * INTC_STEP && (off & 0x3F) == 0x04) {
             return a->irq_enable[(off - INTC_IRQ) / INTC_STEP];
@@ -3735,7 +4012,7 @@ static u32 periph_read(void *ctx, u32 off, int size)
         return a->dpll[i] | 2u;
     }
     if (size == 2 && off == CHIP_REV) {
-        return CHIP_REV_VALUE;
+        return a->model->chip_rev;
     }
     if (size == 2 && off == CLKMODE) {
         return a->clkmode;
@@ -3929,7 +4206,14 @@ static void onchip_write(void *ctx, u32 off, u32 v, int size)
  * (0x514BF5F4). An erased record is given back as the emulator's own: the
  * IMEI, the factory security code 12345 [HYP: padded with zeros], zeros
  * elsewhere [HYP]. A record from a real phone's flash is encrypted for its
- * chip and fails the checksum here. */
+ * chip and fails the checksum here.
+ *
+ * +F28 and +908 [ROM: V4.60 of the RH-29, whose table at flash 0x2C8750 is
+ * the same as V4.03's]: the RH-29's chip revision, above 0x1080, picks the
+ * table's third column, +F28 in place of +CF4 with one argument more, the
+ * address 0x0C14C000 of a unit the NEM-4's ROM routines are not told of.
+ * Before it (flash 0xC0640) comes +908 with that address and the key
+ * schedule, only on this chip: [HYP] it loads the unit's keys. */
 #define SEC_RECORD_LEN  0x28u
 #define SEC_RECORD_MODE 0x20u
 #define SEC_CODE        0x08u
@@ -3983,9 +4267,12 @@ static int rom_hle(ArmCpu *c, void *ctx, u32 off)
     }
     switch (off) {
     case 0xCF4u:
+    case 0xF28u:
         rom_decrypt(a, c);
         c->r[0] = 1u;
         break;
+    case 0x908u:
+        break; /* the cipher's keys, which rom_decrypt does without */
     default:
         ng_log(seen ? NG_LOG_DEBUG : NG_LOG_INFO,
                "on-chip ROM: entry +%03X called (lr %08X) - returning 1 [HYP]",
@@ -4087,6 +4374,17 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
     NgAsic *a = (NgAsic *)ctx;
     int i;
     off += NG_REGS_PA - NG_PERIPH_PA;
+    if (size == 2 && camera(off)) {
+        const u32 port = (off & ~3u) - (NG_REGS_PA - NG_PERIPH_PA), shift = (off & 2u) * 8u;
+        periph_write(ctx, port, (periph_read(ctx, port, 4) & ~(0xFFFFu << shift)) | (v & 0xFFFFu) << shift, 4);
+        return;
+    }
+    if (size == 4 && !(off & 3) && pin_mux(off)) {
+        const u32 port = off - (NG_REGS_PA - NG_PERIPH_PA);
+        periph_write(ctx, port, v & 0xFFFFu, 2);
+        periph_write(ctx, port + 2u, v >> 16, 2);
+        return;
+    }
     if (size == 2 && off >= SIM && off < SIM + 2u * NG_SIM_REGS && sim_write(a, off - SIM, (u16)v)) {
         return;
     }
@@ -4455,6 +4753,7 @@ void ng_asic_reset(NgAsic *a)
 {
     NgBus *bus = a->bus;
     ArmCpu *cpu = a->cpu;
+    const NgModel *model = a->model;
     u16 *fb = a->lcd_fb;
     u32 pixels = a->lcd_pixels;
     const char *imei = a->imei;
@@ -4484,6 +4783,7 @@ void ng_asic_reset(NgAsic *a)
     memcpy(&a->sbus_regs[UEM_REG(2)], battery, sizeof battery);
     a->bus = bus;
     a->cpu = cpu;
+    a->model = model;
     a->lcd_fb = fb;
     a->lcd_pixels = pixels;
     a->imei = imei;
@@ -4499,6 +4799,7 @@ void ng_asic_reset(NgAsic *a)
     memcpy(a->bt.addr, bt_addr, sizeof bt_addr);
     a->bt.irq = lprf_irq;
     a->bt.irq_ctx = a;
+    dcs_reset(a);
     /* [HYP] the panel's window is the whole screen until set */
     a->lcd_x1 = NG_LCD_COLS - 1;
     a->lcd_y1 = (u16)(pixels ? pixels / NG_LCD_COLS - 1 : 0);
@@ -4522,9 +4823,9 @@ void ng_asic_reset(NgAsic *a)
      * value, and those five read as set before they are written */
     a->clock = 0x2A118480u;
     arm_set_clock(cpu, bus_div(a));
-    /* [DEV] GPIO pin 23, an input, reads high on a running phone (no
-     * cable or charger); [HYP] pulled up */
-    a->gpio_in = GPIO_PIN23;
+    /* [DEV] GPIO pin 23, an input, reads high on a running NEM-4 (no cable
+     * or charger), pins 18 and 19 on an RH-29; [HYP] pulled up */
+    a->gpio_in = a->model->gpio_in;
     /* [DEV] a phone reads 0x97643272; the drivers set the nibbles of
      * channels 0 and 1 (2 and 7), [HYP] the rest are the reset value */
     a->dma_cfg = 0x97643200u;
@@ -4647,10 +4948,11 @@ static void map_ticks(NgRegion *r, int rd, int wr, NgIoTicks fn, NgAsic *a)
     }
 }
 
-void ng_asic_sense_defaults(NgSense *s)
+void ng_asic_sense_defaults(NgSense *s, const NgModel *model)
 {
     memset(s, 0, sizeof *s);
-    memcpy(s->adc, adc_uem_value, sizeof s->adc);
+    s->model = model;
+    memcpy(s->adc, model && model->id == NG_MODEL_RH29 ? adc_rh29 : adc_nem4, sizeof s->adc);
     s->zocus_ref = ZOCUS_REF_VALUE;
     s->zocus_sample = ZOCUS_SAMPLE_VAL;
 }
@@ -4659,10 +4961,13 @@ void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)
 {
     a->bus = bus;
     a->cpu = cpu;
+    if (!a->model) {
+        a->model = ng_model(NG_MODEL_NEM4);
+    }
     cpu->rom_hle = rom_hle;
     cpu->rom_hle_ctx = a;
     a->sbus_regs[UEM_RTC_SET] = UEM_RTC_SET_VALUE; /* power-on, see UEM_RTC_SET */
-    ng_asic_sense_defaults(&a->sense);
+    ng_asic_sense_defaults(&a->sense, a->model);
     map_ticks(ng_bus_map_io(bus, "onchip", NG_ISRAM_PA, NG_ISRAM_SIZE, onchip_read, onchip_write, a, 0, 0),
               TICKS_ISRAM_R, TICKS_ISRAM_W, NULL, a);
     ng_bus_map_io(bus, "memctl", NG_MEMCTL_PA, NG_MEMCTL_SIZE, memctl_read, memctl_write, a,
