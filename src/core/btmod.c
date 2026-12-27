@@ -262,10 +262,12 @@ static void to_phone(NgBtModule *b, const u8 *pkt, unsigned len)
 
 static void standin_command(NgBtModule *b, const u8 *in, unsigned len)
 {
-    /* Return parameters of the commands BT start-up reads [HYP values]. */
-    static const u8 version[] = { 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00 };
-    static const u8 features[] = { 0xFF, 0xFF, 0x0F, 0x00, 0x08, 0x08, 0x00, 0x00 };
-    static const u8 buffers[] = { NG_BT_ACL_MAX & 0xFF, NG_BT_ACL_MAX >> 8, 0x40, 0x08, 0x00, 0x08, 0x00 };
+    /* Return parameters of the commands BT start-up reads, as the module's
+     * own firmware gives them [run: ngage-emu btfw]. V4.03 for the NEM-4 and
+     * V4.60 for the RH-29 have the same one, V 4.06. */
+    static const u8 version[] = { 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x48, 0x02 };
+    static const u8 features[] = { 0xBF, 0x28, 0x21, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    static const u8 buffers[] = { 0x00, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00 };
     static const u8 bdaddr[] = { 0x01, 0x00, 0x00, 0xE0, 0x00, 0x00 };
     const u8 *ret = NULL;
     unsigned n = 0, op, i, ret_len = 0;

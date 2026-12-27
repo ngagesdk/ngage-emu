@@ -69,7 +69,7 @@ static const Field fields[] = {
     NUMBER(mon_port, 1, 65535),
     NUMBER(battery, 0, 1),
     NUMBER(battery_charge, 0, 100),
-    NUMBER(battery_mah, 100, 5000),
+    NUMBER(battery_mah, 0, 5000),
     NUMBER(battery_load, -1, 2000),
     NUMBER(battery_speed, 1, 1000),
     NUMBER(charger, 0, 1),
@@ -89,7 +89,7 @@ void gui_options_default(GuiOptions *o)
     o->fbus_port = NG_FBUS_DEFAULT_PORT;
     o->mon_port = NG_MON_DEFAULT_PORT;
     o->battery_charge = 100;
-    o->battery_mah = NG_BATTERY_MAH;
+    o->battery_mah = 0;
     o->battery_load = -1;
     o->battery_speed = 1;
     o->charger_mv = NG_CHARGER_MV;
@@ -301,7 +301,10 @@ static int add_faults(Args *a, const char *text, char *err, int errlen)
 
 const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
 {
-    char load[16] = "auto", charger[48] = "";
+    char load[16] = "auto", charger[48] = "", capacity[24] = "";
+    if (o->battery_mah) {
+        SDL_snprintf(capacity, sizeof capacity, " capacity %d", o->battery_mah);
+    }
     if (o->charger_mv != NG_CHARGER_MV || o->charger_ma != NG_CHARGER_MA) {
         SDL_snprintf(charger, sizeof charger, " volts %d.%03d limit %d", o->charger_mv / 1000, o->charger_mv % 1000,
                      o->charger_ma);
@@ -309,7 +312,7 @@ const char *gui_battery_text(const GuiOptions *o, char *out, int cap)
     if (o->battery_load >= 0) {
         SDL_snprintf(load, sizeof load, "%d", o->battery_load);
     }
-    SDL_snprintf(out, (size_t)cap, "charge %d capacity %d load %s speed %d%s%s", o->battery_charge, o->battery_mah,
+    SDL_snprintf(out, (size_t)cap, "charge %d%s load %s speed %d%s%s", o->battery_charge, capacity,
                  load, o->battery_speed, charger, o->charger ? " charger on" : "");
     return out;
 }

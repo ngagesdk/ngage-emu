@@ -17,7 +17,7 @@
 #define CELL_FULL_X 1.095
 
 /* The part that follows the current at once: Nokia gives 130 to 150 mOhm
- * for a BL-5C. The two slow parts are the cell's, and smaller in the same
+ * for a BL-5C; [HYP] a BL-6C is the same. The two slow parts are the cell's, and smaller in the same
  * measure as the capacity is larger [HYP]. */
 #define PACK_OHM   0.140
 #define SLOW_S_OHM 0.04669
@@ -121,11 +121,11 @@ static void settle(NgBattery *b, NgSense *sense)
     sense->zocus_sample = (u16)(sample < 1.0 ? 1.0 : sample);
 }
 
-void ng_battery_init(NgBattery *b)
+void ng_battery_init(NgBattery *b, const NgModel *model)
 {
     memset(b, 0, sizeof *b);
     b->charge = 1.0;
-    b->capacity_mah = NG_BATTERY_MAH;
+    b->capacity_mah = model->battery_mah;
     b->load_auto = 1;
     b->load_ma = NG_BATTERY_IDLE_MA;
     b->speed = 1;
@@ -304,7 +304,7 @@ int ng_battery_set(NgBattery *b, NgSense *sense, const char *text, char *err, in
             sense->charger = 0;
             sense->zocus_sample = fixed.zocus_sample;
         }
-        ng_battery_init(b);
+        ng_battery_init(b, sense->model);
         return 1;
     }
     next.on = 1;
@@ -317,7 +317,7 @@ int ng_battery_check(const char *text, char *err, int errlen)
 {
     NgBattery b;
     NgSense sense;
-    ng_battery_init(&b);
+    ng_battery_init(&b, ng_model(NG_MODEL_NEM4));
     ng_asic_sense_defaults(&sense, ng_model(NG_MODEL_NEM4));
     return ng_battery_set(&b, &sense, text, err, errlen);
 }

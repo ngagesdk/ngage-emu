@@ -141,7 +141,7 @@ static void test_standin(void)
     CHECK_EQ("bt stand-in: buffer size answer", n, 2 + 13);
     CHECK_EQ("bt stand-in: event", m[0], 4);
     CHECK_EQ("bt stand-in: command complete", m[2], 0x0E);
-    CHECK_EQ("bt stand-in: ACL length", m[8] | m[9] << 8, NG_BT_ACL_MAX);
+    CHECK_EQ("bt stand-in: ACL length", m[8] | m[9] << 8, 512);
     /* the self-test's two answers come in one message */
     phone_send(selftest, sizeof selftest, now);
     n = phone_read(m, now);

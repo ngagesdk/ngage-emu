@@ -132,17 +132,17 @@ static void test_options(void)
     o.battery_charge = 30;
     o.adc[12] = 420;
     check_command("gui: battery", &o,
-                  "ngage-emu run --battery \"charge 30 capacity 1020 load auto speed 1\" --monitor 2347");
+                  "ngage-emu run --battery \"charge 30 load auto speed 1\" --monitor 2347");
     o.battery_load = 350;
     check_command("gui: battery load", &o,
-                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1\" --monitor 2347");
+                  "ngage-emu run --battery \"charge 30 load 350 speed 1\" --monitor 2347");
     o.adc[9] = 300;
     o.charger = 1;
     check_command("gui: charger", &o,
-                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1 charger on\" --monitor 2347");
+                  "ngage-emu run --battery \"charge 30 load 350 speed 1 charger on\" --monitor 2347");
     o.charger_mv = 4500;
     check_command("gui: another charger", &o,
-                  "ngage-emu run --battery \"charge 30 capacity 1020 load 350 speed 1 volts 4.500 limit 800 charger on\" "
+                  "ngage-emu run --battery \"charge 30 load 350 speed 1 volts 4.500 limit 800 charger on\" "
                   "--monitor 2347");
 
     /* faults */
@@ -296,7 +296,7 @@ static void test_client(void)
     ng_bus_map(&m->bus, "ram", RAM_PA, MEM_LEN, ram, 1, 1, 1);
     arm_init(&m->cpu, &m->bus);
     m->model = ng_model(NG_MODEL_NEM4);
-    ng_battery_init(&m->battery);
+    ng_battery_init(&m->battery, ng_model(NG_MODEL_NEM4));
     ng_asic_init(&m->asic, &m->bus, &m->cpu);
     for (port = 23470; port < 23500 && !gui_port_free(port); port++) {
     }

@@ -339,7 +339,7 @@ void test_monitor(void)
     CHECK_EQ("monitor: zocus default", strstr(out, " zocus=1437,795,0\n") != NULL, 1);
 
     /* the battery model */
-    ng_battery_init(&m->battery);
+    ng_battery_init(&m->battery, ng_model(NG_MODEL_NEM4));
     check_line("battery\n", "ok battery on=0 ");
     check_line("battery charge 50 load 350\n", "ok battery on=1 charge=50.000 capacity=1020 load=350 auto=0 speed=1 open=3");
     check_line("adc 12 500\n", "err ");

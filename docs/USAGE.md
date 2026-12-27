@@ -295,14 +295,14 @@ and other counts of CPU cycles are then a shorter time each.
 ## Battery
 
 The battery normally reads one fixed voltage. `--battery SPEC` puts in a
-model of a Nokia BL-5C instead (3.7 V, 1020 mAh): it runs down, its voltage
+model of a Nokia BL-5C instead (3.7 V, 1020 mAh), or with the N-Gage QD's firmware of a BL-6C (1070 mAh): it runs down, its voltage
 drops under a load and recovers after it, and the phone's battery and current
 readings follow. The front-end has it on the Voltages tab, the monitor as
 `battery SPEC`. SPEC is one or more of these:
 
 ```text
 charge P         what is left at the start, 0-100 % (100)
-capacity MAH     100-5000 (1020; the BL-5C sold with the first N-Gage has 850)
+capacity MAH     100-5000 (1020, or 1070 on an N-Gage QD; the BL-5C sold with the first N-Gage has 850)
 load MA          a fixed current, 0-2000
 load auto        5 to 120 mA, by how busy the main processor is (the default)
 speed N          the battery lives N times as fast as the phone, 1-1000 (1)
@@ -319,7 +319,7 @@ ngage-emu run --battery "charge 40 charger on speed 5"
 ```
 
 The service manual gives 5 mA for an idle N-Gage, 25 with the FM radio, 80
-with MP3 playback and 350 in a call at full power. `load auto` knows nothing
+with MP3 playback and 350 in a call at full power, and for an N-Gage QD 90 mA idle and 250 in a call. `load auto` knows nothing
 of sound, radio or light, so set those yourself. The emulated phone does not
 go into deep sleep, so it idles at more than 5 mA. What is left is not kept
 when the run ends. A high `speed` can outrun the firmware, which checks the
@@ -342,7 +342,7 @@ A charge that is too low, 3 % for example, still switches the phone off within
 seconds.
 
 The voltage curve is one measured on another lithium-ion cell, since none is
-published for the BL-5C. Do not take run times from it for a real phone.
+published for the BL-5C or BL-6C. Do not take run times from it for a real phone.
 [Battery model](HARDWARE.md#battery-model) says what rests on what.
 
 ## Memory cards

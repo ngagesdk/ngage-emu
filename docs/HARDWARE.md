@@ -2031,8 +2031,8 @@ those of V4.60. src/core/model.c holds what the emulator goes by.
 | SDRAM (D310) | 8M x 16 [DOC] | the same size |
 | Display | 176 x 208, 65536 colours, other commands [ROM] | 4096 colours, Epson commands |
 | Audio DSP, FM radio | none | TMS320DA250, Nectar |
-| Bluetooth | LRB-4 module [DOC] | LRB-2 |
-| Battery | BL-6C [DOC] | BL-5C |
+| Bluetooth | LRB-4 module [DOC], with the firmware of the LRB-2, see below | LRB-2 |
+| Battery | BL-6C, 3.7 V, 4.2 V full [DOC], [1070 mAh](https://cellphone.manualsonline.com/manuals/mfg/nokia/12115i.html?p=85) | BL-5C, 1020 mAh |
 
 The CPU is the same ARM core at 104 MHz (DPLL 2213). The clock register reads
 2A110480: the peripheral bus and timers 0 to 4 run at 104 / 3 = 34.67 MHz where
@@ -2225,6 +2225,32 @@ Channel 12 is not VBAT here, as its set-up was not done ("UEM ADC channels").
 GPIO +14, the directions, read 00880121; the emulator has 00000021 on the home
 screen, so pins 8, 19 and 23 are not inputs there [OPEN].
 
+### Bluetooth module
+
+[FILE] `RH2946.0C1` carries the module's firmware as block 0x21, 187796 bytes,
+and they are byte for byte those of V4.03 for the NEM-4 (V 4.06), which knows
+the names BT202 and BT102 and an Atmel flash, AT49SV2003, too. So there is no
+firmware of the QD's own to add. [run] It starts beside the QD's processor with
+`--bluetooth module`, answers its commands, and the phone reaches the home
+screen.
+
+The stand-in used without it made its answers up. They are the firmware's now
+[run: `btfw`], for both phones: version 01 0001 01 0001 0248, features BF 28 21,
+four ACL buffers of 512 bytes and none for speech.
+
+### Pins, battery and currents
+
+[DEV] GENIO +0A/+0C, the input levels, read 3450 and 021E (the NEM-4: 3C56 and
+119F); the emulator gives these as the idle levels. The latches read 3812 and
+0206, the directions D3F9 and FDB7. In the emulator, with V4.60 and nothing
+going on, they are 1014, 0007, D3D9 and 9DA7: [HYP] what the phone was doing.
+
+[DOC] The service manual gives 90 mA when idle and 250 mA in a call at 2 W with
+the light off, at 3.6 V, and 3 hours for the clock without the battery.
+
+[run] With the battery model V4.60 shows full bars at 100 % and two at 20 %, and
+charges at 797 mA from the 5.7 V charger.
+
 ### Games
 
 [run] Three games from images of their original cards, on V4.60: Glimmerati
@@ -2235,11 +2261,17 @@ and without an access the emulator does not know.
 ### Not measured, or not known [OPEN]
 
 - The firmware measured was V4.10; the emulator was run with V4.60 only.
-- The LRB-4 module's own firmware and its differences from the LRB-2.
-- The BL-6C's capacity and curve: the battery model stays a BL-5C.
+- The LRB-4 module's hardware: whether it differs from the LRB-2 where the
+  firmware they share does not show it.
+- The BL-6C's voltage curve and resistance: the model gives it the BL-5C's
+  resistance, and the same other cell's curve.
+- What the phone draws: `load auto` goes by the NEM-4's 5 and 120 mA.
 - The flash chips' device ID words: `flashid_qd` got the maker of D311 only.
 - Why 156 MHz does not hold, and the limit between 149.5 and 156.
-- The camera interface at 0x0C121000: camerapdd.pdd looks for a sensor,
-  finds none and turns it off. Its registers are storage.
+- What the camera interface's registers at 0x0C121000 read on a phone. The
+  phone has no camera: camerapdd.pdd looks for a sensor, finds none and turns
+  the interface off, in the emulator too. Its registers are storage.
 - The unit at 0x0C14C000, of which the on-chip ROM's routines (+908 and
-  +F28) are told on this chip revision only: [HYP] it does the ciphers.
+  +F28) are told on this chip revision only: [HYP] it does the ciphers. No code
+  in the flash touches it, only the on-chip ROM's routines, which the emulator
+  replaces for both phones.

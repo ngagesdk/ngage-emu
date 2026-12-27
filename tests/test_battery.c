@@ -22,7 +22,7 @@ static int set(const char *text)
 
 static void start(const char *text)
 {
-    ng_battery_init(&b);
+    ng_battery_init(&b, ng_model(NG_MODEL_NEM4));
     ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     CHECK_EQ(text, set(text), 1);
 }
@@ -47,7 +47,9 @@ static void texts(void)
                                        "charger", "charger 1", "volts 20.1", "limit 2001", "limit 1.5",
                                        LONG_TEXT };
     size_t i;
-    ng_battery_init(&b);
+    ng_battery_init(&b, ng_model(NG_MODEL_RH29));
+    CHECK_EQ("battery: the RH-29's", (int)b.capacity_mah, 1070);
+    ng_battery_init(&b, ng_model(NG_MODEL_NEM4));
     ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK_EQ(bad[i], set(bad[i]), 0);

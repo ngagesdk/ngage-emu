@@ -1,18 +1,27 @@
 /* ngage-emu-gui: the battery model's part of the Voltages tab (battery.h). */
 #include "app.h"
 
-/* What draws how much: the NEM-4 service manual, at 3.6 V. The call is one
- * at full power. */
-static const struct
+/* What draws how much: the service manuals, at 3.6 V. The call is one at
+ * full power, for the RH-29 with its light off. */
+typedef struct Load
 {
     const char *name;
     int ma;
-} loads[] = {
+} Load;
+
+static const Load loads_nem4[] = {
     { "As busy as the phone is", -1 },
     { "Idle, 5 mA", 5 },
     { "FM radio, 25 mA", 25 },
     { "MP3 playback, 80 mA", 80 },
     { "Call, 350 mA", 350 },
+    { "Another current", 0 },
+};
+
+static const Load loads_rh29[] = {
+    { "As busy as the phone is", -1 },
+    { "Idle, 90 mA", 90 },
+    { "Call, 250 mA", 250 },
     { "Another current", 0 },
 };
 
@@ -26,7 +35,7 @@ static void battery_now(const GuiApp *a, NgBattery *b)
     SDL_zerop(b);
     b->on = a->opt.battery;
     b->charge = a->opt.battery_charge / 100.0;
-    b->capacity_mah = a->opt.battery_mah;
+    b->capacity_mah = a->opt.battery_mah ? a->opt.battery_mah : gui_client_model(&a->client)->battery_mah;
     b->load_auto = a->opt.battery_load < 0;
     b->load_ma = b->load_auto ? NG_BATTERY_IDLE_MA : a->opt.battery_load;
     b->speed = a->opt.battery_speed;
@@ -49,7 +58,7 @@ void gui_battery_keep(GuiApp *a)
     a->opt.battery = b.on;
     if (b.on) {
         a->opt.battery_charge = (int)(b.charge * 100.0 + 0.5);
-        a->opt.battery_mah = (int)b.capacity_mah;
+        a->opt.battery_mah = (int)b.capacity_mah == gui_client_model(&a->client)->battery_mah ? 0 : (int)b.capacity_mah;
         a->opt.battery_load = b.load_auto ? -1 : (int)(b.load_ma + 0.5);
         a->opt.battery_speed = b.speed;
         a->opt.charger = b.charger;
@@ -137,16 +146,21 @@ void gui_battery_view(GuiApp *a)
     struct nk_rect where;
     nk_bool on;
     int was, v, i, chosen;
-    const char *names[SDL_arraysize(loads)];
+    const NgModel *model = gui_client_model(&a->client);
+    const Load *loads = model->id == NG_MODEL_RH29 ? loads_rh29 : loads_nem4;
+    const int count = model->id == NG_MODEL_RH29 ? (int)SDL_arraysize(loads_rh29) : (int)SDL_arraysize(loads_nem4);
+    const char *names[SDL_arraysize(loads_nem4)];
+    char label[48];
     battery_now(a, &b);
     nk_layout_row_dynamic(ctx, 26, 1);
     where = nk_widget_bounds(ctx);
     on = b.on != 0;
-    if (nk_checkbox_label(ctx, "Model a Nokia BL-5C that runs down", &on)) {
+    SDL_snprintf(label, sizeof label, "Model a Nokia %s that runs down", model->battery);
+    if (nk_checkbox_label(ctx, label, &on)) {
         switch_model(a, on);
     }
     gui_hint(ctx, where,
-             "The voltage then follows from the charge and the current. Its curve is measured on another lithium-ion cell: none is published for the BL-5C.");
+             "The voltage then follows from the charge and the current. Its curve is measured on another lithium-ion cell: none is published for Nokia's.");
     if (!b.on) {
         return;
     }
@@ -169,26 +183,26 @@ void gui_battery_view(GuiApp *a)
         }
         gui_hint(ctx, where, "Takes the battery out and puts it in again, so that the meter shows this charge right after the start. As with any fault, what the phone saves in this run is then not kept, unless you chose to keep the damage.");
     }
-    gui_row_short(ctx, "Capacity", "A BL-5C has 1020 mAh; the one sold with the first N-Gage had 850.");
+    gui_row_short(ctx, "Capacity", "A BL-5C has 1020 mAh, the one sold with the first N-Gage had 850, and the N-Gage QD's BL-6C has 1070.");
     was = v = (int)b.capacity_mah;
     nk_property_int(ctx, "#mAh", 100, &v, 5000, 10, 2.0f);
     if (v != was) {
         set(a, "capacity", &a->opt.battery_mah, v);
     }
     gui_row(ctx, "Current drawn",
-            "The service manual's figures for the phone. As busy as it is: between 5 mA idle and 120 mA with the processor busy; sound, radio and light are not told apart.");
+            "The service manual's figures for the phone. As busy as it is: between 5 mA idle and 120 mA (both the N-Gage's) with the processor busy; sound, radio and light are not told apart.");
     was = b.load_auto ? -1 : (int)(b.load_ma + 0.5);
-    chosen = (int)SDL_arraysize(loads) - 1;
-    for (i = 0; i < (int)SDL_arraysize(loads); i++) {
+    chosen = count - 1;
+    for (i = 0; i < count; i++) {
         names[i] = loads[i].name;
-        if (loads[i].ma == was && i < (int)SDL_arraysize(loads) - 1) {
+        if (loads[i].ma == was && i < count - 1) {
             chosen = i;
         }
     }
-    i = nk_combo(ctx, names, (int)SDL_arraysize(names), chosen, 24, nk_vec2(nk_widget_width(ctx), 200));
+    i = nk_combo(ctx, names, count, chosen, 24, nk_vec2(nk_widget_width(ctx), 200));
     if (i != chosen) {
-        set(a, "load", &a->opt.battery_load, i == (int)SDL_arraysize(loads) - 1 ? 200 : loads[i].ma);
-    } else if (chosen == (int)SDL_arraysize(loads) - 1) {
+        set(a, "load", &a->opt.battery_load, i == count - 1 ? 200 : loads[i].ma);
+    } else if (chosen == count - 1) {
         gui_row_short(ctx, "", NULL);
         v = was;
         nk_property_int(ctx, "#mA", 0, &v, 2000, 10, 2.0f);

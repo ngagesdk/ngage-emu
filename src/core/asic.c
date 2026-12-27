@@ -4860,8 +4860,8 @@ void ng_asic_reset(NgAsic *a)
     a->sbus_regs[0x97] = 0x7F00u;
     a->sbus_cmd = SBUS_DONE;
     a->frame_reload = a->frame_count = FRAME_RELOAD_RESET;
-    a->genio_in[0] = 0x3C56u; /* idle levels read on a phone [DEV] */
-    a->genio_in[1] = 0x119Fu;
+    a->genio_in[0] = model->genio[0]; /* idle levels read on a phone [DEV] */
+    a->genio_in[1] = model->genio[1];
     /* [DEV] a running phone reads 0x2A118480 at stock speed. The bootstrap
      * and epbus.dll set bits 27, 16, 15, 10 and 7 (clock_pair_write);
      * [HYP] the others, which nothing in the ROM writes, are its reset

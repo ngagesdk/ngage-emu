@@ -249,7 +249,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     m->model = ng_model_of_image(flash);
     memcpy(m->imei, NG_IMEI_DEFAULT, sizeof m->imei);
     memcpy(m->mmc_cid, ng_cid_default, sizeof m->mmc_cid);
-    ng_battery_init(&m->battery);
+    ng_battery_init(&m->battery, m->model);
     if (!ng_rom_parse_header(flash, NG_FLASH_IMAGE_SIZE, &m->rom_info, err, sizeof err)) {
         ng_log(NG_LOG_ERROR, "flash: %s", err);
         return 0;

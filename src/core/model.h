@@ -66,12 +66,15 @@ typedef struct NgModel
     const char *type; /* "NEM-4", as in the firmware's version text */
     int chips;
     NgFlashPart chip[NG_FLASH_CHIPS];
-    u32 pmm;       /* flash image offset of ENOS's settings, 64 KB */
-    u32 cdrive;    /* flash image offset of the C: drive, 4 MB */
-    int has_adsp;  /* a TI audio DSP with firmware of its own */
-    int lcd_bits;  /* colour bits of the display: 12 or 16 */
-    u32 lcd_id;    /* what its display answers to command 0x04; 0: an Epson panel */
-    u16 chip_rev;  /* 0x0C14B000 */
+    u32 pmm;             /* flash image offset of ENOS's settings, 64 KB */
+    u32 cdrive;          /* flash image offset of the C: drive, 4 MB */
+    int has_adsp;        /* a TI audio DSP with firmware of its own */
+    int lcd_bits;        /* colour bits of the display: 12 or 16 */
+    u32 lcd_id;          /* what its display answers to command 0x04; 0: an Epson panel */
+    u16 chip_rev;        /* 0x0C14B000 */
+    u16 genio[2];        /* idle levels of the GENIO inputs, ports A and B */
+    const char *battery; /* "BL-5C" */
+    int battery_mah;
     u16 pins;      /* 0x0C14F000 after a reset */
     u32 memctl[3]; /* the memory controller's words +0C, +2C and +4C */
     u32 gpio_in;   /* GPIO inputs held high from outside, but for the keypad's */
