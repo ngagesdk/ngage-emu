@@ -15,7 +15,7 @@ It boots to the home screen and runs games from a memory card.
 | ARM9 processor (ARM, Thumb, MMU) | Done; cycle counts measured on a real N-Gage |
 | Caches, write buffer, RAM and flash timing | Done; measured on a real N-Gage |
 | Timers and interrupts | Done |
-| N-Gage QD | Boots V4.60 to the home screen and runs programs from a memory card; timing measured on a real QD |
+| N-Gage QD | Boots V4.60 to the home screen and runs games from a memory card (Glimmerati, SonicN and One tried); timing and many register values measured on a real QD |
 | Screen | Works |
 | Keypad | Works |
 | Memory card (MMC) | Works |
@@ -23,7 +23,7 @@ It boots to the home screen and runs games from a memory card.
 | SIM card | A made-up test card |
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; calls connect, but without sound; no SMS. The DSP's own firmware can run instead of the stand-in: registers with the cell, no data connections yet |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
-| Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery with a charger |
+| Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery (BL-5C, on the QD BL-6C) with a charger |
 
 Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KNOWN-ISSUES.md).
 
