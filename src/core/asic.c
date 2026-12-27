@@ -3547,11 +3547,13 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
     clocks_changed(a, a->cpu_hz);
 }
 
-/* What a step register adds to an address. [DEV] Bits 2 to 5 count, signed:
- * 0x20 is -0x20, 0x3C is -4 and 0x40 is 0, on either side. */
-static int dma_step(u32 v)
+/* What a step register adds to an address. [DEV] On the RH-29 bits 2 to 5
+ * count, signed: 0x20 is -0x20, 0x3C is -4 and 0x40 is 0, on either side
+ * (dma4.txt). On the NEM-4 bits 0 and 1 are ignored (dma3.txt); [HYP] the rest
+ * counts in full, steps past 4 were not tried. */
+static u32 dma_step(const NgAsic *a, u32 v)
 {
-    return (int)((v & 0x3Cu) ^ 0x20u) - 0x20;
+    return a->model->dma.later ? ((v & 0x3Cu) ^ 0x20u) - 0x20u : v & ~3u;
 }
 
 static u32 bus_time(NgBusTime t, u32 div) { return t.ticks * div + t.cycles; }
@@ -3565,11 +3567,11 @@ static u32 bus_time(NgBusTime t, u32 div) { return t.ticks * div + t.cycles; }
  *   A read and a write in memory, with more to it when both are in one SDRAM
  * bank but in different rows, or when the source is flash.
  *   Each further narrow write adds the same, wherever it goes.
- *   A further narrow read adds a time for each word it lies further on than
- * the read before it, and three times that when it lies more than two on,
- * stands still or goes back (dma4.txt). [HYP] The controller reads on in one
- * burst and starts another one then. Measured on an RH-29; [HYP] the NEM-4,
- * where only a step of 4 was, does the same.
+ *   A further narrow read adds the same on the NEM-4 whether the source moves
+ * on by 4 or stands still (dma3.txt). On the RH-29 it adds a time for each
+ * word it lies further on than the read before it, and three times that when
+ * it lies more than two on, stands still or goes back (dma4.txt). [HYP] That
+ * controller reads on in one burst and starts another one then.
  * On the RH-29 with its bus at a third, copies of 8 groups and more in
  * dma3.txt and dma4.txt are within 2 % of that; at a quarter within 7 %. */
 static u32 dma_group_cycles(const NgAsic *a, int ch)
@@ -3588,10 +3590,12 @@ static u32 dma_group_cycles(const NgAsic *a, int ch)
         cyc += speed->flash;
     }
     if (dma_width(r[7]) < dma_width(r[10])) {
-        const int step = dma_step(r[6]);
-        return cyc + more * bus_time(from_flash ? speed->flash_read : speed->read, div) *
-                         (step == 4 ? 1u : step == 8 ? 2u
-                                                     : 3u);
+        const u32 step = dma_step(a, r[6]);
+        u32 far = 1u;
+        if (speed->later && step != 4u) {
+            far = step == 8u ? 2u : 3u;
+        }
+        return cyc + more * far * bus_time(from_flash ? speed->flash_read : speed->read, div);
     }
     return cyc + more * bus_time(speed->write, div);
 }
@@ -3638,13 +3642,13 @@ static u32 dma_move(NgAsic *a, u32 *r, u32 left)
         if (sw < dw || !i) {
             u32 v = ng_bus_read(a->bus, dma_addr(r[5]), (int)sw, &cyc);
             w |= sw < dw ? (v & mask) << (unit * i) : v;
-            r[5] += (u32)dma_step(r[6]);
+            r[5] += dma_step(a, r[6]);
         }
         if (sw >= dw || i + 1u == n) {
             u32 dst = dma_addr(r[8]);
             u32 v = sw > dw ? w >> (unit * i) & mask : w;
             ng_bus_write(a->bus, dst, v, dst >= NG_PERIPH_PA ? (int)dw : 4, &cyc);
-            r[8] += (u32)dma_step(r[9]);
+            r[8] += dma_step(a, r[9]);
         }
     }
     r[11] -= n;
@@ -3676,8 +3680,8 @@ static void dma_finish(NgAsic *a, int ch)
         for (i = 0; i < n; i++) {
             u32 w = ng_bus_read(a->bus, dma_addr(r[5]), 4, &cyc);
             ng_bus_write(a->bus, dma_addr(r[8]), w, 4, &cyc);
-            r[5] += (u32)dma_step(r[6]);
-            r[8] += (u32)dma_step(r[9]);
+            r[5] += dma_step(a, r[6]);
+            r[8] += dma_step(a, r[9]);
         }
     } else {
         u32 left = r[11] + 1u;
@@ -3742,7 +3746,8 @@ static void dma_write(NgAsic *a, u32 off, u32 v)
         return;
     }
     if (reg != 2) {
-        r[reg] = reg == 5 || reg == 8 ? v & ~3u : v; /* [DEV] addresses drop bits 0 and 1 (dma4.txt) */
+        /* [DEV] on the RH-29 addresses drop bits 0 and 1 (dma4.txt) */
+        r[reg] = (reg == 5 || reg == 8) && a->model->dma.later ? v & ~3u : v;
         return;
     }
     dma_progress(a, ch);

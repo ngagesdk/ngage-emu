@@ -51,11 +51,12 @@ typedef struct NgDmaSpeed
 {
     NgBusTime word;       /* a word read and written in memory */
     NgBusTime write;      /* each further narrow write */
-    NgBusTime read;       /* each further narrow read from SDRAM, for each word it lies further on */
+    NgBusTime read;       /* each further narrow read from SDRAM (with "later", per word further on) */
     NgBusTime flash_read; /* the same from flash */
     u8 row;               /* CPU cycles more between two rows of one SDRAM bank */
     u8 flash;             /* CPU cycles more from flash */
     u8 lcd;               /* bus ticks of a word to the display, besides 14 CPU cycles */
+    u8 later;             /* the RH-29's controller: steps of 6 bits, word addresses, bursts */
 } NgDmaSpeed;
 
 typedef struct NgModel

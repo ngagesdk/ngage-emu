@@ -225,6 +225,16 @@ static void test_dma_speed(void)
     CHECK_EQ("dma speed: bytes standing still", near_ticks(dma_time(0x0A001000u, 8, 0), 1093), 1);
     CHECK_EQ("dma speed: flash halfwords", near_ticks(dma_time(0, 0x10, 4), 976), 1);
     CHECK_EQ("dma speed: flash bytes standing still", near_ticks(dma_time(0, 8, 0), 1326), 1);
+    dma_time(0x0A001000u, 0x20, 0x40);
+    CHECK_EQ("dma: a step of 0x40 stands still", ng_bus_read(&bus, 0x0C120454u, 4, NULL), 0x0A001000u);
+    dma_time(0x0A001000u, 0x20, 0x20);
+    CHECK_EQ("dma: a step of 0x20 goes back", ng_bus_read(&bus, 0x0C120454u, 4, NULL), 0x0A000C00u);
+    ng_bus_write(&bus, 0x0C120454u, 0x0A001003u, 4, NULL);
+    CHECK_EQ("dma: an address drops its low bits", ng_bus_read(&bus, 0x0C120454u, 4, NULL), 0x0A001000u);
+
+    /* dma3.txt on a NEM-4: halfwords take the same standing still */
+    asic.model = ng_model(NG_MODEL_NEM4);
+    CHECK_EQ("dma speed: not on the NEM-4", dma_time(0x0A001000u, 0x10, 0), dma_time(0x0A001000u, 0x10, 4));
 }
 
 void test_model(void)

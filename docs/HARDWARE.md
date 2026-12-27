@@ -666,8 +666,8 @@ where the last screen update ended, which differs from run to run.
 | --- | --- |
 | +04 | bit 0 enables the channel. While it is 0 the channel ignores writes to every other register. 3 reads back as 1, 2 as 0 |
 | +08 | starts: with bit 0 set (1, 5) the channel runs freely, a memory copy; with bit 1 set (2, 3) each unit waits for the peripheral's request. 0 and 4 start nothing. Reads 0 at the end; 0 written stops the channel |
-| +14, +20 | source and destination; bits 0 and 1 are dropped (`dma4.txt`, on an N-Gage QD). They move on during the transfer, and +2C counts down |
-| +18, +24 | what is added to them per unit: bits 2 to 5, signed, so -32 to 28. 0x20 goes back 32 bytes and 0x40 stands still (`dma4.txt`, on an N-Gage QD) |
+| +14, +20 | source and destination. They move on during the transfer, and +2C counts down |
+| +18, +24 | what is added to them per unit; bits 0 and 1 are ignored |
 | +1C, +28 | width of the source's and the destination's accesses in bits: 8, 0x10 or 0x20 |
 | +2C | units of the narrower width, minus one |
 | 0x0C120060 | 4 bits per channel, the request it waits for: 2 the card, 7 the LCD, 0xF none. A channel whose request never comes waits for ever |
@@ -703,9 +703,9 @@ write, 6 and 6 CPU cycles for each further narrow read. For the LCD, 4 bus
 clocks and 14 CPU cycles, rounded up to a whole bus clock. The CPU copies
 faster (see "CPU and memory timing"), so a DMA copy only saves its time.
 
-The 6 and 6 for a further narrow read hold for a step of 4. [HYP] Other
-steps cost what they do on the N-Gage QD ("N-Gage QD (RH-29)", DMA): the
-NEM-4 was only measured with 4.
+A further narrow read takes the same whether the source moves on by 4 or
+stands still. The N-Gage QD's controller is a later one that differs in this,
+in its steps and in its addresses ("N-Gage QD (RH-29)", DMA).
 
 A DMA read of the on-chip RAM at 0x0C004000 froze the phone [DEV]. It stayed
 frozen for more than five minutes and the UEM's watchdog did not switch it
@@ -2105,13 +2105,20 @@ too]. In bus ticks (t) and CPU cycles (c):
 | Each further narrow read, SDRAM | 4 t + 18 c | 6 t + 6 c |
 | Each further narrow read, flash | 3 t + 29 c | not measured |
 
-A narrow source fills a wide write with several reads. The time for a further
-one is for each word it lies further on than the read before: a step of 4 costs
-it once and a step of 8 twice. A step of 12 or more, of 0, or back costs it
-three times. [HYP] The controller reads on in one burst, and has to start
-another one for those. 32 halfwords into 16 words took 863 to 873 ticks with a
-step of 4, 1023 to 1033 with 8, and 1183 to 1223 with 0, 12, 16 or -4. A single
-wide read, and writes, take the same time wherever they go.
+The QD's controller is another one than the NEM-4's, and what follows is the
+QD's only.
+
+- The addresses, +14 and +20, drop bits 0 and 1.
+- The steps, +18 and +24, count bits 2 to 5 as a signed number, -32 to 28: 0x20
+  goes back 32 bytes and 0x40 stands still.
+- A narrow source fills a wide write with several reads. The time for a further
+  one is for each word it lies further on than the read before: a step of 4
+  costs it once and a step of 8 twice. A step of 12 or more, of 0, or back costs
+  it three times. [HYP] The controller reads on in one burst, and has to start
+  another one for those. 32 halfwords into 16 words took 863 to 873 ticks with a
+  step of 4, 1023 to 1033 with 8, and 1183 to 1223 with 0, 12, 16 or -4. On the
+  NEM-4 `dma3` took the same with 4 and 0, within the 6 % of its formula.
+- A single wide read, and writes, take the same time wherever they go.
 
 With its bus at a third the emulator is within 2 % of the QD for copies of
 eight wide accesses and more; at a quarter, which the QD's firmware does not
