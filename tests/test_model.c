@@ -181,6 +181,52 @@ static void test_keypad(void)
     ng_asic_set_keys(&asic, 0);
 }
 
+/* CPU cycles of a copy of 32 units with the bus at a third. */
+static u32 dma_time(u32 from, u32 src_bits, u32 step)
+{
+    const u32 ch = 0x0C120300u + 5 * 0x40;
+    u32 n = 0;
+    ng_bus_write(&bus, ch + 0x04, 1, 4, NULL);
+    ng_bus_write(&bus, ch + 0x14, from, 4, NULL);
+    ng_bus_write(&bus, ch + 0x18, step, 4, NULL);
+    ng_bus_write(&bus, ch + 0x1C, src_bits, 4, NULL);
+    ng_bus_write(&bus, ch + 0x20, 0x0A002000u, 4, NULL);
+    ng_bus_write(&bus, ch + 0x24, 4, 4, NULL);
+    ng_bus_write(&bus, ch + 0x28, 0x20, 4, NULL);
+    ng_bus_write(&bus, ch + 0x2C, 0x1F, 4, NULL);
+    ng_bus_write(&bus, ch + 0x08, 1, 4, NULL);
+    while (ng_bus_read(&bus, ch + 0x08, 4, NULL) && n < 100000u) {
+        cpu.cycles += 3;
+        n += 3;
+        ng_asic_advance(&asic, cpu.cycles);
+    }
+    return n;
+}
+
+static int near_ticks(u32 cycles, u32 ticks) /* within 3 %, of ngbench's ticks less its own 20 */
+{
+    const u32 want = (ticks - 20u) * 3u;
+    return cycles * 100u > want * 97u && cycles * 100u < want * 103u;
+}
+
+/* [DEV] dma4.txt: the ticks an N-Gage QD took. */
+static void test_dma_speed(void)
+{
+    static u8 ram[0x4000];
+    ng_bus_map(&bus, "ram", 0x0A000000u, sizeof ram, ram, 1, 1, 1);
+    ng_bus_map(&bus, "rom", 0, sizeof ram, ram, 1, 1, 0);
+    ng_bus_write(&bus, 0x0C120018u, 0x000F8000u, 4, NULL);
+    ng_bus_write(&bus, 0x0C120014u, 0x00010000u, 4, NULL);
+    CHECK_EQ("dma speed: words", near_ticks(dma_time(0x0A001000u, 0x20, 4), 1393), 1);
+    CHECK_EQ("dma speed: halfwords, step 4", near_ticks(dma_time(0x0A001000u, 0x10, 4), 863), 1);
+    CHECK_EQ("dma speed: halfwords, step 8", near_ticks(dma_time(0x0A001000u, 0x10, 8), 1023), 1);
+    CHECK_EQ("dma speed: halfwords standing still", near_ticks(dma_time(0x0A001000u, 0x10, 0), 1193), 1);
+    CHECK_EQ("dma speed: halfwords going back", near_ticks(dma_time(0x0A001000u, 0x10, 0x3C), 1199), 1);
+    CHECK_EQ("dma speed: bytes standing still", near_ticks(dma_time(0x0A001000u, 8, 0), 1093), 1);
+    CHECK_EQ("dma speed: flash halfwords", near_ticks(dma_time(0, 0x10, 4), 976), 1);
+    CHECK_EQ("dma speed: flash bytes standing still", near_ticks(dma_time(0, 8, 0), 1326), 1);
+}
+
 void test_model(void)
 {
     test_layout();
@@ -196,4 +242,5 @@ void test_model(void)
     CHECK_EQ("model: its battery's BSI", asic.sense.adc[NG_ADC_BSI], 451u);
     test_panel();
     test_keypad();
+    test_dma_speed();
 }

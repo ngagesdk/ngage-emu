@@ -39,15 +39,23 @@ typedef struct NgFlashPart
     int mirrors;                         /* 1: it also answers at base + size */
 } NgFlashPart;
 
-/* What the DMA controller takes besides 50 CPU cycles a transfer (asic.c,
- * dma_group_cycles). */
+/* A time that follows both clocks. */
+typedef struct NgBusTime
+{
+    u8 ticks;  /* of the peripheral bus */
+    u8 cycles; /* of the CPU, besides */
+} NgBusTime;
+
+/* What the DMA controller takes (asic.c, dma_group_cycles). */
 typedef struct NgDmaSpeed
 {
-    u8 word;   /* bus ticks of a word read and written in memory */
-    u8 narrow; /* bus ticks of each further access of the narrower side */
-    u8 row;    /* CPU cycles more between two rows of one SDRAM bank */
-    u8 flash;  /* CPU cycles more from flash */
-    u8 lcd;    /* bus ticks of a word to the display, besides 14 CPU cycles */
+    NgBusTime word;       /* a word read and written in memory */
+    NgBusTime write;      /* each further narrow write */
+    NgBusTime read;       /* each further narrow read from SDRAM, for each word it lies further on */
+    NgBusTime flash_read; /* the same from flash */
+    u8 row;               /* CPU cycles more between two rows of one SDRAM bank */
+    u8 flash;             /* CPU cycles more from flash */
+    u8 lcd;               /* bus ticks of a word to the display, besides 14 CPU cycles */
 } NgDmaSpeed;
 
 typedef struct NgModel

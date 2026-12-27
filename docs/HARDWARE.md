@@ -666,8 +666,8 @@ where the last screen update ended, which differs from run to run.
 | --- | --- |
 | +04 | bit 0 enables the channel. While it is 0 the channel ignores writes to every other register. 3 reads back as 1, 2 as 0 |
 | +08 | starts: with bit 0 set (1, 5) the channel runs freely, a memory copy; with bit 1 set (2, 3) each unit waits for the peripheral's request. 0 and 4 start nothing. Reads 0 at the end; 0 written stops the channel |
-| +14, +20 | source and destination. They move on during the transfer, and +2C counts down |
-| +18, +24 | what is added to them per unit; bits 0 and 1 are ignored |
+| +14, +20 | source and destination; bits 0 and 1 are dropped (`dma4.txt`, on an N-Gage QD). They move on during the transfer, and +2C counts down |
+| +18, +24 | what is added to them per unit: bits 2 to 5, signed, so -32 to 28. 0x20 goes back 32 bytes and 0x40 stands still (`dma4.txt`, on an N-Gage QD) |
 | +1C, +28 | width of the source's and the destination's accesses in bits: 8, 0x10 or 0x20 |
 | +2C | units of the narrower width, minus one |
 | 0x0C120060 | 4 bits per channel, the request it waits for: 2 the card, 7 the LCD, 0xF none. A channel whose request never comes waits for ever |
@@ -702,6 +702,10 @@ rows of one bank, 36 more from flash; 6 bus clocks for each further narrow
 write, 6 and 6 CPU cycles for each further narrow read. For the LCD, 4 bus
 clocks and 14 CPU cycles, rounded up to a whole bus clock. The CPU copies
 faster (see "CPU and memory timing"), so a DMA copy only saves its time.
+
+The 6 and 6 for a further narrow read hold for a step of 4. [HYP] Other
+steps cost what they do on the N-Gage QD ("N-Gage QD (RH-29)", DMA): the
+NEM-4 was only measured with 4.
 
 A DMA read of the on-chip RAM at 0x0C004000 froze the phone [DEV]. It stayed
 frozen for more than five minutes and the UEM's watchdog did not switch it
@@ -2083,15 +2087,32 @@ write buffer and caches take the same time. These differ:
 | Peripheral register | the same bus ticks, of 3 cycles | of 4 cycles |
 | D-cache line fill from flash, with its load | 44.06 cycles, from either chip | 47 |
 | I-cache line fill from flash | 64 cycles | 67 |
-| DMA, a word in memory | 22 ticks + 50 cycles | 18 ticks + 50 cycles |
-| DMA, each further access of the narrower side | 8 ticks | 6 ticks |
-| DMA, between two rows of one SDRAM bank | 13 cycles more | 16 cycles more |
-| DMA, from flash | 24 cycles more | 36 cycles more |
+| DMA | see below | |
 | DMA, a word to the display | 10 ticks | 9 ticks at the same divider |
 
-The emulator gives the DMA times of `dma3` within 2 %, but halfwords from flash
-within 5 %, and `w16_32`, whose addresses stand still, takes 1183 ticks on the
-phone and 866 in the emulator [OPEN].
+**DMA** [DEV: `dma3`, `dma4`; some of `dma4` with the bus at 104 / 4 and 104 / 6
+too]. In bus ticks (t) and CPU cycles (c):
+
+| What | N-Gage QD | NEM-4 |
+| --- | --- | --- |
+| A word read and written in memory | 16 t + 67 c | 18 t + 50 c |
+| More between two rows of one SDRAM bank | 14 c | 16 c |
+| More from flash | 26 c | 36 c |
+| Each further narrow write | 4 t + 12 c | 6 t |
+| Each further narrow read, SDRAM | 4 t + 18 c | 6 t + 6 c |
+| Each further narrow read, flash | 3 t + 29 c | not measured |
+
+A narrow source fills a wide write with several reads. The time for a further
+one is for each word it lies further on than the read before: a step of 4 costs
+it once and a step of 8 twice. A step of 12 or more, of 0, or back costs it
+three times. [HYP] The controller reads on in one burst, and has to start
+another one for those. 32 halfwords into 16 words took 863 to 873 ticks with a
+step of 4, 1023 to 1033 with 8, and 1183 to 1223 with 0, 12, 16 or -4. A single
+wide read, and writes, take the same time wherever they go.
+
+With its bus at a third the emulator is within 2 % of the QD for copies of
+eight wide accesses and more; at a quarter, which the QD's firmware does not
+use, within 7 %.
 
 [OPEN] The slow registers (DPLLs, interrupt groups, chip revision, MDI) vary
 from one run to the next on the same QD: the DPLL took 44.75 cycles in `bus`,

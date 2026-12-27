@@ -798,6 +798,16 @@ static void test_dma(void)
     dma_start(ch, 2, 6, 0x20, 0x20, 1, 5);
     dma_wait_cycles(10000);
     CHECK_EQ("dma: a step's low bits are ignored", dma_dst(4), 0x03020100u);
+    dma_start(ch, 0x40, 4, 0x20, 0x20, 1, 1);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: a step of 0x40 stands still", dma_dst(4), 0x03020100u);
+    ng_bus_write(&a_bus, ch + 0x14, DMA_TEST_SRC + 0x43u, 4, NULL);
+    CHECK_EQ("dma: an address drops its low bits", ng_bus_read(&a_bus, ch + 0x14, 4, NULL), DMA_TEST_SRC + 0x40);
+    ng_bus_write(&a_bus, ch + 0x18, 0x20, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x2C, 1, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x08, 1, 4, NULL);
+    dma_wait_cycles(10000);
+    CHECK_EQ("dma: a step of 0x20 goes back", ng_bus_read(&a_bus, ch + 0x14, 4, NULL), DMA_TEST_SRC);
 }
 
 static void mdi_frame(const u8 *b, u32 n)

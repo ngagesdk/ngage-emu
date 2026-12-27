@@ -3547,34 +3547,53 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
     clocks_changed(a, a->cpu_hz);
 }
 
+/* What a step register adds to an address. [DEV] Bits 2 to 5 count, signed:
+ * 0x20 is -0x20, 0x3C is -4 and 0x40 is 0, on either side. */
+static int dma_step(u32 v)
+{
+    return (int)((v & 0x3Cu) ^ 0x20u) - 0x20;
+}
+
+static u32 bus_time(NgBusTime t, u32 div) { return t.ticks * div + t.cycles; }
+
 /* The CPU cycles one group takes on channel ch, but for the card's port.
- * [DEV] Measured at 104 MHz with the bus at a third to a sixth of it, and at
- * 78 MHz: everything follows the CPU's clock, within 3 %.
- *   A word to the LCD's port: 9, 8, 7 and 7 ticks of the bus at 3 to 6.
- *   A read and a write in memory: 18 ticks and 50 cycles; 16 more when both
- * are in one SDRAM bank but in different rows, 36 when the source is flash.
- *   Each further narrow write takes 6 ticks, a further narrow read 6 more
- * cycles than that.
- * [DEV] An RH-29 is slower with its bus at a third, where the other accesses
- * to the bus take what they do on the NEM-4: 10 ticks a word to the LCD, 22
- * ticks and 50 cycles for a word in memory, 13 cycles more between rows, 24
- * from flash, 8 ticks a further narrow access. All of dma3.txt is within 2 %
- * of that but for halfwords from flash (5 %). */
+ * [DEV] Measured at 104 MHz with the bus at a third to a sixth of it, on the
+ * NEM-4 also at 78 MHz: everything follows the CPU's clock (model.c has the
+ * times).
+ *   A word to the LCD's port: 9, 8, 7 and 7 ticks of the bus at 3 to 6 on the
+ * NEM-4, 10 at 3 on the RH-29.
+ *   A read and a write in memory, with more to it when both are in one SDRAM
+ * bank but in different rows, or when the source is flash.
+ *   Each further narrow write adds the same, wherever it goes.
+ *   A further narrow read adds a time for each word it lies further on than
+ * the read before it, and three times that when it lies more than two on,
+ * stands still or goes back (dma4.txt). [HYP] The controller reads on in one
+ * burst and starts another one then. Measured on an RH-29; [HYP] the NEM-4,
+ * where only a step of 4 was, does the same.
+ * On the RH-29 with its bus at a third, copies of 8 groups and more in
+ * dma3.txt and dma4.txt are within 2 % of that; at a quarter within 7 %. */
 static u32 dma_group_cycles(const NgAsic *a, int ch)
 {
     const NgDmaSpeed *speed = &a->model->dma;
     const u32 *r = a->dma_reg[ch];
     u32 src = dma_addr(r[5]), dst = dma_addr(r[8]), div = bus_div(a), cyc, more = dma_group(r) - 1u;
+    const int from_flash = src < 0x08000000u;
     if (dst == NG_PERIPH_PA + LCD_IF + 8u) {
         return (speed->lcd + (14u + div - 1u) / div) * div;
     }
-    cyc = speed->word * div + 50u;
+    cyc = bus_time(speed->word, div);
     if (src >> 24 == 0x0Au && dst >> 24 == 0x0Au) {
         cyc += !((src ^ dst) & 0x00C00000u) && (src ^ dst) & 0x003FFC00u ? speed->row : 0u;
-    } else if (src < 0x08000000u) {
+    } else if (from_flash) {
         cyc += speed->flash;
     }
-    return cyc + more * (speed->narrow * div + (dma_width(r[7]) < dma_width(r[10]) ? 6u : 0u));
+    if (dma_width(r[7]) < dma_width(r[10])) {
+        const int step = dma_step(r[6]);
+        return cyc + more * bus_time(from_flash ? speed->flash_read : speed->read, div) *
+                         (step == 4 ? 1u : step == 8 ? 2u
+                                                     : 3u);
+    }
+    return cyc + more * bus_time(speed->write, div);
 }
 
 /* The CPU cycles until channel ch has moved all of its transfer. A card
@@ -3619,13 +3638,13 @@ static u32 dma_move(NgAsic *a, u32 *r, u32 left)
         if (sw < dw || !i) {
             u32 v = ng_bus_read(a->bus, dma_addr(r[5]), (int)sw, &cyc);
             w |= sw < dw ? (v & mask) << (unit * i) : v;
-            r[5] += r[6] & ~3u;
+            r[5] += (u32)dma_step(r[6]);
         }
         if (sw >= dw || i + 1u == n) {
             u32 dst = dma_addr(r[8]);
             u32 v = sw > dw ? w >> (unit * i) & mask : w;
             ng_bus_write(a->bus, dst, v, dst >= NG_PERIPH_PA ? (int)dw : 4, &cyc);
-            r[8] += r[9] & ~3u;
+            r[8] += (u32)dma_step(r[9]);
         }
     }
     r[11] -= n;
@@ -3657,8 +3676,8 @@ static void dma_finish(NgAsic *a, int ch)
         for (i = 0; i < n; i++) {
             u32 w = ng_bus_read(a->bus, dma_addr(r[5]), 4, &cyc);
             ng_bus_write(a->bus, dma_addr(r[8]), w, 4, &cyc);
-            r[5] += r[6] & ~3u;
-            r[8] += r[9] & ~3u;
+            r[5] += (u32)dma_step(r[6]);
+            r[8] += (u32)dma_step(r[9]);
         }
     } else {
         u32 left = r[11] + 1u;
@@ -3723,7 +3742,7 @@ static void dma_write(NgAsic *a, u32 off, u32 v)
         return;
     }
     if (reg != 2) {
-        r[reg] = v;
+        r[reg] = reg == 5 || reg == 8 ? v & ~3u : v; /* [DEV] addresses drop bits 0 and 1 (dma4.txt) */
         return;
     }
     dma_progress(a, ch);
