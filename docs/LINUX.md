@@ -391,8 +391,9 @@ Open before that:
    memory card with DMA, the Bluetooth module, by which ngage-link reaches it
    [DEV].
 2. **For an everyday phone:** ENOS (above), sound,
-   real-time clock, power key, battery and charger, deep sleep, without
-   which the battery does not last.
+   the date and setting the time (the time of day comes from the UEM, whose clock
+   runs on), power key, battery and charger, deep sleep, without which the battery
+   does not last.
 3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 
 Symbian's programs and N-Gage games do not run on it.
@@ -447,7 +448,7 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 2. Done: the Linux image that runs in the emulator, from the same card.
 3. ENOS beside Linux in the emulator: it runs; next the messages, up to a
    registered SIM card. This decides whether it gets a phone.
-4. Clock, sound, battery, sleep.
+4. Date, sound, battery, sleep.
 5. Calls and messages in the user interface.
 6. The QD.
 7. Linux from flash: the loader first in the emulator, then on a phone that

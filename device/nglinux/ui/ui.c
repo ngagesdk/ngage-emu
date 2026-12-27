@@ -210,7 +210,8 @@ static void frame(const char *title, const char *left, const char *right)
         }
         ng_rect(NG_W - 61, 9, 1, 1, NG_PANEL);
     }
-    uptime(t, sizeof t);
+    read_file(NG_TIME, t, sizeof t);
+    t[strlen(t) == 9 ? 5 : 0] = 0; /* without the seconds */
     ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, NG_DIM, t);
     ng_bar(NG_H_PX - BOTTOM, BOTTOM);
     ng_text(&ng_small, 4, NG_H_PX - 13, 84, NG_TEXT, left);
@@ -1139,6 +1140,8 @@ static void system_info(void)
         row(122, "Version", u.release);
         row(136, "Machine", u.machine);
         row(150, "Chip", "ARM915T, 104 MHz");
+        uptime(b, sizeof b);
+        row(164, "Running", b);
         ng_show();
     }
 }

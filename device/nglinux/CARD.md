@@ -5,8 +5,9 @@ its memory card, in place of Symbian. Nothing in the phone's own memory is
 changed: without the card it is as it was.
 
 **It is an experiment.** While Linux runs the phone cannot make or take
-calls, not even emergency calls, and sends no messages. There is no sound and
-no clock yet, and the battery runs down faster than in Symbian.
+calls, not even emergency calls, and sends no messages. There is no sound yet,
+and the battery runs down faster than in Symbian. The time is the one set in
+Symbian.
 
 For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
 is different. It was made with firmware V4.03.

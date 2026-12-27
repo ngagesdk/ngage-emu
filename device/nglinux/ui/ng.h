@@ -218,6 +218,7 @@ static __attribute__((unused)) int ng_key(int ms)
 }
 
 #define NG_LIGHT "/sys/module/uem/parameters/light" /* the seconds it stays on */
+#define NG_TIME  "/sys/module/uem/parameters/time"  /* 15:20:05, or an empty line */
 
 /* Turns the light on, as a key does. */
 static __attribute__((unused)) void ng_light(void)

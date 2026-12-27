@@ -56,6 +56,9 @@ others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
 
+The time in the corner is the one set in Symbian; if it was never set there, the
+corner is empty. There is no date, and Linux cannot set the time.
+
 Settings has how long the light stays on, and with a telephone (below) the
 ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
