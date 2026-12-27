@@ -29,6 +29,11 @@ config NGAGE_ENOS
 	  Starts ENOS from the phone's flash beside Linux. Takes 1 MB of
 	  memory, and the FBUS port. Does not make calls yet.
 
+config NGAGE_BT
+	bool "Bluetooth module"
+	depends on BT=y
+	default y
+
 config NGAGE_KEYPAD
 	bool "NEM-4 keys"
 	depends on INPUT

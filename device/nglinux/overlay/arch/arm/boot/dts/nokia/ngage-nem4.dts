@@ -68,6 +68,12 @@
 			interrupts = <25>;
 		};
 
+		bluetooth@c150014 {
+			compatible = "nokia,ngage-bluetooth";
+			reg = <0x0c150014 0x4>, <0x0c150102 0x2>;
+			interrupts = <25>;
+		};
+
 		mmc@c120600 {
 			compatible = "nokia,upp-wd2-mmc";
 			reg = <0x0c120600 0x40>, <0x0c120014 0x8>,

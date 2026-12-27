@@ -59,6 +59,30 @@ programs too. The icons are [Lucide](https://lucide.dev)'s: to add one, put its
 SVG file into `ui/icons`; the build makes `ng_icon_NAME` of it, 24 x 24 with
 smooth edges, for `ng_icon()`.
 
+## ngage-link
+
+Linux answers [ngage-link](https://github.com/ngagesdk/ngage-toolchain) over
+Bluetooth, under the name "N-Gage Linux". Choose Bluetooth in the menu, then
+Pair, and pair the computer within two minutes: the page shows the PIN it asks
+for. Outside those two minutes the phone cannot be found and pairs with nobody.
+The keys are on the card, in `nglinux/bt.txt`: who has that file can connect
+as the computer, so treat it like a password. A computer that was paired with
+the same phone under Symbian has to be paired again, and Symbian then too.
+
+`info`, `ls`, `put`, `get`, `rm` and `start` work. `E:\` is the memory card,
+`C:\` the system in memory, where changes last until the restart.
+
+| Path | What |
+| --- | --- |
+| `C:\dev\fb0` | the screen's picture, 176 x 208 pixels of 16 bits, 0x0RGB |
+| `C:\out.txt` | what the program started last has printed |
+
+`start C:\reboot` and `start C:\off` restart the phone and switch it off.
+
+`tools/btsim.py` tests this without a phone or a Bluetooth adapter: it is a
+Bluetooth controller for the emulator with a computer in reach, which pairs
+and connects. Its first lines say how to use it.
+
 The FBUS port has a prompt with a few commands. A burst of typed characters
 can lose one when the phone is busy.
 
@@ -73,11 +97,11 @@ example. Programs use the kernel's nolibc, not a full C library.
 | Path | What |
 | --- | --- |
 | `nglinux.py` | creates or updates a system; `build.sh` is its part on Linux |
-| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card) and the device tree |
+| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` its ring tone, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` its ring tone, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the

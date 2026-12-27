@@ -32,7 +32,7 @@
 #define GPIO_INPUT	0x14
 #define GPIO_COLUMN	BIT(19)
 
-/* Interrupt groups 2 to 6 all lead to this interrupt; nobody else uses them. */
+/* Interrupt groups 2 to 6 all lead to this interrupt, Bluetooth's (bt.c) too. */
 #define FIRST_GROUP	2
 #define GROUPS		5
 #define G_DISABLE(g)	(((g) - FIRST_GROUP) * 4)
@@ -144,6 +144,9 @@ static irqreturn_t keypad_irq(int irq, void *data)
 {
 	struct keypad *k = data;
 
+	if (!(readw(k->pending + G_PENDING(2)) & MATRIX_EVENT) &&
+	    !(readw(k->pending + G_PENDING(3)) & ROCKER_EVENTS))
+		return IRQ_NONE;
 	keypad_quiet(k);
 	schedule_delayed_work(&k->work, 0);
 	return IRQ_HANDLED;
@@ -191,7 +194,7 @@ static int keypad_probe(struct platform_device *pdev)
 	writew(readw(k->ports + PORT_D + P_DATA) & ~COL_PINS, k->ports + PORT_D + P_DATA);
 	writel(GPIO_COLUMN, k->gpio + GPIO_CLEAR);
 
-	err = devm_request_irq(&pdev->dev, irq, keypad_irq, 0, "keypad", k);
+	err = devm_request_irq(&pdev->dev, irq, keypad_irq, IRQF_SHARED, "keypad", k);
 	if (err)
 		return err;
 	err = input_register_device(k->input);

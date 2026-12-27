@@ -84,7 +84,7 @@ static int store_line(Store *s, char *line, int max)
 }
 
 /* Cuts a line at its next tab and returns what is before it. */
-static char *store_field(char **line)
+__attribute__((unused)) static char *store_field(char **line)
 {
     char *s = *line, *tab = strchr(s, '\t');
 
@@ -98,7 +98,7 @@ static char *store_field(char **line)
 }
 
 /* Begins a new file; -1 if the card cannot be written. */
-static int store_begin(Store *s)
+__attribute__((unused)) static int store_begin(Store *s)
 {
     s->n = s->bad = 0;
     if (!store_mounted || store_broken || store_writable(1)) {
@@ -127,7 +127,7 @@ static void store_char(Store *s, char c)
     s->b[s->n++] = c;
 }
 
-static void store_text(Store *s, const char *t)
+__attribute__((unused)) static void store_text(Store *s, const char *t)
 {
     while (*t) {
         store_char(s, *t++);
@@ -136,7 +136,7 @@ static void store_text(Store *s, const char *t)
 
 /* Puts the new file in the place of path; -1 if something went wrong, and
  * then the old one is still there. With keep, the old one gets that name. */
-static int store_end(Store *s, const char *path, const char *keep)
+__attribute__((unused)) static int store_end(Store *s, const char *path, const char *keep)
 {
     if (s->n) {
         store_flush(s);

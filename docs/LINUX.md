@@ -42,11 +42,11 @@ the light:
 - **The light** is off after the takeover. Three UEM registers turn it on
   (HARDWARE.md).
 
-One early run, still without a picture, ended after 79 s with the panic
-"Attempted to kill the idle task!". It has not come back since; the cause is
-open. To find such things, Linux keeps a record in the on-chip RAM at
-0x0C004300, which outlives a restart: how long it ran, how it ended, the panic's
-text, registers and calls (mach-ngage/uem.c). Symbian reads it with ngpeek.
+Two faults in how the port used the caches made it crash now and then
+("Changed in Linux' own code" below). To find such things, Linux keeps a record
+in the on-chip RAM at 0x0C004300, which outlives a restart: how long it ran, how
+it ended, the panic's text, registers and calls (mach-ngage/uem.c). Symbian
+reads it with ngpeek.
 
 Not tried on a phone: the memory card, sound, FBUS and ENOS beside Linux.
 
@@ -368,12 +368,13 @@ Open before that:
 
 1. **Done in device/nglinux:** the machine and its device tree, interrupt
    controller, clock event and clock source, the UEM's watchdog, restart and
-   power off, FBUS as serial port, the NEM-4's display and keys, memory card
-   with DMA.
+   power off, FBUS as serial port, the NEM-4's display, its light and keys,
+   memory card with DMA, the Bluetooth module, by which ngage-link reaches it
+   [EMU].
 2. **For an everyday phone:** ENOS (above), sound,
-   real-time clock, power key, light, battery and charger, deep sleep, without
+   real-time clock, power key, battery and charger, deep sleep, without
    which the battery does not last, and a start by itself after power-on.
-3. **A project each:** MP3 through the audio DSP, Bluetooth.
+3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 
 Symbian's programs and N-Gage games do not run on it.
 
@@ -381,8 +382,18 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 - **Cleaning the D-cache by index.** On the N-Gage bit 31 selects the way
   [HYP] (arm920t.c), and the ARM925 code goes through the 256 lines only
-  [SRC], so half the cache would stay dirty. TI's operation "clean the whole
-  D-cache" (c7, c10, 0), measured on the phone, replaces the loop.
+  [SRC], so half the cache would stay dirty. The port goes through both, a
+  line at a time, as Symbian does. It first used TI's operation "clean the
+  whole D-cache" (c7, c10, 0) and then invalidated the cache; on a phone that
+  lost data when interrupts came often: a new page table was not empty, every
+  time [DEV]. [HYP] The operation ends early when an interrupt waits, even with
+  interrupts off.
+- **Sleep in the idle loop.** The ARM925 code turns the I-cache off for the
+  "wait for interrupt" (c7, c0, 4) and on again after it. A phone then ran into
+  wrong instructions: after 79 and 82 s in normal use, after 5 wake-ups with
+  2000 interrupts a second [DEV]. With the I-cache left on it took 167,000
+  wake-ups in 88 s without a fault [DEV]. Symbian and ENOS do not use the
+  instruction at all.
 - **The TI configuration register** (c15, c1, 0). Linux sets "transparent
   mode" there for that loop. What a phone's ARM915T does with it is not known,
   so the port leaves the register alone.

@@ -14,4 +14,8 @@ void ngage_note(unsigned int n, u32 value);
 /* Turns the light of the display and keys on, for a while: see uem.c */
 void ngage_light(void);
 
+/* The serial bus, 16 bits a frame: chip in bits 5-7, register in 0-4 */
+u16 ngage_bus_read(u8 address);
+void ngage_bus_write(u8 address, u16 value);
+
 #endif

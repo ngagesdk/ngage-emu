@@ -2,16 +2,17 @@
 import sys
 
 CLEAN = """	/*
-	 * The N-Gage's ARM915T picks the way by bit 31, so the loop below
-	 * would leave half the cache. TI's operation cleans all of it; with
-	 * interrupts off nothing gets dirty before it is invalidated.
+	 * The N-Gage's ARM915T picks the way by bit 31. A line at a time, as
+	 * Symbian does it: TI's operation for the whole cache (c7, c10, 0)
+	 * and an invalidation after it lost data on a phone when interrupts
+	 * were waiting, though they were off.
 	 */
-	mrs	r3, cpsr
-	orr	r2x, r3, #PSR_I_BIT | PSR_F_BIT
-	msr	cpsr_c, r2x
-	mcr	p15, 0, ip, c7, c10, 0		@ clean the whole D cache
-	mcr	p15, 0, ip, c7, c6, 0		@ invalidate D cache
-	msr	cpsr_c, r3
+	mov	r3, #(CACHE_DENTRIES - 1) << 4
+2:	mcr	p15, 0, r3, c7, c14, 2		@ clean+invalidate D index
+	orr	r2x, r3, #1 << 31
+	mcr	p15, 0, r2x, c7, c14, 2
+	subs	r3, r3, #1 << 4
+	bcs	2b				@ entries 255 to 0
 """
 
 
@@ -74,5 +75,12 @@ if "NGAGE" not in s:
         i = s.index(a)
         j = s.index(b, i) + len(b)
         s = s[:i] + "#ifndef CONFIG_ARCH_NGAGE\n" + s[i:j] + "#endif\n" + s[j:]
+    # For an OMAP1510's sake it sleeps with the I-cache off. A phone went on
+    # with wrong instructions after that, sooner or later; without it never.
+    for line in ("	bic	r2, r1, #1 << 12\n", "	mcr	p15, 0, r2, c1, c0, 0		@ Disable I cache\n",
+                 "	mcr	p15, 0, r1, c1, c0, 0		@ Restore ICache enable\n"):
+        if s.count(line) != 1:
+            sys.exit("proc-arm925.S: %r found %d times" % (line, s.count(line)))
+        s = s.replace(line, "#ifndef CONFIG_ARCH_NGAGE\n" + line + "#endif\n")
     with open(t + "mm/proc-arm925.S", "w") as f:
         f.write(s)

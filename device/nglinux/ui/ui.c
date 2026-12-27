@@ -4,6 +4,7 @@
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
 #include "contacts.h"
+#include "link.h"
 #include "phone.h"
 #include "ring.h"
 #include <linux/reboot.h>
@@ -1162,6 +1163,61 @@ static void tasks(void)
     }
 }
 
+/* What link.c is doing, and the way to pair a computer. */
+static void bluetooth(void)
+{
+    char was[32] = "", s[32];
+
+    for (;;) {
+        const char *text = "Starting ...", *more = "";
+        int key, fd, usable = 1;
+
+        if (read_file(LINK_STATUS, s, sizeof s) <= 0) {
+            usable = 0;
+        } else if (!strcmp(s, "none")) {
+            text = "Bluetooth does not";
+            more = "start.";
+            usable = 0;
+        } else if (!strcmp(s, "ready")) {
+            text = "On. Paired computers";
+            more = "can connect.";
+        } else if (!strcmp(s, "pairing")) {
+            text = "Pair the computer with";
+            more = "\"N-Gage Linux\" now.";
+        } else if (!strncmp(s, "pin ", 4)) {
+            text = "Type this PIN on the";
+            more = "computer:";
+        } else if (!strcmp(s, "paired")) {
+            text = "The computer is paired.";
+        } else {
+            text = "A computer is";
+            more = "connected.";
+        }
+        if (strcmp(s, was)) {
+            strlcpy(was, s, sizeof was);
+            ng_light();
+        }
+        frame("Bluetooth", usable ? "Pair" : "", "Back");
+        ng_icon((NG_W - 24) / 2, 50, ng_icon_bluetooth, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 88, NG_W, NG_TEXT, text);
+        ng_text_mid(&ng_small, 0, 102, NG_W, NG_TEXT, more);
+        if (!strncmp(s, "pin ", 4)) {
+            ng_text_mid(&ng_large, 0, 122, NG_W, NG_ACCENT, s + 4);
+        }
+        ng_show();
+        key = ui_key(1000);
+        if (is_back(key)) {
+            return;
+        }
+        if (usable && is_ok(key)) {
+            fd = open(LINK_PAIR, O_WRONLY | O_CREAT, 0600);
+            if (fd >= 0) {
+                close(fd);
+            }
+        }
+    }
+}
+
 static void kernel_log(void)
 {
     int n = (int)syscall(__NR_syslog, 3, text, sizeof text - 1);
@@ -1204,6 +1260,7 @@ static const Tile tiles[] = {
     { "Messages", messages, ng_icon_mail },
     { "Contacts", contact_list, ng_icon_users },
     { "Files", files, ng_icon_folder },
+    { "Bluetooth", bluetooth, ng_icon_bluetooth },
     { "System", system_info, ng_icon_cpu },
     { "Tasks", tasks, ng_icon_activity },
     { "Log", kernel_log, ng_icon_scroll_text },

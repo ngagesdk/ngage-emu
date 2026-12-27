@@ -903,11 +903,11 @@ on for minutes. [HYP] The value counts units of 0.2 s, nothing runs before the
 first write, and the restart leaves bit 1 in the reset register 0x0C150000. The
 emulator does the same.
 
-**The light** [EMU, from a V4.03 trace; DEV: only that it is off after a
-takeover without it]: UEM 0x0F holds the brightness, UEM 0x13 = 0x80, and UEM
+**The light** [EMU, from a V4.03 trace]: UEM 0x0F holds the brightness, UEM 0x13 = 0x80, and UEM
 0x10 = 0xC0 is on, 0x40 off. A key press writes 0xFF, 0x80, 0xC0 to them. After
 15 s Symbian dims from 0xFF to 0xF0 in 0x0F, then writes 0x40 to 0x10; so the
-low four bits are the display's [HYP].
+low four bits are the display's [HYP]. [DEV] 0xFF, 0x80, 0xC0 turn a phone's
+light on; 0x40 in 0x10 alone, without the dimming, leaves it on.
 
 [DEV] On a phone (FLASHING.md 12.3), from our own code at the kernel's
 entry: register 0x12 needs an 8-bit frame (frame length 7; a 16-bit frame

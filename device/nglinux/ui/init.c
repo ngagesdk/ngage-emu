@@ -63,10 +63,10 @@ static void forks(void)
     printf("%d of 8 processes well\n", good);
 }
 
-/* Keeps the user interface running, whatever happens to it. */
-static void start_ui(void)
+/* Keeps a program running, whatever happens to it, until it is done. */
+static void keep(const char *path)
 {
-    char *argv[2] = { (char *)"/bin/ui", NULL }, *envp[1] = { NULL };
+    char *argv[2] = { (char *)path, NULL }, *envp[1] = { NULL };
 
     if (fork()) {
         return;
@@ -79,7 +79,10 @@ static void start_ui(void)
             exit(127);
         }
         waitpid(pid, &status, 0);
-        printf("\nthe user interface ended (%d), starting it again\n", status);
+        if (!status) {
+            exit(0);
+        }
+        printf("\n%s ended (%d), starting it again\n", path, status);
         sleep(2);
     }
 }
@@ -125,7 +128,8 @@ int main(void)
     mount("dev", "/dev", "devtmpfs", 0, 0);
     uname(&u);
     printf("\n%s %s on the N-Gage (%s)\n", u.sysname, u.release, u.machine);
-    start_ui();
+    keep("/bin/ui");
+    keep("/bin/link");
     for (;;) {
         printf("ngage# ");
         n = read(0, line, sizeof(line) - 1);

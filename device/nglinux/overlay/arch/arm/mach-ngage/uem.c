@@ -36,6 +36,7 @@
 
 #define BUS_BITS	0x00	/* frame length - 1 */
 #define BUS_ADDRESS	0x02
+#define BUS_READ	BIT(8)
 #define BUS_DONE	BIT(10)
 #define BUS_DATA	0x06
 
@@ -43,9 +44,12 @@
 #define WATCHDOG_TIME	0x20	/* about 36 s, as Symbian writes it */
 #define FEED_EVERY	(3 * HZ)
 
-/* What Symbian writes for a key, and 15 s later after dimming */
-#define UEM_LIGHT_LEVEL	0x2f	/* 4 bits each for the display and the keys */
+/* What Symbian writes for a key, and 15 s later: it dims first, and without
+ * that a phone's light stays on. */
+#define UEM_LIGHT_LEVEL	0x2f	/* the low four bits dim the display */
 #define LIGHT_FULL	0xff
+#define LIGHT_NONE	0xf0
+#define DIM_EVERY	(HZ / 33)
 #define UEM_LIGHT_MODE	0x33
 #define LIGHT_MODE	0x80
 #define UEM_LIGHT	0x30
@@ -78,18 +82,37 @@
 static void __iomem *bus, *reset, *reason, *notes;	/* notes: once cleared */
 static DEFINE_SPINLOCK(bus_lock);
 
-static void uem_write8(u8 address, u8 value)
+static u16 transfer(u16 address, unsigned int bits, u16 value)
 {
 	unsigned long flags;
 	u16 v;
 
 	spin_lock_irqsave(&bus_lock, flags);
-	writew(7, bus + BUS_BITS);
+	writew(bits - 1, bus + BUS_BITS);
 	writew(address, bus + BUS_ADDRESS);
-	writew(value, bus + BUS_DATA);
+	if (!(address & BUS_READ))
+		writew(value, bus + BUS_DATA);
 	if (readw_poll_timeout_atomic(bus + BUS_ADDRESS, v, v & BUS_DONE, 1, 1000))
-		pr_err_ratelimited("uem: write to %02x does not end\n", address);
+		pr_err_ratelimited("uem: transfer %03x does not end\n", address);
+	if (address & BUS_READ)
+		value = readw(bus + BUS_DATA);
 	spin_unlock_irqrestore(&bus_lock, flags);
+	return value;
+}
+
+static void uem_write8(u8 address, u8 value)
+{
+	transfer(address, 8, value);
+}
+
+u16 ngage_bus_read(u8 address)
+{
+	return transfer(address | BUS_READ, 16, 0);
+}
+
+void ngage_bus_write(u8 address, u16 value)
+{
+	transfer(address, 16, value);
 }
 
 /* The code addresses on a stack, the last first */
@@ -121,17 +144,27 @@ static DEFINE_TIMER(feeder, feed);
 
 static unsigned int light_seconds = 15;
 
-static void light_off(struct timer_list *t)
+static u8 light_level;		/* LIGHT_FULL: on, 0: off */
+
+static void light_dim(struct timer_list *t)
 {
-	uem_write8(UEM_LIGHT, LIGHT_OFF);
+	uem_write8(UEM_LIGHT_LEVEL, --light_level);
+	if (light_level > LIGHT_NONE) {
+		mod_timer(t, jiffies + DIM_EVERY);
+	} else {
+		uem_write8(UEM_LIGHT, LIGHT_OFF);
+		light_level = 0;
+	}
 }
-static DEFINE_TIMER(light_timer, light_off);
+static DEFINE_TIMER(light_timer, light_dim);
 
 void ngage_light(void)
 {
 	if (!bus)
 		return;
-	if (!timer_pending(&light_timer)) {
+	timer_delete_sync(&light_timer);
+	if (light_level != LIGHT_FULL) {
+		light_level = LIGHT_FULL;
 		uem_write8(UEM_LIGHT_LEVEL, LIGHT_FULL);
 		uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
 		uem_write8(UEM_LIGHT, LIGHT_ON);
