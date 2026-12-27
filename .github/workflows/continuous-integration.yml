@@ -374,18 +374,20 @@ jobs:
           path: dist/ngbox.zip
           if-no-files-found: error
 
+  # macos-arm64-tests is left out of the condition: when GitHub has no machine
+  # for it, the job shows as cancelled, but the release was skipped with both
+  # !cancelled() and its result 'cancelled' asked for here. The first step
+  # stops the release if those tests started and did not pass.
   release:
     if: >-
-      always() && !cancelled() &&
+      always() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       needs.nglinux.result == 'success' &&
       needs.windows-pgo.result == 'success' &&
       needs.linux-tests.result == 'success' &&
       needs.macos.result == 'success' &&
       needs.device.result == 'success' &&
-      needs.ngbox.result == 'success' &&
-      (needs.macos-arm64-tests.result == 'success' ||
-       needs.macos-arm64-tests.result == 'cancelled')
+      needs.ngbox.result == 'success'
     needs: [nglinux, windows-pgo, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
@@ -407,7 +409,7 @@ jobs:
           started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
             --jq '[.jobs[] | select(.name == "macos-arm64-tests")] | if length == 1 then .[0] | ((.runner_id // 0) != 0 or (.steps | length) != 0) else "unknown" end')
           if [ "$started" != false ]; then
-            echo "::error::The Apple silicon tests were cancelled, but not for want of a machine (started: $started)"
+            echo "::error::The Apple silicon tests did not pass, and not for want of a machine (started: $started)"
             exit 1
           fi
           echo '::warning::GitHub had no machine for the Apple silicon tests: releasing without them'
