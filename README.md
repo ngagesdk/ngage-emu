@@ -24,6 +24,7 @@ It boots to the home screen and runs games from a memory card.
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; calls connect, with two test tones in place of a voice; text messages both ways (from the monitor). The DSP's own firmware can run instead of the stand-in: registers with the cell, no data connections yet |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
 | Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery (BL-5C, on the QD BL-6C) with a charger |
+| Linux | Starts in the place of Symbian, with a menu of its own; not tried on a real phone yet. See [Linux](#linux) |
 
 Details: [Accuracy and limitations](docs/ACCURACY.md) and [Known issues](docs/KNOWN-ISSUES.md).
 
@@ -34,7 +35,7 @@ Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag
 - Windows x64: extract `ngage-emu-windows-x64-pgo.zip` and run `ngage-emu.exe`, or `ngage-emu-gui.exe` for the front-end. The Visual C++ Redistributable may be required.
 - macOS 11 or newer, Apple silicon and Intel: extract `ngage-emu-macos-universal.zip` and open `ngage-emu.app`. The application is not notarized by Apple, so macOS refuses the first start: go to System Settings, Privacy & Security, and choose Open Anyway.
 
-Without a phone's firmware the emulator starts Linux for the N-Gage ([device/nglinux](device/nglinux/README.md)), which comes with it.
+Without a phone's firmware the emulator starts [Linux](#linux) for the N-Gage, which comes with it.
 
 The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
 
@@ -104,6 +105,17 @@ ngage-emu run <card.aaruf>            # AaruFormat memory card image
 
 See [Running and using ngage-emu](docs/USAGE.md) for command-line options (on macOS, the command is `ngage-emu.app/Contents/MacOS/ngage-emu`), controls, applications, memory cards, sound, GDB, and troubleshooting.
 
+## Linux
+
+[device/nglinux](device/nglinux/README.md) is Linux 6.18 for the N-Gage (NEM-4), with a user interface of its own. The aim is a replacement for Symbian that works as an everyday phone, if possible without flashing it.
+
+[![Screenshot Linux](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png?raw=true "Screenshot Linux")
+
+- **Without a firmware:** the emulator starts the Linux it comes with (`nglinux.bin`) when no firmware is installed. `ngage-emu run --linux <image>` starts another one. It has the menu, contacts, files and Snake, but no telephone.
+- **With the firmware:** started from the memory card by [ngboot](device/ngboot/README.md), Linux can run Nokia's own cellular software (V4.03) beside it. It then makes and takes calls, and sends and receives text messages. This needs an image built for it: see [With the phone's cellular software](device/nglinux/README.md#with-the-phones-cellular-software-unfinished).
+
+Contacts and text messages are kept on the memory card. All of this has run in the emulator only, not on a real phone yet. Symbian's programs and N-Gage games do not run on it. How it works and what is missing: [Linux on the N-Gage](docs/LINUX.md).
+
 ## Debug your own programs
 
 Together with the [N-Gage SDK](https://github.com/ngagesdk/ngage-toolchain), the emulator can be used for source-level debugging. It has a GDB server built in, so no phone or Bluetooth is needed: set breakpoints in the C or C++ source, step through it and look at variables. The SDK's example projects have "Debug ... on emulator" entries for Visual Studio and VS Code. To connect GDB yourself, start a debug build with:
@@ -141,6 +153,7 @@ A phone stuck at a white screen because its drive C: will not mount can be reviv
 - [Flashing and the ngflash recovery tool](docs/FLASHING.md)
 - [Known issues](docs/KNOWN-ISSUES.md)
 - [Pulse analysis](docs/PULSE.md)
+- [Linux on the N-Gage](docs/LINUX.md)
 
 ## Credits
 
