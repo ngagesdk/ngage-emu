@@ -83,6 +83,7 @@ static void card_look(void)
     tries--;
     if (store_open()) {
         tries = 0;
+        set_load();
         contacts_load();
         sms_load();
         if (came) {
@@ -1524,6 +1525,126 @@ static void calculator(void)
     }
 }
 
+/* --- settings --- */
+
+static void ringtone(void)
+{
+    static List l, found;
+    int at = 0, i;
+
+    l.n = 0;
+    for (i = 0; i < RING_TUNES; i++) {
+        list_add(&l, ring_tunes[i].name);
+    }
+    if (store_mounted) {
+        list_dir(RING_DIR, &found);
+        for (i = 0; i < found.n; i++) {
+            const char *name = found.name[i];
+            int n = (int)strlen(name);
+
+            if (n > 4 && name[n - 4] == '.' && (name[n - 3] | 32) == 'w' && (name[n - 2] | 32) == 'a' && (name[n - 1] | 32) == 'v') {
+                list_add(&l, name);
+            }
+        }
+    }
+    for (i = 0; i < l.n; i++) {
+        if (!strcmp(l.name[i], set.tune)) {
+            at = i;
+        }
+    }
+    while ((i = list_run("Ringtone", &l, &at, "Choose", 0)) >= 0) {
+        char path[sizeof RING_DIR + NAME];
+
+        snprintf(path, sizeof path, RING_DIR "%s", l.name[i]);
+        if (i >= RING_TUNES && !ring_playable(path)) {
+            ring_stop();
+            message("Ringtone", "Only WAV files with PCM sound, 8 or 16 bits, can be played.");
+            continue;
+        }
+        strlcpy(set.tune, l.name[i], sizeof set.tune);
+        ring_try();
+    }
+    ring_stop();
+}
+
+static void volume(void)
+{
+    static List l;
+    int at = set.volume, i;
+    char b[4];
+
+    l.n = 0;
+    list_add(&l, "Off");
+    for (i = 1; i <= SET_LOUDEST; i++) {
+        snprintf(b, sizeof b, "%d", i);
+        list_add(&l, b);
+    }
+    while ((i = list_run("Volume", &l, &at, "Choose", 0)) >= 0) {
+        set.volume = i;
+        ring_try();
+    }
+    ring_stop();
+}
+
+static void light_time(void)
+{
+    static const int seconds[] = { 5, 10, 15, 30, 60, 120 };
+    static List l;
+    int at = 0, i;
+    char b[24];
+
+    l.n = 0;
+    for (i = 0; i < 6; i++) {
+        snprintf(b, sizeof b, "%d seconds", seconds[i]);
+        list_add(&l, b);
+        if (seconds[i] <= set.light) {
+            at = i;
+        }
+    }
+    i = list_run("Light", &l, &at, "Choose", 0);
+    if (i >= 0) {
+        set_light(seconds[i]);
+    }
+}
+
+static void settings(void)
+{
+    static List l;
+    int at = 0, i, sound = !access("/dev/sound", F_OK); /* ENOS's */
+    char b[NAME], was[sizeof set];
+
+    for (;;) {
+        memcpy(was, &set, sizeof set);
+        l.n = 0;
+        snprintf(b, sizeof b, "Light: %d seconds", set.light);
+        list_add(&l, b);
+        if (sound) {
+            snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
+            list_add(&l, b);
+            if (set.volume) {
+                snprintf(b, sizeof b, "Volume: %d", set.volume);
+            } else {
+                strlcpy(b, "Volume: off", sizeof b);
+            }
+            list_add(&l, b);
+        }
+        i = list_run("Settings", &l, &at, "Change", 0);
+        if (i < 0) {
+            return;
+        }
+        if (i == 0) {
+            light_time();
+        } else if (i == 1) {
+            ringtone();
+        } else {
+            volume();
+        }
+        if (memcmp(was, &set, sizeof set)) {
+            set_save();
+        }
+    }
+}
+
 #define AUTOSTART "/card/System/Programs/SharedDataServer.exe" /* ngboot's, or ngreset's */
 
 static void power(void)
@@ -1577,6 +1698,7 @@ static const Tile tiles[] = {
     { "Calculator", calculator, ng_icon_calculator },
     { "Files", files, ng_icon_folder },
     { "Bluetooth", bluetooth, ng_icon_bluetooth },
+    { "Settings", settings, ng_icon_settings },
     { "System", system_info, ng_icon_cpu },
     { "Tasks", tasks, ng_icon_activity },
     { "Log", kernel_log, ng_icon_scroll_text },

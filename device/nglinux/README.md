@@ -40,7 +40,8 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
 the left softkey opens too. The home screen has Contacts, the programs in
-`/apps`, then Calculator, Files, Bluetooth, System, Tasks, Log and Power. There
+`/apps`, then Calculator, Files, Bluetooth, Settings, System, Tasks, Log and
+Power. There
 the left softkey and then star within 1.5 s lock the keys and unlock them again.
 The menu key, held, opens Tasks from anywhere. The End key ends a running
 program. With the autostart on the card, Power also has Symbian.
@@ -55,6 +56,11 @@ others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
 
+Settings has how long the light stays on, and with a telephone (below) the
+ringtone and its volume. A tone plays when it is chosen. Four are built in; for
+others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
+or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
+
 The memory card is at `/card`. Contacts and text messages are kept there, in
 the folder `nglinux`, 200 of each at most. A PC can read and change both files
 while the phone is off:
@@ -63,6 +69,7 @@ while the phone is off:
 | --- | --- |
 | `contacts.txt` | name, tab, number |
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
@@ -119,7 +126,7 @@ for the keys. Programs use the kernel's nolibc, not a full C library.
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` its ring tone, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -140,10 +147,10 @@ Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
 "Calls"). The user interface then is a telephone as well: signal bars and the
 network's name on top, a Phone tile, and the Send key or a digit on the home
 screen to dial. A call that comes in shows over whatever is on the screen; a
-program that runs stands still until it is over. The phone rings with a tune of
-its own (`ui/ring.h`), and programs can play samples through `/dev/sound`. If the SIM
+program that runs stands still until it is over. The phone rings with
+the tone from Settings, and programs can play samples through `/dev/sound`. If the SIM
 card has a PIN, it is asked for at the start; a blocked card takes its PUK and
-a new PIN. There is no volume setting yet.
+a new PIN.
 
 The Messages tile lists the text messages, reads, answers, writes and deletes
 them. Writing is with the number keys, each press the next character on the key;

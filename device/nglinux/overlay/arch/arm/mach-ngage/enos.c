@@ -117,6 +117,7 @@ void __init enos_map_io(void)
 void __init enos_reserve(void)
 {
 	memblock_remove(RAM_PHYS, 0x100000);
+	memblock_reserve(ENOS_SOUND, ENOS_SOUND_SIZE);
 }
 
 /* Imports that nobody has written yet, and faults */
@@ -459,6 +460,13 @@ static struct enos_object other = { vtables[1] };
 #define BUS_NEW		0x50381d98	/* its constructor */
 #define BUS_START	0x50381e5c
 static u32 bus[0x210 / 4];
+/*
+ * Its copies of the UEM's registers that cannot be read, in the on-chip RAM.
+ * ngboot's list of pages goes over them when the image is larger than 1.7 MB,
+ * and ENOS would write that to the UEM. They start as at power-on.
+ */
+#define BUS_COPIES	((void __iomem *)0x58004720)
+#define BUS_COPIES_SIZE	0x28
 
 static u32 variant_add(struct enos_object *o, u32 n, void *driver)
 {
@@ -594,6 +602,7 @@ static int __init enos_start(void)
 
 	memcpy((void *)ENOS_DATA, (void *)ENOS_DATA_ROM, ENOS_DATA_SIZE);
 	flush_cache_all();
+	memset_io(BUS_COPIES, 0, BUS_COPIES_SIZE);
 	((void *(*)(void *))BUS_NEW)(bus);
 	variant.driver[0] = bus;
 	((void (*)(void *))BUS_START)(bus);

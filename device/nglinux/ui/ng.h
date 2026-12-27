@@ -217,13 +217,19 @@ static __attribute__((unused)) int ng_key(int ms)
     return 0;
 }
 
-/* Turns the light on for 15 s, as a key does. */
+#define NG_LIGHT "/sys/module/uem/parameters/light" /* the seconds it stays on */
+
+/* Turns the light on, as a key does. */
 static __attribute__((unused)) void ng_light(void)
 {
-    int fd = open("/sys/module/uem/parameters/light", O_WRONLY);
+    char b[12];
+    int fd = open(NG_LIGHT, O_RDWR), n;
 
     if (fd >= 0) {
-        write(fd, "15", 2);
+        n = (int)read(fd, b, sizeof b);
+        if (n > 0) {
+            write(fd, b, (size_t)n);
+        }
         close(fd);
     }
 }

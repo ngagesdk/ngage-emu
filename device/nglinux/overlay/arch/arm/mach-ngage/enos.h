@@ -9,6 +9,11 @@
 extern u32 enos_irqs[3];
 void enos_map_io(void);
 void enos_reserve(void);
+
+/* The sound's buffer: the DSP sees the first 4 MB of the memory only, which the
+ * kernel fills but for this, below its page table. */
+#define ENOS_SOUND	0x0a000000
+#define ENOS_SOUND_SIZE	0x3000
 void enos_irq(u32 source);
 void enos_irq_enter(void);
 

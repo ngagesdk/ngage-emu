@@ -26,7 +26,6 @@
 #define AUDIO		5	/* channels */
 #define STREAM		20
 #define BLOCK		(1920 * 2)	/* bytes the DSP gets at a time, 120 ms */
-#define DSP_SEES	0x0a400000	/* of the memory, only what is below this */
 #define ANSWER		msecs_to_jiffies(1000)
 
 /* The second byte of the DSP's messages; its answers are one higher */
@@ -37,7 +36,8 @@
 #define CLOSE		0x2a
 
 /* As long as Symbian's; the samples always go to its start. */
-static u8 buffer[5600 * 2] __aligned(32);
+#define SIZE		(5600 * 2)
+#define buffer		((u8 *)__va(ENOS_SOUND))
 static DEFINE_KFIFO(queue, u8, 16384);
 static DEFINE_MUTEX(lock);
 static DECLARE_WAIT_QUEUE_HEAD(changed);
@@ -119,12 +119,11 @@ static int sound_begin(void)
 	static const u8 kind[] = { 0, 0, 0x0c };
 	static const u8 volume1[] = { 0, 0x14, 2, 5, 0xff, 0xff, 0xff, 1, 3, 8, 5, 0, 0, 0x10, 0xff, 0xff };
 	static const u8 volume2[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
-	u32 at = __pa(buffer), end = at + sizeof(buffer);
-	u8 open[] = { 0, OPEN, 0x82, 2, sizeof(buffer) / 2 >> 8, sizeof(buffer) / 2 & 0xff,
+	u32 at = ENOS_SOUND, end = at + SIZE;
+	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
 		at >> 24, at >> 16, at >> 8, at, end >> 24, end >> 16, end >> 8, end, 0, 0x46 };
 
-	if (end > DSP_SEES)
-		return -ENXIO;
+	BUILD_BUG_ON(SIZE > ENOS_SOUND_SIZE);
 	wanted = closed = false;
 	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
 		return -EIO;

@@ -220,6 +220,13 @@ interface works as before; over a minute of phone time without an error.
 - Shows the first page of the flash at address 0. ENOS reads through null
   pointers before it checks them (0x516A6E72), and it maps that page itself, in
   Symbian's page tables, for a call of the chip's boot ROM (0x514BEE50).
+- Clears 0x58004720 to 0x58004747 in the on-chip RAM. Symbian's driver for the bus
+  to the UEM keeps copies there of the registers that cannot be read, and ngboot's
+  list of pages goes over them once the image is larger than 1.7 MB. ENOS changes
+  single bits of these registers, so it wrote page numbers to the UEM; one bit there
+  connects the line of the rocker's "up" to another pin. From cleared copies ENOS
+  writes nearly the same to the UEM as at a cold start of Symbian [EMU: all writes
+  compared].
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.
@@ -320,7 +327,8 @@ between channel 20 (object 0x4C, resource 0xE8) and the cellular DSP, which play
 them: 0x20 opens a stream with the address of a buffer, 0x23 starts it, the DSP
 asks with 0x26 for each 1920 samples, 0x27 says that they are at the buffer's
 start, 0x2A closes. The buffer has to be in the first 4 MB of the SDRAM, all of it
-that the DSP sees; it is one of the kernel's variables, which are there.
+that the DSP sees. The kernel fills those, so it has a fixed place at their start,
+below the kernel's page table.
 
 Around it, channel 5 (object 0x4E) has ENOS's audio server (resource 0x0B) and its
 tones (0x1F). All messages to these are Symbian's, byte by byte [HYP: what is in

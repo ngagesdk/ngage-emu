@@ -66,6 +66,7 @@ struct keypad {
 	struct input_dev *input;
 	struct delayed_work work;
 	u64 last, reported;
+	bool waiting;	/* for the interrupt */
 };
 
 /* Pulls the given columns low and lets the others go. */
@@ -101,6 +102,7 @@ static void keypad_wait(struct keypad *k)
 {
 	keypad_columns(k, BIT(COLS) - 1);
 	udelay(5);
+	k->waiting = true;
 	writew(MATRIX_EVENT, k->pending + G_PENDING(2));
 	writew(ROCKER_EVENTS, k->pending + G_PENDING(3));
 	writew(MATRIX_EVENT, k->enables + G_ENABLE(2));
@@ -109,6 +111,7 @@ static void keypad_wait(struct keypad *k)
 
 static void keypad_quiet(struct keypad *k)
 {
+	k->waiting = false;
 	writew(MATRIX_EVENT, k->enables + G_DISABLE(2));
 	writew(ROCKER_EVENTS, k->enables + G_DISABLE(3));
 }
@@ -144,8 +147,10 @@ static irqreturn_t keypad_irq(int irq, void *data)
 {
 	struct keypad *k = data;
 
-	if (!(readw(k->pending + G_PENDING(2)) & MATRIX_EVENT) &&
-	    !(readw(k->pending + G_PENDING(3)) & ROCKER_EVENTS))
+	/* The events are pending while they are off, too. */
+	if (!k->waiting ||
+	    (!(readw(k->pending + G_PENDING(2)) & MATRIX_EVENT) &&
+	     !(readw(k->pending + G_PENDING(3)) & ROCKER_EVENTS)))
 		return IRQ_NONE;
 	keypad_quiet(k);
 	schedule_delayed_work(&k->work, 0);
