@@ -924,7 +924,7 @@ static int run_time(const JitOp *o, After *a)
 static int reads_pending(const JitOp *o, const After *a)
 {
     int t = 0, plain = 0;
-    static const After none;
+    static const After none = { 0 };
     read_registers(o, a, &t);
     read_registers(o, &none, &plain);
     return t - plain;

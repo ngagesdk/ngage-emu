@@ -288,7 +288,7 @@ int ng_gsm_access_decode(u8 *ra, const u8 b[36], u32 bsic)
     }
     parity(p, in, 8, 0x2F, 6);
     for (i = 0; i < 6; i++) {
-        if ((p[i] ^ in[8 + i]) != (bsic >> (5 - i) & 1)) {
+        if ((unsigned)(p[i] ^ in[8 + i]) != ((unsigned)bsic >> (5 - i) & 1u)) {
             return 0;
         }
     }

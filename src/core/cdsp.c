@@ -469,7 +469,7 @@ static int io_write(void *ctx, u16 p, u16 v)
         d->io[p] |= v;
         if (p == 0x8485 && v & 0x0400) { /* the modulator's samples start afresh */
             d->rf.out_n = 0;
-            d->io[p] &= (u16)~0x0400u; /* a pulse: the program writes back what it reads */
+            d->io[p] = (u16)(d->io[p] & 0xFBFFu); /* a pulse: the program writes back what it reads */
         }
         break;
     case 0x8488:
@@ -644,7 +644,7 @@ static void log_ring(NgCdsp *d, const char *who, u32 ring, u16 from, u16 to)
     int n = 0;
     while (from != to && from < 250 && n < 32) {
         u16 v = d->ram[NG_CDSP_MDI + ring + from];
-        sprintf(s + 5 * n, "%04X ", v);
+        snprintf(s + 5 * n, sizeof s - 5u * (size_t)n, "%04X ", v);
         n++;
         from = (u16)(from == 249 ? 0 : from + 1);
     }
