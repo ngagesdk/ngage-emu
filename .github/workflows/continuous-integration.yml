@@ -106,6 +106,7 @@ jobs:
         run: |
           set -euo pipefail
           cp nglinux/nglinux.bin build/
+          mkdir -p "$RUNNER_TEMP/no-firmware"
           NGAGE_EMU_DATA="$RUNNER_TEMP/no-firmware" build/ngage-emu.exe run --headless --cycles 6000000000 \
             --screenshot linux.bmp 2>&1 | tee linux.log
           grep -q 'starting .*nglinux.bin' linux.log

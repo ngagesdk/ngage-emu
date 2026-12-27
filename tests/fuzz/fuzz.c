@@ -258,6 +258,7 @@ static void fuzz_monitor(void)
         ng_bus_map(&m->bus, "ram", 0x0A000000u, RAM_SIZE, ram, 1, 1, 1);
         arm_init(&m->cpu, &m->bus);
         ng_asic_init(&m->asic, &m->bus, &m->cpu);
+        m->model = m->asic.model = ng_model(NG_MODEL_NEM4);
     }
     ng_mon_init(&mon, m, take_text, NULL);
     ng_mon_attach(&mon);
