@@ -13,6 +13,7 @@
 
 #include "gprs.h"
 #include "ng_types.h"
+#include "sms.h"
 
 #define NG_CELL_ARFCN     0u     /* the carrier: the one ENOS tries first with no stored list */
 #define NG_CELL_BSIC      0x13u  /* NCC 2, BCC 3 */
@@ -40,6 +41,29 @@ typedef enum NgCall
     NG_CALL_ACTIVE,
     NG_CALL_ENDING
 } NgCall;
+
+/* A text message on its way to the phone; from the phone they just come. */
+typedef enum NgSmsState
+{
+    NG_SMS_NONE,
+    NG_SMS_PAGING, /* also waits while there is a call */
+    NG_SMS_SENDING,
+    NG_SMS_DONE,  /* the phone has taken it */
+    NG_SMS_FAILED /* it did not answer, or refused it */
+} NgSmsState;
+
+/* LAPDm's second connection on the SDCCH, SAPI 3, which carries them. */
+#define NG_CELL_SMS_MAX (NG_SMS_TPDU + 24u) /* with the headers of the layers between */
+
+typedef struct NgSmsLink
+{
+    u8 up, vs, vr, unacked;
+    u8 out[NG_CELL_SMS_MAX + 8u];  /* messages that wait, one after the other */
+    u16 out_len[3], out_n, out_at; /* how much of the first has gone */
+    u16 in_n;
+    u8 in[NG_CELL_SMS_MAX + 64u];
+    u8 bye; /* release the channel when all is out */
+} NgSmsLink;
 
 typedef struct NgCell
 {
@@ -74,6 +98,14 @@ typedef struct NgCell
     u8 call_in;             /* it is for the phone */
     u16 call_t;             /* its age: multiframes on the channel, blocks while paging */
     char call_number[NG_CELL_DIGITS + 1u];
+    u8 sms;     /* NgSmsState */
+    u8 sms_ref; /* the last message's reference */
+    u16 sms_t;  /* paging blocks */
+    u16 sms_n;
+    u8 sms_pdu[NG_SMS_TPDU];
+    u32 sms_got; /* messages from the phone, and the last one */
+    char sms_number[NG_SMS_DIGITS + 2u], sms_text[NG_SMS_TEXT + 1u];
+    NgSmsLink sl;
     u8 dl_head, dl_n;
     u8 dl[NG_CELL_DLQ][23]; /* LAPDm frames waiting for the SDCCH */
     u8 pdch;                /* on a packet data channel */
@@ -108,6 +140,10 @@ int ng_cell_call(NgCell *c, const char *number);
 
 /* The other side ends the call; 0 if there is none that can be ended. */
 int ng_cell_hang_up(NgCell *c);
+
+/* Sends the phone a text message, see ng_sms_deliver. 0 if number or text are
+ * no good, one is on its way already or the phone is not registered. */
+int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7]);
 
 /* Runs the frame clock to cycle now. */
 void ng_cell_run(NgCell *c, u64 now, u32 cpu_hz, NgCellSend *send, void *ctx);

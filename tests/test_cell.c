@@ -181,11 +181,120 @@ static void go_idle(u64 t, u32 h)
     ng_cell_command(&g_cell, t, h, 0x02, cmd, 13, rx, &g_rx);
 }
 
+/* A frame of the phone's on SAPI 3. */
+static void sms_frame(u64 t, u32 h, u32 addr, u32 ctl, const u8 *m, u32 n, u32 more)
+{
+    u8 l2[23];
+    l2[0] = (u8)addr;
+    l2[1] = (u8)ctl;
+    l2[2] = (u8)(n << 2 | more << 1 | 1u);
+    if (n) {
+        memcpy(l2 + 3, m, n);
+    }
+    uplink(t, h, l2, n + 3u);
+}
+
+/* The network's next whole message on SAPI 3, its frames from number *ns on
+ * acknowledged; ours was nr. Its length, 0 for none. */
+static u32 sms_get(u64 *t, u64 f, u32 h, u32 *ns, u8 out[256])
+{
+    u8 m[40];
+    u32 k, n = 0, len;
+    for (k = 0; k < 40u; k++) {
+        if (!wait_msg(t, f, h, 0x80, 0x80, m) || m[10] != 0x0Fu || m[11] & 1u) {
+            continue;
+        }
+        CHECK_EQ("sms: frames in order", m[11] >> 1 & 7u, *ns);
+        *ns = (*ns + 1u) & 7u;
+        len = m[12] >> 2;
+        memcpy(out + n, m + 13, len);
+        n += len;
+        sms_frame(*t, h, 0x0F, *ns << 5 | 1u, NULL, 0, 0);
+        if (!(m[12] & 2u)) {
+            return n;
+        }
+    }
+    return 0;
+}
+
+/* Text messages, both ways. Goes on from a camped, registered phone. */
+static void test_sms(u64 t, u64 f, u32 h)
+{
+    static const u8 service[] = { 0x05, 0x24, 0x74, 0x03, 0x33, 0x19, 0x81 };
+    static const u8 paged[] = { 0x06, 0x27, 0x07, 0x03, 0x33, 0x19, 0x81 };
+    /* "hellohello" to +46708251358 */
+    static const u8 submit[] = { 0x09, 0x01, 0x20, 0x00, 0x07, 0x00, 0x05, 0x91, 0x51, 0x55, 0x10, 0x00, 0x16, 0x01, 0x00, 0x0B, 0x91, 0x64, 0x07, 0x28, 0x15, 0x53, 0xF8, 0x00, 0x00, 0x0A, 0xE8, 0x32, 0x9B, 0xFD, 0x46, 0x97, 0xD9 };
+    static const u8 tail[] = { 0xEC, 0x37 };
+    static const u8 cp_ack[] = { 0x09, 0x04 }, cp_ack_in[] = { 0x89, 0x04 };
+    static const u8 report[] = { 0x89, 0x01, 0x02, 0x02, 0x00 };
+    static const u8 stamp[7] = { 0x62, 0x21, 0x72, 0x51, 0x00, 0x00, 0x00 };
+    static const u8 head[] = { 0x00, 0x04, 0x03, 0x81, 0x21, 0xF3, 0x00, 0x00, 0x62, 0x21, 0x72, 0x51, 0x00, 0x00, 0x00, 0x23 };
+    NgCell *c = &g_cell;
+    u8 m[40], all[256], r[5];
+    u32 n, ns = 0, k;
+    char long_text[NG_SMS_TEXT + 2u];
+
+    open_channel(&t, f, h, service, sizeof service);
+    CHECK_EQ("sms: service accepted", next_l3(&t, f, h, m), 0x21);
+    i_frame(t, h, 0, 1, service, 0, 0);
+    sms_frame(t, h, 0x0D, 0x3F, NULL, 0, 0);
+    CHECK_EQ("sms: UA on SAPI 3", wait_msg(&t, f, h, 0x80, 0x80, m) && (m[10] == 0x0D || (wait_msg(&t, f, h, 0x80, 0x80, m) && m[10] == 0x0D)) && m[11] == 0x73, 1);
+    sms_frame(t, h, 0x0D, 0x00, submit, 20, 1);
+    sms_frame(t, h, 0x0D, 0x02, submit + 20, sizeof submit - 20u, 1);
+    CHECK_EQ("sms: not before it is whole", c->sms_got, 0);
+    sms_frame(t, h, 0x0D, 0x04, tail, sizeof tail, 0);
+    CHECK_EQ("sms: one came", c->sms_got, 1);
+    CHECK_EQ("sms: its number", strcmp(c->sms_number, "+46708251358"), 0);
+    CHECK_EQ("sms: its text", strcmp(c->sms_text, "hellohello"), 0);
+    n = sms_get(&t, f, h, &ns, all);
+    CHECK_EQ("sms: acknowledged", n == 2 && all[0] == 0x89 && all[1] == 0x04, 1);
+    n = sms_get(&t, f, h, &ns, all);
+    CHECK_EQ("sms: and reported", n == 5 && all[1] == 0x01 && all[3] == 0x03 && all[4] == 0x07, 1);
+    sms_frame(t, h, 0x0D, ns << 5 | 0x06u, cp_ack, sizeof cp_ack, 0);
+    CHECK_EQ("sms: channel released", next_l3(&t, f, h, m) == 0x0D && m[13] == 0x06, 1);
+    go_idle(t, h);
+
+    memset(long_text, 'x', sizeof long_text);
+    long_text[NG_SMS_TEXT + 1u] = 0;
+    CHECK_EQ("sms: too long", ng_cell_sms(c, "123", long_text, stamp), 0);
+    CHECK_EQ("sms: no such character", ng_cell_sms(c, "123", "a{b", stamp), 0);
+    CHECK_EQ("sms: no such number", ng_cell_sms(c, "12x", "a", stamp), 0);
+    CHECK_EQ("sms: to the phone", ng_cell_sms(c, "123", "Is this one longer than two frames?", stamp), 1);
+    CHECK_EQ("sms: one at a time", ng_cell_sms(c, "123", "b", stamp), 0);
+    for (k = 0; k < 20u && !(wait_msg(&t, f, h, 0x80, 0x60, m) && m[11] == 0x06 && m[12] == 0x21 && m[14] == 0x08); k++) {
+    }
+    CHECK_EQ("sms: pages the phone", k < 20u, 1);
+    open_channel(&t, f, h, paged, sizeof paged);
+    CHECK_EQ("sms: SABM from the network", wait_msg(&t, f, h, 0x80, 0x80, m) && m[10] == 0x0F && m[11] == 0x3F, 1);
+    sms_frame(t, h, 0x0F, 0x73, NULL, 0, 0);
+    ns = 0;
+    n = sms_get(&t, f, h, &ns, all);
+    CHECK_EQ("sms: its length", n, 3u + 2u + 6u + 1u + 1u + 15u + 31u);
+    CHECK_EQ("sms: its head", all[0] == 0x09 && all[1] == 0x01 && all[2] == n - 3u && all[3] == 0x01 && all[11] == 0, 1);
+    CHECK_EQ("sms: its transfer layer", memcmp(all + 13, head + 1, sizeof head - 1u), 0);
+    r[0] = 0;
+    sms_frame(t, h, 0x0D, ns << 5 | 0x00u, cp_ack_in, sizeof cp_ack_in, 0);
+    memcpy(r, report, sizeof r);
+    r[4] = all[4];
+    sms_frame(t, h, 0x0D, ns << 5 | 0x02u, r, sizeof r, 0);
+    CHECK_EQ("sms: the phone has it", c->sms, NG_SMS_DONE);
+    n = sms_get(&t, f, h, &ns, all);
+    CHECK_EQ("sms: report acknowledged", n == 2 && all[0] == 0x09 && all[1] == 0x04, 1);
+    CHECK_EQ("sms: channel released again", next_l3(&t, f, h, m) == 0x0D && m[13] == 0x06, 1);
+    go_idle(t, h);
+
+    CHECK_EQ("sms: once more", ng_cell_sms(c, "+1", "", stamp), 1);
+    for (k = 0; k < 500u && c->sms == NG_SMS_PAGING; k++) {
+        (void)wait_msg(&t, f, h, 0x80, 0x60, m);
+    }
+    CHECK_EQ("sms: paging ends", c->sms, NG_SMS_FAILED);
+}
+
 /* Voice calls. Goes on from a camped, registered phone. */
 static void test_calls(u64 t, u64 f, u32 h)
 {
     static const u8 service[] = { 0x05, 0x24, 0x71, 0x03, 0x33, 0x19, 0x81, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
-    static const u8 sms[] = { 0x05, 0x24, 0x74, 0x03, 0x33, 0x19, 0x81 };
+    static const u8 other[] = { 0x05, 0x24, 0x78, 0x03, 0x33, 0x19, 0x81 };
     static const u8 setup1[20] = { 0x03, 0x45, 0x04, 0x06, 0x60, 0x04, 0x02, 0x00, 0x05, 0x81, 0x5E, 0x04, 0x81, 0x21, 0x43, 0xF5, 0x15, 0x01, 0x01, 0x7F };
     static const u8 setup2[2] = { 0x01, 0x00 };
     static const u8 ack[] = { 0x03, 0x0F }, bye[] = { 0x03, 0x65, 0x02, 0xE0, 0x90 }, done[] = { 0x03, 0x2A };
@@ -222,8 +331,8 @@ static void test_calls(u64 t, u64 f, u32 h)
     go_idle(t, h);
     CHECK_EQ("call: over", c->call, NG_CALL_NONE);
 
-    /* Text messages are not there yet. */
-    open_channel(&t, f, h, sms, sizeof sms);
+    /* Supplementary services are not there. */
+    open_channel(&t, f, h, other, sizeof other);
     CHECK_EQ("call: other services rejected", next_l3(&t, f, h, m), 0x22);
     go_idle(t, h);
 
@@ -258,6 +367,8 @@ static void test_calls(u64 t, u64 f, u32 h)
         (void)wait_msg(&t, f, h, 0x80, 0x60, m);
     }
     CHECK_EQ("call: paging ends", k > 300u && k < 500u, 1);
+
+    test_sms(t, f, h);
 }
 
 void test_cell(void)

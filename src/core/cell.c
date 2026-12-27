@@ -257,6 +257,7 @@ static void l2_acked(NgCell *c, u8 nr)
 /* A channel begins: nothing is left of the last one. */
 static void l3_clear(NgCell *c)
 {
+    memset(&c->sl, 0, sizeof c->sl);
     c->dl_n = c->l3_n = c->ul_n = 0;
     c->unacked = c->lu = 0;
 }
@@ -266,6 +267,201 @@ static void channel_release(NgCell *c)
 {
     static const u8 release[3] = { 0x06, 0x0D, 0x00 };
     l3_send(c, release, sizeof release);
+}
+
+/* Text messages: the control protocol (24.011 7.2) and the relay protocol
+ * within its data (24.011 7.3). */
+#define SMS_CP_DATA  0x01u
+#define SMS_CP_ACK   0x04u
+#define SMS_CP_ERROR 0x10u
+#define SMS_RP_DATA  0x00u /* from the phone; one more to it */
+#define SMS_RP_ACK   0x02u /* likewise */
+#define SMS_RP_ERROR 0x04u
+#define SMS_CENTRE   0x91, 0x51, 0x55, 0x10, 0x00 /* +15550100: made up, as on the SIM card */
+
+/* The next piece of what waits, once the last one is acknowledged. */
+static void sms_next(NgCell *c)
+{
+    NgSmsLink *l = &c->sl;
+    u32 n = l->out_len[0] - (u32)l->out_at, more = 0;
+    if (!l->up || l->unacked || c->dl_n >= NG_CELL_DLQ) {
+        return;
+    }
+    if (!l->out_len[0]) {
+        if (l->bye) {
+            l->bye = 0;
+            channel_release(c);
+        }
+        return;
+    }
+    if (n > BLOCK - 3u) {
+        n = BLOCK - 3u;
+        more = 2;
+    }
+    l2_queue(c, 0x0F, (u8)(l->vr << 5 | l->vs << 1), l->out + l->out_at, n);
+    c->dl[(c->dl_head + c->dl_n - 1u) % NG_CELL_DLQ][2] |= (u8)more;
+    l->vs = (u8)((l->vs + 1u) & 7u);
+    l->unacked = 1;
+    l->out_at = (u16)(l->out_at + n);
+}
+
+static void sms_acked(NgCell *c, u8 nr)
+{
+    NgSmsLink *l = &c->sl;
+    if (l->unacked && nr == l->vs) {
+        l->unacked = 0;
+        if (l->out_at == l->out_len[0]) { /* that was the first message's end */
+            l->out_n = (u16)(l->out_n - l->out_len[0]);
+            memmove(l->out, l->out + l->out_len[0], l->out_n);
+            l->out_len[0] = l->out_len[1];
+            l->out_len[1] = l->out_len[2];
+            l->out_len[2] = 0;
+            l->out_at = 0;
+        }
+    }
+}
+
+static void sms_send(NgCell *c, const u8 *m, u32 n)
+{
+    NgSmsLink *l = &c->sl;
+    u32 k;
+    for (k = 0; k < 3u && l->out_len[k]; k++) {
+    }
+    if (k < 3u && l->out_n + n <= sizeof l->out) {
+        memcpy(l->out + l->out_n, m, n);
+        l->out_n = (u16)(l->out_n + n);
+        l->out_len[k] = (u16)n;
+    }
+}
+
+/* The message for the phone: RP-DATA in CP-DATA. */
+static void sms_deliver(NgCell *c)
+{
+    static const u8 centre[] = { SMS_CENTRE };
+    u8 m[NG_CELL_SMS_MAX];
+    u32 n = 3;
+    m[0] = 0x09;
+    m[1] = SMS_CP_DATA;
+    m[n++] = SMS_RP_DATA + 1u;
+    m[n++] = ++c->sms_ref;
+    m[n++] = sizeof centre;
+    memcpy(m + n, centre, sizeof centre);
+    n += (u32)sizeof centre;
+    m[n++] = 0; /* no destination address */
+    m[n++] = (u8)c->sms_n;
+    memcpy(m + n, c->sms_pdu, c->sms_n);
+    n += c->sms_n;
+    m[2] = (u8)(n - 3u);
+    sms_send(c, m, n);
+}
+
+/* A whole message from the phone on SAPI 3. */
+static void sms_uplink(NgCell *c, const u8 *m, u32 n)
+{
+    u8 ti, a[5];
+    if (n < 2u || (m[0] & 0x0Fu) != 0x09u) {
+        return;
+    }
+    ti = m[0] ^ 0x80u;
+    if (m[1] == SMS_CP_ERROR) {
+        if (c->sms == NG_SMS_SENDING) {
+            c->sms = NG_SMS_FAILED;
+        }
+        c->sl.bye = 1;
+    } else if (m[1] == SMS_CP_ACK && c->sms != NG_SMS_SENDING) {
+        c->sl.bye = 1; /* of the report: a message from the phone is through */
+    } else if (m[1] == SMS_CP_DATA && n >= 5u) {
+        a[0] = ti;
+        a[1] = SMS_CP_ACK;
+        sms_send(c, a, 2);
+        if (m[3] == SMS_RP_DATA) { /* reference, no originator, centre, message */
+            u32 at = 6u + (n > 5u ? m[5] : 0u);
+            if (at < n) {
+                at += 1u + m[at];
+            }
+            a[1] = SMS_CP_DATA;
+            a[2] = 2;
+            a[3] = SMS_RP_ACK + 1u;
+            a[4] = m[4];
+            if (at < n && at + 1u + m[at] <= n && ng_sms_submit(m + at + 1u, m[at], c->sms_number, c->sms_text)) {
+                c->sms_got++;
+                sms_send(c, a, 5);
+            } else {
+                u8 e[7];
+                memcpy(e, a, 5);
+                e[2] = 4;
+                e[3] = SMS_RP_ERROR + 1u;
+                e[5] = 1;
+                e[6] = 0x6F; /* protocol error, unspecified */
+                sms_send(c, e, 7);
+            }
+        } else if (c->sms == NG_SMS_SENDING) { /* the phone's report on one for it */
+            c->sms = m[3] == SMS_RP_ACK ? NG_SMS_DONE : NG_SMS_FAILED;
+            c->sl.bye = 1;
+        }
+    }
+}
+
+/* A frame from the phone on SAPI 3; as l2_uplink. */
+static void sms_l2_uplink(NgCell *c, const u8 *f)
+{
+    NgSmsLink *l = &c->sl;
+    u8 ctl = f[1], was = c->dl_n;
+    u32 n = (u32)f[2] >> 2;
+    if (n > BLOCK - 3u) {
+        n = BLOCK - 3u;
+    }
+    if ((ctl & 0xEFu) == 0x2Fu) { /* SABM */
+        memset(l, 0, sizeof *l);
+        l->up = 1;
+        l2_queue(c, 0x0D, (u8)(0x63u | (ctl & 0x10u)), NULL, 0);
+    } else if ((ctl & 0xEFu) == 0x63u && !l->up) { /* UA to ours */
+        l->up = 1;
+        sms_next(c);
+    } else if ((ctl & 1u) == 0 && l->up) { /* I */
+        sms_acked(c, (u8)(ctl >> 5));
+        if (((ctl >> 1) & 7u) == l->vr) {
+            l->vr = (u8)((l->vr + 1u) & 7u);
+            if (l->in_n + n <= sizeof l->in) {
+                memcpy(l->in + l->in_n, f + 3, n);
+                l->in_n = (u16)(l->in_n + n);
+            }
+            if (!(f[2] & 2u)) {
+                sms_uplink(c, l->in, l->in_n);
+                l->in_n = 0;
+            }
+        }
+        sms_next(c);
+        if (c->dl_n == was || c->dl[(c->dl_head + was) % NG_CELL_DLQ][0] != 0x0Fu) {
+            l2_queue(c, 0x0D, (u8)((u32)l->vr << 5 | 0x01u), NULL, 0); /* RR */
+        }
+    } else if ((ctl & 3u) == 1u) { /* RR, RNR, REJ */
+        sms_acked(c, (u8)(ctl >> 5));
+        sms_next(c);
+    } else if ((ctl & 0xEFu) == 0x43u) { /* DISC */
+        l->up = 0;
+        l2_queue(c, 0x0D, (u8)(0x63u | (ctl & 0x10u)), NULL, 0);
+    }
+}
+
+/* Whether a message may page the phone now. */
+static int sms_pages(const NgCell *c)
+{
+    return c->sms == NG_SMS_PAGING && c->call == NG_CALL_NONE;
+}
+
+int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7])
+{
+    u8 pdu[NG_SMS_TPDU];
+    u32 n = ng_sms_deliver(pdu, number, text, time);
+    if (!n || c->sms == NG_SMS_PAGING || c->sms == NG_SMS_SENDING || !c->imsi_n) {
+        return 0;
+    }
+    memcpy(c->sms_pdu, pdu, n);
+    c->sms_n = (u16)n;
+    c->sms = NG_SMS_PAGING;
+    c->sms_t = 0;
+    return 1;
 }
 
 /* Call control (24.008 9.3), message types. */
@@ -472,13 +668,21 @@ static void l3_uplink(NgCell *c, const u8 *m, u32 n)
     } else if (pd == 0x05u && type == 0x24u && n >= 3) {    /* CM service request */
         if ((m[2] & 0x0Fu) == 1u || (m[2] & 0x0Fu) == 2u) { /* a call, an emergency call */
             l3_send(c, cm_accept, sizeof cm_accept);
+        } else if ((m[2] & 0x0Fu) == 4u && c->call == NG_CALL_NONE) { /* text messages */
+            l3_send(c, cm_accept, sizeof cm_accept);
         } else {
             l3_send(c, cm_reject, sizeof cm_reject);
-            channel_release(c);
+            if (c->call == NG_CALL_NONE) {
+                channel_release(c);
+            }
         }
     } else if (pd == 0x06u && m[1] == 0x27u) { /* paging response */
         if (c->call == NG_CALL_PAGING) {
             cc_setup(c);
+        } else if (sms_pages(c)) {
+            c->sms = NG_SMS_SENDING;
+            sms_deliver(c);
+            l2_queue(c, 0x0F, 0x3F, NULL, 0); /* SABM: its connection first */
         } else {
             channel_release(c);
         }
@@ -494,7 +698,11 @@ static void l2_uplink(NgCell *c, const u8 *f)
 {
     u8 ctl = f[1];
     u32 n = (u32)f[2] >> 2;
-    if ((f[0] & 0x1Cu) != 0) { /* SAPI 0 only */
+    if ((f[0] & 0x1Cu) == 0x0Cu) {
+        sms_l2_uplink(c, f);
+        return;
+    }
+    if ((f[0] & 0x1Cu) != 0) { /* SAPI 0 and 3 only */
         return;
     }
     if (n > BLOCK - 3u) {
@@ -529,6 +737,9 @@ static void l2_uplink(NgCell *c, const u8 *f)
         l2_queue(c, 0x01, (u8)(0x63u | (ctl & 0x10u)), NULL, 0);
         if (c->call != NG_CALL_PAGING) {
             c->call = NG_CALL_NONE;
+        }
+        if (c->sms == NG_SMS_SENDING) {
+            c->sms = NG_SMS_FAILED; /* the channel went before the report came */
         }
     }
 }
@@ -684,8 +895,8 @@ static void paging_block(NgCell *c, u32 fn, u8 blk[BLOCK])
         blk[8] = (u8)(((rf / 1326u) % 32u) << 3 | ((rf % 51u) >> 3));
         blk[9] = (u8)(((rf % 51u) & 7u) << 5 | (rf % 26u));
         c->assign_want = 0;
-    } else if (c->call == NG_CALL_PAGING && !c->pdch && !c->access_want &&
-               (!c->call_t || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
+    } else if ((c->call == NG_CALL_PAGING || sms_pages(c)) && !c->pdch && !c->access_want &&
+               (!(c->call == NG_CALL_PAGING ? c->call_t : c->sms_t) || (fn + NG_CELL_HYPER - c->access_fn) % NG_CELL_HYPER > ACCESS_WAIT)) {
         /* Paging request type 1 (44.018 9.1.22) with the phone's IMSI, any channel. */
         memset(blk, FILL, BLOCK);
         blk[0] = (u8)((4u + c->imsi_n) << 2 | 1u);
@@ -694,7 +905,11 @@ static void paging_block(NgCell *c, u32 fn, u8 blk[BLOCK])
         blk[3] = 0x00;
         blk[4] = c->imsi_n;
         memcpy(blk + 5, c->imsi, c->imsi_n);
-        if (++c->call_t > PAGE_BLOCKS) {
+        if (c->call != NG_CALL_PAGING) {
+            if (++c->sms_t > PAGE_BLOCKS) {
+                c->sms = NG_SMS_FAILED;
+            }
+        } else if (++c->call_t > PAGE_BLOCKS) {
             c->call = NG_CALL_NONE;
         }
     } else if (ng_gprs_waiting(&c->gprs) && !c->pdch && !c->access_want &&

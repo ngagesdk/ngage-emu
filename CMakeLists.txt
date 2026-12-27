@@ -187,6 +187,7 @@ add_library(ngcore STATIC
   src/core/testpoint.c
   src/core/tasks.c
   src/core/gprs.c
+  src/core/sms.c
   src/core/battery.c
   src/core/fault.c
   src/core/flash.c

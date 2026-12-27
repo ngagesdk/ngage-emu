@@ -389,6 +389,9 @@ void test_monitor(void)
     check_line("call from 123\n", "err ");
     check_line("call end\n", "err ");
     check_line("call to\n", "err ");
+    check_line("sms\n", "ok sms state=none got=0 number= text=\n");
+    check_line("sms 123 hello there\n", "err no message");
+    check_line("sms 123\n", "err sms");
 
     /* the signal */
     check_line("level\n", "ok level -60\n");

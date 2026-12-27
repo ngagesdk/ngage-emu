@@ -214,7 +214,7 @@ so the list shows what the phone really sends, and what the stand-in answers.
 
 A message put in does not change the simulated network, which knows nothing
 of it. To call the phone, use the monitor's `call from NUMBER`
-([Monitor](#monitor)); a call the phone makes is answered after
+([Monitor](#monitor)), and `sms NUMBER TEXT` to send it a text message; a call the phone makes is answered after
 three seconds, whatever the number. Instead of a voice, the other side sounds two short tones every two seconds.
 
 ## Run options
@@ -605,6 +605,8 @@ level [DBM]            ok level DBM               the signal at the phone
 call                   ok call state=S way=W number=N
 call from [NUMBER]     as call; the network calls the phone
 call end               as call; the other side hangs up
+sms                    ok sms state=S got=N number=N text=TEXT   state of the message for the phone; how many the phone sent, and the last of them
+sms NUMBER TEXT        as sms; the network sends the phone a text message, 160 characters at most, none of [ \ ] ^ ` { | } ~
 points                 ok points ticks=N J=STATE J=STATE ...   the test points: a level, a rate in Hz, a count, or - for none
 tasks                  ok tasks more=0 cycles=N shared=N TASK|TASK ...   the processes, each followed by its threads
 pause, run             as status

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* The UEM's ADC and the sensor's registers are this wide. */
 #define ZOCUS_MAX 0xFFFFu
@@ -391,6 +392,47 @@ static void cmd_call(NgMonitor *mon, const char *what, const char *number)
           c->call == NG_CALL_NONE ? "" : c->call_number);
 }
 
+/* sms: the state; sms NUMBER TEXT: a text message for the phone */
+static void cmd_sms(NgMonitor *mon, char *rest)
+{
+    static const char *const states[] = { "none", "paging", "sending", "done", "failed" };
+    NgCell *c = &mon->m->asic.cell;
+    char *p;
+    size_t n = strcspn(rest, " ");
+    if (rest[n]) {
+        time_t now = time(NULL);
+        const struct tm *t = localtime(&now);
+        int v[6], i;
+        u8 stamp[7] = { 0 }; /* year to second, digits swapped, no time zone */
+        rest[n] = 0;
+        if (t) {
+            v[0] = t->tm_year % 100;
+            v[1] = t->tm_mon + 1;
+            v[2] = t->tm_mday;
+            v[3] = t->tm_hour;
+            v[4] = t->tm_min;
+            v[5] = t->tm_sec;
+            for (i = 0; i < 6; i++) {
+                stamp[i] = (u8)(v[i] % 10 << 4 | v[i] / 10);
+            }
+        }
+        if (!ng_cell_sms(c, rest, rest + n + 1, stamp)) {
+            reply(mon, "err no message: a wrong number or character, too long, one is on its way, or the phone is not registered");
+            return;
+        }
+    } else if (n) {
+        reply(mon, "err sms or sms NUMBER TEXT");
+        return;
+    }
+    for (p = c->sms_text; *p; p++) { /* a reply is one line */
+        if (*p == '\n') {
+            *p = ' ';
+        }
+    }
+    reply(mon, "ok sms state=%s got=%lu number=%s text=%s", states[c->sms], (unsigned long)c->sms_got, c->sms_number,
+          c->sms_text);
+}
+
 static void command(NgMonitor *mon, char *line)
 {
     NgSense *s = &mon->m->asic.sense;
@@ -400,6 +442,10 @@ static void command(NgMonitor *mon, char *line)
     char *p = line;
     if (!strncmp(line, "fault ", 6)) {
         cmd_fault(mon, line + 6);
+        return;
+    }
+    if (!strcmp(line, "sms") || !strncmp(line, "sms ", 4)) {
+        cmd_sms(mon, line + (line[3] ? 4 : 3));
         return;
     }
     if (!strncmp(line, "battery ", 8)) {

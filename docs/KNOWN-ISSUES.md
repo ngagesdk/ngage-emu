@@ -132,10 +132,14 @@ reports a received level of -60 dBm each multiframe, and the home screen
 shows full signal bars and the SIM's service provider name, "EmuTel" (the
 test network itself has no name, so without it ENOS shows "001 01"). Data
 connections (GPRS) work, see "Data connections are slow and partly simplified". There is
-no SACCH, so nothing is measured in dedicated mode, and no SMS. Calls have
+no SACCH, so nothing is measured in dedicated mode. Calls have
 their signalling, both ways, but no speech: the other side sounds two short
 tones every two seconds, and hears nothing. Any number answers after three
-seconds, and `call from NUMBER` on the monitor calls the phone. What follows is how this was found and what is still missing.
+seconds, and `call from NUMBER` on the monitor calls the phone.
+Text messages go both ways: `sms NUMBER TEXT` on the monitor sends one to the
+phone, and `sms` shows the last one that the phone sent, which goes nowhere
+else. They are of 160 characters at most, and none goes out or comes in on the
+channel of a call. What follows is how this was found and what is still missing.
 
 What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
 
