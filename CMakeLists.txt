@@ -89,7 +89,7 @@ if(NGEMU_AARUFORMAT)
 endif()
 
 if(MSVC AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
-  message(STATUS "Note: built with clang-cl instead of cl, the emulator runs about a third faster (README, Build)")
+  message(STATUS "Note: built with clang-cl instead of cl, the emulator runs about a third faster (docs/BUILD.md)")
 endif()
 # Warnings for our own code; it compiles without any, so fix a new one at its
 # cause. The dependencies' headers are system headers: no warnings from them.

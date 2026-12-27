@@ -6,6 +6,7 @@
 - CMake 3.21 or newer for presets
 - A C99 compiler
 - Git
+- Ninja, or Visual Studio's CMake generator
 
 SDL3 and libaaruformat are fetched and linked statically by CMake. Use `-DNGEMU_AARUFORMAT=OFF` to build without libaaruformat.
 

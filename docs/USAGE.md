@@ -562,6 +562,8 @@ A real card image cannot be combined with `--app` or `--mmc-writable`.
 
 ## Debugging
 
+Together with the [N-Gage SDK](https://github.com/ngagesdk/ngage-toolchain), the emulator can be used for source-level debugging. It has a GDB server built in, so no phone or Bluetooth is needed: set breakpoints in the C or C++ source, step through it and look at variables. The SDK's example projects have "Debug ... on emulator" entries for Visual Studio and VS Code. See also the SDK's [ngage-link guide](https://github.com/ngagesdk/ngage-toolchain/blob/main/docs/NGAGE-LINK.md).
+
 For a debug-built SDK `.exe`, stop at application startup:
 
 ```sh
@@ -582,7 +584,7 @@ The default port is 2345. Connect from GDB with:
 target remote :2345
 ```
 
-Use `--gdb-wait [PORT]` to stop at boot until GDB connects. The debugger controls the whole phone, with virtual addresses through the current MMU. Thread-aware debugging is not supported.
+Use `--gdb-wait [PORT]` to stop at boot until GDB connects. The debugger controls the whole phone, not only the program, with virtual addresses through the current MMU, so pausing or stepping can stop in other code. Thread-aware debugging is not supported.
 
 Serve the phone's FBUS service port to a service tool or a script:
 

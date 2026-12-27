@@ -6,6 +6,19 @@ installed for it (or through WinUSB) and needs only Nokia's own files. Written f
 and UFS's unpacked code; the protocol is described in
 [docs/FLASHING.md](../../docs/FLASHING.md), sections 8 and 9.
 
+## Tools
+
+These Python tools are for a real NEM-4 on a Twister (UFS3) box:
+
+| Tool | Does |
+|---|---|
+| `ngflash.py` | flash firmware, `format` drive C:, read `msid`/`faid`, restart in `normal` mode, `diag` how far the phone starts |
+| `ngdump.py` | read the phone's PM and drive C:; `cdrive` makes a clean C: from the emulator |
+| `fwtool.py` | unpack and repack firmware files, extract and rebuild drive Z: |
+| `romdump.py` | rebuild a phone's firmware from what [ngromdump](../../device/ngromdump/README.md) copied to its memory card, with no flash writes and no box |
+
+ngflash and ngdump show short steps and progress on screen; `-v` shows every detail, which their log files always keep.
+
 ## Status
 
 - `probe` (tested on the real box, 2026-12-21): switches the phone on in
