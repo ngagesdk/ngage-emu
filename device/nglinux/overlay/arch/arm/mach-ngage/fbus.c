@@ -17,16 +17,16 @@
 #define STATUS		0x04
 #define TX_FREE		BIT(8)
 
-/* Interrupt group 1, from the block at 0x0c150008 */
-#define PENDING		0xb2	/* write ones to clear */
-#define DISABLE		0x04	/* write ones */
-#define ENABLE		0x06	/* write ones */
+/* Interrupt group 1 */
+#define DISABLE		0x00	/* write ones */
+#define ENABLE		0x02	/* write ones */
 #define RX_EVENT	BIT(0)
 #define TX_EVENT	BIT(1)
 
 struct fbus {
 	struct uart_port port;
 	void __iomem *groups;
+	void __iomem *pending;	/* write ones to clear */
 };
 
 static struct fbus fbus;
@@ -99,11 +99,11 @@ static void fbus_receive(struct uart_port *port)
 		port->icount.rx++;
 		if (!uart_prepare_sysrq_char(port, c))
 			uart_insert_char(port, 0, 0, c, TTY_NORMAL);
-		for (us = 0; us < 120 && !(readw(fbus.groups + PENDING) & RX_EVENT); us++)
+		for (us = 0; us < 120 && !(readw(fbus.pending) & RX_EVENT); us++)
 			udelay(1);
 		if (us == 120)
 			break;
-		writew(RX_EVENT, fbus.groups + PENDING);
+		writew(RX_EVENT, fbus.pending);
 	}
 	tty_flip_buffer_push(&port->state->port);
 }
@@ -115,8 +115,8 @@ static irqreturn_t fbus_irq(int irq, void *data)
 
 	uart_port_lock(port);
 	on = readw(fbus.groups + ENABLE);
-	events = readw(fbus.groups + PENDING) & on;
-	writew(events, fbus.groups + PENDING);
+	events = readw(fbus.pending) & on;
+	writew(events, fbus.pending);
 	if (events & RX_EVENT)
 		fbus_receive(port);
 	if (events & TX_EVENT)
@@ -149,7 +149,7 @@ static void fbus_start_tx(struct uart_port *port)
 	if (readw(fbus.groups + ENABLE) & TX_EVENT)
 		return;
 	/* What the port is sending now, or the first pair here, ends in the event. */
-	writew(TX_EVENT, fbus.groups + PENDING);
+	writew(TX_EVENT, fbus.pending);
 	writew(TX_EVENT, fbus.groups + ENABLE);
 	fbus_send(port);
 }
@@ -165,7 +165,7 @@ static int fbus_startup(struct uart_port *port)
 
 	if (r)
 		return r;
-	writew(RX_EVENT | TX_EVENT, fbus.groups + PENDING);
+	writew(RX_EVENT | TX_EVENT, fbus.pending);
 	writew(RX_EVENT, fbus.groups + ENABLE);
 	return 0;
 }
@@ -281,6 +281,9 @@ static int fbus_probe(struct platform_device *pdev)
 	fbus.groups = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(fbus.groups))
 		return PTR_ERR(fbus.groups);
+	fbus.pending = devm_platform_ioremap_resource(pdev, 2);
+	if (IS_ERR(fbus.pending))
+		return PTR_ERR(fbus.pending);
 	port->irq = platform_get_irq(pdev, 0);
 	if ((int)port->irq < 0)
 		return port->irq;

@@ -1,53 +1,7 @@
-/* The first program on the N-Gage's Linux: shows where it runs and takes a
- * few commands. Built with the kernel's nolibc, so it needs no C library. */
-#include "nolibc.h"
+/* The first program on the N-Gage's Linux: starts the user interface and has
+ * a prompt with a few commands on the serial port. */
+#include "ng.h"
 #include <sys/utsname.h>
-
-/* The ARMv4T has no division, and nolibc brings none. */
-unsigned long long __aeabi_uidivmod(unsigned int n, unsigned int d);
-unsigned int __aeabi_uidiv(unsigned int n, unsigned int d);
-int __aeabi_idiv(int n, int d);
-long long __aeabi_idivmod(int n, int d);
-
-unsigned long long __aeabi_uidivmod(unsigned int n, unsigned int d)
-{
-    unsigned int q = 0, r = 0;
-    int i;
-
-    for (i = 31; i >= 0 && d; i--) {
-        r = r << 1 | (n >> i & 1);
-        if (r >= d) {
-            r -= d;
-            q |= 1u << i;
-        }
-    }
-    return (unsigned long long)r << 32 | q;
-}
-
-unsigned int __aeabi_uidiv(unsigned int n, unsigned int d)
-{
-    return (unsigned int)__aeabi_uidivmod(n, d);
-}
-
-long long __aeabi_idivmod(int n, int d)
-{
-    unsigned long long u = __aeabi_uidivmod(n < 0 ? -(unsigned int)n : (unsigned int)n,
-                                            d < 0 ? -(unsigned int)d : (unsigned int)d);
-    unsigned int q = (unsigned int)u, r = (unsigned int)(u >> 32);
-
-    if ((n < 0) != (d < 0)) {
-        q = -q;
-    }
-    if (n < 0) {
-        r = -r;
-    }
-    return (long long)((unsigned long long)r << 32 | q);
-}
-
-int __aeabi_idiv(int n, int d)
-{
-    return (int)__aeabi_idivmod(n, d);
-}
 
 static void cat(const char *path)
 {
@@ -83,27 +37,51 @@ static void ls(const char *path)
 /* Several processes at once, each with work of its own. */
 static void forks(void)
 {
-    int i, status, good = 0;
+    int pids[8], i, status, good = 0;
 
     for (i = 0; i < 8; i++) {
-        if (!fork()) {
+        pids[i] = fork();
+        if (!pids[i]) {
             static unsigned int m[16384];
             unsigned int k, bad = 0;
 
             for (k = 0; k < 16384; k++) {
-                m[k] = k * 2654435761u + i;
+                m[k] = k * 2654435761u + (unsigned int)i;
             }
             sched_yield();
             for (k = 0; k < 16384; k++) {
-                bad |= m[k] != k * 2654435761u + i;
+                bad |= m[k] != k * 2654435761u + (unsigned int)i;
             }
-            exit(bad);
+            exit((int)bad);
         }
     }
-    while (wait(&status) > 0) {
-        good += !status;
+    for (i = 0; i < 8; i++) {
+        if (pids[i] > 0 && waitpid(pids[i], &status, 0) == pids[i]) {
+            good += !status;
+        }
     }
     printf("%d of 8 processes well\n", good);
+}
+
+/* Keeps the user interface running, whatever happens to it. */
+static void start_ui(void)
+{
+    char *argv[2] = { (char *)"/bin/ui", NULL }, *envp[1] = { NULL };
+
+    if (fork()) {
+        return;
+    }
+    for (;;) {
+        int status, pid = fork();
+
+        if (!pid) {
+            execve(argv[0], argv, envp);
+            exit(127);
+        }
+        waitpid(pid, &status, 0);
+        printf("\nthe user interface ended (%d), starting it again\n", status);
+        sleep(2);
+    }
 }
 
 static void run(char *line)
@@ -136,32 +114,18 @@ static void run(char *line)
     }
 }
 
-static void hello(const struct utsname *u)
-{
-    printf("\n%s %s on the N-Gage (%s)\n", u->sysname, u->release, u->machine);
-    forks();
-}
-
 int main(void)
 {
     struct utsname u;
     char line[128];
-    int n, serial, screen;
+    int n;
 
     mount("proc", "/proc", "proc", 0, 0);
     mount("sysfs", "/sys", "sysfs", 0, 0);
     mount("dev", "/dev", "devtmpfs", 0, 0);
     uname(&u);
-    /* Once on the screen, too; the prompt is on the serial port only. */
-    serial = dup(1);
-    screen = open("/dev/tty0", O_WRONLY);
-    if (screen >= 0) {
-        dup2(screen, 1);
-        hello(&u);
-        dup2(serial, 1);
-        close(screen);
-    }
-    hello(&u);
+    printf("\n%s %s on the N-Gage (%s)\n", u.sysname, u.release, u.machine);
+    start_ui();
     for (;;) {
         printf("ngage# ");
         n = read(0, line, sizeof(line) - 1);

@@ -1,28 +1,63 @@
 # nglinux
 
 Linux for the N-Gage (NEM-4), started by ngboot (device/ngboot) from the
-memory card. What it is for and where it is going: docs/LINUX.md.
+memory card, with a user interface of its own. What it is for and where it is
+going: docs/LINUX.md.
+
+## Create or update
+
+```
+python device/nglinux/nglinux.py E:/
+```
+
+`E:/` is the card in a reader, or a folder that serves as the emulator's card.
+The first run fetches the kernel's source (about 150 MB) from kernel.org,
+checks it, and takes 5 to 10 minutes; later ones build what changed. Only
+`ngboot/` on the card is written; the system it had before stays there as
+`image.old`, to be renamed back if a new one does not start.
+
+Then start `ngboot.exe` in that folder on the phone. In the emulator:
+
+```
+ngage-emu run --fbus --app device/ngboot/out/build/ngage-release/ngboot.exe FOLDER
+```
+
+It needs Python and, on Windows, WSL with clang, lld, llvm, make, flex, bison,
+gcc and perl (it says what is missing). `ngboot.exe` is built if the N-Gage
+toolchain is set up (`NGAGESDK`), else the one built before is taken.
+
+| Option | For |
+| --- | --- |
+| `--files DIR` | puts what is in DIR into the system too |
+| `--kernel 6.18.N` | another release of the 6.18 series, checked against the checksums on kernel.org |
+| `--work DIR` | where source and build are kept, on Linux; `~/ngage-linux` |
+
+## The user interface
+
+The rocker moves, select or the left softkey opens, the right softkey or C
+goes back. The home screen has the programs in `/apps`, then Files, System,
+Tasks, Log and Power. The End key ends a running program. Everything is kept
+in memory: there is no driver for the memory card yet, so nothing is saved.
+
+The FBUS port has a prompt with a few commands. A burst of typed characters
+can lose one when the phone is busy.
+
+## A new program
+
+One C file in `apps/`; the script builds it into `/apps`, where the launcher
+finds it. `ui/ng.h` has the screen, text and keys; `apps/snake.c` is an
+example. Programs use the kernel's nolibc, not a full C library.
+
+## Files
 
 | Path | What |
 | --- | --- |
-| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display) and the device tree |
-| `tools/edit.py` | the lines changed in the tree: build files, and the cache cleaning of `proc-arm925.S` |
+| `nglinux.py` | creates or updates a system; `build.sh` is its part on Linux |
+| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys) and the device tree |
+| `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `init/init.c` | the only program: a few commands at a prompt. Built with the kernel's nolibc |
-| `build.sh` | builds `image.bin` for ngboot |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `ng.h` for all programs |
+| `apps/` | programs |
 
-`overlay/` is GPL-2.0, like the kernel it becomes part of.
-
-## Build
-
-On Linux or in WSL, with clang, lld, the LLVM tools, make, flex and bison.
-Unpack `linux-6.18.x.tar.xz` from kernel.org on a Linux file system; the
-build changes that tree.
-
-```
-./build.sh ~/linux-6.18.71 ~/ngage-linux-out
-```
-
-Copy `image.bin` to `\ngboot\` on the card and start `ngboot.exe`
-(device/ngboot/README.md). The FBUS port is the console, the screen shows the
-kernel's messages.
+`overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
+fonts that programs get from the kernel.

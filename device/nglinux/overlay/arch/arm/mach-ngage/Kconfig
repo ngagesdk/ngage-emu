@@ -21,6 +21,11 @@ config NGAGE_FBUS
 	select SERIAL_EARLYCON
 	default y
 
+config NGAGE_KEYPAD
+	bool "NEM-4 keys"
+	depends on INPUT
+	default y
+
 config NGAGE_LCD
 	bool "NEM-4 display"
 	depends on FB

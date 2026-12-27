@@ -61,9 +61,16 @@
 			      <0x0c00428e 0x1>;	/* on-chip RAM */
 		};
 
+		keypad@c150400 {
+			compatible = "nokia,ngage-keypad";
+			reg = <0x0c150400 0x18>, <0x0c150200 0x20>, <0x0c120c00 0x20>,
+			      <0x0c150010 0x14>, <0x0c150100 0xa>;
+			interrupts = <25>;
+		};
+
 		fbus: serial@c150500 {
 			compatible = "nokia,upp-wd2-fbus";
-			reg = <0x0c150500 0x10>, <0x0c150008 0xb4>;
+			reg = <0x0c150500 0x10>, <0x0c15000c 0x4>, <0x0c1500ba 0x2>;
 			interrupts = <26>;
 		};
 	};

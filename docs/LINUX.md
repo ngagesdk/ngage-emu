@@ -1,13 +1,15 @@
 # Linux on the N-Gage: is it possible?
 
-The goal is Linux instead of Symbian: in the end a phone that goes from
-power-on to Linux. The memory card, with Symbian as the boot loader, is the way
-to develop it; the flash is where it belongs.
+The goal is Linux instead of Symbian, as an everyday phone with programs, and
+without flashing if possible. The memory card, with Symbian as the boot loader,
+does that; Linux in the flash, from power-on, stays possible later.
 
 State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
 memory card by device/ngboot, with the port in device/nglinux. The processor is
 one that Linux already supports, there is enough memory for a small system, and
-the way in writes nothing to the phone's flash. Nothing here has run on a phone.
+the way in writes nothing to the phone's flash. It has a user interface of its
+own. Calls are the big open part: "Calls: ENOS beside Linux" below. Nothing here
+has run on a phone.
 
 Tags: [EMU] seen in the emulator, [DEV] measured on a phone, [SRC] read in
 Linux' source, [HYP] an assumption.
@@ -61,9 +63,12 @@ built in:
 - from the takeover to a prompt in under a second of the phone's time;
   12.7 of 16 MB are left to use once the kernel is in;
 - the FBUS port is the console, both ways; the screen shows the messages;
+- the keys work, and the user interface starts by itself: a launcher with files,
+  system, tasks, log, power, and a game as an example of a program;
 - interrupts, clock and sleep in the idle loop work. Rounds of eight processes
   that each fill and check 64 KB of their own came out right, 26 rounds with
-  the D-cache as write-back and 4 as write-through; a longer test is open;
+  the D-cache as write-back and 4 as write-through; a longer test is open.
+  With nothing to do the processor is at 1 %;
 - it stays on: over a minute, past the watchdog's 36 s;
 - `reboot` leads back into Symbian, `off` switches the phone off.
 
@@ -73,7 +78,10 @@ Learned on the way:
   multiple of 128 MB. The N-Gage's is at 0x0A000000, so it is 32 MB here.
 - **Receiving on FBUS.** The port holds one byte, and the next is there after
   87 us at 115200 baud. Linux was often later; the driver now stays in the
-  interrupt until a burst is over.
+  interrupt until a burst is over. The first character of a burst can still
+  get lost when the phone is busy.
+- **32-bit time calls** (`CONFIG_COMPAT_32BIT_TIME`) have to be on: without
+  them nolibc's `poll` fails at once.
 - **Restart.** ENOS counts restarts in a row at 0x0C00428A [ROM: 0x514C13F4]
   and switches the phone off after five. ngboot had its code there; it now
   leaves 0x0C004204 to 0x0C00429F alone. The reason at 0x0C00428E is 26, as
@@ -83,7 +91,54 @@ Different on a phone, perhaps: the FBUS transmitter, which the emulator models
 from Symbian's driver; the D-cache operations and c15 (below); everything in
 "What a phone may do otherwise".
 
-## The goal: from flash, without Symbian
+## The user interface
+
+Nothing ready-made replaces the whole of Symbian's in 16 MB. The toolkits that
+would fit, [LVGL](https://github.com/lvgl/lvgl) (MIT licence, runs on a frame
+buffer) and [Nano-X](https://github.com/ghaerr/microwindows), draw windows and
+buttons but bring no phone, and need a C library, which the system does not
+have. So device/nglinux/ui is a launcher of our own, 18 KB large. Programs
+are separate files, so a toolkit can come later for those that want one.
+
+## Calls: ENOS beside Linux
+
+The radio, calls, messages, SIM card, GPRS, and also charging, are the work of
+ENOS, Nokia's own system in flash 0xA000-0x2B3000, which runs on the ARM next
+to the Symbian kernel. ngboot ends both. Two ways:
+
+1. **Keep ENOS** and run it beside Linux, which does for it what the Symbian
+   kernel did. It stays in the flash as it is.
+2. Write a GSM stack of our own above the DSP's layer 1. Much more work, and a
+   phone with it needs approval before it may use a public network [HYP: not
+   looked up].
+
+Way 1 looks possible [ROM, V4.03]:
+
+- ENOS calls the Symbian kernel through a table at 0x5146E018 of the kernel's
+  506 exports. Its code has jumps for only 48 of them.
+- About half only read or write a register or a timer (ordinals 401, 402, 416,
+  418, 420, 421, 447, 449, 451, 238 to 240, 320, 97, 129, 162 ...). The rest
+  that could be told: interrupts off and back (83, 332), binding, enabling and
+  disabling an interrupt (29, 30, 84, 112, 459, 492), queued calls (7, 103,
+  191, 496), three that copy to and from another thread (478 to 480), and one
+  that stores a function for the kernel to call (374) [HYP: the names].
+- ENOS has no thread in the Symbian kernel's list [EMU: monitor, `tasks`]. It
+  has tasks of its own (Os.c), and its idle loop is the phone's (0x514AF5C8).
+
+Open:
+
+- where ENOS is entered, and on which stack and in which mode it runs;
+- its memory: it uses addresses from 0x80000000, together with the kernel;
+- the kernel's objects that it uses without a call, and the helper driver that
+  Symbian's programs reach it through;
+- time: how late Linux may let its interrupts be;
+- starting it anew under Linux, or taking it over as it runs. After a restart
+  of ENOS the DSP has to be started again, too.
+
+The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
+this can be tried without a phone and without a network.
+
+## Later, perhaps: from flash, without Symbian
 
 The start-up code in sector 0 has to stay: a phone with a changed one never
 runs (FLASHING.md 12.1), and it sets up memory, clocks and display anyway. It
@@ -109,12 +164,13 @@ Open before that:
 
 1. **Done in device/nglinux:** the machine and its device tree, interrupt
    controller, clock event and clock source, the UEM's watchdog, restart and
-   power off, FBUS as serial port, the NEM-4's display.
-2. **Next:** keypad and rocker, memory card with DMA, a BusyBox system on the
-   card, real-time clock, battery and charger.
-3. **Out of reach or a project each:** calls and data (the cellular side is
-   Nokia's own code, ENOS, which runs on the same ARM and goes with Symbian),
-   sound through the audio DSP, Bluetooth.
+   power off, FBUS as serial port, the NEM-4's display and keys.
+2. **For an everyday phone:** ENOS (above), memory card with DMA, sound,
+   real-time clock, power key, light, battery and charger, deep sleep, without
+   which the battery does not last, and a start by itself after power-on.
+3. **A project each:** MP3 through the audio DSP, Bluetooth.
+
+Symbian's programs and N-Gage games do not run on it.
 
 Changed in Linux' own code (device/nglinux/tools/edit.py):
 
@@ -154,6 +210,8 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 
 1. Run ngboot's test system on a NEM-4: settles the watchdog and the takeover.
 2. Then the Linux image that runs in the emulator, from the same card.
-3. Keypad, memory card driver, BusyBox.
-4. The watchdog from the kernel's entry, then Linux from flash.
-5. The QD.
+3. ENOS: how it is entered and what it needs, then ENOS beside Linux in the
+   emulator up to a registered SIM card. This decides whether it gets a phone.
+4. Memory card driver, clock, sound, battery, sleep.
+5. Calls and messages in the user interface; start by itself.
+6. The QD. Linux from flash, if wanted.
