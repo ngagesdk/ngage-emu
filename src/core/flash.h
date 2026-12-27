@@ -28,7 +28,8 @@ typedef struct NgFlash
     u8 *ram;                          /* writable overlay, allocated on first program/erase */
     u32 size;                         /* bytes of array present */
     int cycle;                        /* position in a command sequence */
-    int autoselect;                   /* 1 while in autoselect (ID) mode */
+    int autoselect;                   /* 1 while a bank is in autoselect (ID) mode */
+    u32 id_bank;                      /* that bank */
     u32 config;                       /* burst configuration register (A12-A19) */
     int status;                       /* 1 while reads return the Intel ready status */
     int lock_setup;                   /* 0x60 writes so far: an Intel lock/config setup, Samsung's protection command */

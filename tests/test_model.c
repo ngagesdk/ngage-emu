@@ -100,6 +100,8 @@ static void test_flash_rh29(void)
     cmd(0x555, 0x90);
     CHECK_EQ("samsung: maker", ng_bus_read(&bus, 0, 2, NULL), 0x00ECu);
     CHECK_EQ("samsung: device", ng_bus_read(&bus, 2, 2, NULL), 0x22F8u);
+    CHECK_EQ("samsung: a burst repeats the maker", ng_bus_read(&bus, 0x10, 4, NULL), 0x00EC00ECu);
+    CHECK_EQ("samsung: another bank gives its contents", ng_bus_read(&bus, part->bank, 4, NULL), 0xFFFFFFFFu);
     cmd(0, 0xF0);
 
     program(0x00FF2000u, 0x1234);

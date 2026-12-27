@@ -147,6 +147,10 @@ void ng_flash_bad_sector(NgFlash *f, u32 off, int what)
     }
 }
 
+/* Whether a read at off gets an ID: [DS] the other banks go on giving their
+ * contents. */
+static int reads_id(const NgFlash *f, u32 off) { return f->autoselect && bank_of(f, off) == f->id_bank; }
+
 static u16 id_word(const NgFlash *f, u32 w)
 {
     switch (w & 0xFFu) {
@@ -323,7 +327,12 @@ static u32 flash_read(void *ctx, u32 off, int size)
         }
         return s;
     }
-    if (f->autoselect) {
+    if (reads_id(f, off)) {
+        if (size == 4) {
+            /* [DEV] flashid.txt, flashid_qd.txt: a cache line fill, a burst,
+             * gets word 00 (the maker) at every address. */
+            return id_word(f, 0) * 0x00010001u;
+        }
         if (size != 2) {
             ng_bus_unhandled(f->bus, f->name, f->base + off, 0, size, 0);
             return 0;
@@ -351,8 +360,12 @@ static const u8 *flash_direct(void *ctx, u32 off, u32 *avail)
 {
     NgFlash *f = (NgFlash *)ctx;
     u32 end = f->size;
-    if (f->status || f->autoselect || off >= f->size) {
+    if (f->status || reads_id(f, off) || off >= f->size) {
         return NULL;
+    }
+    if (f->autoselect) {
+        end = bank_of(f, off) + f->part->bank;
+        end = end > f->size ? f->size : end;
     }
     if (f->programming) {
         /* Not past the programming bank: its reads return status. */
@@ -520,6 +533,7 @@ static void command(NgFlash *f, u32 off, u32 v, int size)
         case 0x90:
             f->cycle = 0;
             f->autoselect = 1;
+            f->id_bank = bank_of(f, off);
             return; /* autoselect (ID) */
         case 0xC0:
             f->cycle = 0;

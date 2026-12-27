@@ -871,7 +871,10 @@ once from kernel mode (the transfer finished after 35 polls, as in the
 emulator) and the phone switched itself off: it still answered over
 ngage-link 1 s after the test and no longer 22 s after it. So register
 0x12 controls a switch-off; the time it took and the value's unit are
-still open (an ngage-link check takes about 5 s, too coarse to tell).
+still open (an ngage-link check takes about 5 s, too coarse to tell). On an
+N-Gage QD the same write had no effect twice, [HYP] because the phone's own next
+one came first, and switched it off the third time: it did not answer 5 to 18 s
+later.
 
 [DEV] On a phone (FLASHING.md 12.3), from our own code at the kernel's
 entry: register 0x12 needs an 8-bit frame (frame length 7; a 16-bit frame
@@ -2042,6 +2045,22 @@ the NEM-4 has 26 MHz [DEV].
 | 0x02400000 | the C: drive, 4 MB |
 | 0x04000000 | the bootstrap looks for a third chip (0x50005D44) and goes on without one |
 
+[DEV] `flashid_qd` wrote the autoselect command to each chip through the kernel's
+mappings, as `flashid` did on the NEM-4, and it read as follows:
+
+| Chip (address used) | Words 00, 01, 0E, 0F, 03, 02 | After F0 |
+| --- | --- | --- |
+| D311 (0x50600000) | 00EC in every word | 00EC |
+| D312 (0x51000000) | F001 FB74 1C05 61A9 2000 6565, code | F001 |
+
+So D311 is Samsung's. As on the NEM-4 its reads are line fills, which repeat
+word 00. The phone restarted within seconds of the test, twice of two, and came
+up by itself. The emulator does all of that, and shows why [run]: the line is in
+the D-cache when the test writes F0, the write stays there, and the test then
+throws the line away. The bank goes on giving its ID [DS: the other banks give
+their contents] until the kernel reads code from it. [OPEN] D312 went on giving its
+contents, so it did not take the command that way.
+
 [DEV] The phone keeps the types 11 and 10 (hex) for its two chips, and 14 for
 the empty select, at RAM 0x804040C0. The bootstrap gives those (flash 0x5A44) for
 maker 00EC (Samsung) with device 22F8 and 22FA. [DS: Samsung K8S2815ET(B)C, revision 1.2]
@@ -2077,8 +2096,7 @@ the power key are in one matrix, the rocker too:
 
 ### Timing against the NEM-4 (ngbench)
 
-[DEV] All lists of device/ngbench/tests ran but `flashid_qd`, `hold_qd` above
-123.5 MHz and `watchdog`, which switches the phone off. V4.10 maps the memory controller at
+[DEV] All lists of device/ngbench/tests ran. V4.10 maps the memory controller at
 virtual 0x59A00000, not at 0x59E00000, and `flashtype` tells nothing there: its
 address holds something else. No test's
 registers or flags, and no instruction's cycles, differ from the NEM-4's. SDRAM,
@@ -2132,8 +2150,8 @@ of `bus`, as in the emulator, 47 in another and 46.3 in `cpu3`. The store to
 
 [DEV] With `speeds_qd.txt`, `cpu` to `cpu12` and `periph` ran at 104 / 3, the
 QD's own, and at 78 / 4, 104 / 4, 117 / 4, 123.5 / 4, 130 / 5, 136.5 / 4,
-143 / 4, 147.33 / 4, 149.5 / 4 and 156 / 6, `cpu13` and `cpu14` up to 123.5
-only. `bus` ran with `busspeeds_qd.txt` and at 117 / 4 and 123.5 / 4, and `clock`
+143 / 4, 147.33 / 4, 149.5 / 4 and 156 / 6, and so did `cpu13` and `cpu14`. `bus`
+ran with `busspeeds_qd.txt` and at 117 / 4 and 123.5 / 4, and `clock`
 as it is. Every test had its clock for some milliseconds with interrupts off,
 and none failed.
 
@@ -2145,10 +2163,15 @@ and none failed.
 - The CPU runs at 26 MHz x M / D as decoded from the DPLL, timers 0 to 4 at
   that / (bits 15-19 + 1), against timer 5 within 0.02 % of the emulator.
 - The DPLL's lock takes the timer ticks that the emulator gives it, within 3 %.
-- `hold_qd` kept 104, 117, 121.33 and 123.5 MHz for 30 seconds busy and 10 idle
-  each, the bus at a quarter (104 at a third too), without an error in RAM or
-  flash, and the kernel's tick kept time. The rounds went up with the clock:
-  1923, 2164, 2244 and 2287.
+- `hold_qd` kept every clock from 104 to 149.5 MHz for 30 seconds busy and 10
+  idle, the bus at a quarter (104 at a third too, 130 at a fifth), without an
+  error in RAM or flash. The rounds went up with the clock: 1923 at 104, 2164
+  at 117, 2244 at 121.33, 2287 at 123.5, 2397 at 130, 2513 at 136.5, 2640 at
+  143, 2720 at 147.33 and at 149.5.
+- 156 MHz with the bus at a sixth did not hold: the phone restarted in the busy
+  test and in the idle one, each tried once, and came back by itself. The same
+  clock went well for the tests of some milliseconds with interrupts off. The
+  NEM-4 held it (PULSE.md). Not modelled.
 
 The emulated QD ran the same lists. All of `cpu`, `cpu7`, `cpu8`, `cpu9` and
 `cpu11` agree within 2 % at every clock they were compared at, 78 to 156 MHz.
@@ -2199,9 +2222,8 @@ Channel 12 is not VBAT here, as its set-up was not done ("UEM ADC channels").
 - The firmware measured was V4.10; the emulator was run with V4.60 only.
 - The LRB-4 module's own firmware and its differences from the LRB-2.
 - The BL-6C's capacity and curve: the battery model stays a BL-5C.
-- Clocks above 123.5 MHz held for longer than some milliseconds (`hold_qd`),
-  `cpu13` and `cpu14` above 123.5 MHz, and the flash chips' ID words read
-  directly (`flashid_qd`).
+- The flash chips' device ID words: `flashid_qd` got the maker of D311 only.
+- Why 156 MHz does not hold, and the limit between 149.5 and 156.
 - The camera interface at 0x0C121000: camerapdd.pdd looks for a sensor,
   finds none and turns it off. Its registers are storage.
 - The unit at 0x0C14C000, of which the on-chip ROM's routines (+908 and
