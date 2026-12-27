@@ -1546,6 +1546,42 @@ static void SDLCALL firmware_folder_selected(void *userdata, const char *const *
     SDL_SetAtomicInt(&dialog->done, 1);
 }
 
+/* The first firmware from a folder next to the program, named as the service
+ * software names its folders: NEM-4, or RH-29 when there is none or nothing
+ * in it. 1 when installed, 0 when there is no such folder, -1 on error: then
+ * the other model is not taken in its place. */
+static int install_from_program_folder(const Install *how)
+{
+    static const char *const folders[] = { "NEM-4", "RH-29" };
+    const char *base = SDL_GetBasePath();
+    size_t i;
+    for (i = 0; base && i < SDL_arraysize(folders); i++) {
+        char *path = NULL, **names;
+        int count = 0, code;
+        SDL_PathInfo pi;
+        SDL_asprintf(&path, "%s%s", base, folders[i]);
+        if (!path) {
+            return -1;
+        }
+        if (!SDL_GetPathInfo(path, &pi) || pi.type != SDL_PATHTYPE_DIRECTORY) {
+            SDL_free(path);
+            continue;
+        }
+        names = SDL_GlobDirectory(path, "*", 0, &count);
+        SDL_free(names);
+        if (names && !count) {
+            SDL_free(path);
+            continue;
+        }
+        printf("no firmware installed: taking the one in %s\n", path);
+        fflush(stdout);
+        code = cmd_install(1, &path, how);
+        SDL_free(path);
+        return code ? -1 : 1;
+    }
+    return 0;
+}
+
 static int prompt_for_firmware(const Install *given)
 {
     Install how = *given;
@@ -2421,10 +2457,13 @@ static int run_phone(int argc, char **argv)
         fprintf(stderr, "--recognizer requires --app\n");
         return 1;
     }
-    if (!opt.headless) {
+    {
         int installed = has_installed_firmware();
         const Install add = { NULL, 0, 1 };
-        if (installed < 0 || (!installed && prompt_for_firmware(&add))) {
+        if (!installed && install_from_program_folder(&add) > 0) {
+            installed = 1;
+        }
+        if (installed < 0 || (!installed && !opt.headless && prompt_for_firmware(&add))) {
             return 1;
         }
     }

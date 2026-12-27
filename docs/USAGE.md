@@ -46,7 +46,7 @@ Further firmwares get folders of their own there, see [Several firmwares](#sever
 
 A `SYM.ROM` dump is accepted, but it normally represents only the first flash chip and boot may stop early.
 
-Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first opens a folder selector, installs the firmware from the chosen folder and then starts the phone. Any other graphical run does the same. A headless run prints installation instructions instead.
+Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first looks for a folder `NEM-4` next to the program, then for `RH-29`, and installs the firmware from the first of them that is not empty. With neither, or when that folder does not hold one complete firmware, it opens a folder selector, installs the firmware from the chosen folder and then starts the phone. Any other graphical run does the same. A headless run looks in the two folders as well, but prints installation instructions instead of asking.
 
 ### Several firmwares
 

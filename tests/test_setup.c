@@ -4,6 +4,7 @@
 #include <string.h>
 
 static char *test_pref;
+static const char *test_base; /* the program's folder; NULL: not known */
 static const char *selected_folder;
 static int dialogs;
 
@@ -12,6 +13,11 @@ static char *test_pref_path(const char *org, const char *app)
     (void)org;
     (void)app;
     return SDL_strdup(test_pref);
+}
+
+static const char *test_base_path(void)
+{
+    return test_base;
 }
 
 static bool test_init(SDL_InitFlags flags)
@@ -44,6 +50,7 @@ static bool test_message_box(SDL_MessageBoxFlags flags, const char *title, const
 
 #define SDL_MAIN_HANDLED
 #define SDL_GetPrefPath          test_pref_path
+#define SDL_GetBasePath          test_base_path
 #define SDL_Init                 test_init
 #define SDL_Quit                 test_quit
 #define SDL_ShowOpenFolderDialog test_folder_dialog
@@ -52,6 +59,7 @@ static bool test_message_box(SDL_MessageBoxFlags flags, const char *title, const
 int ngage_program_main(int argc, char **argv);
 #include "main.c"
 #undef main
+#undef SDL_GetBasePath
 
 static int failures;
 
@@ -222,6 +230,52 @@ static void test_several(const char *pref, char *input, const char *rom_path)
     SDL_RemovePath(selected);
 }
 
+/* With nothing installed, the folders next to the program come first. */
+static void test_program_folder(const char *root, const char *pref)
+{
+    static const char *const names[] = { "NEM-4", "RH-29" };
+    static const char *const versions[] = { "4.03", "4.60" };
+    char base[1100], dirs[2][1200], files[2][1300], installed[1200], changes[1200];
+    char headless[] = "--headless", fresh[] = "--fresh", cycles[] = "--cycles", one[] = "1", no_card[1200];
+    char *run[] = { headless, fresh, cycles, one }, *graphical[] = { no_card };
+    int i, before = dialogs;
+    u8 roms[2][256];
+    SDL_snprintf(base, sizeof base, "%s/program/", root);
+    SDL_snprintf(no_card, sizeof no_card, "%s/no-card", root);
+    SDL_snprintf(installed, sizeof installed, "%sSYM.ROM", pref);
+    SDL_snprintf(changes, sizeof changes, "%sFLASH-CHANGES.BIN", pref);
+    CHECK("create program folder", SDL_CreateDirectory(base));
+    for (i = 0; i < 2; i++) {
+        SDL_snprintf(dirs[i], sizeof dirs[i], "%s%s", base, names[i]);
+        SDL_snprintf(files[i], sizeof files[i], "%s/SYM.ROM", dirs[i]);
+        make_rom(roms[i], versions[i]);
+    }
+    test_base = base;
+    selected_folder = NULL;
+    CHECK("no folders: headless fails", cmd_run(4, run) == 1 && dialogs == before);
+    CHECK("create RH-29", SDL_CreateDirectory(dirs[1]) && SDL_SaveFile(files[1], roms[1], 256));
+    CHECK("RH-29 alone is taken", cmd_run(4, run) == 0 && file_is(installed, roms[1], 256));
+    SDL_RemovePath(installed);
+    SDL_RemovePath(changes);
+    CHECK("an empty NEM-4", SDL_CreateDirectory(dirs[0]));
+    CHECK("is passed over", cmd_run(1, graphical) == 1 && file_is(installed, roms[1], 256) && dialogs == before);
+    SDL_RemovePath(installed);
+    CHECK("a bad NEM-4", SDL_SaveFile(files[0], "bad", 3));
+    CHECK("does not give the other model", cmd_run(4, run) == 1 && !exists(installed) && dialogs == before);
+    CHECK("and asks when it can", cmd_run(1, graphical) == 1 && !exists(installed) && dialogs == before + 1);
+    CHECK("create NEM-4", SDL_SaveFile(files[0], roms[0], 256));
+    CHECK("NEM-4 comes first", cmd_run(4, run) == 0 && file_is(installed, roms[0], 256));
+    SDL_RemovePath(files[0]);
+    CHECK("what is installed is kept", cmd_run(4, run) == 0 && exists(installed) && !file_is(installed, roms[1], 256));
+    test_base = NULL;
+    SDL_RemovePath(installed);
+    SDL_RemovePath(changes);
+    SDL_RemovePath(files[1]);
+    SDL_RemovePath(dirs[0]);
+    SDL_RemovePath(dirs[1]);
+    SDL_RemovePath(base);
+}
+
 int main(void)
 {
     static const u8 nested_firmware[] = {
@@ -357,6 +411,7 @@ int main(void)
     SDL_RemovePath(selected);
     SDL_RemovePath(imei);
     test_several(pref, input, rom_path);
+    test_program_folder(root, pref);
     SDL_RemovePath(rom_path);
     SDL_RemovePath(modem);
     SDL_RemovePath(btaddr);
