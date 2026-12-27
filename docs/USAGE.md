@@ -215,7 +215,7 @@ so the list shows what the phone really sends, and what the stand-in answers.
 A message put in does not change the simulated network, which knows nothing
 of it. To call the phone, use the monitor's `call from NUMBER`
 ([Monitor](#monitor)); a call the phone makes is answered after
-three seconds, whatever the number. Calls have no sound.
+three seconds, whatever the number. Instead of a voice, the other side sounds two short tones every two seconds.
 
 ## Run options
 

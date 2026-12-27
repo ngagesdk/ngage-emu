@@ -111,7 +111,7 @@
  *       and takes the network's in frame messages (F0/0x80) of that
  *       sub-type.
  * The speech itself is missing, so a call has all its signalling but no
- * sound. The air interface for the DSP's real program (ng_cell_block) has no
+ * voice; asic.c plays two tones in its place. The air interface for the DSP's real program (ng_cell_block) has no
  * TCH yet: there calls stay on the SDCCH. Whatever number the phone calls
  * rings for three seconds and answers. */
 #include "cell.h"

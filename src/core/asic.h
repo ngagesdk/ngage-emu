@@ -250,6 +250,9 @@ typedef struct NgAsic
     u32 pcm_len;             /* samples a request asks for */
     u64 pcm_check_at;        /* when to look at the queue again */
     u8 pcm_cut;              /* volume: 3 dB steps below full scale; DS_MUTE: none */
+    u8 speech;               /* the phone has opened a call's sound, both ways */
+    u8 talking;              /* the other side of a call is heard */
+    u32 talk_n;              /* samples of it so far */
     NgTone tone;             /* the tones it is asked to play */
     NgCell cell;             /* the GSM cell it receives (cell.h) */
     u32 cell_dropped;        /* cell messages the full ring had no room for */

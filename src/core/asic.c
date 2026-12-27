@@ -1860,6 +1860,14 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * 0-9; the stand-in plays the stream 3 dB lower (ds_gain) for each level
  * below 10, and not at all when byte 13 is 0. The audio path (ENOS's
  * audio server, resource 0x0B) is not applied.
+ *
+ * A call's sound [run with the phone]: bytes 14-15 of the same frame are
+ * 00 03 from the moment a call is answered, either way, until it ends;
+ * 00 22, 00 20 and 00 02 come with ring and key tones and in between.
+ * [HYP] bits 0 and 1 open speech in the two directions. There is no speech
+ * coding here: in its place the stand-in plays two short tones every two
+ * seconds, at the volume set, as the other side of an answered call. What
+ * the phone's side says goes nowhere.
  */
 #define DSP_RELEASE        0x14B004u
 #define DSP_RELEASE_RUN    0x0500u
@@ -2092,6 +2100,42 @@ static void ds_advance(NgAsic *a, u64 now)
     }
 }
 
+/* The other side's sample n: 600 Hz and 800 Hz, 150 ms each, every 2 s. */
+static s16 talk_sample(u32 n)
+{
+    u32 at = n % (2u * DS_HZ), part = DS_HZ * 3u / 20u, hz = at < part ? 600u : 800u;
+    s32 x, y;
+    if (at >= 2u * part) {
+        return 0;
+    }
+    x = (s32)(at * hz % DS_HZ * 0x8000u / DS_HZ); /* a turn is 8000h: a sine out of two parabolas */
+    y = (x & 0x3FFF) * (0x4000 - (x & 0x3FFF)) >> 13;
+    return (s16)(x & 0x4000 ? -2 * y : 2 * y);
+}
+
+/* The sound of a call: keeps half a second of it queued. */
+static void talk_advance(NgAsic *a, u64 now)
+{
+    int on = a->speech && a->cell.dedicated == 2u && a->cell.call == NG_CALL_ACTIVE && !a->pcm_run;
+    if (on != a->talking) {
+        ng_tone_run(&a->tone, now, a->cpu_hz);
+        a->talking = (u8)on;
+        a->talk_n = 0;
+        if (!a->pcm_run) {
+            a->tone.pcm_n = 0;
+        }
+    }
+    if (!on) {
+        return;
+    }
+    ng_tone_run(&a->tone, now, a->cpu_hz);
+    while (ng_tone_stream_level(&a->tone) < DS_HZ / 2u) {
+        s16 v = a->pcm_cut == DS_MUTE ? 0 : (s16)((talk_sample(a->talk_n) * ds_gain[a->pcm_cut]) >> 15);
+        ng_tone_stream(&a->tone, &v, 1, DS_HZ);
+        a->talk_n++;
+    }
+}
+
 /* Logs a frame ENOS has put in the MCU-to-DSP ring. */
 static void dsp_log(NgAsic *a, const u8 *b, u32 n, u32 len)
 {
@@ -2150,6 +2194,7 @@ static void dsp_take(NgAsic *a)
         }
         if (n >= 14 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 1) {
             ds_volume(a, b[12], b[13]);
+            a->speech = n >= 16 && (b[15] & 3) == 3;
         }
         if (n >= 10 && b[3] == PN_RES_DEVSOUND) {
             ds_take(a, b, n);
@@ -2181,7 +2226,7 @@ static void dsp_release(NgAsic *a)
         return; /* it still waits for CLKMODE_DSP_RUN */
     }
     a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
-    a->pcm_open = a->pcm_run = a->pcm_asked = 0;
+    a->pcm_open = a->pcm_run = a->pcm_asked = a->speech = a->talking = 0;
     a->tone.pcm_n = 0;
     ng_cell_start(&a->cell, a->cpu->cycles, a->cpu_hz);
 }
@@ -2208,6 +2253,7 @@ static void dsp_advance(NgAsic *a, u64 now)
         a->dsp_taking = 0;
     }
     ds_advance(a, now);
+    talk_advance(a, now);
     if ((a->grp_en[2] & MDI_D2M_BIT) && now >= ng_cell_next(&a->cell)) {
         ng_cell_run(&a->cell, now, a->cpu_hz, cell_send, a);
     }
