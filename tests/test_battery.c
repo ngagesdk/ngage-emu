@@ -49,6 +49,11 @@ static void texts(void)
     size_t i;
     ng_battery_init(&b, ng_model(NG_MODEL_RH29));
     CHECK_EQ("battery: the RH-29's", (int)b.capacity_mah, 1070);
+    ng_asic_sense_defaults(&s, ng_model(NG_MODEL_RH29));
+    CHECK_EQ("battery: the RH-29's sensor", s.zocus_ref, 1359);
+    CHECK_EQ("battery: a load on it", set("charge 50 load 350"), 1);
+    CHECK_EQ("battery: its sample", s.zocus_sample, 896); /* (350 / 2200 + 0.5) x 1359 */
+    ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     ng_battery_init(&b, ng_model(NG_MODEL_NEM4));
     ng_asic_sense_defaults(&s, ng_model(NG_MODEL_NEM4));
     for (i = 0; i < sizeof bad / sizeof bad[0]; i++) {

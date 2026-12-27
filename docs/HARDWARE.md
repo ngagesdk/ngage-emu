@@ -2238,6 +2238,36 @@ The stand-in used without it made its answers up. They are the firmware's now
 [run: `btfw`], for both phones: version 01 0001 01 0001 0248, features BF 28 21,
 four ACL buffers of 512 bytes and none for speech.
 
+### Current sensor and power chip
+
+[DEV] `zocus.txt` and `uem.txt` on an RH-29, on its charger (ADC channel 9 read
+384, 6.0 V):
+
+| Register | RH-29 | NEM-4 |
+| --- | --- | --- |
+| Zocus 0x80 (chip id) | 0x0461 | 0x0442 |
+| Zocus 0x8D | 0x1300 | 0x1300 |
+| Zocus 0x8E | 0x568A, 0x7B3A | 0x8B64 |
+| Zocus 0x8F (reference) | 1357-1361 | 1437 |
+| Zocus 0x95 (sample) | 314-318 or 794-801 | 786-796 |
+| Zocus 0x97 | 0x6E00 | 0x7F00 |
+| UEM 0x04 (8-bit frame) | 0xC0 | 0x85 |
+| UEM 0x16 | 0xCC07 | 0xCC27 |
+| UEM 0x1A, 0x1B, 0x1C | 0x2270, 0x3335, 0x5309 | 0x2200, 0x3315, 0x2501 |
+
+By ENOS's formula the two samples are -580 mA and +190 mA: the charger's pulse
+on, into the battery, and between two pulses, what the phone draws. 0x8E is the
+mean over a second of both. This also shows the sign: positive is out of the
+battery. The emulated RH-29 has the id, 0x97, the reference 1359 and, without
+the battery model, the sample 797.
+
+UEM 0x0D, the charging control, read 0 although the phone was charging: it does
+not read back. The UEM rows are not in the emulator: [HYP] 0x04, 0x16, 0x1B and
+0x1C are states, and no RH-29 off its charger has been read.
+
+[OPEN] The connection was lost during `mux_w`, a list that only reads. The phone
+answered again within the minute; whether it had restarted is not known.
+
 ### Pins, battery and currents
 
 [DEV] GENIO +0A/+0C, the input levels, read 3450 and 021E (the NEM-4: 3C56 and

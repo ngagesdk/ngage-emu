@@ -840,7 +840,7 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v);
 /* Zocus, the current sensor, is serial bus device 4 (registers 0x80-0x9F;
  * cbus.dll's table at 0x50383574 gives ENOS's logical registers 0x2D-0x45
  * as device 4 registers 0-0x18) [ROM]. Register 0x80 is its chip id (see
- * NG_SBUS_ID). ENOS's current measurement (0x51653CA4, answering the
+ * NgModel). ENOS's current measurement (0x51653CA4, answering the
  * start-up self-test ST_CURRENT_CONS_TEST through resource 0x17) reads:
  *     0x8F  a reference count; outside 1140-2650 it reports error 32765
  *     0x95  the current sample (signed); 0 gives error 32766
@@ -852,6 +852,9 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v);
  * charger): 0x80 0x0442, 0x85 4, 0x8D 0x1300, 0x8E 0x8B64, 0x8F 1437 at
  * every read, 0x95 786-796 from read to read, 0x97 0x7F00, the rest 0.
  * That is about +120 mA. The reference and the sample come from NgSense.
+ * [DEV] An RH-29 on its charger: 0x80 0x0461, 0x8D 0x1300, 0x8F 1357-1361,
+ * 0x97 0x6E00; 0x95 was 314-318 or 794-801, 0x8E 0x568A and 0x7B3A. That is
+ * -580 mA while the charger's pulse is on and +190 between two.
  *
  * The measurement [ROM]: ENOS writes a length to the low byte of 0x8D, clears
  * and sets bit 2 of 0x85 to begin (0x51653FE4), and gets an interrupt when
@@ -868,20 +871,18 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v);
  * 0x8D's high byte is the length of the result in 0x8E. A sensor that a
  * fault keeps off the bus (fault.h) is a dead one: it asks for no interrupt.
  * [OPEN] Why the phone's result stood still while ngbench ran. */
-#define ZOCUS_INT        0x81u
-#define ZOCUS_MASK       0x82u
-#define ZOCUS_CTRL       0x85u
-#define ZOCUS_LENGTH     0x8Du
-#define ZOCUS_RESULT     0x8Eu
-#define ZOCUS_INT_DONE   0x0040u
-#define ZOCUS_RUN        0x0004u
-#define ZOCUS_SOURCE     46
-#define ZOCUS_SUM0       0x7FFF
-#define ZOCUS_STEPS_S    20u /* a second */
-#define ZOCUS_REF        0x8Fu
-#define ZOCUS_SAMPLE     0x95u
-#define ZOCUS_REF_VALUE  1437u /* [DEV] */
-#define ZOCUS_SAMPLE_VAL 795u  /* [DEV] the middle of the phone's readings */
+#define ZOCUS_INT      0x81u
+#define ZOCUS_MASK     0x82u
+#define ZOCUS_CTRL     0x85u
+#define ZOCUS_LENGTH   0x8Du
+#define ZOCUS_RESULT   0x8Eu
+#define ZOCUS_INT_DONE 0x0040u
+#define ZOCUS_RUN      0x0004u
+#define ZOCUS_SOURCE   46
+#define ZOCUS_SUM0     0x7FFF
+#define ZOCUS_STEPS_S  20u /* a second */
+#define ZOCUS_REF      0x8Fu
+#define ZOCUS_SAMPLE   0x95u
 
 /* UEM real-time clock [ROM: rtc.dll at 0x5034DE20]. rtc.dll reads the
  * time of day from UEM registers 0x11 (seconds, 6 bits), 0x12 (minutes,
@@ -4910,12 +4911,12 @@ void ng_asic_reset(NgAsic *a)
     a->cpu_hz = SYSCLK_HZ;
     a->now = cpu->cycles;
     a->adc_vbat = a->adc_vbat_set = 1;
-    a->sbus_regs[NG_SBUS_ID_REG] = NG_SBUS_ID;
+    a->sbus_regs[NG_SBUS_ID_REG] = model->zocus_id;
     a->sbus_regs[ZOCUS_CTRL] = ZOCUS_RUN; /* [DEV] Zocus, as a phone reads them */
     a->sbus_regs[ZOCUS_LENGTH] = 0x1300u;
     a->sbus_regs[ZOCUS_RESULT] = 0x8B64u;
     zocus_start(a);
-    a->sbus_regs[0x97] = 0x7F00u;
+    a->sbus_regs[0x97] = model->zocus_97;
     a->sbus_cmd = SBUS_DONE;
     a->frame_reload = a->frame_count = FRAME_RELOAD_RESET;
     a->genio_in[0] = model->genio[0]; /* idle levels read on a phone [DEV] */
@@ -5059,9 +5060,9 @@ void ng_asic_sense_defaults(NgSense *s, const NgModel *model)
 {
     memset(s, 0, sizeof *s);
     s->model = model;
-    memcpy(s->adc, model && model->id == NG_MODEL_RH29 ? adc_rh29 : adc_nem4, sizeof s->adc);
-    s->zocus_ref = ZOCUS_REF_VALUE;
-    s->zocus_sample = ZOCUS_SAMPLE_VAL;
+    memcpy(s->adc, model->id == NG_MODEL_RH29 ? adc_rh29 : adc_nem4, sizeof s->adc);
+    s->zocus_ref = model->zocus_ref;
+    s->zocus_sample = model->zocus_sample;
 }
 
 void ng_asic_init(NgAsic *a, NgBus *bus, ArmCpu *cpu)

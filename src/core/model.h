@@ -75,9 +75,12 @@ typedef struct NgModel
     u16 genio[2];        /* idle levels of the GENIO inputs, ports A and B */
     const char *battery; /* "BL-5C" */
     int battery_mah;
-    u16 pins;      /* 0x0C14F000 after a reset */
-    u32 memctl[3]; /* the memory controller's words +0C, +2C and +4C */
-    u32 gpio_in;   /* GPIO inputs held high from outside, but for the keypad's */
+    u16 zocus_id; /* the current sensor's register 0x80 */
+    u16 zocus_97;
+    u16 zocus_ref, zocus_sample; /* its usual readings (NgSense) */
+    u16 pins;                    /* 0x0C14F000 after a reset */
+    u32 memctl[3];               /* the memory controller's words +0C, +2C and +4C */
+    u32 gpio_in;                 /* GPIO inputs held high from outside, but for the keypad's */
     NgDmaSpeed dma;
     u32 key_hold;      /* 32 kHz cycles the start's press of the power key lasts */
     const char *files; /* what "install" takes, for messages */

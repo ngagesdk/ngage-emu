@@ -340,6 +340,5 @@ u32 ng_asic_fbus_put(NgAsic *a, const u8 *p, u32 n);
 #define NG_UEM_ADC_RESULT  0x3A
 #define NG_UEM_ADC_BATTERY 461 /* a Nokia battery's BSI [DEV], see asic.c */
 #define NG_SBUS_ID_REG     0x80
-#define NG_SBUS_ID         0x0442 /* [DEV] read on a phone */
 
 #endif
