@@ -1280,6 +1280,44 @@ int arm_bp_remove(ArmCpu *c, u32 addr)
     return 0;
 }
 
+/* Is this the address space the breakpoints are for? */
+static int app_context(const ArmCpu *c)
+{
+    return !c->dbg_app_context || (c->cp15.ttb == c->dbg_app_ttb && c->cp15.fcse_pid == c->dbg_app_pid);
+}
+
+/* Notes where the application's thread goes on, if a step is under way and
+ * the thread is about to lose the CPU: to an interrupt, or to the kernel call
+ * it has just made (the CPU is at the SWI's vector then). Without this the
+ * step would end in the kernel. Aborts are not among them: a thread seldom
+ * comes back from one, and the vector is where to look at it. */
+static void step_away(ArmCpu *c)
+{
+    u32 mode = c->cpsr & 0x1Fu;
+    if (!c->dbg_step || !c->dbg_app_context || c->dbg_away) {
+        return;
+    }
+    if (mode == ARM_MODE_USR) {
+        if (c->dbg_step == 1 || c->dbg_step_user) {
+            c->dbg_away_pc = c->next_pc;
+            c->dbg_away_lr = c->next_pc;
+            c->dbg_away_sp = c->r[13];
+            c->dbg_away = 1;
+        }
+    } else if (mode == ARM_MODE_SVC && c->dbg_step == 2 && c->dbg_step_user && (c->next_pc & 0xFFFFu) == 8u) {
+        c->dbg_away_pc = c->r[14];
+        c->dbg_away_lr = c->dbg_step_lr & ~1u;
+        c->dbg_away_sp = c->dbg_step_sp;
+        c->dbg_away = 1;
+    }
+}
+
+static int step_back(const ArmCpu *c)
+{
+    return (c->cpsr & 0x1Fu) == ARM_MODE_USR && (c->pc == c->dbg_away_pc || c->pc == c->dbg_away_lr) &&
+           c->r[13] == c->dbg_away_sp && app_context(c);
+}
+
 void arm_set_irq(ArmCpu *c, int level) { c->irq_line = level; }
 void arm_set_fiq(ArmCpu *c, int level) { c->fiq_line = level; }
 
@@ -1395,11 +1433,13 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
             c->branched = 0;
             c->abort = 0;
             if (c->fiq_line && !(c->cpsr & PSR_F)) {
+                step_away(c);
                 enter_exception(c, 0x1C, ARM_MODE_FIQ, c->next_pc + 4u, 1);
                 c->cycles += (u64)c->insn_cycles;
                 continue;
             }
             if (c->irq_line && !(c->cpsr & PSR_I)) {
+                step_away(c);
                 enter_exception(c, 0x18, ARM_MODE_IRQ, c->next_pc + 4u, 0);
                 c->cycles += (u64)c->insn_cycles;
                 continue;
@@ -1421,12 +1461,27 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
         if (c->dbg | c->dbg_step) {
             int hit = 0, i;
             if (c->dbg_step == 2) {
+                step_away(c);
+            }
+            if (c->dbg_step && c->dbg_away && step_back(c)) {
+                c->dbg_away = 0;
+            }
+            if (c->dbg_step && c->dbg_away) {
+                /* Other threads may still come to a breakpoint. */
+                if (app_context(c)) {
+                    for (i = 0; i < c->nbp; i++) {
+                        hit |= c->bp[i] == c->pc;
+                    }
+                }
+            } else if (c->dbg_step == 2) {
                 c->dbg_step = 0;
                 hit = 1;
             } else if (c->dbg_step == 1) {
                 c->dbg_step = 2;
-            } else if (!c->dbg_app_context ||
-                       (c->cp15.ttb == c->dbg_app_ttb && c->cp15.fcse_pid == c->dbg_app_pid)) {
+                c->dbg_step_user = c->dbg_app_context && (c->cpsr & 0x1Fu) == ARM_MODE_USR;
+                c->dbg_step_sp = c->r[13];
+                c->dbg_step_lr = c->r[14];
+            } else if (app_context(c)) {
                 if (c->dbg_skip && c->dbg_skip_pc == c->pc) {
                     c->dbg_skip = 0;
                 } else {

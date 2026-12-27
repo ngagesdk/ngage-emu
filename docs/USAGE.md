@@ -549,7 +549,7 @@ For a debug-built SDK `.exe`, stop at application startup:
 ngage-emu run --gdb-app --app FILE
 ```
 
-The executable must contain the current SDK debug stub. Rebuild it after updating the SDK. `.app` debugging is not supported.
+A step in the application goes past interrupts and over kernel calls, and ends in the same thread. The executable must contain the current SDK debug stub. Rebuild it after updating the SDK. `.app` debugging is not supported.
 
 Start a GDB remote server:
 

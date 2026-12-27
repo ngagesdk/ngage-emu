@@ -81,6 +81,93 @@ static ArmStop run_until_stop(void)
     return ARM_STOP_BUDGET;
 }
 
+/* The application's thread at 0x40 with its stack at 0x800, stopped, and
+ * vectors for a kernel call and an interrupt. */
+static ArmCpu *step_setup(int app)
+{
+    ArmCpu *c = &rig.cpu;
+    setup();
+    put_word(rig.ram + 0x08, 0xE1B0F00Eu); /* movs pc, lr */
+    put_word(rig.ram + 0x18, 0xE3A08001u); /* mov r8, #1 */
+    put_word(rig.ram + 0x1C, 0xE25EF004u); /* subs pc, lr, #4 */
+    put_word(rig.ram + 0x40, 0xE3A00001u); /* mov r0, #1 */
+    put_word(rig.ram + 0x44, 0xEF000000u); /* swi 0 */
+    put_word(rig.ram + 0x48, 0xE3A02003u); /* mov r2, #3 */
+    put_word(rig.ram + 0x4C, 0xEAFFFFFEu); /* b . */
+    arm_set_cpsr(c, ARM_MODE_USR);
+    c->r[13] = 0x800;
+    c->next_pc = 0x40;
+    c->dbg_app_context = app;
+    c->dbg_app_ttb = c->cp15.ttb;
+    c->dbg_app_pid = c->cp15.fcse_pid;
+    return c;
+}
+
+/* The handler does not silence its device, so the test takes the line down
+ * once the CPU is in it. */
+static void interrupt_now(ArmCpu *c)
+{
+    arm_set_irq(c, 1);
+    CHECK_EQ("gdb: step: the interrupt is taken", arm_run(c, 1), ARM_STOP_BUDGET);
+    CHECK_EQ("gdb: step: in the handler", c->cpsr & 0x1Fu, ARM_MODE_IRQ);
+    arm_set_irq(c, 0);
+}
+
+static void test_steps(void)
+{
+    ArmCpu *c = step_setup(1);
+
+    /* an interrupt before the instruction */
+    packet("s");
+    interrupt_now(c);
+    CHECK_EQ("gdb: step past an interrupt", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: step past an interrupt: handler ran", c->r[8], 1);
+    CHECK_EQ("gdb: step past an interrupt: pc", c->next_pc, 0x44);
+    CHECK_EQ("gdb: step past an interrupt: ran", c->r[0], 1);
+    CHECK_EQ("gdb: step past an interrupt: mode", c->cpsr & 0x1Fu, ARM_MODE_USR);
+
+    /* a kernel call */
+    packet("s");
+    CHECK_EQ("gdb: step over a kernel call", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: step over a kernel call: pc", c->next_pc, 0x48);
+    CHECK_EQ("gdb: step over a kernel call: mode", c->cpsr & 0x1Fu, ARM_MODE_USR);
+    CHECK_EQ("gdb: step over a kernel call: no further", c->r[2], 0);
+
+    /* a kernel call that returns to the caller, as Symbian's do */
+    c = step_setup(1);
+    put_word(rig.ram + 0x08, 0xE1A00000u); /* mov r0, r0 */
+    put_word(rig.ram + 0x0C, 0xE3A0E04Cu); /* mov lr, #0x4C */
+    put_word(rig.ram + 0x10, 0xE1B0F00Eu); /* movs pc, lr */
+    c->next_pc = 0x44;
+    c->r[14] = 0x4C;
+    packet("s");
+    CHECK_EQ("gdb: step over a call to the caller", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: step over a call to the caller: pc", c->next_pc, 0x4C);
+    CHECK_EQ("gdb: step over a call to the caller: mode", c->cpsr & 0x1Fu, ARM_MODE_USR);
+
+    /* another thread at the same address does not end the step ... */
+    c = step_setup(1);
+    packet("s");
+    interrupt_now(c);
+    arm_set_cpsr(c, ARM_MODE_USR);
+    c->r[13] = 0x900;
+    c->next_pc = 0x40;
+    put_word(rig.ram + 0x44, 0xEAFFFFFEu); /* b . */
+    CHECK_EQ("gdb: step: another thread runs", arm_run(c, 100), ARM_STOP_BUDGET);
+    /* ... but a breakpoint stops it */
+    arm_bp_add(c, 0x44);
+    CHECK_EQ("gdb: step: another thread's breakpoint", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: step: another thread's breakpoint: pc", c->next_pc, 0x44);
+    CHECK_EQ("gdb: step: another thread's stack", c->r[13], 0x900);
+
+    /* without an application the whole phone is stepped, handlers included */
+    c = step_setup(0);
+    arm_set_irq(c, 1);
+    packet("s");
+    CHECK_EQ("gdb: whole phone: step", run_until_stop(), ARM_STOP_BREAK);
+    CHECK_EQ("gdb: whole phone: in the handler", c->next_pc, 0x1C);
+}
+
 void test_gdb(void)
 {
     ArmCpu *c;
@@ -190,6 +277,8 @@ void test_gdb(void)
     CHECK_EQ("gdb: breakpoint skip remains pending", c->dbg_skip, 1);
     c->next_pc = 0x20;
     CHECK_EQ("gdb: continued loop hits breakpoint again", arm_run(c, 100), ARM_STOP_BREAK);
+
+    test_steps();
 
     setup();
     c = &rig.cpu;

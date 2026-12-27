@@ -132,6 +132,7 @@ static void resume(GdbStub *g, int step)
         }
     }
     c->dbg_step = step ? 1 : 0;
+    c->dbg_away = 0;
     g->stepping = step;
     g->running = 1;
 }

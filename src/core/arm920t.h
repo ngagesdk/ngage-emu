@@ -297,10 +297,20 @@ typedef struct ArmCpu
      * dbg is nonzero while any is set, so the run loop tests one flag.
      * dbg_step: 1 = run one instruction, 2 = it ran, stop before the
      * next. dbg_skip: the instruction at the stop does not hit its own
-     * breakpoint again. A stop leaves next_pc at the instruction. */
+     * breakpoint again. A stop leaves next_pc at the instruction.
+     *
+     * dbg_away: a step in the application (dbg_app_context) waits for its
+     * thread. An interrupt, or the kernel call that was the instruction,
+     * took the CPU from it; the step goes on once user mode is back at
+     * dbg_away_pc with the thread's own stack pointer. The Symbian kernel
+     * returns from most calls to the caller of the function that is the
+     * SWI, so dbg_away_lr will do as well. */
     u32 bp[ARM_MAX_BP];
     int nbp, dbg, dbg_step, dbg_skip;
     u32 dbg_skip_pc;
+    int dbg_step_user, dbg_away;  /* dbg_step_user: the step began in user mode, */
+    u32 dbg_step_sp, dbg_step_lr; /* with these registers */
+    u32 dbg_away_pc, dbg_away_lr, dbg_away_sp;
     int dbg_app_wait, dbg_app_ready, dbg_app_context;
     u32 dbg_app_text, dbg_app_data, dbg_app_ttb, dbg_app_pid;
     /* Accesses that missed the fast paths (for --profile; counted on the
