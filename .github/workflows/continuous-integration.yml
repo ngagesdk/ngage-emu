@@ -246,7 +246,7 @@ jobs:
           echo "NGAGESDK=$RUNNER_TEMP/ngagesdk-linux-x64" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          for p in ngbench ngfill ngpeek ngreset ngromdump; do
+          for p in ngbench ngpeek ngreset ngromdump; do
             cmake --preset ngage-release -S "device/$p"
             cmake --build "device/$p/out/build/ngage-release"
           done
@@ -299,9 +299,9 @@ jobs:
           # The others, which are run with ngage-link, one zip each: the
           # program's folder from device/ as in the repository, with the built
           # files where its README expects them (out/build/ngage-release/).
-          declare -A main=([ngbench]=ngbench.exe [ngfill]=ngfill.exe [ngpeek]=ngpeek.exe)
+          declare -A main=([ngbench]=ngbench.exe [ngpeek]=ngpeek.exe)
           mkdir -p dist/stage
-          for p in ngbench ngfill ngpeek; do
+          for p in ngbench ngpeek; do
             git ls-files -z "device/$p" | (cd device && sed -z 's#^device/##' | xargs -0 cp --parents -t ../dist/stage)
             out="dist/stage/$p/out/build/ngage-release"
             mkdir -p "$out"
@@ -319,7 +319,6 @@ jobs:
           name: ngage-emu-device
           path: |
             dist/ngbench.zip
-            dist/ngfill.zip
             dist/ngpeek.zip
             dist/ngreset.zip
             dist/ngromdump.zip
@@ -465,7 +464,7 @@ jobs:
           test -s dist/ngage-emu-windows-x64.zip
           test -s dist/ngage-emu-windows-x64-source.zip
           test -s dist/ngage-emu-macos-universal.zip
-          for p in ngbench ngfill ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
+          for p in ngbench ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
           test -s dist/nglinux/nglinux.bin
           test -s dist/source/linux-*.tar.xz
           (cd dist && zip -r -9 -X nglinux.zip nglinux)
@@ -498,7 +497,7 @@ jobs:
             'The macOS application is not notarized: if macOS refuses to open it, use Open Anyway in System Settings, Privacy & Security.' \
             ${untested:+"$untested"} \
             'The source archive includes the patched AaruFormat source used for both.' \
-            '' '`ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
+            '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
             '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` has it alone, and `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
             '' 'None of the archives contains firmware or games.' \

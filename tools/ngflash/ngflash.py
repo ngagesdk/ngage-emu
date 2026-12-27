@@ -371,27 +371,6 @@ def _p_data(self):
 Session.p_data = _p_data
 
 
-def first_blocks(path, count):
-    """The first count 0x14 blocks of an image file, verbatim. Skips the
-    header and the 0x25 Bluetooth firmware block with its 0x20 chunks."""
-    d = open(path, "rb").read()
-    o = 5 + int.from_bytes(d[1:5], "big")
-    out = []
-    while o < len(d) and len(out) < count:
-        t = d[o]
-        if t == 0x14:
-            ln = int.from_bytes(d[o + 6 : o + 9], "big")
-            out.append(d[o : o + 10 + ln])
-            o += 10 + ln
-        elif t == 0x25:
-            o += 15
-        elif t == 0x20:
-            o += 6 + int.from_bytes(d[o + 1 : o + 5], "big")
-        else:
-            raise BoxError("unknown block type %02x at 0x%x" % (t, o))
-    return out
-
-
 def image_blocks(path):
     """All 0x14 flash blocks of an image file, verbatim, in file order.
     The 0x25 Bluetooth firmware block and its 0x20 chunks are skipped: they
@@ -1056,68 +1035,6 @@ def cmd_format(args):
         s.close()
 
 
-def cmd_progtest(args):
-    """Experiment: find how the algorithm takes flash data. Erases 0x0-0xFFFF
-    (as UFS does first), then sends the first image block (address 0, 300
-    bytes) as chosen by --variant and logs the status and the registers UFS
-    reads after an erase. The file's 0x14 block header has the same shape as
-    the erase message (id, 8 bytes, check = 0xFF - sum).
-    Result 2026-12-21, verbatim: box answered C3, the status stayed C3 for
-    10 s, then registers 22 and 0A read FF and B4 read 00 00 FF."""
-    check_files(args, [os.path.join(args.files, ALGORITHM)])
-    parse_ids(args)
-    block = first_blocks(args.mcu, 1)[0]
-    s = Session(args, "progtest")
-    try:
-        s.open()
-        rec = s.probe()
-        box = unlock(s, args, rec)
-        s.erase_step(0x00000000, 0x0000FFFF)
-        hdr, data = block[:10], block[10:]
-        s.log("TEST %s: block 0x14 at 0x%08X, %d data bytes" % (args.variant, int.from_bytes(block[1:5], "big"), len(data)))
-
-        def settle(what):
-            try:
-                box.wait_status((0xE3,), 10.0, poll_s=0.002)
-            except BoxError as e:
-                s.log("TEST: after %s: %s" % (what, e))
-            for reg, n in ((0x22, 1), (0x0A, 1), (0xB4, 3)):
-                v, st = box.read(0xFF, reg, n)
-                s.log("TEST: after %s: register %02X = %s (status %02x)" % (what, reg, v.hex(), st))
-
-        def push(flags, payload, what):
-            try:
-                box.wait_status((0xE3,), 3.0)
-            except BoxError as e:
-                s.log("TEST: before %s: %s, sending anyway" % (what, e))
-            box.send(flags, payload)
-            r = box._rx(2, 10.0)
-            s.log("TEST: %s sent with flags %02X, box answered %s" % (what, flags, r.hex()))
-            settle(what)
-
-        if args.variant == "ufs":
-            ready = s.program_block(block, True, args.mode_byte)
-            s.log("TEST: ready flag after the block: %s" % ready)
-            settle("ufs block")
-        elif args.variant == "verbatim":
-            push(0x22, block, "whole block")
-        elif args.variant == "hdr":
-            push(0x22, hdr, "header only")
-        elif args.variant in ("hdr-data21", "hdr-data22"):
-            push(0x22, hdr, "header")
-            push(0x21 if args.variant == "hdr-data21" else 0x22, data, "data")
-        try:
-            if args.variant == "ufs":
-                raise BoxError("skipped for the ufs variant")
-            s.log("TEST: message 04 (end), then registers")
-            box.message(0x04)
-            settle("message 04")
-        except BoxError as e:
-            s.log("TEST: message 04: %s" % e)
-    finally:
-        s.close()
-
-
 def cmd_flash(args):
     """Erase the flash areas of all given images, then program their 0x14
     blocks, the way UFS does it. For dead phones (or a known good setup)."""
@@ -1207,7 +1124,6 @@ def main():
         "probe": sub.add_parser("probe", help="boot ROM, loader and flash IDs; writes nothing"),
         "msid": sub.add_parser("msid", help="probe + algorithm + MSID; writes nothing"),
         "erase": sub.add_parser("erase", help="ERASES the image areas (dead phones only)"),
-        "progtest": sub.add_parser("progtest", help="EXPERIMENT: erase 0-FFFF and program the first block"),
         "flash": sub.add_parser("flash", help="ERASES and programs the images (dead phones only)"),
         "finish": sub.add_parser("finish", help="only the after-flash step (message 18, P_Data)"),
         "format": sub.add_parser("format", help="ERASES the C: drive (user area), for a white screen from a full C:"),
@@ -1233,13 +1149,11 @@ def main():
         pr.add_argument("--dll", help="D2XX DLL for --backend d2xx (default ftd2xx.dll)")
         pr.add_argument("--log", help="log file name")
         pr.add_argument("-v", "--verbose", action="store_true", help="show every box byte and status on screen, as in the log")
-    for name in ("erase", "progtest", "flash", "finish", "format"):
+    for name in ("erase", "flash", "finish", "format"):
         e = cmds[name]
         e.add_argument("--msid", help="optional: expected MSID, checked before anything is written")
         e.add_argument("--faid", help="optional: expected FAID (computed from the MSID if left out), checked before writing")
-    cmds["progtest"].add_argument("--variant", default="ufs", choices=("ufs", "verbatim", "hdr", "hdr-data21", "hdr-data22"), help="how to send the test block (ufs = the packet UFS builds)")
-    for name in ("progtest", "flash"):
-        cmds[name].add_argument("--mode-byte", type=lambda v: int(v, 0), default=0x7D, help="speed byte in the 7D packet (default 0x7D)")
+    cmds["flash"].add_argument("--mode-byte", type=lambda v: int(v, 0), default=0x7D, help="speed byte in the 7D packet (default 0x7D)")
     f = cmds["flash"]
     f.add_argument("--ppm", "--image", dest="image", action="append", help="PPM or other image file to flash after the MCU file, e.g. nem440.303 (name or path; repeat for more)")
     f.add_argument("--yes-flash", action="store_true", help="really erase and program")
@@ -1255,7 +1169,7 @@ def main():
     try:
         if args.cmd != "faid":
             resolve_files(args)
-        {"faid": cmd_faid, "probe": cmd_probe, "msid": cmd_msid, "erase": cmd_erase, "progtest": cmd_progtest, "flash": cmd_flash, "finish": cmd_finish, "format": cmd_format, "normal": cmd_normal, "diag": cmd_diag}[args.cmd](args)
+        {"faid": cmd_faid, "probe": cmd_probe, "msid": cmd_msid, "erase": cmd_erase, "flash": cmd_flash, "finish": cmd_finish, "format": cmd_format, "normal": cmd_normal, "diag": cmd_diag}[args.cmd](args)
     except BoxError as err:
         print("FAIL:", err)
         sys.exit(1)

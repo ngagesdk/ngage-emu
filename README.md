@@ -37,7 +37,7 @@ Download the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag
 
 Without a phone's firmware the emulator starts [Linux](#linux) for the N-Gage, which comes with it.
 
-The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngfill.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
+The same pre-release has the N-Gage programs from `device/` built for the phone, one zip each: `ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip`, and `ngbox.zip` with the firmware for the open flasher box (docs/PICO-BOX.md, phone side not verified yet).
 
 ## Build
 

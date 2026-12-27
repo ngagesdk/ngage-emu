@@ -90,7 +90,7 @@ prompt of its first start with:
 - C: erased, and C: with every third block damaged;
 - C: erased and no start-up reason stored, as on a dead phone (FLASHING.md
   12.6). Without the card it restarts about four times and switches off;
-- C: healthy, and C: with 33 KB free after ngfill;
+- C: healthy, and C: with 33 KB free, filled with small files;
 - power lost during the erase and at three points of the format, the card
   then put back in.
 

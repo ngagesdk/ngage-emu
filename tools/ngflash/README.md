@@ -46,7 +46,6 @@ and UFS's unpacked code; the protocol is described in
   screen (docs/FLASHING.md 12.6). Then write a formatted C: instead:
   `ngdump.py areaimage` (below). UFS's own "Format User Area" asks the
   running phone to format over FBUS (FLASHING.md 12.8).
-- `progtest`: the experiment used to find the block format.
 
 ## A phone with a white screen
 
@@ -226,8 +225,8 @@ Details: docs/FLASHING.md section 12.
 The FAID is no longer taken from a UFS log: faid.py computes it from the
 MSID the phone reports, ported from UFS's own routine (a 96-bit, 11-round
 block cipher, run twice). It reproduces UFS for both known phones and
-for random MSIDs (checked by running UFS's code in an emulator). So erase,
-flash and progtest need no --msid or --faid. If they are given anyway, they
+for random MSIDs (checked by running UFS's code in an emulator). So erase
+and flash need no --msid or --faid. If they are given anyway, they
 are checked against the phone and against each other before anything is
 written, and the command stops on any mismatch.
 

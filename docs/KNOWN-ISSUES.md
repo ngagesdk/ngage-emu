@@ -21,7 +21,7 @@ its display fading as when the supply is cut; it cannot then start again
 format C: over the FBus serial port. It has not been reproduced on a
 real phone here.
 
-What the emulator shows depends on what fills C: (`device/ngfill`):
+What the emulator shows depends on what fills C:
 
 - A few large files, 0 bytes free: the phone mounts C: normally (EStart
   formats C: only when the mount fails, see docs/ACCURACY.md), then shows
@@ -29,12 +29,12 @@ What the emulator shows depends on what fills C: (`device/ngfill`):
   operation", and the idle screen stays white under the status bar. It
   was still on after 90 G cycles, about 15 minutes.
 - 1576 files of 2 KB, 224 bytes free, filled before the phone ever
-  finished a boot (ngfill run on a fresh C:): once the time and date
-  prompts of that first boot are answered, the Symbian kernel restarts
-  the phone (reason 26, the kernel's restart) just after the EPOC Monitor
-  Server starts, and goes on doing so after every boot, the white NOKIA
-  screen between: 32 restarts in 120 G cycles (39 KB free), with no
-  switch-off. [HYP] the first boot cannot create the files it needs.
+  finished a boot: once the time and date prompts of that first boot are
+  answered, the Symbian kernel restarts the phone (reason 26, the
+  kernel's restart) just after the EPOC Monitor Server starts, and goes
+  on doing so after every boot, the white NOKIA screen between: 32
+  restarts in 120 G cycles (39 KB free), with no switch-off. [HYP] the
+  first boot cannot create the files it needs.
 - The same fill after one complete boot (174 bytes free): the next boot
   shows no prompts and reaches the idle screen; no restart.
 
