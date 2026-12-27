@@ -35,6 +35,11 @@
 #define ENOS_DATA_SIZE	0x5790
 #define ENOS_BSS_SIZE	0xc27a8
 
+/* ENOS's bytes in the on-chip RAM (0x514C1E90, 0x514C21D0, 0x514C59C0) */
+#define START_COUNT	((void __iomem *)0x58004200)
+#define START_STATE	((void __iomem *)0x58004206)
+#define START_VALID	((void __iomem *)0x5800420c)
+
 #define RAM_PHYS	0x0af00000	/* the last MB */
 #define RAM_VIRT	0x80000000
 #define PAGES		(RAM_VIRT + 0xfa000)	/* six pages of pointers */
@@ -592,7 +597,16 @@ static int __init enos_start(void)
 	((void *(*)(void *))BUS_NEW)(bus);
 	variant.driver[0] = bus;
 	((void (*)(void *))BUS_START)(bus);
-	pr_info("enos: starting\n");
+	/*
+	 * After a restart ENOS takes the state it is to start in from the on-chip
+	 * RAM, where its last start after power-on put it, but only once: Symbian's
+	 * start was that. Without it ENOS switches the phone off, and also at the
+	 * fourth start in a row. Getting here is good enough to count anew.
+	 */
+	pr_info("enos: starting, state %u, valid %u, count %u\n", readb(START_STATE),
+		readb(START_VALID), readb(START_COUNT));
+	writeb(1, START_VALID);
+	writeb(0, START_COUNT);
 	i = ((int (*)(int))ENOS_ENTRY)(-1);
 	pr_info("enos: started, %d; hooks %px %px %px\n", i, KERN_HOOK_ENTER,
 		KERN_HOOK_LEAVE, KERN_HOOK_SCHED);

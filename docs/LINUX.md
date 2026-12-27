@@ -94,6 +94,12 @@ Learned on the way:
   and switches the phone off after five. ngboot had its code there; it now
   leaves 0x0C004204 to 0x0C00429F alone. The reason at 0x0C00428E is 26, as
   Symbian writes it.
+- **Restart with ENOS beside Linux.** ENOS then starts twice, for Symbian and
+  for Linux. After a restart it takes the state to start in from 0x0C004206,
+  where its last start after power-on put it, if 0x0C00420C is 1 [ROM:
+  0x514C59C0], and that is 0 after the first of the two. Without a state it
+  switches the phone off, as it does at the fourth start in a row, counted at
+  0x0C004200 [ROM: 0x514C21D0]. enos.c sets the one and clears the other.
 
 Different on a phone, perhaps: the FBUS transmitter, which the emulator models
 from Symbian's driver; the D-cache operations and c15 (below); everything in

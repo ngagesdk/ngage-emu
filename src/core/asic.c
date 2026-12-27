@@ -1293,6 +1293,9 @@ static void uem_watchdog(NgAsic *a, u32 v, unsigned bits)
         a->power_off = 1;
         return;
     }
+    if (!(v & UEM_WATCHDOG_MASK)) {
+        ng_log(NG_LOG_INFO, "the phone's software switches the phone off at %08X", (unsigned)a->cpu->pc);
+    }
     if (a->uem_wd_step >= UEM_WATCHDOG_KEYS || end < a->uem_wd_end) {
         a->uem_wd_end = end;
     }
