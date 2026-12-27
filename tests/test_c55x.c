@@ -586,6 +586,8 @@ static const Example examples[] = {
     { "MOV AC0 >> #1, dual(*AR1)", 3, { 0xEB, 0x21, 0x0D }, "AC0=80010003 AR1=200", "[200]=C000 [201]=1" },
     { "ADD dual(*AR1), AC0: each half by itself", 3, { 0xEE, 0x21, 0x00 }, "AC0=7FFF7FFF AR1=200 [200]=1 [201]=1 SATD=1", "AC0=7FFF7FFF ACOV0=1 CARRY=0" },
     { "SUB dual(*AR1), T0, AC0", 3, { 0xEE, 0x21, 0x06 }, "T0=5 AR1=200 [200]=2 [201]=6", "AC0=3FFFF" },
+    { "ADDSUB T2, *AR1, AC0, both negative", 3, { 0xDE, 0x21, 0x88 }, "T2=FFF3 AR1=200 [200]=FE00 SATD=1", "AC0=FFFDF3FE0D ACOV0=0" },
+    { "SUBADD T2, *AR1, AC0, both negative", 3, { 0xDE, 0x21, 0x89 }, "T2=FFF3 AR1=200 [200]=FE00 SATD=1", "AC0=FFFE0DFDF3 ACOV0=0" },
     { "SUBADD T0, dual(*AR1), AC0", 3, { 0xEE, 0x21, 0x0E }, "T0=5 AR1=200 [200]=7 [201]=6", "AC0=2000B" },
     { "MOV *(CDP + T0), dbl(*AR1)", 3, { 0xEF, 0x21, 0x0B }, "T0=5 CDP=200 AR1=300 [200]=3400 [201]=FD3", "CDP=205 [300]=3400 [301]=FD3" },
     { "MOV dbl(*AR3+), *CDP", 3, { 0xEF, 0x63, 0x0C }, "AR3=200 CDP=300 [200]=1 [201]=2", "AR3=202 [300]=1 [301]=2" },

@@ -959,10 +959,13 @@ static void d_addsub(C55x *c, int acc, s64 a, s64 b, int sub)
     set_ac(c, acc, (u64)d_sum(c, acc, a, b, sub) & M40MASK);
 }
 
-/* A 16-bit register as a D-unit operand: sign extended under SXMD. */
+/* A 16-bit register as a D-unit operand: sign extended under SXMD. Not
+ * written with ?: between (s16)v and v: cl 19.52 (/O2) then extends only one
+ * of the two operands of SUBADD Tx, Smem when it puts this into i_de. */
 static s64 d_ext16(C55x *c, u16 v)
 {
-    return (ST1 & C55X_ST1_SXMD) ? (s64)(s16)v : (s64)v;
+    s32 sign = (ST1 & C55X_ST1_SXMD) ? 0x8000 : 0;
+    return (v ^ sign) - sign;
 }
 
 /* An FSSS register as a D-unit operand. */
