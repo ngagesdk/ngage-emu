@@ -138,30 +138,44 @@ objects, registers the hooks, maps its settings (flash 0x7F0000, 64 KB), and
 starts its scheduler (0x514A6C08) before it returns. Apart from registers it
 makes about 40 calls until then. From the next interrupt on its tasks run.
 
-**What Linux has to do** [HYP until it runs]:
+**What Linux does for it** [EMU]. The driver is mach-ngage/enos.c, off unless
+the kernel is built with it (device/nglinux/README.md). With it ENOS gets
+through its start-up, starts the DSP and exchanges the same three first
+messages with it as under Symbian, and its tasks run beside Linux, whose user
+interface works as before; over a minute of phone time without an error.
 
-- Map as Symbian does [EMU: its page tables]: flash 0 at 0x51400000, the
-  peripherals 0x0C000000 at 0x58000000, 0x0D000000 at 0x58200000, and 828 KB
-  of RAM at 0x80000000. With the kernel at 0x40000000 (`VMSPLIT_1G`) all this
-  is kernel space.
-- Put copies in RAM in the place of the ROM pages with the pointers, and its
+- Maps as Symbian does [EMU: its page tables]: flash 0 at 0x51400000, the
+  peripherals 0x0C000000 at 0x58000000, 0x0D000000 at 0x58200000, and the last
+  MB of RAM at 0x80000000. The kernel is at 0x40000000 (`VMSPLIT_1G`), so all
+  this is kernel space.
+- Puts copies in RAM in the place of the ROM pages with the pointers, and its
   own functions in them where the original does not do. Those that only touch
-  registers, and the library's helpers, run from the flash as they are. The
-  flash is not changed.
-- Call the hooks from its own interrupt exit. ENOS changes only the I and F
-  bits of the PSR, so it does not mind Linux's SVC mode, where Symbian has it
-  in UND mode. Linux 6.18 does not find the current process by the stack
-  pointer any more, so ENOS's own stacks are no trouble.
-- Pass on ENOS's three interrupts: FIQ source 26 (groups 0 and 1) and IRQ
-  sources 51 and 52 [EMU: the kernel's table of bound interrupts, on the home
-  screen]. The FBUS port is in the first: it goes from Linux's console back to
-  ENOS.
+  registers, the library's helpers and Symbian's driver of the serial bus to
+  the UEM run from the flash as they are. The flash is not changed by this.
+- Calls the hooks from its own interrupt exit. ENOS's tasks do not mind Linux's
+  SVC mode, where Symbian has them in UND mode, but its interrupt handlers
+  check that they are in IRQ mode, those of FIQ sources in FIQ mode. So they
+  are called in those modes, on a stack of their own.
+- Passes on ENOS's interrupts: FIQ source 26 (groups 0 and 1), and IRQ sources
+  4 (timer 4), 25 (groups 2 to 6), 46, 51 and 52. The FBUS port is ENOS's
+  again, so Linux has no console there.
+- Shows the first page of the flash at address 0. ENOS reads through null
+  pointers before it checks them (0x516A6E72), and it maps that page itself, in
+  Symbian's page tables, for a call of the chip's boot ROM (0x514BEE50).
+- Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
+  with an index past its end (0x514BE266), and what it finds there, the address
+  of a register, sends it the right way only if the block is above it.
 
 Open:
 
-- the drivers' methods that ENOS calls, one by one;
-- the DSP: ngboot stops ENOS as it runs, and a new start of ENOS has to find
-  the DSP as after a reset;
+- PhoNet messages between Linux and ENOS: ENOS is up, but nobody tells it to
+  switch the radio on, as Symbian does. Then the SIM card and the network;
+- FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
+  between [HYP: nothing seen so far];
+- the methods of the variant and of driver 1 that ENOS calls and that only
+  write a line to the log yet;
+- the DSP on a phone: ngboot stops ENOS as it runs, and the new start has to
+  find the DSP as after a reset. The emulator's stand-in does not mind;
 - time: how late ENOS's interrupts may be when Linux holds them off;
 - ENOS writes its settings to the flash, as it does under Symbian.
 
@@ -240,8 +254,8 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
 
 1. Run ngboot's test system on a NEM-4: settles the watchdog and the takeover.
 2. Then the Linux image that runs in the emulator, from the same card.
-3. ENOS: how it is entered and what it needs, then ENOS beside Linux in the
-   emulator up to a registered SIM card. This decides whether it gets a phone.
+3. ENOS beside Linux in the emulator: it runs; next the messages, up to a
+   registered SIM card. This decides whether it gets a phone.
 4. Memory card driver, clock, sound, battery, sleep.
 5. Calls and messages in the user interface; start by itself.
 6. The QD. Linux from flash, if wanted.

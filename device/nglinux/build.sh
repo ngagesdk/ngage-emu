@@ -3,7 +3,8 @@
 # Linux with clang, lld and the LLVM tools (LLVM=1). nglinux.py does this and
 # the rest. The tree is a plain Linux 6.18; the N-Gage's files are copied into
 # it and a few lines changed (tools/edit.py). Only what changed is built again.
-# What is in FILES-DIR goes into the system as it is.
+# What is in FILES-DIR goes into the system as it is. NGLINUX_CONFIG can hold
+# more lines for the kernel's configuration.
 set -e
 # Not the names of whoever builds it
 export KBUILD_BUILD_USER=ngage KBUILD_BUILD_HOST=ngage-emu
@@ -20,7 +21,7 @@ done
 python3 "$here/tools/edit.py" "$tree"
 mk() { make -C "$tree" O="$out/k" ARCH=arm LLVM=1 -s -j"${JOBS:-$(nproc)}" "$@"; }
 
-{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; } > "$out/fragment"
+{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; echo "$NGLINUX_CONFIG"; } > "$out/fragment"
 if ! cmp -s "$out/fragment" "$out/fragment.used"; then
 	mk KCONFIG_ALLCONFIG="$out/fragment" allnoconfig
 	cp "$out/fragment" "$out/fragment.used"

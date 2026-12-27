@@ -34,6 +34,18 @@ edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/ar
 edit(t + "boot/compressed/head.S", [("		and	r0, r0, #0xf8000000\n#ifdef CONFIG_USE_OF\n",
       "#ifdef CONFIG_ARCH_NGAGE\n		and	r0, r0, #0xfe000000	@ its SDRAM starts at 0x0a000000\n#else\n"
       "		and	r0, r0, #0xf8000000\n#endif\n#ifdef CONFIG_USE_OF\n")])
+ENOS = "#ifdef CONFIG_NGAGE_ENOS\n	bl	enos_irq_leave\n#endif\n"
+edit(t + "kernel/entry-armv.S", [("	irq_handler from_user=0\n", "	irq_handler from_user=0\n" + ENOS),
+                                 ("	irq_handler from_user=1\n", "	irq_handler from_user=1\n" + ENOS)])
+# ENOS and the chip's boot ROM read the start of the flash at address 0
+edit(t + "mm/mmu.c", [("	if (md->virtual != vectors_base() && md->virtual < TASK_SIZE) {\n",
+                       "	if (md->virtual != vectors_base() && md->virtual < TASK_SIZE &&\n"
+                       "	    !(IS_ENABLED(CONFIG_NGAGE_ENOS) && !md->virtual)) {\n"),
+                      ("	/*\n	 * Ask the machine support to map in the statically mapped devices.\n",
+                       "	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {\n		map.pfn = 0;\n		map.virtual = 0;\n"
+                       "		map.length = PAGE_SIZE;\n		create_mapping(&map);\n	}\n\n"
+                       "	/*\n	 * Ask the machine support to map in the statically mapped devices.\n")])
+edit(t + "mm/pgd.c", [("	if (!vectors_high()) {\n", "	if (!vectors_high() || IS_ENABLED(CONFIG_NGAGE_ENOS)) {\n")])
 with open(t + "boot/dts/Makefile") as f:
     s = f.read()
 if "nokia" not in s:

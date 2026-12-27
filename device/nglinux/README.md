@@ -61,3 +61,17 @@ example. Programs use the kernel's nolibc, not a full C library.
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
 fonts that programs get from the kernel.
+
+## With the phone's cellular software (unfinished)
+
+Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
+"Calls"). It starts, but there are no calls yet, and it has only run in the
+emulator. `build.sh` takes more lines for the kernel's configuration:
+
+```
+NGLINUX_CONFIG='CONFIG_VMSPLIT_1G=y
+CONFIG_NGAGE_ENOS=y' ./build.sh TREE OUT
+```
+
+It knows firmware V4.03 of the NEM-4 only, takes 1 MB of memory, and Linux has
+no serial console then.

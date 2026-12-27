@@ -12,7 +12,10 @@
 
 #include <asm/exception.h>
 
+#include "enos.h"
+
 #define BANKS		3
+#define GROUPS		25	/* interrupt groups 2 to 6: ENOS has some, Linux others */
 #define BANK(n)		((n) * 0x40)
 #define FIQ		0xc0
 #define ENABLE		0x08	/* write ones */
@@ -56,12 +59,16 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 	u32 n;
 	int b;
 
+	enos_irq_enter();
 	do {
 		again = false;
 		for (b = 0; b < BANKS; b++) {
 			n = readl(intc + BANK(b) + FIRST);
 			if (n) {
-				generic_handle_domain_irq(intc_domain, b * 32 + n - 1);
+				if (enos_irqs[b] & BIT(n - 1))
+					enos_irq(b * 32 + n - 1);
+				if (!(enos_irqs[b] & BIT(n - 1)) || b * 32 + n - 1 == GROUPS)
+					generic_handle_domain_irq(intc_domain, b * 32 + n - 1);
 				again = true;
 			}
 		}

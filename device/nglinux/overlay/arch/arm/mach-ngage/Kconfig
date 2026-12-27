@@ -15,11 +15,19 @@ if ARCH_NGAGE
 
 config NGAGE_FBUS
 	bool "FBUS service port as serial console"
-	depends on TTY
+	depends on TTY && !NGAGE_ENOS
 	select SERIAL_CORE
 	select SERIAL_CORE_CONSOLE
 	select SERIAL_EARLYCON
 	default y
+
+config NGAGE_ENOS
+	bool "Run the phone's own cellular software (unfinished)"
+	depends on VMSPLIT_1G && !PREEMPTION
+	select IRQ_WORK
+	help
+	  Starts ENOS from the phone's flash beside Linux. Takes 1 MB of
+	  memory, and the FBUS port. Does not make calls yet.
 
 config NGAGE_KEYPAD
 	bool "NEM-4 keys"
