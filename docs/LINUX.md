@@ -103,8 +103,8 @@ are separate files, so a toolkit can come later for those that want one.
 ## Calls: ENOS beside Linux
 
 The radio, calls, messages, SIM card, GPRS, and also charging, are the work of
-ENOS, Nokia's own system in flash 0xA000-0x2B3000, which runs on the ARM next
-to the Symbian kernel. ngboot ends both. Two ways:
+ENOS, Nokia's own system, which runs on the ARM together with the Symbian
+kernel. ngboot ends both. Two ways:
 
 1. **Keep ENOS** and run it beside Linux, which does for it what the Symbian
    kernel did. It stays in the flash as it is.
@@ -112,28 +112,51 @@ to the Symbian kernel. ngboot ends both. Two ways:
    phone with it needs approval before it may use a public network [HYP: not
    looked up].
 
-Way 1 looks possible [ROM, V4.03]:
+Way 1 looks possible [ROM and EMU, V4.03]. ENOS is one kernel extension of
+Symbian's ROM, header at flash 0x9D220, with little to tie it to the kernel:
 
-- ENOS calls the Symbian kernel through a table at 0x5146E018 of the kernel's
-  506 exports. Its code has jumps for only 48 of them.
-- About half only read or write a register or a timer (ordinals 401, 402, 416,
-  418, 420, 421, 447, 449, 451, 238 to 240, 320, 97, 129, 162 ...). The rest
-  that could be told: interrupts off and back (83, 332), binding, enabling and
-  disabling an interrupt (29, 30, 84, 112, 459, 492), queued calls (7, 103,
-  191, 496), three that copy to and from another thread (478 to 480), and one
-  that stores a function for the kernel to call (374) [HYP: the names].
-- ENOS has no thread in the Symbian kernel's list [EMU: monitor, `tasks`]. It
-  has tasks of its own (Os.c), and its idle loop is the phone's (0x514AF5C8).
+| What | Where |
+| --- | --- |
+| Entry | 0x5149D284; its start-up is 0x514A6B48 |
+| Code | 0x5149D284-0x51711150, runs in place from flash |
+| Data | 0x80006EF0, 0x5790 bytes from 0x51711138, then 0xC27A8 zero bytes; a fixed address, 818 KB in all, the stacks of its tasks included |
+| Calls into the kernel | 49 functions, all through pointers in two ROM pages (0x5146E000, 0x51472000), and some methods of the object that `Arch::Variant` (469) returns |
+| Calls from outside | six exports, for the drivers that carry PhoNet messages |
+| Kernel data it uses by address | none found, except for 0x80000000 itself |
+
+**Symbian is ENOS's idle task.** ENOS's scheduler counts whatever it
+interrupted as its task 0x2C. With ordinal 390 it hooks into the kernel's
+interrupt exit: 0x514AEA88 on the way in, 0x514AEAC0 on the way out, which says
+whether to call 0x514AEB18. That one switches to an ENOS task, and returns when
+only the idle task is left. So ENOS comes before all of Symbian, and Symbian
+gets the rest. With ordinal 374 it also gives the kernel its idle function
+(0x514AF3FC), which stops the clocks.
+
+**What Linux has to do** [HYP until it runs]:
+
+- Map as Symbian does [EMU: its page tables]: flash 0 at 0x51400000, the
+  peripherals 0x0C000000 at 0x58000000, 0x0D000000 at 0x58200000, and 828 KB
+  of RAM at 0x80000000. With the kernel at 0x40000000 (`VMSPLIT_1G`) all this
+  is kernel space.
+- Put copies in RAM in the place of the two ROM pages with the pointers, and
+  its own functions in them. The flash stays as it is.
+- Call the hooks from its own interrupt exit. ENOS changes only the I and F
+  bits of the PSR, so it does not mind Linux's SVC mode, where Symbian has it
+  in UND mode. Linux 6.18 does not find the current process by the stack
+  pointer any more, so ENOS's own stacks are no trouble.
+- Pass on ENOS's three interrupts: FIQ source 26 (groups 0 and 1) and IRQ
+  sources 51 and 52 [EMU: the kernel's table of bound interrupts, on the home
+  screen]. The FBUS port is in the first: it goes from Linux's console back to
+  ENOS.
 
 Open:
 
-- where ENOS is entered, and on which stack and in which mode it runs;
-- its memory: it uses addresses from 0x80000000, together with the kernel;
-- the kernel's objects that it uses without a call, and the helper driver that
-  Symbian's programs reach it through;
-- time: how late Linux may let its interrupts be;
-- starting it anew under Linux, or taking it over as it runs. After a restart
-  of ENOS the DSP has to be started again, too.
+- the arguments and results of the 49 functions, one by one;
+- how the scheduler is started after the entry;
+- the DSP: ngboot stops ENOS as it runs, and a new start of ENOS has to find
+  the DSP as after a reset;
+- time: how late ENOS's interrupts may be when Linux holds them off;
+- ENOS writes its settings to the flash, as it does under Symbian.
 
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
 this can be tried without a phone and without a network.
