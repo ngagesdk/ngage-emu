@@ -1040,9 +1040,13 @@ static void home(void)
         }
         for (i = first; i < n && i < first + COLS * 3; i++) {
             const Tile *t = home_tile(i, tel, apps.n);
-            const char *name = t ? t->name : apps.name[i - tel];
+            char name[NAME];
             int x = 1 + (i - first) % COLS * CELL_W, y = TOP + 1 + (i - first) / COLS * CELL_H;
 
+            strlcpy(name, t ? t->name : apps.name[i - tel], sizeof name);
+            if (*name >= 'a' && *name <= 'z') { /* programs: the file's name, with a capital */
+                *name -= 32;
+            }
             if (i == at) {
                 ng_rect(x, y, CELL_W, CELL_H, NG_ACCENT);
                 ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, NG_SELECT);
