@@ -16,7 +16,7 @@ typedef struct Sms
 {
     char number[PH_DIGITS + 2]; /* the other side's, with a + if it came so */
     char text[SMS_TEXT + 1];
-    char time[14]; /* "27.12. 15:20"; empty for one sent from here */
+    char time[14]; /* "27.12. 15:20"; empty for one sent while the date was not known */
     char sent, unread;
 } Sms;
 

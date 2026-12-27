@@ -6,8 +6,8 @@ changed: without the card it is as it was.
 
 **It is an experiment.** While Linux runs the phone cannot make or take
 calls, not even emergency calls, and sends no messages. There is no sound yet,
-and the battery runs down faster than in Symbian. The time is the one set in
-Symbian.
+and the battery runs down faster than in Symbian. Date and time are
+Symbian's, and Settings can change them for Linux.
 
 For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
 is different. It was made with firmware V4.03.

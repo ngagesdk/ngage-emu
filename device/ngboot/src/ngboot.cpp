@@ -113,6 +113,24 @@ static TInt WriteDriver(TUint32 aChunk, TUint32 aPages)
     return r;
 }
 
+// Tells the image the date and time, if it has a place for them.
+static void PutTime(TUint8 *aImage, TInt aSize)
+{
+    TTime now;
+    TTimeIntervalSeconds since;
+    now.HomeTime();
+    if (now.SecondsFrom(TTime(TDateTime(1970, EJanuary, 0, 0, 0, 0, 0)), since) != KErrNone || since.Int() <= 0) {
+        return;
+    }
+    TUint32 s = (TUint32)since.Int();
+    for (TInt o = Max(0, aSize - (TInt)NGBOOT_TIME_IN) & ~3; o + 8 <= aSize; o += 4) {
+        if (Rd32(aImage + o) == NGBOOT_TIME_MARK && !Rd32(aImage + o + 4)) {
+            Wr32(aImage + o + 4, (s >> 24) | ((s >> 8) & 0xFF00u) | ((s << 8) & 0xFF0000u) | (s << 24));
+            return;
+        }
+    }
+}
+
 static TInt Run()
 {
     RFile f;
@@ -158,6 +176,7 @@ static TInt Run()
     Log(_L8("starting, image at %08x"), (TUint32)c.Base());
     gLog.Close(); // the card must be at rest when Symbian stops
     User::After(2000000);
+    PutTime(c.Base(), size);
     r = User::LoadLogicalDevice(KLddFile);
     gLog.Open(gFs, KLogFile, EFileWrite | EFileShareAny);
     TInt end = 0;

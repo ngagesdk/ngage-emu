@@ -56,10 +56,12 @@ others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
 
-The time in the corner is the one set in Symbian; if it was never set there, the
-corner is empty. There is no date, and Linux cannot set the time.
+Date and time are Symbian's: ngboot hands them over. Settings can change them for
+Linux: digits type over what is there, the rocker goes from one to the next. The
+difference is kept on the memory card and Symbian's clock stays as it is. In the
+emulator without a firmware there is only the time of day until the date is set.
 
-Settings has how long the light stays on, and with a telephone (below) the
+Settings also has how long the light stays on, and with a telephone (below) the
 ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
 or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
@@ -72,7 +74,7 @@ while the phone is off:
 | --- | --- |
 | `contacts.txt` | name, tab, number |
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
@@ -129,7 +131,7 @@ for the keys. Programs use the kernel's nolibc, not a full C library.
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the

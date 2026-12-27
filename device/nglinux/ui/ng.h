@@ -185,10 +185,10 @@ typedef struct NgEvent
 
 static __attribute__((unused)) unsigned int ng_ms(void)
 {
-    struct timeval t;
+    struct timespec t;
 
-    gettimeofday(&t, NULL);
-    return (unsigned int)t.tv_sec * 1000u + (unsigned int)t.tv_usec / 1000u;
+    clock_gettime(CLOCK_MONOTONIC, &t); /* setting the clock does not move it */
+    return (unsigned int)t.tv_sec * 1000u + (unsigned int)t.tv_nsec / 1000000u;
 }
 
 /* The next key pressed (or repeated, if held), or 0 after ms milliseconds;
@@ -218,7 +218,6 @@ static __attribute__((unused)) int ng_key(int ms)
 }
 
 #define NG_LIGHT "/sys/module/uem/parameters/light" /* the seconds it stays on */
-#define NG_TIME  "/sys/module/uem/parameters/time"  /* 15:20:05, or an empty line */
 
 /* Turns the light on, as a key does. */
 static __attribute__((unused)) void ng_light(void)

@@ -12,6 +12,7 @@
 	chosen {
 		bootargs = "cachepolicy=writeback earlycon console=tty0 console=ttyNG0 panic=10";
 		stdout-path = &fbus;
+		nokia,start-time = <0x4e475431 0>;	/* for ngboot: seconds since 1970 */
 	};
 
 	cpus {

@@ -7,7 +7,7 @@
  *
  * The UEM also has the light: a key turns it on, or a write to
  * /sys/module/uem/parameters/light, which takes the seconds it stays on. And it
- * has a clock: /sys/module/uem/parameters/time is the time of day.
+ * has a clock.
  *
  * The on-chip RAM outlives a restart, so how long the system has run and how
  * it ended is noted there, to be read from Symbian (device/ngpeek).
@@ -196,43 +196,51 @@ static const struct kernel_param_ops light_ops = {
 module_param_cb(light, &light_ops, &light_seconds, 0644);
 
 /*
- * The time of day, "15:20:05", as it was set in Symbian: the UEM counts on
- * through a restart. Nothing if it was never set. Of the date it has only a
- * count of days, which Symbian adds to one of its own.
+ * The clock. ngboot writes Symbian's date and time into the device tree, in
+ * seconds since 1970. Without it there is the UEM's clock, which has the time of
+ * day and a count of days that Symbian adds to a date of its own: that gives a
+ * day in 1970. The user interface adds what the owner set (ui/clock.h).
  */
+#define UEM_DAYS	0x21
 #define UEM_CLOCK_SET	0x24	/* the top two bits */
 #define UEM_SECONDS	0x31
 #define UEM_MINUTES	0x32
 #define UEM_HOURS	0x33
+#define START_MARK	0x4e475431	/* "NGT1" */
+
+static u32 clock_start;	/* when Linux started; 0: not known */
+module_param_named(start, clock_start, uint, 0444);
 
 static u8 uem_read8(u8 address)
 {
 	return transfer(address | BUS_READ, 8, 0);
 }
 
-static int time_get(char *text, const struct kernel_param *kp)
+static void clock_init(void)
 {
-	u8 h, m, s, again;
+	struct timespec64 t = { };
+	u32 given[2], up = ktime_get_seconds();
+	u8 d, h, m, s, again;
 	int tries = 5;
 
-	if (!bus || !(uem_read8(UEM_CLOCK_SET) & 0xc0))
-		return sysfs_emit(text, "\n");
-	again = uem_read8(UEM_SECONDS) & 0x3f;
-	do {
-		s = again;
-		m = uem_read8(UEM_MINUTES) & 0x3f;
-		h = uem_read8(UEM_HOURS) & 0x1f;
+	if (!of_property_read_u32_array(of_chosen, "nokia,start-time", given, 2) &&
+	    given[0] == START_MARK && given[1]) {
+		clock_start = given[1];
+	} else if (uem_read8(UEM_CLOCK_SET) & 0xc0) {
 		again = uem_read8(UEM_SECONDS) & 0x3f;
-	} while (s != again && --tries);
-	if (h > 23 || m > 59 || s > 59)
-		return sysfs_emit(text, "\n");
-	return sysfs_emit(text, "%02u:%02u:%02u\n", h, m, s);
+		do {
+			s = again;
+			m = uem_read8(UEM_MINUTES) & 0x3f;
+			h = uem_read8(UEM_HOURS) & 0x1f;
+			d = uem_read8(UEM_DAYS);
+			again = uem_read8(UEM_SECONDS) & 0x3f;
+		} while (s != again && --tries);
+		/* a day later, so that it is never 0 */
+		clock_start = (d + 1) * 86400 + h * 3600 + m * 60 + s - up;
+	}
+	t.tv_sec = clock_start + up;
+	do_settimeofday64(&t);
 }
-
-static const struct kernel_param_ops time_ops = {
-	.get = time_get,
-};
-module_param_cb(time, &time_ops, NULL, 0444);
 
 static int note_panic(struct notifier_block *nb, unsigned long event, void *text)
 {
@@ -318,6 +326,7 @@ static int uem_probe(struct platform_device *pdev)
 	writel(0x584c474e, notes + NOTE_MARK);
 	atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
 	register_die_notifier(&oops_nb);
+	clock_init();
 	feed(&feeder);
 	ngage_light();
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_DEFAULT,

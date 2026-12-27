@@ -191,7 +191,8 @@ static void signal_bars(int x, int y)
 static void frame(const char *title, const char *left, const char *right)
 {
     char t[24];
-    int i;
+    Date d;
+    int i, known;
 
     ng_rect(0, 0, NG_W, NG_H_PX, NG_BACK);
     ng_bar(0, TOP);
@@ -210,8 +211,9 @@ static void frame(const char *title, const char *left, const char *right)
         }
         ng_rect(NG_W - 61, 9, 1, 1, NG_PANEL);
     }
-    read_file(NG_TIME, t, sizeof t);
-    t[strlen(t) == 9 ? 5 : 0] = 0; /* without the seconds */
+    known = clock_now(&d);
+    date_text(&d, t);
+    memmove(t, known ? t + 11 : "", known ? 6 : 1);
     ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, NG_DIM, t);
     ng_bar(NG_H_PX - BOTTOM, BOTTOM);
     ng_text(&ng_small, 4, NG_H_PX - 13, 84, NG_TEXT, left);
@@ -767,7 +769,9 @@ static void new_contact(Contact *c)
 static void new_message(const char *to)
 {
     char s[SMS_TEXT + 1] = "", number[PH_DIGITS + 2];
+    char t[DATE_TEXT];
     unsigned int start;
+    Date d;
     Sms *m;
 
     strlcpy(number, to, sizeof number);
@@ -804,6 +808,11 @@ static void new_message(const char *to)
     strlcpy(m->number, number, sizeof m->number);
     strlcpy(m->text, s, sizeof m->text);
     m->sent = 1;
+    if (clock_now(&d) && clock_dated(&d)) { /* "28.12. 15:20", as in those that come */
+        date_text(&d, t);
+        memcpy(m->time, t, 6);
+        strlcpy(m->time + 6, t + 10, sizeof m->time - 6);
+    }
     sms_save();
     frame("Messages", "", "");
     ng_icon((NG_W - 24) / 2, 60, ng_icon_mail, NG_ACCENT);
@@ -830,7 +839,7 @@ static void show_message(int i)
                                                                              : "Reply",
               "Back");
         ng_text(&ng_large, 2, TOP + 4, NG_W, NG_TEXT, name ? name : m.number);
-        ng_text(&ng_small, 2, TOP + 21, 80, NG_DIM, m.sent ? "sent" : m.time);
+        ng_text(&ng_small, 2, TOP + 21, 80, NG_DIM, m.sent && !m.time[0] ? "sent" : m.time);
         if (name) {
             ng_text(&ng_small, NG_W - 2 - (int)strlen(m.number) * 6, TOP + 21, NG_W, NG_DIM, m.number);
         }
@@ -1610,15 +1619,71 @@ static void light_time(void)
     }
 }
 
+/* Digits type over what is there, the rocker goes from one to the next. */
+static void date_time(void)
+{
+    char b[DATE_TEXT], one[2] = "";
+    Date d;
+    int at = 0, i, wrong = 0;
+
+    clock_now(&d);
+    if (!clock_dated(&d)) { /* the day is not known, the time may be */
+        d.year = 2026;
+        d.month = d.day = 1;
+    }
+    date_text(&d, b);
+    for (;;) {
+        int key;
+
+        frame("Date and time", "Save", "Back");
+        ng_text_mid(&ng_small, 0, 50, NG_W, NG_DIM, "Day, month, year, time");
+        ng_rect(8 + at * 10, 73, 10, 22, NG_SELECT);
+        ng_rect(8 + at * 10, 95, 10, 2, NG_ACCENT);
+        for (i = 0; b[i]; i++) {
+            one[0] = b[i];
+            ng_text_mid(&ng_large, 8 + i * 10, 76, 10, NG_TEXT, one);
+        }
+        if (wrong) {
+            ng_text_mid(&ng_small, 0, 120, NG_W, NG_ACCENT, "There is no such time");
+        }
+        ng_show();
+        key = ui_key(-1);
+        if (digit(key) >= '0') {
+            b[at] = digit(key);
+            at = date_step(at, 1);
+            wrong = 0;
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            at = date_step(at, key == KEY_LEFT ? -1 : 1);
+        } else if (key == NG_LSOFT || key == NG_OK) {
+            if (date_read(b, &d)) {
+                clock_set(date_seconds(&d) - clock_found());
+                return;
+            }
+            wrong = 1;
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
 static void settings(void)
 {
     static List l;
     int at = 0, i, sound = !access("/dev/sound", F_OK); /* ENOS's */
+    unsigned int change;
     char b[NAME], was[sizeof set];
+    Date d;
 
     for (;;) {
         memcpy(was, &set, sizeof set);
+        change = clock_change;
         l.n = 0;
+        if (clock_now(&d) && clock_dated(&d)) {
+            date_text(&d, b);
+            list_add(&l, b);
+        } else {
+            list_add(&l, "Date and time");
+        }
         snprintf(b, sizeof b, "Light: %d seconds", set.light);
         list_add(&l, b);
         if (sound) {
@@ -1636,13 +1701,15 @@ static void settings(void)
             return;
         }
         if (i == 0) {
-            light_time();
+            date_time();
         } else if (i == 1) {
+            light_time();
+        } else if (i == 2) {
             ringtone();
         } else {
             volume();
         }
-        if (memcmp(was, &set, sizeof set)) {
+        if (memcmp(was, &set, sizeof set) || change != clock_change) {
             set_save();
         }
     }

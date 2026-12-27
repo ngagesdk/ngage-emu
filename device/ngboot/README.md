@@ -24,6 +24,11 @@ phone off and on brings Symbian back.
    interrupts masked, as the ARM Linux boot protocol asks of a boot loader. A
    kernel needs its device tree appended.
 
+If the last 16 KB of the image have the bytes `NGT1` at a multiple of four and four
+zero bytes after them, ngboot puts Symbian's date and time there first: seconds
+since 1970, the high byte first. In Linux' device tree that is
+`nokia,start-time` in `chosen`.
+
 Symbian is gone from then on, and all its interrupt sources are off. Two
 watchdogs run on, which the new system has to feed:
 

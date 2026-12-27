@@ -7,6 +7,11 @@
 #define NGBOOT_PAGE       0x1000u
 #define NGBOOT_MAX_PAGES  720u /* the page list is in the on-chip RAM, two bytes a page */
 
+/* In the device tree at the image's end: the date and time go into the four
+ * bytes after it, in seconds since 1970, the high byte first. */
+#define NGBOOT_TIME_MARK 0x3154474Eu /* "NGT1" */
+#define NGBOOT_TIME_IN   0x4000u     /* so far from the end */
+
 #define NGBOOT_NOT_IF_KEY 1u /* flags: do nothing while a key is held */
 
 /* The driver's request; its layout is make_ldd.py's: four words, then more. */

@@ -4,6 +4,7 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
+#include "clock.h"
 #include "store.h"
 
 #define SET_LOUDEST 5
@@ -46,6 +47,8 @@ static void set_load(void)
             set.volume = n;
         } else if (!strcmp(name, "light") && n >= 5 && n <= 600) {
             set_light(n);
+        } else if (!strcmp(name, "clock")) {
+            clock_set((unsigned int)n);
         }
     }
 }
@@ -54,14 +57,14 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[64];
+    char b[80];
 
     if (store_begin(&s)) {
         return -1;
     }
     store_text(&s, "ringtone\t");
     store_text(&s, set.tune);
-    snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\n", set.volume, set.light);
+    snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\nclock\t%d\r\n", set.volume, set.light, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }
