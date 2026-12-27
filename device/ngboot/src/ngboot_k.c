@@ -21,8 +21,12 @@
 typedef unsigned int u32;
 typedef volatile unsigned int vu32;
 
-#define ONCHIP_VA  0x58004000u
-#define ONCHIP_PA  0x0C004000u
+/* The 2 KB repeat from 0x0C004000 to 0x0C007FFF. At +204 to +297 the phone's
+ * software keeps what it wants to know after a restart, such as how many came
+ * in a row (it switches off after five); from +2A0 the code and the page list
+ * end, repeated, at +160 or before. */
+#define ONCHIP_VA  0x580042A0u
+#define ONCHIP_PA  0x0C0042A0u
 #define LEVEL1_VA  0x41000000u /* the level 1 table [DEV: docs/HARDWARE.md] */
 #define DMA_VA     0x58120300u
 #define DMA_STEP   0x40u

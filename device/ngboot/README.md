@@ -15,7 +15,7 @@ phone off and on brings Symbian back.
    driver is built like ngpeek's (device/ngpeek), so the kernel calls
    `ngbootk.dll` in supervisor mode.
 2. That turns interrupts off, stops the DMA channels, and copies a small
-   routine to the on-chip RAM (0x0C004000), which it maps at its physical
+   routine to the on-chip RAM (0x0C0042A0), which it maps at its physical
    address.
 3. The routine cleans the D-cache, turns MMU and caches off, looks up the
    physical page of each of the image's pages, and sorts them to 0x0A008000 by
