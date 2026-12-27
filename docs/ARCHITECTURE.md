@@ -66,7 +66,7 @@ src/core/        emulation core: portable C99, no SDL, no OS headers but in
   cell.*         a simulated GSM cell, as the cellular DSP would receive it
   pnlog.*        a record of the messages between ENOS and the cellular DSP
   testpoint.*    the service manual's test points and their state
-  tasks.*        the Symbian kernel's processes and threads, read from its memory
+  tasks.*        the processes and threads of the Symbian kernel, or of Linux, read from its memory
   gprs.*         the network's side of GPRS on it, down to the phone's IP packets
   c55x.*         TI C55x DSP core (both DSPs' CPU; the cellular one is its first
                  revision)

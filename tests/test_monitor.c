@@ -206,6 +206,83 @@ static void test_task_times(NgMachine *m, u32 two)
     say(NG_MON_GREETING "\n");
 }
 
+/* The least of a Linux: the idle task, a thread of the kernel's, and a
+ * process of two threads, with a table of this test's own offsets. */
+#define LINUX_PA 0xC0000000u
+static u8 lin[0x1000];
+
+static void put_linux(u32 at, u32 v)
+{
+    int k;
+    for (k = 0; k < 4; k++) {
+        lin[at - LINUX_PA + (u32)k] = (u8)(v >> (8 * k));
+    }
+}
+
+static void linux_task(u32 obj, u32 pid, u32 tgid, u32 state, u32 prio, u32 flags, const char *comm)
+{
+    put_linux(obj + 0x10u, pid);
+    put_linux(obj + 0x14u, tgid);
+    put_linux(obj + 0x18u, state);
+    put_linux(obj + 0x20u, prio);
+    put_linux(obj + 0x24u, flags);
+    memcpy(lin + (obj - LINUX_PA) + 0x40u, comm, strlen(comm));
+}
+
+static void test_linux_tasks(NgMachine *m)
+{
+    const u32 table = LINUX_PA + 0x140u, idle = LINUX_PA + 0x400u, kthread = idle + 0x100u, one = kthread + 0x100u;
+    const u32 two = one + 0x100u, signal = two + 0x100u, mm = signal + 0x100u, current = LINUX_PA + 0x200u, code = LINUX_PA + 0x300u;
+    const u32 head[] = { table, 1, idle, current, code, 0, 0x08, 0x28, 0x2C, 0x10, 0x14, 0x40, 0x18, 0x1C, 0x20, 0x24, 4, 0, 8, 24, 4096 };
+    long before;
+    u32 i;
+    ng_bus_map(&m->bus, "linux", LINUX_PA, sizeof lin, lin, 1, 1, 1);
+    memcpy(lin + 0x140, "nglinux task", 12);
+    for (i = 0; i < sizeof head / sizeof head[0]; i++) {
+        put_linux(table + 12u + 4u * i, head[i]);
+    }
+    linux_task(idle, 0, 0, 0, 120, 0x00200000u, "swapper");
+    linux_task(kthread, 2, 2, 0x402, 100, 0x00200000u, "kworker");
+    linux_task(one, 30, 30, 1, 120, 0, "ui|x");
+    linux_task(two, 31, 30, 0, 139, 0, "second");
+    put_linux(idle, kthread);
+    put_linux(kthread, one);
+    put_linux(one, idle);
+    put_linux(one + 0x28u, signal);
+    put_linux(one + 0x2Cu, mm);
+    put_linux(signal + 4u, one + 8u); /* its threads */
+    put_linux(one + 8u, two + 8u);
+    put_linux(two + 8u, signal + 4u);
+    put_linux(mm, 3);
+    put_linux(mm + 8u, 2);
+    put_linux(current, idle);
+    put_linux(code, 0xE1A00000u);      /* nop */
+    put_linux(code + 4u, 0xEAFFFFFEu); /* b . */
+
+    check_line("tasks\n", "ok tasks more=0 cycles="); /* Symbian is there */
+    CHECK_EQ("linux tasks: not with Symbian", strstr(out, "os=linux") == NULL, 1);
+    put(0x80006740u, 0);
+    put_linux(table + 12u, table + 64u); /* a copy of the table */
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0\n");
+    put_linux(table + 12u, table);
+    check_line("tasks\n", "ok tasks more=0 cycles=0 shared=0 os=linux p,0,-1,kernel|t,0,5,20,-1,-1,0,1,swapper|t,2,2,0,-1,-1,0,0,kworker"
+                          "|p,30,20480,ui?x|t,30,2,20,-1,-1,0,0,ui?x|t,31,4,39,-1,-1,0,0,second\n");
+    CHECK_EQ("linux tasks: counting", mon.times.on, NG_TASKS_LINUX);
+    CHECK_EQ("linux tasks: where", m->cpu.watch_pc, code);
+    arm_run(&m->cpu, 100);
+    m->cpu.next_pc = code;
+    m->cpu.r[2] = two;
+    arm_run(&m->cpu, 500);
+    before = task_cycles("t,0,5,20,-1,-1,");
+    CHECK_EQ("linux tasks: the first until the switch", before >= 100 && before < 200, 1);
+    CHECK_EQ("linux tasks: the second from then", task_cycles("t,31,4,39,-1,-1,") >= 450, 1);
+    put_linux(two + 0x1Cu, 0x20); /* a zombie */
+    CHECK_EQ("linux tasks: ended", task_cycles("t,31,6,39,-1,-1,") >= 450, 1);
+    put_linux(one, kthread); /* a list that goes round */
+    say("tasks\n");
+    CHECK_EQ("linux tasks: a broken list ends", strncmp(out, "ok tasks more=", 14), 0);
+}
+
 static void test_tasks(NgMachine *m)
 {
     const u32 pcon = KHEAP_PA + 0x20u, tcon = pcon + 0x20u, ccon = tcon + 0x20u, slots = ccon + 0x20u;
@@ -268,6 +345,7 @@ static void test_tasks(NgMachine *m)
     put(chunk + 0x14u, 0); /* nobody's */
     check_line("tasks\n", "ok tasks more=0 cycles=0 shared=32768 p,41,0,");
     test_task_times(m, two);
+    test_linux_tasks(m);
 }
 
 void test_monitor(void)

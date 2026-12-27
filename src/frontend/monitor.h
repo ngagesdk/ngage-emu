@@ -34,7 +34,7 @@
  *   call from [NUMBER]     as call; the network calls the phone
  *   call end               as call; the other side hangs up
  *   points                 ok points ticks=N J=STATE J=STATE ...
- *   tasks                  ok tasks more=0 cycles=N shared=N [TASK|TASK ...]
+ *   tasks                  ok tasks more=0 cycles=N shared=N [os=linux] [TASK|TASK ...]
  *   pause, run             as status
  *   quit                   ok quit
  *
@@ -58,7 +58,8 @@
  * while the kernel is not up. more=1: there are others that did not fit.
  * The first "tasks" starts the counting of CPU time: cycles is the CPU's
  * since then (0: not counted), CYCLES the thread's share of it. shared:
- * bytes in chunks that belong to no process.
+ * bytes in chunks that belong to no process. With os=linux they are Linux's
+ * (device/nglinux); tasks.h says what differs.
  *
  * With the battery model on, "adc 9, 10, 12" and "zocus" are refused: they
  * are its to set. on=0: the readings are fixed ones.

@@ -1,11 +1,11 @@
-/* ngage-emu: the Symbian kernel's processes and threads, read from the
- * running phone's memory, and the CPU time each thread gets. Nothing of the
- * phone changes by it.
+/* ngage-emu: the processes and threads of the Symbian kernel, or of Linux
+ * (device/nglinux), read from the running phone's memory, and the CPU time
+ * each thread gets. Nothing of the phone changes by it.
  *
- * Where the kernel keeps them is in docs/KERNEL-OBJECTS.md. The addresses
+ * Where the Symbian kernel keeps them is in docs/KERNEL-OBJECTS.md. The addresses
  * are the same in NEM-4 V3.30, V3.46, V3.47 and V4.03. What is found there
  * is checked before it is used, so another firmware gives no tasks rather
- * than wrong ones. */
+ * than wrong ones. Linux has a table that says where (its mach-ngage/tasks.c). */
 #ifndef NG_TASKS_H
 #define NG_TASKS_H
 
@@ -39,8 +39,20 @@ typedef struct NgTask
     char name[NG_TASK_NAME]; /* printable ASCII, "?" for the rest, cut to fit */
 } NgTask;
 
+typedef enum
+{
+    NG_TASKS_NONE = 0,
+    NG_TASKS_SYMBIAN,
+    NG_TASKS_LINUX
+} NgTasksOs;
+
+/* Of Linux: the kernel's own threads, the idle one with id 0 among them, are
+ * those of a "process" with id 0. A process's bytes are those it has in
+ * memory, -1 for the kernel; a thread's are not known (-1). Priorities are as
+ * in top: 20 is the usual one, less goes first. */
 typedef struct NgTasks
 {
+    int os; /* NgTasksOs */
     NgTask task[NG_TASKS_MAX];
     int n;
     u32 shared; /* bytes in chunks that belong to no process */
@@ -59,7 +71,10 @@ typedef struct NgTaskTime
  * they come in. */
 typedef struct NgTaskTimes
 {
-    int on, failed; /* failed: this firmware's scheduler was not found */
+    int on;     /* NgTasksOs whose threads are counted */
+    int failed; /* this firmware's scheduler was not found */
+    u32 id_at;  /* a thread's id, from its object */
+    u32 table;  /* where Linux's table was last */
     u64 began, since;
     int current, n; /* of time[] */
     NgTaskTime time[NG_TASKS_MAX];

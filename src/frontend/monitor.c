@@ -327,8 +327,8 @@ static void reply_tasks(NgMonitor *mon)
     int i, len, count;
     ng_task_times_start(&mon->times, &mon->m->cpu);
     count = ng_tasks_read(&mon->m->cpu, &tasks, &mon->times);
-    n = (size_t)snprintf(text, sizeof text, "ok tasks more=0 cycles=%llu shared=%lu", (unsigned long long)tasks.cycles,
-                         (unsigned long)tasks.shared);
+    n = (size_t)snprintf(text, sizeof text, "ok tasks more=0 cycles=%llu shared=%lu%s", (unsigned long long)tasks.cycles,
+                         (unsigned long)tasks.shared, tasks.os == NG_TASKS_LINUX ? " os=linux" : "");
     for (i = 0; i < count; i++) {
         const NgTask *t = &tasks.task[i];
         if (t->state == NG_TASK_PROCESS) {

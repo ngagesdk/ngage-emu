@@ -1,5 +1,5 @@
 /* ngage-emu-gui: the tasks tab, the phone's processes and threads as the
- * Symbian kernel has them (tasks.h). */
+ * Symbian kernel, or Linux, has them (tasks.h). */
 #include "app.h"
 
 #define LINE 160
@@ -102,16 +102,23 @@ static void summary(const GuiClient *c, char *out, size_t cap)
 {
     const NgTasks *t = &c->tasks;
     char busy[32] = "";
+    int threads = t->n;
+    const int is_linux = t->os == NG_TASKS_LINUX;
     int i, processes = 0, kb = (int)(t->shared / 1024u);
     for (i = 0; i < t->n; i++) {
         if (t->task[i].state == NG_TASK_PROCESS) {
-            processes++;
-            kb += (int)(t->task[i].bytes / 1024);
-        } else if (!t->task[i].priority && !SDL_strcmp(t->task[i].name, "NULL") && c->task_cpu[i] >= 0.0f) {
+            processes += !is_linux || t->task[i].id; /* 0: the kernel */
+            threads--;
+            kb += (int)(SDL_max(t->task[i].bytes, 0) / 1024);
+        } else if ((is_linux ? !t->task[i].id : !t->task[i].priority && !SDL_strcmp(t->task[i].name, "NULL")) && c->task_cpu[i] >= 0.0f) {
             SDL_snprintf(busy, sizeof busy, ", CPU %.0f%% busy", 100.0 - (double)c->task_cpu[i]);
         }
     }
-    SDL_snprintf(out, cap, "%d processes, %d threads%s%s, %d KB, %u of them shared", processes, t->n - processes,
+    if (is_linux) {
+        SDL_snprintf(out, cap, "Linux: %d processes, %d threads%s%s, %d KB", processes, threads, c->tasks_more ? " and more" : "", busy, kb);
+        return;
+    }
+    SDL_snprintf(out, cap, "%d processes, %d threads%s%s, %d KB, %u of them shared", processes, threads,
                  c->tasks_more ? " and more" : "", busy, kb, (unsigned)(t->shared / 1024u));
 }
 
@@ -132,9 +139,12 @@ void gui_tasks_tab(GuiApp *a)
     where = gui_cell(ctx);
     nk_label(ctx, note, NK_TEXT_LEFT);
     gui_hint(ctx, where,
-             "Read from the Symbian kernel's memory; nothing of the phone changes. CPU % is the share of the last second of the phone's "
-             "time; interrupts and the radio side count for the thread they come in, and NULL runs when no other thread has anything to "
-             "do. Memory is what is committed: for a process its threads' stacks and heaps and its static data.");
+             c->tasks.os == NG_TASKS_LINUX && c->tasks.n ? "Read from the memory of Linux; nothing of the phone changes. CPU % is the share of the last second of the phone's time; interrupts "
+                                                           "count for the thread they come in, and swapper runs when no other thread has anything to do. Memory is what a process has in "
+                                                           "memory; what two of them share counts for both. A priority of 20 is the usual one, and less goes first."
+                                                         : "Read from the Symbian kernel's memory; nothing of the phone changes. CPU % is the share of the last second of the phone's "
+                                                           "time; interrupts and the radio side count for the thread they come in, and NULL runs when no other thread has anything to "
+                                                           "do. Memory is what is committed: for a process its threads' stacks and heaps and its static data.");
     gui_cell(ctx);
     if (gui_button(ctx, "Copy all", live && c->tasks.n > 0)) {
         copy_all(c);
@@ -147,7 +157,7 @@ void gui_tasks_tab(GuiApp *a)
     }
     if (!c->tasks.n) {
         nk_label(ctx, "", NK_TEXT_LEFT);
-        gui_note(ctx, "Nothing to show: the Symbian kernel is not up yet, or this firmware keeps its tasks elsewhere.", gui_color(GUI_MUTED));
+        gui_note(ctx, "Nothing to show: the phone's system is not up yet, or it keeps its tasks elsewhere (another firmware, or an older Linux image).", gui_color(GUI_MUTED));
         return;
     }
     summary(c, text, sizeof text);

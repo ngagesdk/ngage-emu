@@ -117,7 +117,7 @@ shows 8, 16 or 32 bytes in a row. A click on a panel's title folds it.
 | Launch | What the phone runs: Linux, or one of the installed firmwares, and installing, renaming and removing those, see [Several firmwares](#several-firmwares). The run options below, with the command line they make. They are kept in `GUI.txt` in the data directory |
 | Connections | The settings kept for every start: the GSM modem, the Bluetooth controller and the phone's Bluetooth address, the network, the IMEI and the card's CID. Keep stores a line, as the commands `ngage-emu modem`, `bluetooth`, `btaddr`, `network`, `imei` and `cid` do; Look now and List them show the modems and controllers there are. Launch, Phone changes them for one run |
 | Memory | The phone's RAM and flash as hexadecimal bytes and text, by virtual or physical address, five times a second. Bytes that change turn orange. Click a byte to see it as a number and to write bytes, a 16-bit or 32-bit number (low byte first) or text there. A click on a register shows the memory it points to |
-| Tasks | The processes and threads that the phone's Symbian kernel has at that moment: each one's state, priority, share of the CPU and memory, see [Tasks](#tasks) |
+| Tasks | The processes and threads that the phone's Symbian kernel, or Linux, has at that moment: each one's state, priority, share of the CPU and memory, see [Tasks](#tasks) |
 | Voltages | The battery's voltage and current, and every other channel of the phone's analogue inputs: the raw reading, what the firmware makes of it, how often it was read, and the last minute as a chart. The [battery model](#battery) is switched on and set here. While no phone runs, the next one starts with what is set here |
 | Test points | The test points of the service manual's troubleshooting guide with what each carries at that moment, see [Test points](#test-points) |
 | Faults | Hardware faults, see [Fault injection](#fault-injection): each kind with its choices and an Inject button, the faults in force with a button to remove each, and the battery taken out for good or for a moment. While no phone runs, the next one starts with what is chosen here |
@@ -146,7 +146,7 @@ a dark one. The choice is kept.
 
 ### Tasks
 
-What the phone's Symbian kernel runs, five times a second, each process
+What the phone's Symbian kernel, or Linux, runs, five times a second, each process
 followed by its threads. `tools/ngps.py` prints the same list for an emulator
 that runs with `--monitor`. Looking changes nothing: the phone runs the same,
 cycle for cycle.
@@ -166,6 +166,19 @@ It was checked with NEM-4 V3.30, V3.46, V3.47 and V4.03. The tab stays empty
 until the kernel is up, or if a firmware keeps its tasks elsewhere; without a
 known scheduler only the CPU % is missing. See
 [Symbian kernel objects](KERNEL-OBJECTS.md).
+
+With Linux ([LINUX.md](LINUX.md)) the tab lists its processes instead:
+
+- The kernel's own threads are together under "kernel". `swapper/0` is the one
+  that runs when no other has anything to do. What Nokia's cellular software
+  does beside Linux counts for the thread that it interrupts.
+- Memory is what a process has in memory. What two processes share counts for
+  both. Threads have no numbers of their own, nor has the kernel.
+- Priorities are as in `top`: 20 is the usual one, and less goes first.
+
+The kernel says in a table where it keeps them
+(`device/nglinux/overlay/arch/arm/mach-ngage/tasks.c`), so an `nglinux.bin`
+from before that table shows none.
 
 ### Test points
 

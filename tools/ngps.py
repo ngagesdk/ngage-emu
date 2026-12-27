@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""ngps: list the Symbian processes and threads of a phone running in
-ngage-emu, as the Tasks tab of ngage-emu-gui does. It only looks.
+"""ngps: list the processes and threads of a phone running in ngage-emu,
+Symbian's or Linux's, as the Tasks tab of ngage-emu-gui does. It only looks.
 
     ngage-emu run --monitor
     py ngps.py [--port 2347]
@@ -24,6 +24,8 @@ def tasks(answers):
     if not answer.startswith("ok tasks "):
         raise ValueError(answer or "no answer; is another program using the monitor?")
     more, cycles, shared, *rest = answer[len("ok tasks "):].split(" ", 3)
+    if rest and rest[0].startswith("os="):  # Linux
+        rest = rest[0].split(" ", 1)[1:]
     found = [t.split(",", 3 if t.startswith("p,") else 8) for t in rest[0].split("|")] if rest else []
     return int(cycles[7:]), int(shared[7:]), more == "more=1", found
 
@@ -63,15 +65,17 @@ def show(before, after):
         cpu = "%.1f" % share[t[0], t[1]] if grown > 0 else "-"
         if t[0] == "p":
             print("%4s  %-61s %7s %9s" % (t[1], t[3], cpu, kb(t[2])))
-            total += int(t[2])
+            total += max(int(t[2]), 0)
             continue
         _, number, state, priority, stack, heap, _, _, name = t
-        memory = int(stack) + max(int(heap), 0)
+        memory = int(stack) + max(int(heap), 0) if int(stack) >= 0 else -1
         print("%4s    %-40s%-10s %8s %7s %9s %9s %9s" % (
             number, name, STATES.get(int(state), "state " + state), priority, cpu, kb(memory), kb(stack), kb(heap)))
     processes = sum(t[0] == "p" for t in found)
-    print("%d processes, %d threads%s, %s, %s of them shared" % (
-        processes, len(found) - processes, " and more" if more else "", kb(total), kb(shared)))
+    kernel = int(int(found[0][2]) < 0)  # Linux's own threads are no process
+    print("%d processes, %d threads%s, %s%s" % (
+        processes - kernel, len(found) - processes, " and more" if more else "", kb(total),
+        "" if kernel else ", %s of them shared" % kb(shared)))
 
 
 def main():

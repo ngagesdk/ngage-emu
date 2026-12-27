@@ -2,6 +2,20 @@
 
 #include <string.h>
 
+/* The cycles counted for a thread. */
+static u64 time_of(const NgTaskTimes *times, u32 obj, u32 id)
+{
+    int i;
+    for (i = 0; times && i < times->n; i++) {
+        if (times->time[i].obj == obj && times->time[i].id == id) {
+            return times->time[i].cycles;
+        }
+    }
+    return 0;
+}
+
+/* ---- Symbian ---- */
+
 /* Kernel data: the containers of all processes, threads and chunks, and
  * the current thread. */
 #define PROCESSES      0x80000398u
@@ -98,7 +112,6 @@ static u32 owned_bytes(ArmCpu *cpu, const List *chunks, u32 process)
 static int thread(ArmCpu *cpu, u32 obj, const List *chunks, u32 current, const NgTaskTimes *times, NgTask *t)
 {
     u32 state, priority, chunk, stack;
-    int i;
     memset(t, 0, sizeof *t);
     if (!word(cpu, obj + THREAD_ID, &t->id) || !arm_peek(cpu, obj + THREAD_STATE, 1, &state) ||
         !word(cpu, obj + THREAD_PRIORITY, &priority)) {
@@ -118,13 +131,160 @@ static int thread(ArmCpu *cpu, u32 obj, const List *chunks, u32 current, const N
             t->heap = t->bytes - t->stack;
         }
     }
-    for (i = 0; times && i < times->n; i++) {
-        if (times->time[i].obj == obj && times->time[i].id == t->id) {
-            t->cycles = times->time[i].cycles;
-        }
-    }
+    t->cycles = time_of(times, obj, t->id);
     name(cpu, obj, t->name);
     return 1;
+}
+
+/* The containers and the current thread, 0 without Symbian's kernel. */
+static int symbian(ArmCpu *cpu, List *processes, List *threads, List *chunks, u32 *current)
+{
+    return container(cpu, PROCESSES, processes) && container(cpu, THREADS, threads) && container(cpu, CHUNKS, chunks) &&
+           word(cpu, CURRENT_THREAD, current) && member(cpu, threads, *current);
+}
+
+/* ---- Linux ---- */
+
+/* The kernel's table (device/nglinux, mach-ngage/tasks.c), as it is there. */
+typedef struct Linux
+{
+    u32 magic[3], self, version;
+    u32 init_task, current, switch_to;                                                   /* addresses */
+    u32 tasks, thread_node, signal, mm, pid, tgid, comm, state, exit_state, prio, flags; /* offsets in a task */
+    u32 thread_head;                                                                     /* in its signal_struct */
+    u32 rss[3];                                                                          /* in its mm_struct: pages */
+    u32 page_size;
+} Linux;
+
+#define LINUX_ALIGN 64u
+#define LINUX_SPAN  0x400000u /* the kernel is within so much of the start */
+#define LINUX_LOOPS (2 * NG_TASKS_MAX)
+#define LINUX_COMM  16u
+
+#define PF_KTHREAD 0x00200000u
+#define PRIO_RT    100u /* what top takes off */
+
+static int linux_table(ArmCpu *cpu, u32 at, Linux *l)
+{
+    static const u32 magic[3] = { 0x696C676Eu, 0x2078756Eu, 0x6B736174u }; /* "nglinux task" */
+    u32 *v = (u32 *)l, i;
+    for (i = 0; i < sizeof *l / 4u; i++) {
+        if (!word(cpu, at + 4u * i, &v[i]) || (i < 3 && v[i] != magic[i])) {
+            return 0;
+        }
+    }
+    return l->self == at && l->version == 1u;
+}
+
+/* The table, where it was or wherever it is now. */
+static int linux_find(ArmCpu *cpu, u32 *table, Linux *l)
+{
+    static const u32 starts[] = { 0xC0000000u, 0x40000000u }; /* PAGE_OFFSET, the second with ENOS */
+    u32 i, at;
+    if (table && *table && linux_table(cpu, *table, l)) {
+        return 1;
+    }
+    for (i = 0; i < sizeof starts / sizeof *starts; i++) {
+        for (at = starts[i]; at < starts[i] + LINUX_SPAN; at += LINUX_ALIGN) {
+            if (linux_table(cpu, at, l)) {
+                if (table) {
+                    *table = at;
+                }
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int linux_state(u32 state, u32 exit_state, int current)
+{
+    return exit_state || (state & 0x80u) ? NG_TASK_DEAD
+           : current                     ? NG_TASK_RUNNING
+           : !state                      ? NG_TASK_READY
+           : (state & 0x0Cu)             ? NG_TASK_SUSPENDED /* stopped, traced */
+                                         : NG_TASK_WAITING;
+}
+
+static void linux_name(ArmCpu *cpu, u32 at, char *out)
+{
+    u32 i, ch;
+    for (i = 0; i < LINUX_COMM - 1u && arm_peek(cpu, at + i, 1, &ch) && ch; i++) {
+        out[i] = ch >= 0x20u && ch < 0x7Fu ? (char)ch : '?';
+    }
+    out[i] = 0;
+}
+
+static int linux_thread(ArmCpu *cpu, const Linux *l, u32 obj, u32 current, const NgTaskTimes *times, NgTask *t)
+{
+    u32 state, exit_state, prio;
+    memset(t, 0, sizeof *t);
+    if (!word(cpu, obj + l->pid, &t->id) || !word(cpu, obj + l->state, &state) ||
+        !word(cpu, obj + l->exit_state, &exit_state) || !word(cpu, obj + l->prio, &prio)) {
+        return 0;
+    }
+    t->current = obj == current;
+    t->state = linux_state(state, exit_state, t->current);
+    t->priority = (int)prio - (int)PRIO_RT;
+    t->bytes = t->stack = t->heap = -1;
+    t->cycles = time_of(times, obj, t->id);
+    linux_name(cpu, obj + l->comm, t->name);
+    return 1;
+}
+
+static int linux_process(ArmCpu *cpu, const Linux *l, u32 obj, NgTask *t)
+{
+    u32 mm, pages, i, sum = 0;
+    memset(t, 0, sizeof *t);
+    t->stack = t->heap = -1;
+    if (!word(cpu, obj + l->tgid, &t->id) || !word(cpu, obj + l->mm, &mm)) {
+        return 0;
+    }
+    for (i = 0; mm && i < 3; i++) { /* none left: it has ended */
+        if (word(cpu, mm + l->rss[i], &pages) && pages < 0x10000u) {
+            sum += pages;
+        }
+    }
+    t->bytes = (s32)(sum * l->page_size);
+    linux_name(cpu, obj + l->comm, t->name);
+    return 1;
+}
+
+static int linux_read(ArmCpu *cpu, const Linux *l, NgTasks *out, const NgTaskTimes *times)
+{
+    u32 current, obj, flags, signal, node;
+    int n = 1, pass, i, k;
+    NgTask *t = out->task;
+    if (!word(cpu, l->current, &current)) {
+        return 0;
+    }
+    memset(t, 0, sizeof *t);
+    t->bytes = t->stack = t->heap = -1;
+    memcpy(t->name, "kernel", sizeof "kernel");
+    n += linux_thread(cpu, l, l->init_task, current, times, &t[n]);
+    for (pass = 0; pass < 2; pass++) { /* the kernel's threads, the processes */
+        obj = l->init_task;
+        for (i = 0; i < LINUX_LOOPS && n < NG_TASKS_MAX; i++) {
+            if (!word(cpu, obj + l->tasks, &obj) || (obj -= l->tasks) == l->init_task || !word(cpu, obj + l->flags, &flags)) {
+                break;
+            }
+            if ((flags & PF_KTHREAD) != 0) {
+                if (!pass) {
+                    n += linux_thread(cpu, l, obj, current, times, &t[n]);
+                }
+                continue;
+            }
+            if (!pass || !word(cpu, obj + l->signal, &signal) || !linux_process(cpu, l, obj, &t[n])) {
+                continue;
+            }
+            n++;
+            node = signal + l->thread_head;
+            for (k = 0; k < LINUX_LOOPS && n < NG_TASKS_MAX && word(cpu, node, &node) && node != signal + l->thread_head; k++) {
+                n += linux_thread(cpu, l, node - l->thread_node, current, times, &t[n]);
+            }
+        }
+    }
+    return n;
 }
 
 /* ---- CPU time ---- */
@@ -181,7 +341,7 @@ static void give(NgTaskTimes *t, ArmCpu *cpu, u32 obj)
     NgTaskTime *e;
     u32 id = 0;
     int i, oldest = 0;
-    word(cpu, obj + THREAD_ID, &id);
+    word(cpu, obj + t->id_at, &id);
     for (i = 0; i < t->n && t->time[i].obj != obj; i++) {
         if (t->time[i].seen < t->time[oldest].seen) {
             oldest = i;
@@ -214,20 +374,26 @@ static void switched(ArmCpu *cpu, void *ctx)
 
 int ng_task_times_start(NgTaskTimes *t, ArmCpu *cpu)
 {
-    List threads;
+    List processes, threads, chunks;
+    Linux l;
     u32 current, at;
-    if (t->on || t->failed) {
-        return t->on;
+    int os = NG_TASKS_NONE;
+    if (symbian(cpu, &processes, &threads, &chunks, &current)) {
+        os = NG_TASKS_SYMBIAN;
+    } else if (linux_find(cpu, &t->table, &l) && word(cpu, l.current, &current)) {
+        os = NG_TASKS_LINUX;
     }
-    if (!container(cpu, THREADS, &threads) || !word(cpu, CURRENT_THREAD, &current) || !member(cpu, &threads, current)) {
-        return 0;
+    if (os == NG_TASKS_NONE || os == t->on || (os == NG_TASKS_SYMBIAN && t->failed)) {
+        return t->on != 0;
     }
-    at = find_switch(cpu);
+    ng_task_times_stop(t, cpu); /* the other one ran before */
+    at = os == NG_TASKS_LINUX ? l.switch_to : find_switch(cpu);
     if (!at) {
         t->failed = 1;
         return 0;
     }
-    t->on = 1;
+    t->on = os;
+    t->id_at = os == NG_TASKS_LINUX ? l.pid : THREAD_ID;
     t->n = 0;
     t->began = t->since = cpu->cycles;
     give(t, cpu, current);
@@ -252,20 +418,29 @@ void ng_task_times_stop(NgTaskTimes *t, ArmCpu *cpu)
 int ng_tasks_read(ArmCpu *cpu, NgTasks *out, NgTaskTimes *times)
 {
     List processes, threads, chunks;
+    Linux l;
     u32 i, k, current, owner;
     int n = 0;
     out->n = 0;
+    out->os = NG_TASKS_NONE;
     out->shared = 0;
     out->cycles = 0;
-    if (!container(cpu, PROCESSES, &processes) || !container(cpu, THREADS, &threads) || !container(cpu, CHUNKS, &chunks) ||
-        !word(cpu, CURRENT_THREAD, &current) || !member(cpu, &threads, current)) {
+    if (symbian(cpu, &processes, &threads, &chunks, &current)) {
+        out->os = NG_TASKS_SYMBIAN;
+    } else if (linux_find(cpu, times ? &times->table : NULL, &l)) {
+        out->os = NG_TASKS_LINUX;
+    } else {
         return 0;
     }
-    if (times && times->on) {
+    if (times && times->on == out->os) {
         charge(times, cpu->cycles);
         out->cycles = cpu->cycles - times->began;
     } else {
         times = NULL;
+    }
+    if (out->os == NG_TASKS_LINUX) {
+        out->n = linux_read(cpu, &l, out, times);
+        return out->n;
     }
     for (i = 0; i < processes.n && n < NG_TASKS_MAX; i++) {
         u32 process = object(cpu, &processes, i);

@@ -508,6 +508,7 @@ static void task_shares(GuiClient *c)
 
 static int take_tasks(GuiClient *c, const char *s)
 {
+    static const char linux_mark[] = " os=linux";
     unsigned long long cycles;
     unsigned shared;
     int at = 0, n = 0, more;
@@ -516,6 +517,11 @@ static int take_tasks(GuiClient *c, const char *s)
     }
     c->tasks.n = 0;
     s += at;
+    c->tasks.os = NG_TASKS_SYMBIAN;
+    if (!SDL_strncmp(s, linux_mark, sizeof linux_mark - 1)) {
+        c->tasks.os = NG_TASKS_LINUX;
+        s += sizeof linux_mark - 1;
+    }
     while (*s) {
         NgTask *t = &c->tasks.task[n];
         unsigned long long own = 0;
