@@ -1,0 +1,201 @@
+/* The telephone: PhoNet messages to and from ENOS, Nokia's cellular
+ * software, through /dev/phonet. What they mean was read off Symbian's own
+ * traffic (docs/LINUX.md, "Messages"). There is no such device, and so no
+ * telephone, in a kernel without ENOS. */
+#ifndef PHONE_H
+#define PHONE_H
+
+#include "ng.h"
+
+#define PH_DIGITS 20
+
+typedef enum PhCall
+{
+    PH_NONE,
+    PH_DIALLING,
+    PH_RINGING, /* at the other side */
+    PH_INCOMING,
+    PH_ACTIVE
+} PhCall;
+
+static struct
+{
+    int fd;           /* -1: no telephone */
+    int status;       /* registration: 0 at home, 1 roaming, more: none; -1 not known */
+    char network[24]; /* its name */
+    int signal;       /* percent, -1 not known */
+    int dbm;
+    PhCall call;
+    int id; /* ENOS's number for the call */
+    char number[PH_DIGITS + 1];
+    unsigned int since; /* ng_ms when it was answered */
+    unsigned char tx;
+} ph = { .fd = -1, .status = -1, .signal = -1 };
+
+#define PH_CALL    0x01 /* resources */
+#define PH_NETWORK 0x0A
+#define PH_POWER   0x15
+
+/* A request: the transaction number is put in at the front. */
+static int ph_send(int channel, int object, int resource, const unsigned char *m, int n)
+{
+    unsigned char b[80] = { 0 };
+    int i;
+
+    b[0] = (unsigned char)channel;
+    b[4] = (unsigned char)resource;
+    b[5] = (unsigned char)(n + 3);
+    b[8] = (unsigned char)object;
+    b[9] = ph.tx++;
+    for (i = 0; i < n; i++) {
+        b[10 + i] = m[i];
+    }
+    return write(ph.fd, b, 10 + n) == 10 + n ? 0 : -1;
+}
+
+static int ph_call_send(const unsigned char *m, int n)
+{
+    return ph_send(2, 0x37, PH_CALL, m, n);
+}
+
+/* Texts have two bytes a character, the high one first. */
+static void ph_text(char *to, int max, const unsigned char *s, int n)
+{
+    int i;
+
+    for (i = 0; i < n && i < max - 1; i++) {
+        to[i] = s[2 * i] || s[2 * i + 1] < ' ' || s[2 * i + 1] > 126 ? '?' : (char)s[2 * i + 1];
+    }
+    to[i] = 0;
+}
+
+static void ph_open(void)
+{
+    static const unsigned char on[] = { 0x01, 0x01, 0x00 };
+    static const unsigned char channels[] = { 10, 2 };
+    int i;
+
+    ph.fd = open("/dev/phonet", O_RDWR | O_NONBLOCK);
+    if (ph.fd < 0) {
+        return;
+    }
+    for (i = 0; i < (int)sizeof channels; i++) {
+        write(ph.fd, &channels[i], 1);
+    }
+    ph_send(10, 0x53, PH_POWER, on, sizeof on);
+}
+
+static int ph_dial(const char *number)
+{
+    static const unsigned char end[] = { 0x05, 0x01, 0x01, 0x05, 0x80, 0x00, 0x00, 0x00, 0x01 }; /* as Symbian */
+    unsigned char m[2 + 2 * PH_DIGITS + sizeof end] = { 0x01 };
+    int n = (int)strlen(number), i;
+
+    if (!n || n > PH_DIGITS || ph.call != PH_NONE) {
+        return -1;
+    }
+    m[1] = (unsigned char)n;
+    for (i = 0; i < n; i++) {
+        m[3 + 2 * i] = (unsigned char)number[i];
+    }
+    memcpy(m + 2 + 2 * n, end, sizeof end);
+    if (ph_call_send(m, 2 + 2 * n + (int)sizeof end)) {
+        return -1;
+    }
+    strlcpy(ph.number, number, sizeof ph.number);
+    ph.call = PH_DIALLING;
+    ph.id = 1;
+    return 0;
+}
+
+static void ph_answer(void)
+{
+    static const unsigned char m[] = { 0x06, 0x00, 0x00 };
+
+    ph_call_send(m, sizeof m);
+}
+
+/* Ends or rejects it. */
+static void ph_hang_up(void)
+{
+    unsigned char m[] = { 0x08, 0x00, 0x85 };
+
+    m[1] = (unsigned char)ph.id;
+    ph_call_send(m, sizeof m);
+}
+
+static void ph_network(const unsigned char *m, int n)
+{
+    if (m[1] == 0x02 && n >= 10 && !m[4] && m[5] >= 6) { /* registration, its first block */
+        int len = m[9];
+
+        ph.status = m[6];
+        ph.network[0] = 0;
+        if (10 + 2 * len <= n) {
+            ph_text(ph.network, sizeof ph.network, m + 10, len);
+        }
+    } else if (m[1] == 0x1E && n >= 4) {
+        ph.signal = m[2];
+        ph.dbm = -m[3];
+    }
+}
+
+static void ph_event(const unsigned char *m, int n)
+{
+    switch (m[1]) {
+    case 0x05: /* a call for the phone */
+        if (n >= 5) {
+            ph.call = PH_INCOMING;
+            ph.id = m[2];
+            ph_text(ph.number, sizeof ph.number, m + 5, 2 * m[4] <= n - 5 ? m[4] : 0);
+        }
+        break;
+    case 0x53: /* dialled */
+        ph.id = m[2];
+        break;
+    case 0x02:
+        if (ph.call == PH_DIALLING) {
+            ph.call = PH_RINGING;
+        }
+        break;
+    case 0x03: /* the two are connected */
+    case 0x07: /* answered here, a little earlier */
+        if (ph.call != PH_ACTIVE) {
+            ph.call = PH_ACTIVE;
+            ph.since = ng_ms();
+        }
+        break;
+    case 0x04: /* over: by the other side or the network, or by us */
+    case 0x09:
+    case 0x0A:
+    case 0x54:
+        ph.call = PH_NONE;
+        break;
+    default:
+        break;
+    }
+}
+
+/* Takes what has arrived; returns whether something changed. */
+static int ph_read(void)
+{
+    static unsigned char b[1100];
+    int n, changed = 0;
+
+    while ((n = read(ph.fd, b, sizeof b)) > 0) {
+        /* The channel, then six bytes of header, two objects, the message */
+        if (n < 13 || b[0] != 2) {
+            continue;
+        }
+        if (b[4] == PH_NETWORK) {
+            ph_network(b + 9, n - 9);
+            changed = 1;
+        } else if (b[4] == PH_CALL) {
+            ph_event(b + 9, n - 9);
+            changed = 1;
+        }
+    }
+    return changed;
+}
+
+#endif

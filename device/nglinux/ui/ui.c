@@ -1,9 +1,15 @@
 /* The user interface: a launcher in the place of Symbian's menu. It has the
  * things every phone needs (files, tasks, log, power) and starts whatever
- * program is in /apps. The End key ends a running program. */
-#include "ng.h"
+ * program is in /apps. The End key ends a running program. Where ENOS runs
+ * too it is also the telephone: the Send key and the digits dial, and a call
+ * comes in over whatever is on the screen. */
+#include "phone.h"
 #include <linux/reboot.h>
 #include <sys/utsname.h>
+
+#ifndef EVIOCGRAB
+#define EVIOCGRAB _IOW('E', 0x90, int) /* linux/input.h */
+#endif
 
 #define C_BACK   0x012
 #define C_BAR    0x135
@@ -66,7 +72,64 @@ static void uptime(char *b, int max)
     snprintf(b, max, "%u:%u%u:%u%u", s / 3600, s / 600 % 6, s / 60 % 10, s / 10 % 6, s % 10);
 }
 
+/* --- keys, and calls that come in while waiting for one --- */
+
+#define UI_REDRAW (-1) /* no key, but something on the screen may be different */
+
+static void take_call(void);
+static int calling; /* the call's own screen is up */
+
+/* As ng_key. */
+static int ui_key(int ms)
+{
+    unsigned int start = ng_ms();
+
+    if (ph.fd < 0) {
+        return ng_key(ms);
+    }
+    for (;;) {
+        struct pollfd p[2] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 } };
+        int past = (int)(ng_ms() - start);
+        int n = poll(p, 2, ms < 0 ? -1 : past < ms ? ms - past
+                                                   : 0);
+
+        if (n <= 0) {
+            return 0;
+        }
+        if (p[1].revents && ph_read()) {
+            if (ph.call == PH_INCOMING && !calling) {
+                take_call();
+            }
+            return UI_REDRAW;
+        }
+        if (p[0].revents) {
+            int key = ng_key(0);
+
+            if (key) {
+                return key;
+            }
+        }
+    }
+}
+
 /* --- frame: status bar, softkeys --- */
+
+static int registered(void)
+{
+    return ph.status == 0 || ph.status == 1;
+}
+
+/* Four bars, dim without a network. */
+static void signal_bars(int x, int y)
+{
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        int on = registered() && ph.signal > i * 25;
+
+        ng_rect(x + i * 3, y + 6 - i * 2, 2, 4 + i * 2, on ? C_ACCENT : 0x357);
+    }
+}
 
 static void frame(const char *title, const char *left, const char *right)
 {
@@ -75,7 +138,12 @@ static void frame(const char *title, const char *left, const char *right)
     ng_rect(0, 0, NG_W, NG_H_PX, C_BACK);
     ng_rect(0, 0, NG_W, TOP, C_BAR);
     ng_rect(0, TOP - 1, NG_W, 1, C_ACCENT);
-    ng_text(&ng_small, 4, 3, 114, C_TEXT, title);
+    if (ph.fd >= 0) {
+        signal_bars(3, 2);
+        ng_text(&ng_small, 19, 3, 99, C_TEXT, title);
+    } else {
+        ng_text(&ng_small, 4, 3, 114, C_TEXT, title);
+    }
     uptime(t, sizeof t);
     ng_text(&ng_small, NG_W - 4 - (int)strlen(t) * 6, 3, 60, C_DIM, t);
     ng_rect(0, NG_H_PX - BOTTOM, NG_W, BOTTOM, C_BAR);
@@ -135,7 +203,7 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             ng_rect(NG_W - 2, TOP + AREA * first / l->n, 2, AREA * ROWS / l->n, C_DIM);
         }
         ng_show();
-        key = ng_key(ms ? ms : -1);
+        key = ui_key(ms ? ms : -1);
         if (!key) {
             return -2;
         } else if (key == KEY_UP) {
@@ -196,7 +264,7 @@ static void view(const char *title, int from_end)
             p = n;
         }
         ng_show();
-        key = ng_key(-1);
+        key = ui_key(-1);
         if (key == KEY_UP || key == KEY_LEFT) {
             top -= key == KEY_UP ? 1 : LINES - 1;
         } else if (key == KEY_DOWN || key == KEY_RIGHT) {
@@ -221,6 +289,8 @@ static void message(const char *title, const char *s)
 
 /* --- starting programs --- */
 
+static int program; /* the one that runs */
+
 static void run_program(const char *path)
 {
     char *argv[2], *envp[1] = { NULL }, b[64];
@@ -239,12 +309,14 @@ static void run_program(const char *path)
         message("Error", "Not enough memory for another program.");
         return;
     }
+    program = pid;
     while (waitpid(pid, &status, WNOHANG) != pid) {
-        if (ng_key(200) == KEY_END) {
+        if (ui_key(200) == KEY_END) {
             kill(pid, SIGKILL);
         }
     }
-    while (ng_key(0)) { /* keys that were the program's */
+    program = 0;
+    while (ui_key(0)) { /* keys that were the program's */
     }
     if (WIFEXITED(status) && WEXITSTATUS(status)) {
         snprintf(b, sizeof b, "The program ended with error %d.", WEXITSTATUS(status));
@@ -253,6 +325,113 @@ static void run_program(const char *path)
         snprintf(b, sizeof b, "The program crashed (signal %d).", WTERMSIG(status));
         message("Error", b);
     }
+}
+
+/* --- telephone --- */
+
+static void call_screen(void)
+{
+    char t[40];
+
+    calling = 1;
+    while (ph.call != PH_NONE) {
+        int in = ph.call == PH_INCOMING, key;
+        unsigned int s = (ng_ms() - ph.since) / 1000;
+
+        frame(in ? "Incoming call" : "Call", in ? "Answer" : "", in ? "Reject" : "End");
+        ng_text_mid(&ng_large, 0, 70, NG_W, C_TEXT, ph.number[0] ? ph.number : "No number");
+        if (ph.call == PH_ACTIVE) {
+            snprintf(t, sizeof t, "%u:%u%u", s / 60, s / 10 % 6, s % 10);
+        } else {
+            strlcpy(t, in ? "is calling" : ph.call == PH_RINGING ? "Ringing..."
+                                                                 : "Calling...",
+                    sizeof t);
+        }
+        ng_text_mid(&ng_small, 0, 96, NG_W, C_ACCENT, t);
+        ng_show();
+        key = ui_key(1000);
+        if (in && (key == KEY_SEND || is_ok(key))) {
+            ph_answer();
+        } else if (key == KEY_END || key == NG_RSOFT) {
+            ph_hang_up();
+        }
+    }
+    frame("Call", "", "");
+    ng_text_mid(&ng_large, 0, 70, NG_W, C_TEXT, ph.number);
+    ng_text_mid(&ng_small, 0, 96, NG_W, C_DIM, "Call ended");
+    ng_show();
+    ui_key(1500);
+    calling = 0;
+}
+
+/* A call comes in. A program that runs stands still meanwhile, does not see
+ * the keys, and gets its picture back. */
+static void take_call(void)
+{
+    static unsigned short was[NG_W * NG_H_PX];
+
+    if (program) {
+        kill(program, SIGSTOP);
+        ioctl(ng_keys, EVIOCGRAB, 1);
+        lseek(ng_fb, 0, SEEK_SET);
+        read(ng_fb, was, sizeof was);
+    }
+    call_screen();
+    if (program) {
+        lseek(ng_fb, 0, SEEK_SET);
+        write(ng_fb, was, sizeof was);
+        ioctl(ng_keys, EVIOCGRAB, 0);
+        kill(program, SIGCONT);
+    }
+}
+
+static char digit(int key)
+{
+    static const char digits[] = "1234567890"; /* KEY_1 to KEY_0 */
+
+    return key >= KEY_1 && key <= KEY_0 ? digits[key - KEY_1] : key == KEY_NUMERIC_STAR ? '*'
+                                                            : key == KEY_NUMERIC_POUND  ? '#'
+                                                                                        : 0;
+}
+
+static void dial(char first)
+{
+    char number[PH_DIGITS + 1] = { first, 0 }, t[40];
+
+    for (;;) {
+        int n = (int)strlen(number), key;
+
+        frame("Phone", n ? "Call" : "", n ? "Clear" : "Back");
+        ng_text_mid(&ng_small, 0, 28, NG_W, C_DIM, registered() ? (ph.network[0] ? ph.network : "Network") : "No network yet");
+        if (registered() && ph.signal >= 0) {
+            snprintf(t, sizeof t, "Signal %d %% (%d dBm)", ph.signal, ph.dbm);
+            ng_text_mid(&ng_small, 0, 42, NG_W, C_DIM, t);
+        }
+        ng_rect(6, 84, NG_W - 12, 24, C_BAR);
+        ng_text_mid(&ng_large, 8, 88, NG_W - 16, C_TEXT, number);
+        ng_text_mid(&ng_small, 0, 130, NG_W, C_DIM, n ? "Send key: call" : "Type a number");
+        ng_show();
+        key = ui_key(-1);
+        if (digit(key) && n < PH_DIGITS) {
+            number[n] = digit(key);
+            number[n + 1] = 0;
+        } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_SELECT) && n) {
+            if (!registered() || ph_dial(number)) {
+                message("Phone", "No call is possible now: there is no network.");
+            } else {
+                call_screen();
+            }
+        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+            number[n - 1] = 0;
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+static void phone(void)
+{
+    dial(0);
 }
 
 /* --- files --- */
@@ -372,7 +551,7 @@ static void system_info(void)
     for (;;) {
         int total, key, percent;
 
-        key = ng_key(1000);
+        key = ui_key(1000);
         if (is_back(key)) {
             return;
         }
@@ -479,6 +658,7 @@ typedef struct Tile
 } Tile;
 
 static const Tile tiles[] = {
+    { "Phone", phone, 0x5E9, { 0x700, 0xF80, 0xF80, 0xF00, 0xE00, 0xF00, 0x780, 0x3C6, 0x1FF, 0x0FF, 0x07E, 0x01C } }, /* first of all, if there is one */
     { "Files", files, 0xFC4, { 0x000, 0x780, 0xFC0, 0xFFF, 0x801, 0xBFD, 0xBFD, 0xBFD, 0xBFD, 0x801, 0xFFF, 0x000 } },
     { "System", system_info, 0x6CF, { 0x294, 0x294, 0xFFF, 0x402, 0xDFB, 0x50A, 0x50A, 0xDFB, 0x402, 0xFFF, 0x294, 0x294 } },
     { "Tasks", tasks, 0x7E7, { 0x000, 0xCFF, 0xCFF, 0x000, 0xCFC, 0xCFC, 0x000, 0xCFF, 0xCFF, 0x000, 0xCF0, 0xCF0 } },
@@ -494,25 +674,33 @@ static const unsigned short app_icon[12] = {
 #define CELL_W 58
 #define CELL_H 58
 
+/* The telephone, the programs (NULL), then the others. */
+static const Tile *home_tile(int i, int tel, int programs)
+{
+    i -= tel;
+    return i < 0 ? &tiles[0] : i < programs ? NULL
+                                            : &tiles[1 + i - programs];
+}
+
 static void home(void)
 {
     static List apps;
     static int at;
 
     for (;;) {
-        int n, i, j, k, first, key;
+        int n, i, j, k, first, key, tel = ph.fd >= 0;
 
         list_dir("/apps", &apps);
-        n = TILES + apps.n;
+        n = tel + apps.n + TILES - 1;
         if (at >= n) {
             at = 0;
         }
         first = at / (COLS * 3) * (COLS * 3);
-        frame("N-Gage", "Open", n > COLS * 3 ? "More" : "");
+        frame(registered() && ph.network[0] ? ph.network : "N-Gage", "Open", n > COLS * 3 ? "More" : "");
         for (i = first; i < n && i < first + COLS * 3; i++) {
-            const Tile *t = i < apps.n ? NULL : &tiles[i - apps.n]; /* programs first */
+            const Tile *t = home_tile(i, tel, apps.n);
             const unsigned short *icon = t ? t->icon : app_icon;
-            const char *name = t ? t->name : apps.name[i];
+            const char *name = t ? t->name : apps.name[i - tel];
             int x = 1 + (i - first) % COLS * CELL_W, y = TOP + 1 + (i - first) / COLS * CELL_H;
 
             if (i == at) {
@@ -529,7 +717,7 @@ static void home(void)
             ng_text_mid(&ng_small, x + 2, y + 42, CELL_W - 4, C_TEXT, name);
         }
         ng_show();
-        key = ng_key(1000); /* the time in the corner moves */
+        key = ui_key(1000); /* the time in the corner moves */
         if (key == KEY_LEFT) {
             at = at ? at - 1 : n - 1;
         } else if (key == KEY_RIGHT) {
@@ -540,14 +728,18 @@ static void home(void)
             at += COLS;
         } else if (key == NG_RSOFT) {
             at = first + COLS * 3 < n ? first + COLS * 3 : 0;
+        } else if (tel && (digit(key) || key == KEY_SEND)) {
+            dial(digit(key));
         } else if (is_ok(key)) {
-            if (at < apps.n) {
+            const Tile *t = home_tile(at, tel, apps.n);
+
+            if (t) {
+                t->open();
+            } else {
                 char path[NAME + 8];
 
-                snprintf(path, sizeof path, "/apps/%s", apps.name[at]);
+                snprintf(path, sizeof path, "/apps/%s", apps.name[at - tel]);
                 run_program(path);
-            } else {
-                tiles[at - apps.n].open();
             }
         }
     }
@@ -565,6 +757,7 @@ int main(void)
         ioctl(tty, KDSETMODE, KD_GRAPHICS);
         ioctl(tty, KDSKBMODE, K_OFF);
     }
+    ph_open();
     home();
     return 0;
 }

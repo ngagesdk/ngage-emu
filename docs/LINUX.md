@@ -198,10 +198,30 @@ update, which the cell accepts. It camps again and tells channel 2 the network
 on for almost a minute and a half of phone time without an error, which is as
 long as was tried. This was with a SIM card that asks for no PIN.
 
+Network and calls, on channel 2 (object 0x37), without the header. T is a
+transaction number, answers have the same; texts have two bytes a character,
+the high one first. Recorded from Symbian with the emulator's network:
+
+| Resource | From | Message | Is |
+| --- | --- | --- | --- |
+| 0x0A | ENOS | `T 02 00 N`, then N blocks; the first `00 L S x x n`, n characters | registration: S 0 at home, 4 searching [HYP: the others as in later Nokia phones], the network's name |
+| 0x0A | ENOS | `T 1E 64 3C` | signal: 100 percent, -60 dBm |
+| 0x01 | phone's software | `T 01 n`, n characters, `05 01 01 05 80 00 00 00 01` | dial [HYP: what the end means] |
+| 0x01 | ENOS | `T 53 C ..` | taken, as call number C |
+| 0x01 | ENOS | `T 02 C ..` | it rings at the other side |
+| 0x01 | ENOS | `T 05 C 05 n`, n characters | a call for the phone |
+| 0x01 | phone's software | `T 06 00 00`; answer `T 07 ..` | answer it |
+| 0x01 | ENOS | `T 03 C ..` | the two are connected |
+| 0x01 | phone's software | `T 08 C 85`; answers `0A`, `09` | end or reject it |
+| 0x01 | ENOS | `T 54 C 10 ..`, or `T 04 C ..` without a traffic channel | the other side ended it |
+
+The user interface (device/nglinux/ui/phone.h) uses these: it shows network and
+signal, dials, and takes calls, also while a program runs.
+
 Open:
 
-- what a phone needs on top of the messages: PIN, calls and their sound, text
-  messages, signal and battery level, and programs for them;
+- what a phone needs on top: the sound of calls and a ring tone, the PIN, text
+  messages, contacts, battery level;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only
