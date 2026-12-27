@@ -165,11 +165,43 @@ interface works as before; over a minute of phone time without an error.
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.
+- Runs its own interrupt handlers on a separate stack while an ENOS task was
+  interrupted, and holds its softirqs back until ENOS has nothing more to do.
+
+**Messages** [EMU]. `/dev/phonet` (mach-ngage/enos-phonet.c) carries PhoNet
+messages between Linux programs and ENOS, by the exports Symbian's drivers use:
+
+| Export | At | Does |
+| --- | --- | --- |
+| 1 | 0x514A183C | cancel a request |
+| 2 | 0x514A1554 | send; command 4 is a message, 0 means it was taken |
+| 3 | 0x514A1654 | ask for the next message |
+| 4 | 0x514A0A50 | register the client of a channel |
+| 5 | 0x514A14CC | close |
+| 6 | 0x514A13CC | open |
+
+ENOS has 26 channels, each a PhoNet object: 0 is 0x4B, 2 is 0x37, 5 is 0x4E,
+7 to 10 are 0x50 to 0x53, 13 is 0x39, 22 is 0x3C and 24 is 0x3E. A program
+writes the channel's number as one byte, then the message (media, receiver,
+sender, resource, 16-bit length, receiver's and sender's object, contents), and
+reads messages in the same form. The number alone opens a channel.
+
+The radio goes on with resource 0x15 on channel 10, as Symbian sends it:
+
+```
+0A  00 00 00 15 06 00 00 53 00 01 01 00
+```
+
+Then ENOS reads the SIM card, finds the emulator's cell and sends a location
+update, which the cell accepts. It camps again and tells channel 2 the network
+(resource 0x0A, 001 01), in the same bytes as in a Symbian boot. It ran
+on for almost a minute and a half of phone time without an error, which is as
+long as was tried. This was with a SIM card that asks for no PIN.
 
 Open:
 
-- PhoNet messages between Linux and ENOS: ENOS is up, but nobody tells it to
-  switch the radio on, as Symbian does. Then the SIM card and the network;
+- what a phone needs on top of the messages: PIN, calls and their sound, text
+  messages, signal and battery level, and programs for them;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only

@@ -36,7 +36,13 @@ edit(t + "boot/compressed/head.S", [("		and	r0, r0, #0xf8000000\n#ifdef CONFIG_U
       "		and	r0, r0, #0xf8000000\n#endif\n#ifdef CONFIG_USE_OF\n")])
 ENOS = "#ifdef CONFIG_NGAGE_ENOS\n	bl	enos_irq_leave\n#endif\n"
 edit(t + "kernel/entry-armv.S", [("	irq_handler from_user=0\n", "	irq_handler from_user=0\n" + ENOS),
-                                 ("	irq_handler from_user=1\n", "	irq_handler from_user=1\n" + ENOS)])
+                                 ("	irq_handler from_user=1\n", "	irq_handler from_user=1\n" + ENOS),
+                                 ("0:\n	.endif\n\n	mov_l	r0, generic_handle_arch_irq\n",
+                                  "0:\n#ifdef CONFIG_NGAGE_ENOS\n"
+                                  "	mov	r3, r1, lsr #20\n"
+                                  "	cmp	r3, #0x800		@ in one of ENOS's tasks: these run on\n"
+                                  "	ldreq	r2, =enos_linux_stack + 8192	@ top of Linux, on its IRQ stack, too\n"
+                                  "#endif\n	.endif\n\n	mov_l	r0, generic_handle_arch_irq\n")])
 # ENOS and the chip's boot ROM read the start of the flash at address 0
 edit(t + "mm/mmu.c", [("	if (md->virtual != vectors_base() && md->virtual < TASK_SIZE) {\n",
                        "	if (md->virtual != vectors_base() && md->virtual < TASK_SIZE &&\n"

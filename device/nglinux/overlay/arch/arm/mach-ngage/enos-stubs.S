@@ -59,3 +59,6 @@ enos_in_mode:
 	.balign	8
 enos_irq_stack:
 	.space	8192
+	.globl	enos_linux_stack	@ Linux's own handlers, while a task of ENOS runs
+enos_linux_stack:
+	.space	8192

@@ -21,6 +21,15 @@ static inline void enos_irq(u32 source) { }
 static inline void enos_irq_enter(void) { }
 #endif
 
+/* For ENOS, in place of the Symbian kernel's */
+struct channel;
+struct client;
+int enos_thread_write(struct channel *c, void *to, const u32 *descriptor, u32 offset);
+int enos_thread_max_length(struct channel *c, void *to);
+int enos_thread_write_number(struct channel *c, void *to, const u32 *descriptor);
+void enos_complete(struct client *client, u32 what, int error);
+int enos_phonet_init(void);
+
 int enos_in_mode(void *function, void *argument, u32 mode);
 
 #endif

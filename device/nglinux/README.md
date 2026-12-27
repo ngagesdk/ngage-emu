@@ -65,8 +65,10 @@ fonts that programs get from the kernel.
 ## With the phone's cellular software (unfinished)
 
 Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
-"Calls"). It starts, but there are no calls yet, and it has only run in the
-emulator. `build.sh` takes more lines for the kernel's configuration:
+"Calls"). In the emulator it registers with the network once a program switches
+the radio on through `/dev/phonet`. There are no calls yet, no program for it
+is included, and it has not run on a phone. `build.sh` takes more lines for the
+kernel's configuration:
 
 ```
 NGLINUX_CONFIG='CONFIG_VMSPLIT_1G=y

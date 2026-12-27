@@ -84,7 +84,7 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(0x50347000, 0x50349000, PAGES_PHYS),
 	FLASH(0x50349000, 0x503cc000, 0x349000),
 	FLASH(0x503cc000, 0x503cd000, PAGES_PHYS + 0x2000),
-	FLASH(0x503cd000, 0x50400000, 0x3cd000),
+	FLASH(0x503cd000, 0x50500000, 0x3cd000),
 	FLASH(0x51400000, 0x5146e000, 0),
 	FLASH(0x5146e000, 0x5146f000, PAGES_PHYS + 0x3000),
 	FLASH(0x5146f000, 0x51470000, 0x6f000),
@@ -330,10 +330,28 @@ void enos_irq_enter(void)
 /* From the end of every interrupt, on the stack it came on (entry-armv.S) */
 asmlinkage void enos_irq_leave(void)
 {
-	if (running && enos_in_mode(KERN_HOOK_LEAVE, NULL, IRQ_MODE) == 1) {
+	static bool inside;	/* what was interrupted is a task of ENOS's */
+
+	if (!running || enos_in_mode(KERN_HOOK_LEAVE, NULL, IRQ_MODE) != 1)
+		return;
+	if (inside) {
+		/* Comes back when ENOS goes on with that task, maybe much later. */
 		KERN_HOOK_SCHED();
 		local_irq_disable();
+		return;
 	}
+	/*
+	 * Linux's softirqs would run with interrupts on, and ENOS could start
+	 * another task on top of them. They wait until it has nothing to do.
+	 */
+	inside = true;
+	__local_bh_disable_ip(_THIS_IP_, SOFTIRQ_DISABLE_OFFSET);
+	KERN_HOOK_SCHED();
+	local_irq_disable();
+	_local_bh_enable();
+	inside = false;
+	if (!in_interrupt() && local_softirq_pending())
+		do_softirq();
 }
 
 /* Calls that Symbian's kernel makes for ENOS from a thread */
@@ -415,6 +433,8 @@ static void enos_wait(void)
 #define VARIANT_STATE	(0xd0 / 4)	/* 1 on the phone */
 #define VARIANT_VERSION	(0x10c / 4)	/* 4, 4, 4 on the phone */
 #define VARIANT_CLOCK	(0x104 / 4)
+#define VARIANT_NOTE	(0x128 / 4)
+#define VARIANT_PRODUCT	(0x138 / 4)
 #define VARIANT_FLASH	(0x118 / 4)	/* the start of the flash, for its commands */
 
 #define METHODS		96
@@ -467,6 +487,19 @@ static u32 *variant_version(u32 *result)
 	return result;
 }
 
+/* What the phone is, as text descriptors: name, name in 16 bits, type, firmware */
+static const u32 product[] = { 0x101f8c19, 0x50418bcc, 0x50418b98, 0x50418be0, 0x50418b70 };
+
+static const u32 *variant_product(void)
+{
+	return product;
+}
+
+/* The kernel notes a number of ENOS's, for a driver that is not here. */
+static void variant_note(void)
+{
+}
+
 /* Start */
 
 static const struct {
@@ -476,15 +509,20 @@ static const struct {
 	{ 7, enos_queue },
 	{ 29, enos_bind },
 	{ 30, enos_bind },
+	{ 64, enos_complete },
 	{ 84, enos_disable },
 	{ 103, enos_chunk_new },
 	{ 112, enos_enable },
+	{ 144, enos_thread_max_length },
 	{ 262, enos_fault },
 	{ 474, enos_wait },
+	{ 478, enos_thread_write },
+	{ 479, enos_thread_write_number },
+	{ 480, enos_thread_write_number },
 };
 
 /* These have no replacement yet. */
-static const u16 missing[] __initconst = { 8, 64, 144, 261, 434, 459, 478, 479, 480 };
+static const u16 missing[] __initconst = { 8, 261, 434, 459 };
 
 /* The kernel counts here who needs which clock. All of them run anyway. */
 static void variant_clock(void *this, u32 clock, u32 on)
@@ -540,6 +578,8 @@ static int __init enos_start(void)
 	vtables[0][VARIANT_GET] = (u32)variant_get;
 	vtables[0][VARIANT_ONE] = (u32)variant_one;
 	vtables[0][VARIANT_CLOCK] = (u32)variant_clock;
+	vtables[0][VARIANT_NOTE] = (u32)variant_note;
+	vtables[0][VARIANT_PRODUCT] = (u32)variant_product;
 	vtables[0][VARIANT_STATE] = (u32)variant_one;
 	flash = ioremap(0, 0x10000);
 	vtables[0][VARIANT_FLASH] = (u32)variant_flash;
@@ -559,6 +599,6 @@ static int __init enos_start(void)
 	local_irq_save(flags);
 	running = KERN_HOOK_ENTER && KERN_HOOK_LEAVE && KERN_HOOK_SCHED;
 	local_irq_restore(flags);
-	return 0;
+	return enos_phonet_init();
 }
 late_initcall(enos_start);
