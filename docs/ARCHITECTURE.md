@@ -234,8 +234,9 @@ interpreter's 24 s (i5-8250U).
 
 There is a third back half, for the Hitachi SH-4, meant for a port to the Sega
 Dreamcast. No such port exists yet, and the back half has not run on a real
-SH-4 or been built with a compiler for one: so far its code has run in a
-simulator (BUILD.md, "The SH-4 JIT"). It differs from the other two in this:
+SH-4: so far it has run in a simulator and, built for Linux on SH-4, in QEMU
+(BUILD.md, "The SH-4 JIT"). What it uses on KallistiOS (arm_jit_mem.c) has not
+been built. It differs from the other two in this:
 
 - Nine of the phone's registers are in host registers (r0-r7 and r13), the
   others stay in memory. `JitState.left` stays there too and has 32 bits;

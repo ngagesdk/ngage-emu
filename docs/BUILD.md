@@ -58,6 +58,18 @@ build-sh4/ngcore-tests
 python tests/sh4check.py --qemu qemu-system-sh4 --sim build-sh4/sh4check
 ```
 
+The core and its tests also build for Linux on SH-4 and run in QEMU's user mode, here with Debian's packages `gcc-sh4-linux-gnu`, `libc6-dev-sh4-cross` and `qemu-user`. The core needs nothing but the C library, so no CMake is needed:
+
+```sh
+mkdir sh4
+sh4-linux-gnu-gcc -std=c99 -O0 -Isrc/core -c src/core/c55x.c -o sh4/c55x.o
+sh4-linux-gnu-gcc -std=c99 -O2 -static -Isrc/core tests/lockstep.c \
+  $(ls src/core/*.c | grep -v 'c55x\.c') sh4/c55x.o -lm -o sh4/nglockstep
+qemu-sh4 sh4/nglockstep <data folder>/FLASH.BIN --cycles 30000000
+```
+
+`c55x.c`, the audio DSP, is built by itself because GCC 16 did not get done with it at `-O2` within three minutes. QEMU does not model the caches, so it cannot show a missing flush of the instruction cache.
+
 ## Windows clang-cl build
 
 clang-cl is generally faster than MSVC `cl`. Install the `C++ Clang tools for Windows` Visual Studio component, open a developer prompt, and run:
