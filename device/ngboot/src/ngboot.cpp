@@ -1,0 +1,165 @@
+// ngboot.exe: starts another system from the memory card, with Symbian as the
+// boot loader. It loads E:\ngboot\image.bin into memory and a driver from the
+// card that hands the processor to it (ngboot_k.c). Nothing is written to the
+// phone's flash; switching the phone off and on brings Symbian back.
+//
+// The log, E:\ngboot\log.txt, ends with "starting" if the image was started.
+#include <e32base.h>
+#include <e32std.h>
+#include <f32file.h>
+
+extern "C" {
+#include "ngboot_shared.h"
+}
+#include "ngboot_dll_image.h"
+#include "ngboot_ldd_image.h"
+
+/* The SDK's _LIT says "const static"; static belongs first. */
+#undef _LIT
+#define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
+
+_LIT(KLogFile, "E:\\ngboot\\log.txt");
+_LIT(KImageFile, "E:\\ngboot\\image.bin");
+_LIT(KLibs, "E:\\System\\Libs\\");
+_LIT(KLddFile, "E:\\System\\Libs\\NGBOOT.LDD");
+_LIT(KDllFile, "E:\\System\\Libs\\NGBOOTK.DLL");
+_LIT(KChunk, "NGBOOTIMAGE");
+
+static RFs gFs;
+static RFile gLog;
+
+static void Log(TRefByValue<const TDesC8> aFmt, ...)
+{
+    VA_LIST list;
+    VA_START(list, aFmt);
+    TBuf8<256> b;
+    b.FormatList(aFmt, list);
+    b.Append(_L8("\r\n"));
+    gLog.Write(b);
+    gLog.Flush();
+}
+
+static TUint32 Rd32(const TUint8 *p)
+{
+    return p[0] | (p[1] << 8) | (p[2] << 16) | ((TUint32)p[3] << 24);
+}
+
+static void Wr32(TUint8 *p, TUint32 v)
+{
+    p[0] = (TUint8)v;
+    p[1] = (TUint8)(v >> 8);
+    p[2] = (TUint8)(v >> 16);
+    p[3] = (TUint8)(v >> 24);
+}
+
+static TInt WriteFile(const TDesC &aPath, const TDesC8 &aData)
+{
+    RFile f;
+    gFs.MkDirAll(KLibs);
+    TInt r = f.Replace(gFs, aPath, EFileWrite);
+    if (r == KErrNone) {
+        r = f.Write(aData);
+        f.Close();
+    }
+    return r;
+}
+
+// Writes the driver to the card with the request patched in.
+static TInt WriteDriver(TUint32 aChunk, TUint32 aPages)
+{
+    HBufC8 *ldd = HBufC8::New(sizeof ngboot_ldd);
+    if (!ldd) {
+        return KErrNoMemory;
+    }
+    TPtr8 p = ldd->Des();
+    p.Copy(ngboot_ldd, sizeof ngboot_ldd);
+    TUint8 *d = (TUint8 *)p.Ptr();
+    TUint32 codeSize = Rd32(d + 0x30), codeOff = Rd32(d + 0x64), slot = 0, sum = 0, o;
+    for (o = codeOff; o + sizeof(NgBootRequest) <= codeOff + codeSize && !slot; o += 4) {
+        if (Rd32(d + o) == NGBOOT_SLOT_MAGIC) {
+            slot = o;
+        }
+    }
+    if (!slot) {
+        delete ldd;
+        return KErrCorrupt;
+    }
+    Wr32(d + slot + 4, aChunk);
+    Wr32(d + slot + 8, aPages);
+    for (o = codeOff; o + 4 <= codeOff + codeSize; o += 4) { // iCheckSumCode: sum of the code's words
+        sum += Rd32(d + o);
+    }
+    Wr32(d + 0x18, sum);
+    TInt r = WriteFile(KLddFile, p);
+    delete ldd;
+    return r;
+}
+
+static TInt Run()
+{
+    RFile f;
+    RChunk c;
+    TInt size = 0;
+    TInt r = f.Open(gFs, KImageFile, EFileRead | EFileShareAny);
+    if (r != KErrNone) {
+        Log(_L8("E:\\ngboot\\image.bin: %d"), r);
+        return r;
+    }
+    f.Size(size);
+    TUint32 pages = ((TUint32)size + NGBOOT_PAGE - 1) / NGBOOT_PAGE;
+    Log(_L8("image: %d bytes, %d pages"), size, pages);
+    if (!pages || pages > NGBOOT_MAX_PAGES) {
+        Log(_L8("at most %d pages"), NGBOOT_MAX_PAGES);
+        f.Close();
+        return KErrTooBig;
+    }
+    r = c.CreateGlobal(KChunk, (TInt)(pages * NGBOOT_PAGE), (TInt)(pages * NGBOOT_PAGE));
+    if (r != KErrNone) {
+        Log(_L8("chunk: %d"), r);
+        f.Close();
+        return r;
+    }
+    Mem::FillZ(c.Base(), (TInt)(pages * NGBOOT_PAGE));
+    TPtr8 to(c.Base(), size);
+    r = f.Read(to, size);
+    f.Close();
+    if (r == KErrNone && to.Length() != size) {
+        r = KErrEof;
+    }
+    if (r == KErrNone) {
+        r = WriteFile(KDllFile, TPtrC8(ngboot_dll, sizeof ngboot_dll));
+    }
+    if (r == KErrNone) {
+        r = WriteDriver((TUint32)c.Base(), pages);
+    }
+    if (r != KErrNone) {
+        Log(_L8("preparing: %d"), r);
+        c.Close();
+        return r;
+    }
+    Log(_L8("starting, image at %08x"), (TUint32)c.Base());
+    gLog.Close(); // the card must be at rest when Symbian stops
+    User::After(2000000);
+    r = User::LoadLogicalDevice(KLddFile);
+    gLog.Open(gFs, KLogFile, EFileWrite | EFileShareAny);
+    TInt end = 0;
+    gLog.Seek(ESeekEnd, end);
+    Log(_L8("still here, LoadLogicalDevice: %d"), r);
+    c.Close();
+    return r;
+}
+
+GLDEF_C TInt E32Main()
+{
+    TInt r = gFs.Connect();
+    if (r != KErrNone) {
+        return r;
+    }
+    r = gLog.Replace(gFs, KLogFile, EFileWrite | EFileShareAny);
+    if (r == KErrNone) {
+        r = Run();
+        gLog.Close();
+    }
+    gFs.Close();
+    return r;
+}

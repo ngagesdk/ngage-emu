@@ -1,0 +1,56 @@
+# ngboot
+
+Starts another system on an N-Gage (NEM-4) from the memory card, with Symbian
+as the boot loader. It is the first step towards Linux on the phone
+(docs/LINUX.md). **Nothing is written to the phone's flash**: switching the
+phone off and on brings Symbian back.
+
+**Tested in the emulator only, not on a phone yet.**
+
+## How it works
+
+1. `ngboot.exe` loads `E:\ngboot\image.bin` (at most 720 pages, 2.8 MB) into a
+   global chunk, writes its driver to the card's `E:\System\Libs\`, closes its
+   log, waits 2 s so that the card is at rest, and loads the driver. The
+   driver is built like ngpeek's (device/ngpeek), so the kernel calls
+   `ngbootk.dll` in supervisor mode.
+2. That turns interrupts off, stops the DMA channels, and copies a small
+   routine to the on-chip RAM (0x0C004000), which it maps at its physical
+   address.
+3. The routine cleans the D-cache, turns MMU and caches off, looks up the
+   physical page of each of the image's pages, and sorts them to 0x0A008000 by
+   swapping, since they may lie in one another's place.
+4. It jumps there with r0 = 0, r1 = 0xFFFFFFFF, r2 = 0, MMU and caches off and
+   interrupts masked, as the ARM Linux boot protocol asks of a boot loader. A
+   kernel needs its device tree appended.
+
+Symbian is gone from then on. The UEM's watchdog runs on: the new system has
+to write 0x20 to UEM register 0x12, in an 8-bit frame, more often than every
+36 s, or the phone switches off.
+
+It stops without doing anything if the image is missing or too large; see
+`E:\ngboot\log.txt`. A log that ends with "starting" means the image was
+started.
+
+## The test system
+
+`payload/` is a small program to put in the kernel's place. It checks its own
+1.2 MB for pages in the wrong place, tests the rest of the SDRAM, shows color
+bars, and feeds the watchdog. The strip at the bottom of the screen is green
+if all was well and red if not, and turns black from the left, two columns a
+second. The same is reported in words over the FBUS port. It knows the NEM-4's
+screen and bus clock only.
+
+## Build and run
+
+```
+cmake --preset ngage-release
+cmake --build out/build/ngage-release
+python payload/build.py out/payload
+```
+
+In the emulator, with a card folder that has the image at `ngboot\image.bin`:
+
+```
+ngage-emu run --fbus --app out\build\ngage-release\ngboot.exe card
+```
