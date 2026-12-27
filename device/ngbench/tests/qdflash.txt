@@ -1,0 +1,8 @@
+# ngbench: line fills from an N-Gage QD's (RH-29) flash chips, for
+# HARDWARE.md, "N-Gage QD (RH-29)". ROM 0x50100000 is in the first chip,
+# 0x50F00000 and 0x51000000 in the second, 0x51300000 at the first one's top.
+c0_ldr 1 1000 r0=50100000 :: :: .rept 16; ldr r1, [r0], #16; .endr; bic r0, r0, #0x8000
+c1_ldr 1 1000 r0=50F00000 :: :: .rept 16; ldr r1, [r0], #16; .endr; bic r0, r0, #0x8000
+c1_ldm4 1 1000 r0=50F00000 :: :: .rept 16; ldmia r0!, {r1-r4}; .endr; bic r0, r0, #0x8000
+c1_far 1 1000 r0=51000000 :: :: .rept 16; ldr r1, [r0], #256; .endr; bic r0, r0, #0x8000
+c0top_ldr 1 1000 r0=51300000 :: :: .rept 16; ldr r1, [r0], #16; .endr; bic r0, r0, #0x8000

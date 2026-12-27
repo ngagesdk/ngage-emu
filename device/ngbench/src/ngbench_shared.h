@@ -43,6 +43,7 @@ typedef struct NgBenchHeader
     unsigned int dpll;    /* MCU DPLL control */
     unsigned int control; /* CP15 control */
     unsigned int cpsr;    /* processor mode the driver ran in */
+    unsigned int clock;   /* the clock control register: the CPU's cycles to a tick of timer 0 */
 } NgBenchHeader;
 
 typedef struct NgBenchJob

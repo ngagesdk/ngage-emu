@@ -34,7 +34,8 @@
 // each, interleaved, timing every run with timer 0 (26 MHz), and finally once
 // with 1 iteration for the registers. One iteration of the loop takes
 //   (min ticks(2 iters) - min ticks(iters)) / iters
-// timer ticks; with the CPU at 104 MHz a tick is 4 cycles. results.txt has,
+// timer ticks; a tick is as many cycles as bits 15-19 of the clock control
+// register plus 1 say, which the log shows: 4 on a NEM-4, 3 on a QD. results.txt has,
 // for each test, the six tick counts and the registers and CPSR after the
 // single iteration.
 //
@@ -73,10 +74,15 @@ _LIT(KBenchFile, "E:\\ngbench\\bench.txt");
 _LIT(KRamDir, "D:\\ngbench\\");
 _LIT(KRamLogFile, "D:\\ngbench\\results.txt");
 _LIT(KRamBenchFile, "D:\\ngbench\\bench.txt");
-_LIT(KLddDir, "C:\\System\\Libs\\");
-_LIT(KLddFile, "C:\\System\\Libs\\NGBENCH.LDD");
+// The driver goes to the memory card too, so that nothing is written to the
+// phone's flash (C:); without a card to C:.
+_LIT(KLddDir, "E:\\System\\Libs\\");
+_LIT(KLddFile, "E:\\System\\Libs\\NGBENCH.LDD");
+_LIT(KDllFile, "E:\\System\\Libs\\NGBENCHK.DLL");
+_LIT(KFlashLddDir, "C:\\System\\Libs\\");
+_LIT(KFlashLddFile, "C:\\System\\Libs\\NGBENCH.LDD");
+_LIT(KFlashDllFile, "C:\\System\\Libs\\NGBENCHK.DLL");
 _LIT(KLddName, "NGBENCH");
-_LIT(KDllFile, "C:\\System\\Libs\\NGBENCHK.DLL");
 _LIT(KChunkName, "NGBENCHCHUNK");
 
 static const TInt KMaxWords = 768; // setup or body words per test
@@ -301,7 +307,7 @@ static TInt WriteImage(const TDesC &aPath, const TDesC8 &aImage)
             return KErrNone;
         }
     }
-    gFs.MkDirAll(KLddDir);
+    gFs.MkDirAll(gOnRam ? KFlashLddDir() : KLddDir());
     TInt r = f.Replace(gFs, aPath, EFileWrite);
     if (r == KErrNone) {
         r = f.Write(aImage);
@@ -339,12 +345,12 @@ static TInt RunJobs(TUint32 aHeader, TUint32 aFirst, TUint32 aCount)
         sum += Rd32(d + o);
     }
     Wr32(d + 0x18, sum);
-    TInt r = WriteImage(KLddFile, p);
+    TInt r = WriteImage(gOnRam ? KFlashLddFile() : KLddFile(), p);
     delete ldd;
     if (r != KErrNone) {
         return r;
     }
-    r = User::LoadLogicalDevice(KLddFile);
+    r = User::LoadLogicalDevice(gOnRam ? KFlashLddFile() : KLddFile());
     if (r == KErrNone) {
         User::FreeLogicalDevice(KLddName);
         return KErrGeneral;
@@ -477,7 +483,7 @@ static TInt Run()
     f.Read(tp);
     f.Close();
 
-    r = WriteImage(KDllFile, TPtrC8(ngbench_dll, sizeof ngbench_dll));
+    r = WriteImage(gOnRam ? KFlashDllFile() : KDllFile(), TPtrC8(ngbench_dll, sizeof ngbench_dll));
     if (r != KErrNone) {
         Log(_L8("writing the driver DLL: %d"), r);
         delete text;
@@ -587,8 +593,8 @@ static TInt Run()
             break;
         }
         if (tests == 0) {
-            Log(_L8("timer0 reload %08x, MCU DPLL %04x, CP15 control %08x, cpsr %08x"), h->reload, h->dpll,
-                h->control, h->cpsr);
+            Log(_L8("timer0 reload %08x, MCU DPLL %04x, CP15 control %08x, cpsr %08x, clock %08x"), h->reload, h->dpll,
+                h->control, h->cpsr, h->clock);
         }
         TUint32 period = h->reload ? h->reload : 1;
         for (TInt s = 0; s < runs; s++) {

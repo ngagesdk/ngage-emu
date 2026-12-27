@@ -92,6 +92,7 @@ void *ngbench_kernel(const volatile NgBenchRequest *req)
         h->dpll = *(volatile const unsigned short *)NGBENCH_MCU_DPLL;
         h->control = read_control();
         h->cpsr = cpsr;
+        h->clock = *(volatile const u32 *)NGBENCH_CLOCK;
     }
     write_dacr(dacr);
     write_cpsr_c(cpsr);

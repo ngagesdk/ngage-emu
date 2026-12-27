@@ -15,7 +15,9 @@ returns its results through a global chunk instead of a timing channel.
    test's values, runs the setup code, then loops the body (copied
    `copies` times) `iters` times, and finally stores r0-r12 and the CPSR.
    `User::IMB_Range` makes the code visible to instruction fetches.
-2. It loads the driver (`NGBENCH.LDD`, which imports `NGBENCHK.DLL`). The
+2. It loads the driver (`NGBENCH.LDD`, which imports `NGBENCHK.DLL`), which it
+   puts on the memory card, so that nothing is written to the phone's flash;
+   without a card it goes to `C:`. The
    kernel calls the driver's factory function in supervisor mode (it runs
    in undefined mode, CPSR `0x1B`). For each job the DLL turns interrupts
    off, opens every domain, reads timer 0's counter (26 MHz, counting
@@ -29,12 +31,14 @@ returns its results through a global chunk instead of a timing channel.
    lines).
 
 One loop iteration takes `(min ticks(2 iters) - min ticks(iters)) / iters`
-timer ticks, so the setup and the call cancel out. With the CPU at 104 MHz
-(MCU DPLL `0x2213`, which the log shows) a tick is 4 cycles; a loop of 32
+timer ticks, so the setup and the call cancel out. A tick is as many cycles as
+bits 15 to 19 of the clock control register plus 1, which the log shows and
+`analyse.py` goes by: 4 on a NEM-4 and 3 on an N-Gage QD, both at 104 MHz
+(MCU DPLL `0x2213`). A loop of 32
 NOPs measures 36.00 cycles per iteration (32 + SUBS + a taken BNE).
 
 Most tests write nothing to hardware but the kernel's spare timers. The
-exceptions: `--speeds` writes the DPLL and the clock register for any test; `clock.txt` writes the CPU's DPLL and the clock register, up to
+exceptions: `flashid.txt` writes the ID command to the flash chips; `--speeds` writes the DPLL and the clock register for any test; `clock.txt` writes the CPU's DPLL and the clock register, up to
 an overclock of 156 MHz, and puts them back; `adc.txt` and `volt.txt` start conversions, and
 `volt.txt` writes UEM register 0x09 as the firmware does;
 `hold.txt` keeps such clocks for up to 30 seconds;
@@ -105,6 +109,11 @@ docs/HARDWARE.md ("CPU and memory timing"): instructions in `cpu` to `cpu3`,
 the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction forms and the D-cache's replacement; `timers.txt`, `timers2.txt` and `timers3.txt` the ASIC's timers. `cpu11` has MRC and TLB
 misses, `cpu12` memory without the caches, `cpu13` what the D-cache holds (with DMA too) and how the TLBs and caches replace entries, `cpu14` more on that, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
 CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma3` the DMA controller (`dma2` was wrong, see its comment). All have been run on a phone.
+
+All but `flashid` and the lists that change clocks or voltages also ran on an
+N-Gage QD. `cpu7` calls a function in the ROM by its address: for the QD with
+V4.60 or V4.10 use 0x5032251C in place of 0x50328428. `qdregs` and `qdflash`
+are for the QD only.
 
 The memory card's tests are C (`mmcbench.c`), one operation to a test;
 `mkmmc.py` compiles them into a list for `mkbench.py`. `reads` and `clocks`
