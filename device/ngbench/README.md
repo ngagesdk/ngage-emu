@@ -110,8 +110,9 @@ the memory system in `cpu4` to `cpu8`; `cpu9` and `cpu10` further instruction fo
 misses, `cpu12` memory without the caches, `cpu13` what the D-cache holds (with DMA too) and how the TLBs and caches replace entries, `cpu14` more on that, `periph` peripheral writes, `bus` when the core goes on after one (for `--speeds`, at several dividers), `clock` what follows the
 CPU's clock, `hold` whether the phone is stable at other clocks, `adc` and `volt` the UEM's converter and `dma3` the DMA controller (`dma2` was wrong, see its comment). All have been run on a phone. `dma4`, the DMA controller's steps and widths, ran on an N-Gage QD only.
 
-All but `flashid` and the lists that change clocks or voltages also ran on an
-N-Gage QD. `cpu7` calls a function in the ROM by its address: for the QD with
+All but `flashid`, `watchdog` and the lists that change clocks or voltages also
+ran on an N-Gage QD. With V4.10 the memory controller is at 0x59A00000 in place
+of 0x59E00000: `memctl_ldr` in `cpu2` restarts or hangs the phone otherwise. `cpu7` calls a function in the ROM by its address: for the QD with
 V4.60 or V4.10 use 0x5032251C in place of 0x50328428. `qdregs` and `qdflash`
 are for the QD only.
 

@@ -2077,8 +2077,11 @@ the power key are in one matrix, the rocker too:
 
 ### Timing against the NEM-4 (ngbench)
 
-[DEV] All lists of device/ngbench/tests ran but `flashid` and those that change
-clocks or voltages (`speeds`, `busspeeds`, `volt`, `clock`, `hold`). No test's
+[DEV] All lists of device/ngbench/tests ran but `flashid`, `watchdog`, which
+switches the phone off, and those that change clocks or voltages (`speeds`,
+`busspeeds`, `volt`, `clock`, `hold`). V4.10 maps the memory controller at
+virtual 0x59A00000, not at 0x59E00000, and `flashtype` tells nothing there: its
+address holds something else. No test's
 registers or flags, and no instruction's cycles, differ from the NEM-4's. SDRAM,
 write buffer and caches take the same time. These differ:
 
