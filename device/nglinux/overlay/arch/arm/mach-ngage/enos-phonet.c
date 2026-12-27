@@ -8,7 +8,8 @@
  * channel's number, then the message as ENOS has it (media, receiver, sender,
  * resource, 16-bit little-endian length, then as many bytes, the first two
  * the receiver's and the sender's object). The first write to a channel opens
- * it; one of the number alone does only that.
+ * it; one of the number alone does only that. Channel 20, sound, has
+ * /dev/sound.
  */
 #include <linux/fs.h>
 #include <linux/kernel.h>
@@ -33,6 +34,7 @@
 #define SEND_MESSAGE	4
 #define FOR_MESSAGE	0	/* what a request waits for */
 #define CHANNELS	26
+#define SOUND		20
 #define LONGEST		1024
 #define WAITING		256	/* messages, then the oldest go */
 
@@ -127,7 +129,9 @@ void enos_complete(struct client *client, u32 what, int error)
 	client->request[what] = 0;
 	if (what != FOR_MESSAGE)
 		return;
-	if (error) {
+	if (!error && c->number == SOUND) {
+		enos_sound_message(c->data, c->got);
+	} else if (error) {
 		pr_warn("phonet: channel %u: error %d\n", c->number, error);
 	} else {
 		m = kmalloc(sizeof(*m) + 1 + c->got, GFP_KERNEL);
@@ -172,11 +176,27 @@ static struct channel *enos_channel(u32 n)
 	return c;
 }
 
-static ssize_t phonet_write(struct file *f, const char __user *from, size_t n, loff_t *at)
+/* A whole message, aligned; none to open the channel alone */
+int enos_send(u32 channel, const void *message, u32 n)
 {
-	u32 descriptor[2];
+	u32 descriptor[2] = { n | 1 << 28, (u32)message };
 	struct channel *c;
 	int result = 0;
+
+	mutex_lock(&lock);
+	c = enos_channel(channel);
+	if (!c)
+		result = -ENOMEM;
+	else if (n)
+		result = ENOS_SEND(&c->handle, SEND_MESSAGE, descriptor) ? -EIO : 0;
+	mutex_unlock(&lock);
+	return result;
+}
+
+static ssize_t phonet_write(struct file *f, const char __user *from, size_t n, loff_t *at)
+{
+	int result;
+	u32 channel;
 	u8 *data;
 
 	if (!n || n > 1 + LONGEST)
@@ -185,21 +205,13 @@ static ssize_t phonet_write(struct file *f, const char __user *from, size_t n, l
 	if (IS_ERR(data))
 		return PTR_ERR(data);
 	/* The number, then a whole message */
-	if (data[0] >= CHANNELS || (n > 1 && (n < 9 || n != 7 + (data[5] | data[6] << 8)))) {
+	channel = data[0];
+	if (channel >= CHANNELS || channel == SOUND || (n > 1 && (n < 9 || n != 7 + (data[5] | data[6] << 8)))) {
 		kfree(data);
 		return -EINVAL;
 	}
-	mutex_lock(&lock);
-	c = enos_channel(data[0]);
-	if (!c) {
-		result = -ENOMEM;
-	} else if (n > 1) {
-		memmove(data, data + 1, n - 1);	/* ENOS wants it aligned */
-		descriptor[0] = (n - 1) | 1 << 28;
-		descriptor[1] = (u32)data;
-		result = ENOS_SEND(&c->handle, SEND_MESSAGE, descriptor) ? -EIO : 0;
-	}
-	mutex_unlock(&lock);
+	memmove(data, data + 1, n - 1);	/* ENOS wants it aligned */
+	result = enos_send(channel, data, n - 1);
 	kfree(data);
 	return result ? result : n;
 }

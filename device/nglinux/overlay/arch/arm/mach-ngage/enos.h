@@ -30,6 +30,11 @@ int enos_thread_write_number(struct channel *c, void *to, const u32 *descriptor)
 void enos_complete(struct client *client, u32 what, int error);
 int enos_phonet_init(void);
 
+/* A message without its channel; for enos-sound.c */
+int enos_send(u32 channel, const void *message, u32 n);
+void enos_sound_message(const u8 *message, u32 n);
+int enos_sound_init(void);
+
 int enos_in_mode(void *function, void *argument, u32 mode);
 
 #endif

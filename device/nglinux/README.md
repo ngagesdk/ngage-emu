@@ -56,7 +56,7 @@ example. Programs use the kernel's nolibc, not a full C library.
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `ring.h` its ring tone, `ng.h` for all programs |
 | `apps/` | programs |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -68,8 +68,9 @@ Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
 "Calls"). The user interface then is a telephone as well: signal bars and the
 network's name on top, a Phone tile, and the Send key or a digit on the home
 screen to dial. A call that comes in shows over whatever is on the screen; a
-program that runs stands still until it is over. There is no sound yet, no ring
-tone, no PIN entry and no text messages. It has run in the emulator only. `build.sh` takes more lines for the
+program that runs stands still until it is over. The phone rings with a tune of
+its own (`ui/ring.h`), and programs can play samples through `/dev/sound`. There is
+no PIN entry yet, no volume setting and no text messages. It has run in the emulator only. `build.sh` takes more lines for the
 kernel's configuration:
 
 ```

@@ -34,7 +34,9 @@ static struct
 
 #define PH_CALL    0x01 /* resources */
 #define PH_NETWORK 0x0A
+#define PH_AUDIO   0x0B
 #define PH_POWER   0x15
+#define PH_TONE    0x1F
 
 /* A request: the transaction number is put in at the front. */
 static int ph_send(int channel, int object, int resource, const unsigned char *m, int n)
@@ -108,6 +110,18 @@ static int ph_dial(const char *number)
     return 0;
 }
 
+/* The sound of a call that was answered here, as Symbian asks ENOS's audio
+ * server for it [HYP: two volumes; one for a call made here is not needed]. */
+static void ph_sound(void)
+{
+    static const unsigned char m[3][4] = { { 0x19, 0x02, 0x04, 0x02 }, { 0x19, 0x02, 0x04, 0x00 }, { 0x19, 0x02, 0x05, 0x05 } };
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        ph_send(5, 0x4E, PH_AUDIO, m[i], sizeof m[i]);
+    }
+}
+
 static void ph_answer(void)
 {
     static const unsigned char m[] = { 0x06, 0x00, 0x00 };
@@ -122,6 +136,20 @@ static void ph_hang_up(void)
 
     m[1] = (unsigned char)ph.id;
     ph_call_send(m, sizeof m);
+}
+
+/* The sound of ringing at the other side, on or off: 425 Hz, one second of
+ * every five, from ENOS's tone server. The message is Symbian's. */
+static void ph_ringing(int on)
+{
+    static const unsigned char start[] = { 0x01, 0x7F, 0xFD, 0x0D, 0xFF, 0x50, 0xF0, 0x03, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x01, 0x02, 0xFF, 0x00, 0x18, 0x00, 0x11, 0x00, 0x11, 0x06, 0x05, 0xFF, 0x4E, 0x64, 0x40, 0x64, 0x40, 0x64, 0x40, 0x64, 0x40, 0x64, 0x06, 0x0B };
+    static const unsigned char stop[] = { 0x04, 0x00, 0x00, 0x00 };
+    static int is;
+
+    if (on != is) {
+        ph_send(5, 0x4E, PH_TONE, on ? start : stop, on ? (int)sizeof start : (int)sizeof stop);
+        is = on;
+    }
 }
 
 static void ph_network(const unsigned char *m, int n)
@@ -158,8 +186,10 @@ static void ph_event(const unsigned char *m, int n)
             ph.call = PH_RINGING;
         }
         break;
+    case 0x07: /* answered here; 03 follows */
+        ph_sound();
+        /* fall through */
     case 0x03: /* the two are connected */
-    case 0x07: /* answered here, a little earlier */
         if (ph.call != PH_ACTIVE) {
             ph.call = PH_ACTIVE;
             ph.since = ng_ms();
@@ -174,6 +204,7 @@ static void ph_event(const unsigned char *m, int n)
     default:
         break;
     }
+    ph_ringing(ph.call == PH_RINGING);
 }
 
 /* Takes what has arrived; returns whether something changed. */

@@ -599,6 +599,7 @@ static int __init enos_start(void)
 	local_irq_save(flags);
 	running = KERN_HOOK_ENTER && KERN_HOOK_LEAVE && KERN_HOOK_SCHED;
 	local_irq_restore(flags);
-	return enos_phonet_init();
+	i = enos_sound_init();
+	return i ? i : enos_phonet_init();
 }
 late_initcall(enos_start);

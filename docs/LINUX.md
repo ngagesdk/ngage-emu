@@ -218,10 +218,30 @@ the high one first. Recorded from Symbian with the emulator's network:
 The user interface (device/nglinux/ui/phone.h) uses these: it shows network and
 signal, dials, and takes calls, also while a program runs.
 
+**Sound** [EMU]. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
+channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
+between channel 20 (object 0x4C, resource 0xE8) and the cellular DSP, which plays
+them: 0x20 opens a stream with the address of a buffer, 0x23 starts it, the DSP
+asks with 0x26 for each 1920 samples, 0x27 says that they are at the buffer's
+start, 0x2A closes. The buffer has to be in the first 4 MB of the SDRAM, all of it
+that the DSP sees; it is one of the kernel's variables, which are there.
+
+Around it, channel 5 (object 0x4E) has ENOS's audio server (resource 0x0B) and its
+tones (0x1F). All messages to these are Symbian's, byte by byte [HYP: what is in
+them]:
+
+- before and after a ring tone, kind and volume (0x00, 0x14, 0x04);
+- after a call was answered here, three of 0x19. ENOS opens the speech path
+  itself;
+- for a call made here, the ringing at the other side: 0x1F 0x01 starts 425 Hz,
+  one second of five, and 0x04 ends it.
+
 Open:
 
-- what a phone needs on top: the sound of calls and a ring tone, the PIN, text
-  messages, contacts, battery level;
+- what a phone needs on top: volume keys and vibration, the PIN, text messages,
+  contacts, battery level;
+- one program at a time has `/dev/sound`: while a stopped one holds it, a call
+  does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only

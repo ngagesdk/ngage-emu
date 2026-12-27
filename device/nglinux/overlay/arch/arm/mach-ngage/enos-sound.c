@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * /dev/sound: 16-bit samples, one channel, 16000 a second, to the phone's
+ * loudspeaker. The cellular DSP plays them; ENOS passes the messages on, on
+ * channel 20 as for Symbian's ring tones. See docs/LINUX.md in ngage-emu.
+ *
+ * A write waits while more than half a second is queued. A close waits for
+ * the end of the sound, unless the program was killed.
+ */
+#include <linux/fs.h>
+#include <linux/kernel.h>
+#include <linux/kfifo.h>
+#include <linux/miscdevice.h>
+#include <linux/mutex.h>
+#include <linux/poll.h>
+#include <linux/sched.h>
+#include <linux/uaccess.h>
+#include <linux/wait.h>
+#include <linux/workqueue.h>
+
+#include <asm/cacheflush.h>
+#include <asm/memory.h>
+
+#include "enos.h"
+
+#define AUDIO		5	/* channels */
+#define STREAM		20
+#define BLOCK		(1920 * 2)	/* bytes the DSP gets at a time, 120 ms */
+#define DSP_SEES	0x0a400000	/* of the memory, only what is below this */
+#define ANSWER		msecs_to_jiffies(1000)
+
+/* The second byte of the DSP's messages; its answers are one higher */
+#define OPEN		0x20
+#define START		0x23
+#define WANTED		0x26
+#define FILLED		0x27
+#define CLOSE		0x2a
+
+/* As long as Symbian's; the samples always go to its start. */
+static u8 buffer[5600 * 2] __aligned(32);
+static DEFINE_KFIFO(queue, u8, 16384);
+static DEFINE_MUTEX(lock);
+static DECLARE_WAIT_QUEUE_HEAD(changed);
+static unsigned long in_use;
+static bool opened, wanted, closed, ending;
+
+static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n)
+{
+	u8 m[32] __aligned(4) = { 0, 0, 0, resource, n + 2, 0, 0, object };
+
+	memcpy(m + 8, text, n);
+	return enos_send(channel, m, 8 + n);
+}
+
+/* To ENOS's audio server, as Symbian sends it around a ring tone [HYP: the
+ * kind of sound, and two volumes] */
+static void sound_path(const u8 *text, u32 n)
+{
+	sound_send(AUDIO, 0x0b, 0x4e, text, n);
+}
+
+static void sound_fill(struct work_struct *w)
+{
+	static const u8 filled[] = { 0, FILLED, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
+	u32 n;
+
+	mutex_lock(&lock);
+	if (wanted && opened && !kfifo_is_empty(&queue) &&
+	    (kfifo_len(&queue) >= BLOCK || ending)) {
+		wanted = false;
+		n = kfifo_out(&queue, buffer, BLOCK);
+		memset(buffer + n, 0, BLOCK - n);
+		__cpuc_flush_dcache_area(buffer, BLOCK);
+		sound_send(STREAM, 0xe8, 0x4c, filled, sizeof(filled));
+	}
+	mutex_unlock(&lock);
+	wake_up_interruptible(&changed);
+}
+static DECLARE_WORK(fill_work, sound_fill);
+
+static void sound_started(struct work_struct *w)
+{
+	static const u8 start[] = { 0, START, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
+	static const u8 volume[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 2, 0, 0, 7, 0xff, 0xff };
+
+	mutex_lock(&lock);
+	if (opened) {
+		sound_send(STREAM, 0xe8, 0x4c, start, sizeof(start));
+		sound_path(volume, sizeof(volume));
+	}
+	mutex_unlock(&lock);
+}
+static DECLARE_WORK(start_work, sound_started);
+
+/* A message on channel 20, while ENOS delivers it: nothing is sent from here. */
+void enos_sound_message(const u8 *m, u32 n)
+{
+	if (n < 10)
+		return;
+	switch (m[9]) {
+	case OPEN + 1:
+		schedule_work(&start_work);
+		break;
+	case WANTED:
+		wanted = true;
+		schedule_work(&fill_work);
+		break;
+	case OPEN + 2:		/* the DSP wants the stream closed */
+	case START + 2:
+		closed = true;
+		wake_up_interruptible(&changed);
+		break;
+	}
+}
+
+/* With the lock held */
+static int sound_begin(void)
+{
+	static const u8 kind[] = { 0, 0, 0x0c };
+	static const u8 volume1[] = { 0, 0x14, 2, 5, 0xff, 0xff, 0xff, 1, 3, 8, 5, 0, 0, 0x10, 0xff, 0xff };
+	static const u8 volume2[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
+	u32 at = __pa(buffer), end = at + sizeof(buffer);
+	u8 open[] = { 0, OPEN, 0x82, 2, sizeof(buffer) / 2 >> 8, sizeof(buffer) / 2 & 0xff,
+		at >> 24, at >> 16, at >> 8, at, end >> 24, end >> 16, end >> 8, end, 0, 0x46 };
+
+	if (end > DSP_SEES)
+		return -ENXIO;
+	wanted = closed = false;
+	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
+		return -EIO;
+	opened = true;
+	sound_path(kind, sizeof(kind));
+	sound_path(volume1, sizeof(volume1));
+	sound_path(volume2, sizeof(volume2));
+	return 0;
+}
+
+static int sound_open(struct inode *i, struct file *f)
+{
+	if (test_and_set_bit(0, &in_use))
+		return -EBUSY;
+	kfifo_reset(&queue);
+	ending = false;
+	return 0;
+}
+
+static ssize_t sound_write(struct file *f, const char __user *from, size_t n, loff_t *at)
+{
+	unsigned int copied;
+	size_t done = 0;
+	int r;
+
+	while (done < n) {
+		mutex_lock(&lock);
+		r = opened ? 0 : sound_begin();
+		if (!r)
+			r = kfifo_from_user(&queue, from + done, n - done, &copied);
+		mutex_unlock(&lock);
+		if (r)
+			return done ? done : r;
+		done += copied;
+		schedule_work(&fill_work);
+		if (done == n)
+			break;
+		if (f->f_flags & O_NONBLOCK)
+			return done ? done : -EAGAIN;
+		if (wait_event_interruptible(changed, !kfifo_is_full(&queue) || closed))
+			return done ? done : -ERESTARTSYS;
+		if (closed)
+			return done ? done : -EPIPE;
+	}
+	return done;
+}
+
+static __poll_t sound_poll(struct file *f, poll_table *wait)
+{
+	poll_wait(f, &changed, wait);
+	return kfifo_is_full(&queue) ? 0 : EPOLLOUT;
+}
+
+static int sound_release(struct inode *i, struct file *f)
+{
+	static const u8 stop[] = { 0, CLOSE }, silent[] = { 0, 4, 5 };
+
+	if (opened && !(current->flags & PF_EXITING)) {
+		ending = true;
+		schedule_work(&fill_work);
+		/* Until the DSP asks for more than there is */
+		while (!closed && !(wanted && kfifo_is_empty(&queue)) &&
+		       wait_event_interruptible_timeout(changed,
+				closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
+			;
+	}
+	cancel_work_sync(&start_work);
+	cancel_work_sync(&fill_work);
+	mutex_lock(&lock);
+	if (opened) {
+		sound_path(silent, sizeof(silent));
+		sound_send(STREAM, 0xe8, 0x4c, stop, sizeof(stop));
+	}
+	opened = false;
+	mutex_unlock(&lock);
+	clear_bit(0, &in_use);
+	return 0;
+}
+
+static const struct file_operations sound_ops = {
+	.open = sound_open,
+	.write = sound_write,
+	.poll = sound_poll,
+	.release = sound_release,
+};
+
+static struct miscdevice sound_dev = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "sound",
+	.fops = &sound_ops,
+	.mode = 0600,
+};
+
+int __init enos_sound_init(void)
+{
+	return misc_register(&sound_dev);
+}

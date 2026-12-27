@@ -4,6 +4,7 @@
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
 #include "phone.h"
+#include "ring.h"
 #include <linux/reboot.h>
 #include <sys/utsname.h>
 
@@ -349,6 +350,11 @@ static void call_screen(void)
         }
         ng_text_mid(&ng_small, 0, 96, NG_W, C_ACCENT, t);
         ng_show();
+        if (in) {
+            ring_start();
+        } else {
+            ring_stop();
+        }
         key = ui_key(1000);
         if (in && (key == KEY_SEND || is_ok(key))) {
             ph_answer();
@@ -356,6 +362,7 @@ static void call_screen(void)
             ph_hang_up();
         }
     }
+    ring_stop();
     frame("Call", "", "");
     ng_text_mid(&ng_large, 0, 70, NG_W, C_TEXT, ph.number);
     ng_text_mid(&ng_small, 0, 96, NG_W, C_DIM, "Call ended");
