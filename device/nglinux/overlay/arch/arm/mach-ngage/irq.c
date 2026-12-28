@@ -63,6 +63,28 @@ static const struct irq_domain_ops intc_ops = {
 	.xlate	= irq_domain_xlate_onecell,
 };
 
+/*
+ * ENOS switches the interrupt of the MBUS, Nokia's accessory bus, on before it
+ * has a handler for it. After Symbian the event can be there already, and
+ * nobody would ever clear it. The phone does without that bus.
+ */
+#define MBUS_ROUNDS	1000
+#define MBUS		1	/* in group 0 */
+#define MBUS_REG(n)	(0x21c + (n) * 2)
+
+static void mbus_off(void)
+{
+	static bool told;
+
+	if (!(readw(events + EVENTS_PENDING(0)) & readw(events + EVENTS_OFF(0) + 2) & MBUS))
+		return;
+	writew(MBUS, events + EVENTS_OFF(0));
+	if (!told)
+		pr_warn("irq: MBUS off, %04x %04x %04x\n", readw(events + MBUS_REG(0)),
+			readw(events + MBUS_REG(1)), readw(events + MBUS_REG(2)));
+	told = true;
+}
+
 /* Better a restart that says why than a phone that stands still. */
 #define ROUNDS		20000
 static void intc_stuck(u32 source)
@@ -92,6 +114,8 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 			if (n) {
 				if (++rounds > ROUNDS)
 					intc_stuck(b * 32 + n - 1);
+				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && rounds == MBUS_ROUNDS)
+					mbus_off();
 				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && b * 32 + n - 1 == GROUPS)
 					ngage_power_irq();
 				if (enos_irqs[b] & BIT(n - 1))
@@ -116,7 +140,7 @@ static int __init intc_init(struct device_node *node, struct device_node *parent
 		writel(~0, intc + FIQ + BANK(b) + DISABLE);
 	}
 	/* Symbian's drivers have left theirs on, and nobody here would handle them. */
-	events = ioremap(EVENTS, 0x110);
+	events = ioremap(EVENTS, 0x240);
 	if (!events)
 		return -ENOMEM;
 	for (b = 0; b < EVENT_GROUPS; b++)

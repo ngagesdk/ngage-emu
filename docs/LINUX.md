@@ -366,10 +366,14 @@ Open:
 - on a phone it does not stay on yet. ngboot stops ENOS as it runs, and the DSP,
   which starts only once (docs/HARDWARE.md, "Cellular DSP"), slept and stayed
   asleep: ENOS restarted the phone after 6 s. `dsp_hold()` in enos.c now sends
-  it back to its start by its interrupt vectors, and the phone gets to the user
-  interface, stops there and loses its power [DEV]. [HYP] ENOS switches it off;
-  who asks for it is not known. Linux now stops where ENOS would restart the phone
-  or switch it off, and notes the reason in the on-chip RAM (uem.c), which
+  it back to its start by its interrupt vectors. With that a phone got to the
+  user interface once and stopped there; twice, after a full start of Symbian,
+  the DSP did not react [DEV]. Two events that Symbian left behind could stop
+  Linux in its interrupt handler, as nobody cleared them [DEV: read from the
+  phone afterwards]: MBUS, group 0 bit 0, which ENOS switches on before it has a
+  handler (irq.c switches it off), and the UEM's, group 2 bit 15 (keypad.c
+  masks the UEM's events until ENOS runs). Linux stops where ENOS would restart
+  the phone or switch it off, and notes the reason in the on-chip RAM (uem.c), which
   ngpeek can read afterwards if the phone kept its power. ngpeek has to read it at
   0x58004300: a physical address restarts the phone [DEV];
 - time: how late ENOS's interrupts may be when Linux holds them off.

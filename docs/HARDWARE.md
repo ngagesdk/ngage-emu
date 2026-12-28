@@ -835,7 +835,10 @@ from hw_mbus (flash 0x1B9E38), which tests bit 5 of group 2's, the MBUS
 interrupt, and reports the interrupt enabled when the bit is clear. The sleep check at 0xC2B54 takes an enabled MBUS
 interrupt as a veto, and the idle loop at 0xBD010 asks every such check
 before the phone may sleep. With the mask in the disable word the emulator
-read the MBUS interrupt as enabled and never let the phone sleep. An
+read the MBUS interrupt as enabled and never let the phone sleep. ENOS
+switches the MBUS event, group 0 bit 0, on (0x515B9D58) before it binds a
+handler to it (0x514C2560) [ROM]; one that is pending then is never cleared
+[DEV: seen when ENOS was started a second time, beside Linux]. An
 earlier attempt with the inverse seemed to stop Glimmerati from starting,
 but Glimmerati starts with it now, with the launch keys at their usual
 times and with them 0.3 G cycles later [run].
@@ -1990,6 +1993,13 @@ with reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. The DSP starts
 again when the interrupt vectors that its program uses (DSP bytes 0x800100,
 0x0C010100 for the main processor) lead it back to its loader: with that a
 phone's ENOS went on [DEV].
+
+[ROM] Its clocks: ENOS writes 0x1000 to +120008 and sets the DPLL at 0x0C148000
+to 9 x 26 MHz (0x514C1DFC), and before it starts the DSP writes 0x40 and 0x20
+to +120004, waits for bit 26 of +120020 and writes 0x10 (0x514C138C).
+[DEV] When Linux takes over from a Symbian that is on the network, the DSP does
+not come to those vectors: 30 writes to the mailbox's index (0x0C1003E8) in 3 s
+did not wake it.
 
 ENOS restarts the phone through 0x514C1138 with a reason in r0 and switches it
 off through 0x514C214C or, asked by a message (resource 0x15, byte 9 of the

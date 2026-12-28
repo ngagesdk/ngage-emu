@@ -284,11 +284,13 @@ static int keypad_probe(struct platform_device *pdev)
 		return err;
 	schedule_delayed_work(&k->work, 0);
 
-	if (!IS_ENABLED(CONFIG_NGAGE_ENOS))
-		ngage_bus_write(UEM_MASK_A, 0xffff);
+	/*
+	 * Symbian leaves its events on, and one can be there already, such as the
+	 * charger's. Nobody clears those before ENOS runs, which sets both masks.
+	 */
+	ngage_bus_write(UEM_MASK_A, 0xffff);
 	ngage_bus_write(UEM_PENDING, UEM_POWER);
-	if (!IS_ENABLED(CONFIG_NGAGE_ENOS))
-		ngage_bus_write(UEM_MASK, (u16)~UEM_POWER);
+	ngage_bus_write(UEM_MASK, (u16)~UEM_POWER);
 	writew(UEM_EVENT, k->pending + G_PENDING(2));
 	writew(UEM_EVENT, k->enables + G_ENABLE(2));
 	power_key = k;
