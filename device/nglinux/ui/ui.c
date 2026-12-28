@@ -1488,7 +1488,7 @@ static void calculator(void)
         int top = NG_H_PX - BOTTOM - buttons / columns * h;
         char b[CALC_TEXT + 8];
 
-        frame(mode ? modes[mode].name : "Calculator", modes[next[mode]].name, "Back");
+        frame(mode ? modes[mode].name : "Calc", modes[next[mode]].name, "Back");
         calc_first_text(&c, b);
         ng_text(&ng_small, NG_W - 6 - 6 * (int)strlen(b), TOP + 5, NG_W, NG_DIM, b);
         if (c.error) {
@@ -1858,7 +1858,7 @@ static void apps(void)
         }
         frame("Apps", page, "Back");
         for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
-            tile(i, at, i ? l.name[i - 1] : "Calculator", i ? NULL : ng_icon_calculator);
+            tile(i, at, i ? l.name[i - 1] : "Calc", i ? NULL : ng_icon_calculator);
         }
         ng_show();
         key = ui_key(1000);
