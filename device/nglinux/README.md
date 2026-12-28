@@ -139,7 +139,8 @@ and a file of a program's own goes to `/card`, as in `ui/store.h`.
 ## Symbian's programs
 
 `symbian/epoc.c` starts a small Symbian program with the libraries in the
-phone's flash. It is a proof of concept: no screen, keys, files or sound yet.
+phone's flash. It is a proof of concept: threads and timers work, but there is no
+screen, keys, files or sound yet.
 [docs/LINUX.md](../../docs/LINUX.md#symbians-programs) has what is missing. With
 the N-Gage toolchain, in `device/nglinux/symbian`:
 
@@ -150,7 +151,8 @@ python ../nglinux.py --app epoc.c CARD
 ```
 
 Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
-firmware V4.03, choose Epoc, and see the Log page.
+firmware V4.03, choose Epoc, and see the Log page. `threads.cpp` tests the kernel
+calls in `kernel.h`: it prints the same on Symbian (`ngage-emu run --app`).
 
 ## Files
 

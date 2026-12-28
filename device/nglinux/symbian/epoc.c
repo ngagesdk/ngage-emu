@@ -45,10 +45,7 @@ static void say(const char *f, ...)
     }
 }
 
-static u32 heap, trap_handler, calls[0x100];
-static u32 trap[64], scheduler;
-static int traps;
-static int waiting; /* the thread's request semaphore */
+static u32 calls[0x100];
 
 static void *map(u32 at, u32 size, int prot, int flags, int fd, u32 off)
 {
@@ -66,146 +63,7 @@ static void flush(u32 a, u32 b)
 }
 static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])[ordinal - 1]; }
 
-static void done(u32 *status, u32 result)
-{
-    *status = result;
-    waiting++;
-}
-
-static void ended(int why)
-{
-    int i, n = 0;
-    for (i = 0; i < 0x100; i++) {
-        n += calls[i] != 0;
-    }
-    say("the program ended with %d; it used %d different kernel calls:", why, n);
-    for (i = 0; i < 0x100; i++) {
-        if (calls[i]) {
-            say(" %x(%u)", i, calls[i]);
-        }
-    }
-    say("\n");
-    exit(0);
-}
-static void text16(const u16 *p, int n)
-{
-    char b[256];
-    int i;
-    for (i = 0; i < n && i < 255; i++) {
-        b[i] = (char)p[i];
-    }
-    b[i] = 0;
-    say("\"%s\"\n", b);
-}
-
-static void descriptor(u32 *d)
-{
-    u32 type = d[0] >> 28; /* see e32des16.h: TBufC, TPtrC, TPtr, TBuf, HBufC's pointer */
-    text16(type == 0 ? (u16 *)(d + 1) : type == 1 ? (u16 *)d[1]
-                                    : type == 2   ? (u16 *)d[2]
-                                    : type == 3   ? (u16 *)(d + 2)
-                                                  : (u16 *)(d[2] + 4),
-           (int)(d[0] & 0xfffffff));
-}
-
-static u32 upper(u32 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
-
-/* TChar::TCategory, for ASCII only */
-static u32 category(u32 c)
-{
-    if (c >= 'A' && c <= 'Z') {
-        return 0x00;
-    }
-    if (c >= 'a' && c <= 'z') {
-        return 0x01;
-    }
-    if (c >= '0' && c <= '9') {
-        return 0x40;
-    }
-    return c == ' ' ? 0x70 : c < ' ' ? 0x80
-                                     : 0x56;
-}
-
-/* What the kernel does for a call. Returns the new r0. */
-u32 __attribute__((used)) call(u32 *r, u32 swi)
-{
-    u32 old, n = swi & 0xff, *a = (u32 *)r[1];
-
-    calls[n]++;
-    switch (swi) {
-    case 0x4d: /* wait for any request */
-        if (!waiting) {
-            say("waits for ever\n");
-            ended(-1);
-        }
-        waiting--;
-        return 0;
-    case 0x4f:
-    case 0x50:
-        return upper(r[0]); /* fold, collate */
-    case 0x51:
-        return r[0] >= 'A' && r[0] <= 'Z' ? r[0] + 32 : r[0];
-    case 0x52:
-        return upper(r[0]);
-    case 0x53:
-        return category(r[0]);
-    case 0x72: /* TRAP, and its end or a leave */
-        if (traps == 64) {
-            ended(-3);
-        }
-        trap[traps++] = r[0];
-        ((u32 *)r[0])[0x48 / 4] = trap_handler;
-        return 0;
-    case 0x73:
-        return traps ? trap[--traps] : 0;
-    case 0x74:
-        return scheduler;
-    case 0x75:
-        scheduler = r[0];
-        return 0;
-    case 0x81:
-        return trap_handler;
-    case 0x6c:
-        return heap;
-    case 0x82:
-        old = trap_handler;
-        trap_handler = r[0];
-        return old;
-    case 0xc00097:
-        if (*(u32 *)r[0] == 14) {
-            descriptor((u32 *)r[1]);
-        }
-        return 0; /* RDebug::Print */
-    case 0x8d:
-        old = *(u32 *)r[0];
-        *(u32 *)r[0] = old + 1;
-        return old;
-    case 0x8e:
-        old = *(u32 *)r[0];
-        *(u32 *)r[0] = old - 1;
-        return old;
-    case 0xc0005e:
-        usleep(r[0]);
-        done((u32 *)r[1], 0);
-        return 0;
-    case 0xc00076:
-        switch (r[0] & 0xff) {
-        case 0x02:
-            done((u32 *)r[2], (u32)-1);
-            return 0; /* open a chunk: not found */
-        case 0x2d:
-            ended((int)a[1]);
-        }
-        say("request %x is missing: %x %x %x %x\n", r[0], a[0], a[1], a[2], a[3]);
-        done((u32 *)r[2], (u32)-5);
-        return 0;
-    }
-    say("kernel call %06x is missing: %x %x %x %x from %x\n", swi, r[0], r[1], r[2], r[3], r[5]);
-    ended(-2);
-    return 0;
-}
-asm(".globl entered\nentered:\n push {r0-r3,r12,lr}\n mov r0,sp\n mov r1,r12\n bl call\n add sp,sp,#4\n pop {r1-r3,r12,lr}\n bx lr\n");
-extern void entered(void);
+#include "kernel.h"
 
 static void libraries(void)
 {
@@ -257,8 +115,8 @@ static void find(char *path, int size)
 int main(int argc, char **argv)
 {
     static u8 file[1024 * 1024];
-    static char path[300];
-    u32 h[31], code, data, size, i, n, *p, end, slot, entry;
+    static char path[300], name[80];
+    u32 h[31], code, data, size, i, n, *p, end, slot;
     int fd, got = 0, k;
 
     if (argc > 1) {
@@ -287,20 +145,22 @@ int main(int argc, char **argv)
     /* Loaded where it was linked for, so there is nothing to relocate */
     slot = code + h[24];
     for (p = (u32 *)(file + h[27] + 4), i = 0; i < h[21]; i++, p += 2 + n) {
-        const char *name = (const char *)file + h[27] + p[0];
-        u32 lib = strstr(name, "100039e5") ? EUSER : 0;
+        const char *library = (const char *)file + h[27] + p[0];
+        u32 lib = strstr(library, "100039e5") ? EUSER : 0;
         n = p[1];
         for (end = 0; end < n; end++, slot += 4) {
             *(u32 *)slot = lib ? export(lib, p[2 + end]) : 0xdead0000 + p[2 + end];
         }
-        say("%s: %u imports%s\n", name, n, lib ? "" : ", not there yet");
+        say("%s: %u imports%s\n", library, n, lib ? "" : ", not there yet");
     }
     flush(code, code + size);
-    heap = (u32)map(0x00800000, 0x100000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    heap = ((u32 (*)(u32, u32))export(EUSER, 453))(heap, 0x100000); /* UserHeap::FixedHeap */
-    entry = code + h[18];
-    say("heap at %x, starting at %x\n", heap, entry);
-    n = ((u32 (*)(u32))entry)(0);
-    ended((int)n);
+    say("starting at %x\n", code + h[18]);
+    /* The process is called as on Symbian: file name, UID and a number */
+    p = (u32 *)strrchr(path, '/');
+    n = (u32)snprintf(name, sizeof name, "%s", p ? (char *)p + 1 : path);
+    if (n > 4 && n < 60) {
+        snprintf(name + n - 4, 20, "[%08x]0001", h[2]);
+    }
+    run(name, code + h[18], h[16], h[14], h[15]);
     return 0;
 }

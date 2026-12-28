@@ -421,20 +421,46 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 ## Symbian's programs
 
-Can Linux run them? Yes: a small one does, in the emulator [DEV]. A game does
-not yet.
+Can Linux run them? Yes: small ones do, with threads, in the emulator [DEV]. A
+game does not yet.
 
 A program consists of its own code and calls into Symbian's libraries, which are
 in the phone's flash at fixed addresses, ready to run. All of them reach the
 kernel through `euser.dll`, by 229 SWI instructions in one table at 0x503AC504
 (V4.03) [ROM]. So Linux needs neither the libraries nor their source, only its
-own answers to these calls. `device/nglinux/symbian/epoc.c` (300 lines) shows the
+own answers to these calls. `device/nglinux/symbian/epoc.c` shows the
 flash at its Symbian address in a process, puts branches to its own code in a
 copy of the table's page, loads the program, sets its imports and starts it.
+`kernel.h` there has the answers.
 
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
-after 12 different calls [DEV]. Emulator only, not on a phone.
+[DEV]. `threads.cpp` is for step 1 below: it prints 69 lines about threads,
+priorities, semaphores, mutexes, chunks, timers, active objects, panics and
+crashes. Symbian and Linux, both in the emulator with V4.03, print the same 69
+[DEV]; it makes 43 different calls. Emulator only, not on a phone.
+
+All threads of a program are in one Linux thread, and `kernel.h` switches
+between them with Symbian's rule: the ready thread with the highest priority
+runs. Linux's own threads would run in another order, which programs notice, and
+one cannot stop or end another. A signal every 10 ms of CPU time ends a time
+slice and a timer that is due, so a timer may be up to 10 ms late while the
+program computes (Symbian's tick is 1/64 s).
+
+What a call costs, in the emulator, whose timing is approximate [DEV]:
+
+| | Symbian | Linux |
+|---|---|---|
+| `User::LockedInc` | 0.8 us | 1.9 us |
+| `RThread::Id` | 1.2 us | 2.2 us |
+| semaphore: signal and wait | 3.9 us | 5.0 us |
+| allocate and free 40 bytes | 6.3 us | 12.2 us |
+| to another thread and back | 158 us | 19 us |
+
+Seen on Symbian on the way [DEV]: a mutex is not recursive, a second `Wait` by
+its holder waits for ever; `Suspend` counts; the process ends with its main
+thread; a chunk's memory is not cleared, and its maximum is rounded up to 1 MB;
+`Logon` to a thread that has ended never completes (here it does, at once).
 
 What programs use, counted in the emulator while Symbian ran them [DEV]:
 
@@ -451,9 +477,9 @@ commercial ones were not measured.
 
 The steps from here [HYP], each of use by itself:
 
-1. **Threads, semaphores, mutexes, chunks, timers** and handles for them, on top
-   of Linux's own. About half of the 229 calls; many of the others are for
-   Symbian's own servers and drivers.
+1. **Threads, semaphores, mutexes, chunks, timers** and handles for them: done,
+   see above. Not there: chunks that grow at both ends, a thread's exception
+   handler, reading another thread's memory, other processes.
 2. **Files.** FileServer's requests, with the memory card as E:.
 3. **Screen and keys.** The screen's memory, `Lcd`, and as much of the
    Windowserver as a game in full screen uses. SDL games with sound off could
