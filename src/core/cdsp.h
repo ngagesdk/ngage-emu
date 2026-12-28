@@ -64,7 +64,9 @@ typedef struct NgCdsp
     u16 *ram;
     const u8 *flash; /* the phone's flash image (little-endian halfwords) */
     u32 flash_size;
-    u8 *sdram; /* the main processor's, NULL: none */
+    const u8 *no_flash; /* not 0: a DMA channel is stuck, and a read from the flash never ends */
+    u8 hung;            /* that has happened */
+    u8 *sdram;          /* the main processor's, NULL: none */
     u32 sdram_size;
     u16 io[0x10000];
     u8 io_warned[0x2000];

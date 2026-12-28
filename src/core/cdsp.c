@@ -580,6 +580,10 @@ static int ext_read(void *ctx, u32 w, u16 *v)
     if (a >= d->flash_size) {
         return 0;
     }
+    if (d->no_flash && *d->no_flash) {
+        d->hung = 1;
+        return 0;
+    }
     *v = (u16)(d->flash[a] | d->flash[a + 1] << 8);
     return 1;
 }
@@ -743,11 +747,18 @@ C55xStop ng_cdsp_run(NgCdsp *d, u64 budget)
     u64 end = d->cpu.cycles + budget;
     C55xStop s = C55X_STOP_BUDGET;
     u16 v;
+    if (d->hung) {
+        return s;
+    }
     while (d->cpu.cycles < end && s == C55X_STOP_BUDGET) {
         int what;
         u64 at = next_event(d, &what);
         if (at > d->cpu.cycles) {
             s = c55x_run(&d->cpu, (at < end ? at : end) - d->cpu.cycles);
+            if (d->hung) {
+                ng_log(NG_LOG_WARN, "cdsp: waits for the flash for ever, a DMA channel is stuck");
+                return C55X_STOP_BUDGET;
+            }
             if (at > d->cpu.cycles) {
                 continue;
             }

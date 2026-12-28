@@ -162,6 +162,7 @@ typedef struct NgAsic
     u32 dma_reg[NG_DMA_CHANNELS][NG_DMA_REGS];
     u64 dma_done_at[NG_DMA_CHANNELS];   /* cycle a running transfer ends; 0: idle */
     u8 dma_wait[NG_DMA_CHANNELS];       /* waits for its peripheral's request */
+    u8 dma_stuck;                       /* by a wrong address, see dma_lost(); until a reset */
     u64 dma_group_at[NG_DMA_CHANNELS];  /* when a transfer's next group began */
     u32 dma_group_cyc[NG_DMA_CHANNELS]; /* and the cycles each takes */
     /* Serial bus to the companion chips at 0x150420, see asic.c. */

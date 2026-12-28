@@ -3483,9 +3483,25 @@ static void dma_finish(NgAsic *a, int ch)
     dma_line(a, ch);
 }
 
+/* [DEV] For the controller the peripherals are at 0x10000000. A NEM-4 that was
+ * told to write to the display at 0x0C121208 (nglinux did) never ended the
+ * transfer, and after it was stopped the card's channel moved nothing either
+ * and the cellular DSP waited for ever for its first word of the flash. At
+ * 0x10121208 all three work. [HYP] It is the same for reads and for every
+ * peripheral, and only a reset ends it. */
+static int dma_lost(const u32 *r) { return r[5] >> 24 == 0x0Cu || r[8] >> 24 == 0x0Cu; }
+
 /* Sets a channel going at time t. */
 static void dma_run(NgAsic *a, int ch, u64 t)
 {
+    if (!a->dma_stuck && dma_lost(a->dma_reg[ch])) {
+        ng_log(NG_LOG_WARN, "dma: channel %d is stuck: %08X to %08X, peripherals are at 0x10000000 for it", ch,
+               (unsigned)a->dma_reg[ch][5], (unsigned)a->dma_reg[ch][8]);
+        a->dma_stuck = 1;
+    }
+    if (a->dma_stuck) {
+        return;
+    }
     a->dma_wait[ch] = 0;
     a->dma_group_at[ch] = t;
     a->dma_group_cyc[ch] = dma_group_cycles(a, ch);
@@ -3499,6 +3515,9 @@ static void dma_run(NgAsic *a, int ch, u64 t)
 static void dma_card_wake(NgAsic *a)
 {
     int ch;
+    if (a->dma_stuck) {
+        return;
+    }
     for (ch = 0; ch < NG_DMA_CHANNELS; ch++) {
         if (a->dma_wait[ch] && dma_requested(a, ch)) {
             dma_run(a, ch, a->now > a->cpu->cycles ? a->now : a->cpu->cycles);

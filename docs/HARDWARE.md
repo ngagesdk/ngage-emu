@@ -721,6 +721,15 @@ in the low bits. A narrow write to SDRAM writes the whole word, the rest 0.
 test's fault: it wrote the addresses before +04, so the channel did not take
 them, and it started with 2 on channels whose request never comes.
 
+**Addresses.** To the controller the peripherals are at 0x10000000: the
+display's port is 0x10121208. nglinux gave it the CPU's address, 0x0C121208.
+On a NEM-4 [DEV] that transfer never ended, and it took others with it, also
+after it had been stopped: the card's channel moved nothing any more, and the
+cellular DSP's loader waited for ever for its first word from the flash.
+Without that transfer the card was there and the DSP started, twice in a row.
+The emulator does the same [HYP]: any address at 0x0C000000 stops all channels
+and the DSP's flash until the next reset.
+
 **Interrupt.** Bank 0 source 6 + n is a level, not an event: it is up while
 the channel is idle, drops when a transfer starts and rises at its end. No
 write to the channel or the interrupt controller takes it away; the kernel
@@ -2037,8 +2046,9 @@ there (0x515BFAD8) and never calls it [ROM].
 An ENOS that starts a second time, as beside Linux, finds the DSP running and
 does not start it again: it waits for device 0x7C and restarts the phone with
 reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. nglinux stops the DSP
-first and gives it its clock. The loader then runs, but stops at its first
-read from the flash [DEV] [OPEN].
+first and gives it its clock. The loader then runs. In
+its first versions it stopped at its first read from the flash [DEV]: nglinux
+had stuck the DMA controller (see "Addresses" there).
 
 [ROM] Its clocks: ENOS writes 0x1000 to +120008 and sets the DPLL at 0x0C148000
 to 9 x 26 MHz (0x514C1DFC), and before it starts the DSP writes 0x40 and 0x20

@@ -870,6 +870,22 @@ static void test_dma(void)
     dma_start(ch, 2, 6, 0x20, 0x20, 1, 5);
     dma_wait_cycles(10000);
     CHECK_EQ("dma: a step's low bits are ignored", dma_dst(4), 0x03020100u);
+    /* The display's port as the CPU has it: stuck, and so is every channel until a reset. */
+    ng_bus_write(&a_bus, 0x0C120068u, 15u << 20, 4, NULL);
+    ng_bus_write(&a_bus, 0x0C120064u, 7u << 20, 4, NULL);
+    dma_start(ch, 4, 0, 0x20, 0x20, 0x1F, 0);
+    ng_bus_write(&a_bus, ch + 0x20, 0x0C121208u, 4, NULL);
+    ng_bus_write(&a_bus, ch + 0x08, 2, 4, NULL);
+    dma_wait_cycles(1000000);
+    CHECK_EQ("dma: a wrong peripheral address never ends", ng_bus_read(&a_bus, ch + 0x08, 4, NULL), 2);
+    ng_bus_write(&a_bus, ch + 0x08, 0, 4, NULL);
+    dma_start(ch + 0x40, 4, 4, 0x20, 0x20, 0x1F, 1);
+    dma_wait_cycles(1000000);
+    CHECK_EQ("dma: nor does any other channel after it", ng_bus_read(&a_bus, ch + 0x48, 4, NULL), 1);
+    ng_asic_reset(&a_asic);
+    dma_start(ch + 0x40, 4, 4, 0x20, 0x20, 0x1F, 1);
+    dma_wait_cycles(1000000);
+    CHECK_EQ("dma: a reset helps", ng_bus_read(&a_bus, ch + 0x48, 4, NULL), 0);
 }
 
 /* Commands sent to the SIM without reading its answers. */

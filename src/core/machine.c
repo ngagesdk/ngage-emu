@@ -470,6 +470,7 @@ static ArmStop cdsp_follow(NgMachine *m)
         d->chip_rev = m->model->chip_rev; /* [HYP] on the RH-29, as the MCU reads it */
         ng_cell_start(&a->cell);
         ng_air_start(&m->air, &a->cell, CDSP_HZ);
+        d->no_flash = &a->dma_stuck;
         d->sdram = m->sdram;
         d->sdram_size = SDRAM_SIZE;
         d->air = &m->air;
