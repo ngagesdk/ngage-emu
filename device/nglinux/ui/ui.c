@@ -1156,7 +1156,7 @@ static void system_info(void)
     uname(&u);
     cpu_time(&was_busy, &was_all);
     for (;;) {
-        int total, key, percent;
+        int total, key, percent, x;
 
         key = ui_key(1000);
         if (is_back(key)) {
@@ -1172,7 +1172,9 @@ static void system_info(void)
         was_busy = busy;
         was_all = all;
         frame("System", "Options", "Back");
-        ng_text(&ng_large, 8, 24, NG_W, NG_TEXT, "Nokia N-Gage");
+        x = ng_text(&ng_large, 8, 24, NG_W, NG_TEXT, "Nokia ");
+        x = ng_text(&ng_large, x, 24, NG_W, NG_RED, "N-");
+        ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
         row(108, "System", u.sysname);
