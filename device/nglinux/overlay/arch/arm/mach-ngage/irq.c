@@ -23,7 +23,16 @@
 #define DISABLE		0x0c	/* write ones */
 #define FIRST		0x14	/* the first pending enabled source + 1, or 0 */
 
-static void __iomem *intc;
+/*
+ * The second level: groups 0 and 1 are source 26, groups 2 to 6 source 25. An
+ * event that nobody handles keeps its source pending.
+ */
+#define EVENTS		0x0c150000
+#define EVENTS_OFF(g)	(0x08 + (g) * 4)	/* write ones */
+#define EVENTS_PENDING(g) ((g) < 2 ? 0xb8 + (g) * 2 : 0xfc + (g) * 2)
+#define EVENT_GROUPS	7
+
+static void __iomem *intc, *events;
 static struct irq_domain *intc_domain;
 
 static void intc_mask(struct irq_data *d)
@@ -54,11 +63,26 @@ static const struct irq_domain_ops intc_ops = {
 	.xlate	= irq_domain_xlate_onecell,
 };
 
+/* Better a restart that says why than a phone that stands still. */
+#define ROUNDS		20000
+static void intc_stuck(u32 source)
+{
+	int g = source == GROUPS ? 2 : 0, last = source == GROUPS ? EVENT_GROUPS : 2, n;
+	char text[64];
+
+	n = scnprintf(text, sizeof(text), "irq %u", source);
+	if (source == GROUPS || source == GROUPS + 1)	/* what is pending of what is on */
+		for (; g < last; g++)
+			n += scnprintf(text + n, sizeof(text) - n, " %x/%x",
+				       readw(events + EVENTS_PENDING(g)), readw(events + EVENTS_OFF(g) + 2));
+	panic("%s", text);
+}
+
 static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 {
+	int b, rounds = 0;
 	bool again;
 	u32 n;
-	int b;
 
 	enos_irq_enter(regs);
 	do {
@@ -66,6 +90,8 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 		for (b = 0; b < BANKS; b++) {
 			n = readl(intc + BANK(b) + FIRST);
 			if (n) {
+				if (++rounds > ROUNDS)
+					intc_stuck(b * 32 + n - 1);
 				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && b * 32 + n - 1 == GROUPS)
 					ngage_power_irq();
 				if (enos_irqs[b] & BIT(n - 1))
@@ -89,6 +115,12 @@ static int __init intc_init(struct device_node *node, struct device_node *parent
 		writel(~0, intc + BANK(b) + DISABLE);
 		writel(~0, intc + FIQ + BANK(b) + DISABLE);
 	}
+	/* Symbian's drivers have left theirs on, and nobody here would handle them. */
+	events = ioremap(EVENTS, 0x110);
+	if (!events)
+		return -ENOMEM;
+	for (b = 0; b < EVENT_GROUPS; b++)
+		writew(0xffff, events + EVENTS_OFF(b));
 	intc_domain = irq_domain_create_linear(of_fwnode_handle(node), BANKS * 32, &intc_ops, NULL);
 	if (!intc_domain)
 		return -ENOMEM;

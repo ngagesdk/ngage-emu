@@ -334,17 +334,21 @@ messages and contacts, which it keeps on the memory card.
 **Sound** [EMU]. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
 channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
 between channel 20 (object 0x4C, resource 0xE8) and the cellular DSP, which plays
-them: 0x20 opens a stream with the address of a buffer, 0x23 starts it, the DSP
-asks with 0x26 for each 1920 samples, 0x27 says that they are at the buffer's
-start, 0x2A closes. The buffer has to be in the first 4 MB of the SDRAM, all of it
-that the DSP sees. The kernel fills those, so it has a fixed place at their start,
-below the kernel's page table.
+them: 0x20 opens a stream with the length and the addresses of two buffers, 0x23 starts it, the DSP
+asks with 0x26 for the next 1024 samples and says for which buffer (0 or 1), 0x27
+says that they are at its start, 0x2A closes. The buffers have to be where the DSP sees the
+SDRAM, from 0x0A060000 to 0x0A3FFFFF: below that it has its own memory at the same
+place [IMG]. The kernel's variables are in that range. The DSP waits for the
+answer to 0x26 about 4 ms, then there is a gap; Symbian takes 3 ms, Linux 2 to 4
+[EMU].
 
 Around it, channel 5 (object 0x4E) has ENOS's audio server (resource 0x0B) and its
 tones (0x1F). All messages to these are Symbian's, byte by byte [HYP: what is in
 them]:
 
-- before and after a ring tone, kind and volume (0x00, 0x14, 0x04);
+- before and after a ring tone, kind and volume (0x00, 0x14, 0x04). The volume is
+  the highest, 9, as Symbian has it for games; the user interface makes ring
+  tones and programs quieter itself;
 - after a call was answered here, three of 0x19. ENOS opens the speech path
   itself;
 - for a call made here, the ringing at the other side: 0x1F 0x01 starts 425 Hz,
@@ -359,14 +363,15 @@ Open:
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only
   write a line to the log yet;
-- the DSP on a phone: ngboot stops ENOS as it runs, and the new start has to
-  find the DSP as after a reset. The emulator's stand-in does not mind;
-  So far ENOS does not start on a NEM-4 [DEV]. It waited without end for the
-  DSP's DPLL (enos.c now sets that with a limit), then the chip's ROM needed
-  the peripherals at their physical address (enos_map_io). With both changed,
-  the phone restarts some 3 s after Linux's start without a note, cause not
-  known. When ENOS does not come to an end within 8 s, Linux panics and notes
-  where ENOS was, in the on-chip RAM (uem.c), which ngpeek can read afterwards;
+- on a phone it does not stay on yet. ngboot stops ENOS as it runs, and the DSP,
+  which starts only once (docs/HARDWARE.md, "Cellular DSP"), slept and stayed
+  asleep: ENOS restarted the phone after 6 s. `dsp_hold()` in enos.c now sends
+  it back to its start by its interrupt vectors, and the phone gets to the user
+  interface, stops there and loses its power [DEV]. [HYP] ENOS switches it off;
+  who asks for it is not known. Linux now stops where ENOS would restart the phone
+  or switch it off, and notes the reason in the on-chip RAM (uem.c), which
+  ngpeek can read afterwards if the phone kept its power. ngpeek has to read it at
+  0x58004300: a physical address restarts the phone [DEV];
 - time: how late ENOS's interrupts may be when Linux holds them off.
 
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
@@ -453,7 +458,7 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 ## Symbian's programs
 
 Can Linux run them? Yes: programs with threads, files, pictures, text and keys
-do, among them games made with SDL, still without sound and in the emulator only
+do, among them games made with SDL, with their sound, in the emulator only
 [DEV]. Programs with Symbian's user interface, like most commercial games, do
 not yet.
 
@@ -466,7 +471,11 @@ flash at its Symbian address in a process, puts branches to its own code in a
 copy of the table's page, loads the program, sets its imports and starts it.
 `kernel.h` there has the answers, `files.h` those about files, `servers.h`
 connects programs with servers and loads libraries, `screen.h` is the screen and
-the keys, `sound.h` takes sound and throws it away at the right pace.
+the keys, `sound.h` plays sound (`CMdaAudioOutputStream`) through `/dev/sound`, which
+only the version with ENOS has; in the other one it takes sound and throws it
+away at the right pace. `tone.cpp` plays tones at every volume: in the emulator they
+come out as loud as on Symbian, within a few percent for 200 Hz and 1 dB quieter for
+1 kHz. In seven seconds two gaps of 3 and 5 ms were left [EMU].
 
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
@@ -522,7 +531,10 @@ between them with Symbian's rule: the ready thread with the highest priority
 runs. Linux's own threads would run in another order, which programs notice, and
 one cannot stop or end another. A signal every 10 ms of CPU time ends a time
 slice and a timer that is due, so a timer may be up to 10 ms late while the
-program computes (Symbian's tick is 1/64 s).
+program computes. A wait ends on a tick of 1/64 s, the one after the time asked for,
+and the clock moves by ticks, too, as on Symbian (`waits.cpp`) [DEV]. A thread of low
+priority that has been ready for 30 ms gets a turn; [HYP] on Symbian it gets
+those while others wait for the screen.
 
 What a call costs, in the emulator, whose timing is approximate [DEV]:
 

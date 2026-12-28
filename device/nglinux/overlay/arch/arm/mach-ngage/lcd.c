@@ -2,10 +2,13 @@
 /*
  * The NEM-4's display, 176 x 208 with 4 bits a color, as the phone's own
  * software left it: switched on. The panel has its own memory; what changed
- * in the frame buffer is sent as whole pictures, at most 20 a second.
+ * in the frame buffer is sent as whole pictures, at most 30 a second, from a
+ * copy, by DMA channel 1 as on Symbian.
  */
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/fb.h>
+#include <linux/gfp.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -38,12 +41,22 @@
 #define PINS_3		0x18
 #define PINS_3_LCD	0x2000
 
+#define DMA_SET		0x04	/* four bits a channel */
+#define DMA_CLEAR	0x08
+#define DMA_CHANNEL	1
+#define DMA_REQUEST	7
+
 #define COLUMNS		0x15
 #define PAGES		0x75
 #define WRITE_MEMORY	0x5c
 
 static void __iomem *lcd;
 static u32 pictures, timeouts;
+static void __iomem *dma, *dma_config;
+static phys_addr_t port;
+static u32 *copy;
+static dma_addr_t copy_dma;
+static bool no_dma;
 
 static void lcd_put(u32 v)
 {
@@ -89,22 +102,61 @@ static void lcd_range(u32 command, u32 range)
 	lcd_put(0);
 }
 
+/* See docs/HARDWARE.md in ngage-emu. +04 first: the channel takes no other
+ * setting before. A picture takes 6 ms, which other programs can use. */
+static bool lcd_dma(void)
+{
+	int i;
+
+	writel(15 << 4 * DMA_CHANNEL, dma_config + DMA_CLEAR);
+	writel(DMA_REQUEST << 4 * DMA_CHANNEL, dma_config + DMA_SET);
+	writel(1, dma + 0x04);
+	writel(0, dma + 0x08);
+	writel(copy_dma, dma + 0x14);
+	writel(4, dma + 0x18);
+	writel(0x20, dma + 0x1c);
+	writel(port + DATA, dma + 0x20);
+	writel(0, dma + 0x24);
+	writel(0x20, dma + 0x28);
+	writel(0, dma + 0x10);
+	writel(BYTES / 4 - 1, dma + 0x2c);
+	wmb();
+	writel(2, dma + 0x08);
+	usleep_range(5500, 6500);
+	for (i = 0; i < 40; i++) {
+		if (!readl(dma + 0x08))
+			return true;
+		usleep_range(500, 1000);
+	}
+	writel(0, dma + 0x08);
+	return false;
+}
+
 /* As the phone's boot code fills the screen (flash 0x6448) */
 static void lcd_update(struct fb_info *info)
 {
-	const u32 *p = (const u32 *)info->screen_buffer;
 	int i;
+
+	memcpy(copy, info->screen_buffer, BYTES);
+	/* A program has the picture at another address: what the cache keeps
+	 * under this one would hide its next drawing. */
+	__cpuc_flush_dcache_area(info->screen_buffer, BYTES);
+	dma_sync_single_for_device(info->device, copy_dma, BYTES, DMA_TO_DEVICE);
 
 	lcd_range(COLUMNS, 0x0b100002);
 	lcd_range(PAGES, HEIGHT << 20);
 	lcd_command(WRITE_MEMORY);
 	writel(PICTURE, lcd + CONFIG);
-	for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
-		lcd_put(p[i]);
+	if (no_dma) {
+		for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
+			lcd_put(copy[i]);
+	} else if (!lcd_dma()) {
+		dev_warn(info->device, "no DMA to the display\n");
+		timeouts++;
+		no_dma = true;	/* the next picture goes without */
+		schedule_delayed_work(&info->deferred_work, 1);
+	}
 	lcd_finish();
-	/* A program has the picture at another address: what the cache keeps
-	 * under this one would hide its next drawing. */
-	__cpuc_flush_dcache_area(info->screen_buffer, BYTES);
 	ngage_note(NOTE_LCD_PICTURES, ++pictures);
 	ngage_note(NOTE_LCD_TIMEOUTS, timeouts);
 	ngage_note(NOTE_LCD_CONTROL, readl(lcd + CONFIG));
@@ -116,7 +168,7 @@ static void lcd_deferred(struct fb_info *info, struct list_head *pages)
 }
 
 static struct fb_deferred_io lcd_defio = {
-	.delay		= HZ / 20,
+	.delay		= HZ / 30,
 	.deferred_io	= lcd_deferred,
 };
 
@@ -150,12 +202,30 @@ static const struct fb_ops lcd_ops = {
 static int lcd_probe(struct platform_device *pdev)
 {
 	void __iomem *pins;
+	struct resource *res;
 	struct fb_info *info;
 	int r;
 
-	lcd = devm_platform_ioremap_resource(pdev, 0);
+	lcd = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(lcd))
 		return PTR_ERR(lcd);
+	port = res->start;
+	dma = devm_platform_ioremap_resource(pdev, 2);
+	if (IS_ERR(dma))
+		return PTR_ERR(dma);
+	/* All channels' requests, so the memory card's driver has these, too */
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 3);
+	dma_config = res ? devm_ioremap(&pdev->dev, res->start, resource_size(res)) : NULL;
+	if (!dma_config)
+		return -ENOMEM;
+	copy = alloc_pages_exact(BYTES, GFP_KERNEL);
+	if (!copy)
+		return -ENOMEM;
+	copy_dma = dma_map_single(&pdev->dev, copy, BYTES, DMA_TO_DEVICE);
+	if (dma_mapping_error(&pdev->dev, copy_dma)) {
+		free_pages_exact(copy, BYTES);
+		return -ENOMEM;
+	}
 	pins = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(pins))
 		return PTR_ERR(pins);

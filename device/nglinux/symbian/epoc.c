@@ -25,6 +25,7 @@ typedef unsigned char u8;
 #define ROM_HEADER 0x50000000u
 #define ROM        0x50300000u
 #define ROM_END    0x51300000u
+#define ROM_CALL   0x003f0000u /* as in mach-ngage/enos.c */
 #define PROGRAMS   "/card/nglinux/symbian"
 
 /* Into the kernel's log, which the Log page shows */
@@ -69,6 +70,14 @@ static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])
 #include "kernel.h"
 #include "sound.h"
 
+static void known_rom(void)
+{
+    if (((u32 *)EUSER)[2] != 0x100039e5) {
+        say("no firmware V4.03 in the flash\n");
+        exit(1);
+    }
+}
+
 static void libraries(void)
 {
     int fd = open("/dev/mem", O_RDONLY);
@@ -78,15 +87,20 @@ static void libraries(void)
         say("no /dev/mem\n");
         exit(1);
     }
-    map(ROM_HEADER, 0x1000, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0);
+    if (mmap((void *)ROM_HEADER, 0x1000, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED) {
+        /* With ENOS the kernel has the ROM there, and sends the calls to ROM_CALL */
+        stub = map(ROM_CALL, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        stub[0] = 0xe51ff004; /* ldr pc, entered */
+        stub[1] = (u32)entered;
+        flush(ROM_CALL, ROM_CALL + 8);
+        known_rom();
+        return;
+    }
     /* The ROM's three parts, one in each flash chip */
     map(ROM, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
     map(0x50700000, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
     map(0x50b00000, ROM_END - 0x50b00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x04000000);
-    if (((u32 *)EUSER)[2] != 0x100039e5) {
-        say("no firmware V4.03 in the flash\n");
-        exit(1);
-    }
+    known_rom();
     copy = map(0, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     memcpy(copy, (void *)page, 0x1000);
     stub = map(STUBS, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);

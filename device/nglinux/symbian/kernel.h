@@ -56,7 +56,7 @@ enum
 #define TRAPS     64
 #define TLS       16
 #define NORMAL    700         /* a thread's priority, see absolute() */
-#define SLICE     2           /* ticks */
+#define SLICE     6           /* of 10 ms: a thread's turn beside others of its priority */
 #define ON_THREAD 0x40000000u /* in a request's number: the thread owns the handle */
 
 struct object;
@@ -66,7 +66,10 @@ static int program_length;
 
 struct timer
 {
-    u64 at; /* 0: not running */
+    u32 worked; /* how long the thread did, before. Of those that wait for the same
+                 * tick, the one with the least is first: Symbian also lets a thread
+                 * that waits only run in nearly every tick (waits.cpp) */
+    u64 at;     /* 0: not running */
     u32 *status;
     struct object *thread;
 };
@@ -90,6 +93,8 @@ struct object
     /* A thread: */
     int ready, suspended, priority, exit, reason;
     struct object *waits; /* for this one, or for a request if it is itself */
+    u32 ran;              /* on the processor since it began to wait last, in microseconds */
+    int late;             /* for how many SIGPROF it could not run, see hurry() */
     u32 turn;             /* of those with the same priority, the lowest is next */
     int requests;
     u32 sp;    /* where its registers are, if it called the kernel */
@@ -304,11 +309,18 @@ static void make_ready(struct object *t)
 static void wait_for(struct object *o)
 {
     current->ready = 0;
+    current->late = 0;
     current->waits = o;
     changed = 1;
 }
 
 /* The next thread that waits for this object */
+/* SDL mixes a game's sound in a thread of the next lower priority. Programs are
+ * a little slower than on Symbian, and one that is always busy would leave it no
+ * time. After 30 ms it has the same priority until it waits. */
+#define LATE 3
+static int rank(const struct object *t) { return t->late >= LATE ? t->priority + 10 : t->priority; }
+
 static struct object *first(struct object *o)
 {
     struct object *t = 0;
@@ -316,7 +328,7 @@ static struct object *first(struct object *o)
     for (i = 0; i < used; i++) {
         struct object *q = &objects[i];
         if (q->type == THREAD && q->waits == o && q != o &&
-            (!t || q->priority > t->priority || (q->priority == t->priority && q->turn < t->turn))) {
+            (!t || rank(q) > rank(t) || (rank(q) == rank(t) && q->turn < t->turn))) {
             t = q;
         }
     }
@@ -361,36 +373,103 @@ static void signal_mutex(struct object *m)
     }
 }
 
+/* Counts the time of the current thread. */
+static u32 since;
+static void switch_to(struct object *t)
+{
+    u32 time = (u32)now();
+    current->ran += time - since;
+    since = time;
+    current = t;
+}
+
+/* SIGPROF comes every 10 ms at best, too late for games that mix their sound
+ * between short waits. So the next timer that is due has a signal, too. */
+static u64 alarm_at;
+static volatile int alarm_late; /* it came while in_kernel */
+static void set_alarm(u64 at)
+{
+    struct
+    {
+        long every[2], first[2];
+    } t = { { 0, 0 }, { 0, 1 } };
+    u64 time;
+    u32 left;
+    if (!at || (alarm_at && alarm_at <= at)) {
+        return;
+    }
+    time = now();
+    left = at > time ? (at - time > 900000 ? 900000 : (u32)(at - time)) : 1;
+    t.first[1] = (long)left;
+    alarm_at = time + left;
+    my_syscall3(__NR_setitimer, 0, &t, 0); /* ITIMER_REAL */
+}
+
 static void start_timer(struct timer *t, u64 at, u32 *status)
 {
+    set_alarm(at);
     t->at = at;
+    switch_to(current);
+    t->worked = current->ran;
+    current->ran = 0;
     t->status = status;
     t->thread = current;
 }
+static u64 timers(void);
+/* A tick and what ends with it are one on Symbian: nobody may see the new tick
+ * and start to wait before those that waited for it have run. */
+static void catch_up(void)
+{
+    if (alarm_at && alarm_at <= now()) {
+        timers();
+    }
+}
+
+/* When a wait ends on Symbian: at a tick, the next one for less than a tick, the
+ * one after that for less than two, and so on (waits.cpp measures it). Games count on it: a loop that waits
+ * a moment gives threads of a lower priority a whole tick. */
+static u64 after(u32 time)
+{
+    struct timespec t;
+    catch_up();
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (u64)t.tv_sec * 1000000 + (u64)((u32)t.tv_nsec / 15625000 + time / 15625 + 1) * 15625;
+}
+
 static void stop_timer(struct timer *t, int result)
 {
     if (t->at) {
         t->at = 0;
-        done(t->thread, t->status, (u32)result);
+        if (t->status) {
+            done(t->thread, t->status, (u32)result);
+        } else {
+            make_ready(t->thread); /* it is in screen_driver() */
+        }
     }
 }
 
 /* Ends the timers that are due. Returns when the next one is, or 0. */
 static u64 timers(void)
 {
+    int ended_one = 0, running = current->ready;
     for (;;) {
         u64 time = now();
         struct object *first_one = 0;
         int i;
         for (i = 0; i < used; i++) { /* also a thread has one, for User::After */
             struct object *o = &objects[i];
-            if (o->type != FREE && o->timer.at && (!first_one || o->timer.at < first_one->timer.at)) {
+            if (o->type != FREE && o->timer.at && (!first_one || o->timer.at < first_one->timer.at || (o->timer.at == first_one->timer.at && o->timer.worked < first_one->timer.worked))) {
                 first_one = o;
             }
         }
         if (!first_one || first_one->timer.at > time) {
+            if (ended_one && running) { /* whose thread runs at once, also beside one of the same priority */
+                current->turn = ++turns;
+                changed = 1;
+            }
             return first_one ? first_one->timer.at : 0;
         }
+        ended_one |= first_one->timer.thread != current;
         stop_timer(&first_one->timer, 0);
     }
 }
@@ -398,6 +477,8 @@ static u64 timers(void)
 static void end_session(struct object *o);
 static void end_own_session(struct object *o);
 static void end_server(struct object *o);
+struct stream;
+static void play(struct stream *s, u32 *data);
 static u64 utc(void);
 static void wait_for_keys(u32 time);
 static void read_keys(void);
@@ -679,7 +760,8 @@ static u64 utc(void)
 {
     struct timeval t;
     gettimeofday(&t, 0);
-    return YEAR_1970 + (u64)t.tv_sec * 1000000 + (u32)t.tv_usec;
+    /* It goes on with each tick only. */
+    return YEAR_1970 + (u64)t.tv_sec * 1000000 + (u32)t.tv_usec / 15625 * 15625;
 }
 
 static void panic(const char *what, int reason)
@@ -962,7 +1044,7 @@ static u32 call(u32 *r, u32 swi)
             return 0;
         }
         if (swi == 0xc00048) {
-            start_timer(&o->timer, now() + r[1], (u32 *)r[0]);
+            start_timer(&o->timer, after(r[1]), (u32 *)r[0]);
         } else {
             u64 at, time = utc();
             memcpy(&at, (void *)r[1], 8);
@@ -1017,7 +1099,7 @@ static u32 call(u32 *r, u32 swi)
         }
         return 0;
     case 0xc0005e:
-        start_timer(&current->timer, now() + r[0], (u32 *)r[1]);
+        start_timer(&current->timer, after(r[0]), (u32 *)r[1]);
         return 0;
     case 0x6c:
         return current->heap;
@@ -1034,6 +1116,7 @@ static u32 call(u32 *r, u32 swi)
         }
         return 0;
     case 0x70:
+        catch_up();
         return ticks();
     case 0x72: /* TRAP, and its end or a leave */
         if (current->traps == TRAPS) {
@@ -1107,8 +1190,8 @@ static u32 call(u32 *r, u32 swi)
     case 0x80001f:
         set_length((u32 *)r[0], 0);
         return 0;
-    case 0xc000fe: /* not Symbian's: for sound.h */
-        o = r[0] ? &objects[r[1]] : new_object(TIMER, 0);
+    case 0xc000fe:                                        /* not Symbian's: for sound.h */
+        o = r[0] ? &objects[r[1]] : new_object(TIMER, 0); /* r[1] is 0 if it is not used */
         switch (r[0]) {
         case 0:
             o->refs = 1;
@@ -1121,6 +1204,9 @@ static u32 call(u32 *r, u32 swi)
             return 0;
         case 3:
             let_go(o);
+            return 0;
+        case 5:
+            play((struct stream *)r[2], (u32 *)r[3]);
             return 0;
         }
         return (u32)now();
@@ -1247,7 +1333,7 @@ static struct object *best(void)
     for (i = 0; i < used; i++) {
         struct object *q = &objects[i];
         if (q->type == THREAD && q->ready && !q->suspended && q->exit == EXIT_PENDING &&
-            (!t || q->priority > t->priority || (q->priority == t->priority && q->turn < t->turn))) {
+            (!t || rank(q) > rank(t) || (rank(q) == rank(t) && q->turn < t->turn))) {
             t = q;
         }
     }
@@ -1275,12 +1361,14 @@ static void next(void)
         settle();
         time = now();
         if (at > time) {
+            switch_to(current);
             wait_for_keys(at - time > 1000000 ? 1000000 : (u32)(at - time));
+            since = (u32)now(); /* nobody's time */
         }
     }
     if (t != current) {
         slice = SLICE;
-        current = t;
+        switch_to(t);
     }
 }
 
@@ -1291,6 +1379,10 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     static u32 calls_made;
     struct object *t = current;
     u32 r0;
+    if (swi == 0x4d && t->requests > 0 && !alarm_late) { /* nothing to wait for: by far the most frequent call */
+        t->requests--;
+        return (u32)regs;
+    }
     t->sp = (u32)regs;
     t->whole = 0;
     r0 = call(regs, swi);
@@ -1303,9 +1395,15 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     if (written && now() - written > 2000000) {
         settle();
     }
-    if (changed) {
-        next();
-    }
+    do {
+        if (alarm_late) {
+            alarm_late = 0;
+            set_alarm(timers());
+        }
+        if (changed) {
+            next();
+        }
+    } while (alarm_late);
     if (current->whole) {
         my_syscall2(__NR_kill, getpid(), SIGUSR1); /* does not come back */
     }
@@ -1326,16 +1424,34 @@ struct context_arm
     struct sigcontext_arm c;
 };
 
+static void hurry(void)
+{
+    int i;
+    for (i = 0; i < used; i++) {
+        struct object *t = &objects[i];
+        if (t->type == THREAD && t->ready && !t->suspended && t->priority == NORMAL - 10 && current->priority == NORMAL) {
+            t->late++;
+        }
+    }
+}
+
 static void on_signal(int n, void *info, struct context_arm *u)
 {
     (void)info;
-    if (n == SIGPROF) {
+    if (n == SIGALRM) {
+        alarm_at = 0;
+        alarm_late = in_kernel;
+    }
+    if (n == SIGPROF || n == SIGALRM) {
         struct object *t;
         if (in_kernel) {
             return;
         }
-        timers();
-        if (--slice <= 0) {
+        set_alarm(timers());
+        if (n == SIGPROF) {
+            hurry();
+        }
+        if (n == SIGPROF && --slice <= 0) {
             slice = SLICE;
             current->turn = ++turns;
         }
@@ -1345,7 +1461,7 @@ static void on_signal(int n, void *info, struct context_arm *u)
         }
         current->context = u->c;
         current->whole = 1;
-        current = t;
+        switch_to(t);
         slice = SLICE;
     } else if (n != SIGUSR1) {
         say("signal %d at %x, address %x, r0 %x lr %x\n", n, u->c.r[15], u->c.fault, u->c.r[0], u->c.r[14]);
@@ -1370,7 +1486,7 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
 {
     static u32 signal_stack[4096] __attribute__((aligned(8)));
     static const u16 main_name[] = { 'M', 'a', 'i', 'n' };
-    static const int signals[] = { SIGPROF, SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE };
+    static const int signals[] = { SIGPROF, SIGALRM, SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE };
     struct
     {
         void *at;

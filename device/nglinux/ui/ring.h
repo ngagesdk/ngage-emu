@@ -43,8 +43,8 @@ static int ring_write(int fd, short *b)
 {
     int i;
 
-    for (i = 0; i < RING_BLOCK; i++) {
-        b[i] = (short)(set.volume ? b[i] >> (SET_LOUDEST - set.volume) : 0);
+    for (i = 0; i < RING_BLOCK; i++) { /* half as loud as games at most, as on Symbian */
+        b[i] = (short)(set.volume ? b[i] >> (SET_LOUDEST + 1 - set.volume) : 0);
     }
     return write(fd, b, RING_BLOCK * 2) < 0;
 }

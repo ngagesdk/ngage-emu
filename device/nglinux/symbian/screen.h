@@ -210,6 +210,13 @@ static int screen_driver(u32 number, u32 *a)
     if (number != 0x10002 && number != 0x1000d && number != 0x2001 && number != 0x2002 && number != 0x100d) {
         say("screen driver: request %x is missing: %x\n", number, a ? a[0] : 0);
     }
+    if (number == 0x2002) {
+        /* The picture is ready. On Symbian the thread waits until the display
+         * has it, and games count on threads of a lower priority, such as one
+         * that mixes the sound, to run in that time. */
+        start_timer(&current->timer, now() + 5600, 0);
+        wait_for(0);
+    }
     return 0;
 }
 

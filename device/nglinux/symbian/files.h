@@ -285,6 +285,26 @@ static u32 in_rom(const u16 *s, int n)
     return at;
 }
 
+/* write(), which refuses the ROM where that is the kernel's */
+static int put(int fd, const void *from, u32 size)
+{
+    static u8 copy[4096];
+    u32 done = 0, n;
+    int k;
+    if ((u32)from < ROM_HEADER) {
+        return (int)write(fd, from, size);
+    }
+    for (; done < size; done += (u32)k) {
+        n = size - done < sizeof copy ? size - done : sizeof copy;
+        memcpy(copy, (const u8 *)from + done, n);
+        k = (int)write(fd, copy, n);
+        if (k <= 0) {
+            return done ? (int)done : k;
+        }
+    }
+    return (int)done;
+}
+
 /* With nothing to copy it only gets its size, and is executable as a sign of that */
 static void rom_copy(const char *path, const void *from, u32 size)
 {
@@ -295,7 +315,7 @@ static void rom_copy(const char *path, const void *from, u32 size)
     }
     fd = open(path, O_CREAT | O_WRONLY, 0755);
     if (from) {
-        write(fd, from, size);
+        put(fd, from, size);
         chmod(path, 0444);
     } else {
         my_syscall2(__NR_ftruncate, fd, size);
@@ -728,7 +748,7 @@ static int transfer(int fd, int write_it, u8 *at, int n, int position)
     if (lseek(fd, position, SEEK_SET) < 0) {
         return E_GENERAL;
     }
-    while (got < n && (k = (int)(write_it ? write(fd, at + got, (u32)(n - got)) : read(fd, at + got, (u32)(n - got)))) != 0) {
+    while (got < n && (k = (int)(write_it ? put(fd, at + got, (u32)(n - got)) : read(fd, at + got, (u32)(n - got)))) != 0) {
         if (k < 0) {
             return errno == ENOSPC ? E_DISK_FULL : E_GENERAL;
         }

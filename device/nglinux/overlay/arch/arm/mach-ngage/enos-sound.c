@@ -25,7 +25,7 @@
 
 #define AUDIO		5	/* channels */
 #define STREAM		20
-#define BLOCK		(1920 * 2)	/* bytes the DSP gets at a time, 120 ms */
+#define BLOCK		(1024 * 2)	/* bytes the DSP gets at a time, 64 ms */
 #define ANSWER		msecs_to_jiffies(1000)
 
 /* The second byte of the DSP's messages; its answers are one higher */
@@ -35,14 +35,20 @@
 #define FILLED		0x27
 #define CLOSE		0x2a
 
-/* As long as Symbian's; the samples always go to its start. */
+/* Two buffers, as long as Symbian's. The DSP says which one it wants next; the
+ * samples go to its start. The DSP sees the
+ * memory from 0x0a060000, where its own ends, to 0x0a3fffff. The kernel's
+ * variables are in between; Symbian has its buffer at 0x0a061000. */
 #define SIZE		(5600 * 2)
-#define buffer		((u8 *)__va(ENOS_SOUND))
+#define DSP_SEES	0x0a060000
+#define DSP_SEES_END	0x0a400000
+static u8 buffer[2][SIZE] __aligned(32);
 static DEFINE_KFIFO(queue, u8, 16384);
 static DEFINE_MUTEX(lock);
 static DECLARE_WAIT_QUEUE_HEAD(changed);
 static unsigned long in_use;
 static bool opened, wanted, closed, ending;
+static u8 which;
 
 static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n)
 {
@@ -62,15 +68,17 @@ static void sound_path(const u8 *text, u32 n)
 static void sound_fill(struct work_struct *w)
 {
 	static const u8 filled[] = { 0, FILLED, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
+	u8 *to;
 	u32 n;
 
 	mutex_lock(&lock);
 	if (wanted && opened && !kfifo_is_empty(&queue) &&
 	    (kfifo_len(&queue) >= BLOCK || ending)) {
 		wanted = false;
-		n = kfifo_out(&queue, buffer, BLOCK);
-		memset(buffer + n, 0, BLOCK - n);
-		__cpuc_flush_dcache_area(buffer, BLOCK);
+		to = buffer[which];
+		n = kfifo_out(&queue, to, BLOCK);
+		memset(to + n, 0, BLOCK - n);
+		__cpuc_flush_dcache_area(to, BLOCK);
 		sound_send(STREAM, 0xe8, 0x4c, filled, sizeof(filled));
 	}
 	mutex_unlock(&lock);
@@ -81,7 +89,8 @@ static DECLARE_WORK(fill_work, sound_fill);
 static void sound_started(struct work_struct *w)
 {
 	static const u8 start[] = { 0, START, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
-	static const u8 volume[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 2, 0, 0, 7, 0xff, 0xff };
+	/* 9 is all of it, as Symbian has it for games */
+	static const u8 volume[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 2, 0, 0, 9, 0xff, 0xff };
 
 	mutex_lock(&lock);
 	if (opened) {
@@ -99,11 +108,12 @@ void enos_sound_message(const u8 *m, u32 n)
 		return;
 	switch (m[9]) {
 	case OPEN + 1:
-		schedule_work(&start_work);
+		queue_work(system_highpri_wq, &start_work);
 		break;
 	case WANTED:
+		which = n > 11 && m[11] == 1;
 		wanted = true;
-		schedule_work(&fill_work);
+		queue_work(system_highpri_wq, &fill_work); /* the DSP waits 4 ms at most */
 		break;
 	case OPEN + 2:		/* the DSP wants the stream closed */
 	case START + 2:
@@ -119,12 +129,13 @@ static int sound_begin(void)
 	static const u8 kind[] = { 0, 0, 0x0c };
 	static const u8 volume1[] = { 0, 0x14, 2, 5, 0xff, 0xff, 0xff, 1, 3, 8, 5, 0, 0, 0x10, 0xff, 0xff };
 	static const u8 volume2[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
-	u32 at = ENOS_SOUND, end = at + SIZE;
+	u32 at = __pa(buffer[0]), next = __pa(buffer[1]);
 	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
-		at >> 24, at >> 16, at >> 8, at, end >> 24, end >> 16, end >> 8, end, 0, 0x46 };
+		at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
 
-	BUILD_BUG_ON(SIZE > ENOS_SOUND_SIZE);
 	wanted = closed = false;
+	memset(buffer, 0, sizeof(buffer)); /* the first one is played before it is asked for */
+	__cpuc_flush_dcache_area(buffer, sizeof(buffer));
 	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
 		return -EIO;
 	opened = true;
@@ -219,5 +230,9 @@ static struct miscdevice sound_dev = {
 
 int __init enos_sound_init(void)
 {
+	if (__pa(buffer) < DSP_SEES || __pa(buffer) + sizeof(buffer) > DSP_SEES_END) {
+		pr_err("enos: the DSP does not see the sound's buffer\n");
+		return -ENXIO;
+	}
 	return misc_register(&sound_dev);
 }

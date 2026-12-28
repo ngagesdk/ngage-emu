@@ -90,14 +90,19 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(0x50280000, 0x50300000, 0x780000),
 	FLASH(0x50300000, 0x50347000, 0x300000),
 	FLASH(0x50347000, 0x50349000, PAGES_PHYS),
-	FLASH(0x50349000, 0x503cc000, 0x349000),
+	FLASH(0x50349000, 0x503ac000, 0x349000),
+	FLASH(0x503ad000, 0x503cc000, 0x3ad000),
 	FLASH(0x503cc000, 0x503cd000, PAGES_PHYS + 0x2000),
-	FLASH(0x503cd000, 0x50500000, 0x3cd000),
+	FLASH(0x503cd000, 0x50700000, 0x3cd000),
+	FLASH(0x50700000, 0x50b00000, 0x02000000),	/* only for Symbian's programs, */
+	FLASH(0x50b00000, 0x51300000, 0x04000000),	/* see rom_for_programs() */
 	FLASH(0x51400000, 0x5146e000, 0),
 	FLASH(0x5146e000, 0x5146f000, PAGES_PHYS + 0x3000),
 	FLASH(0x5146f000, 0x51470000, 0x6f000),
 	FLASH(0x51470000, 0x51472000, PAGES_PHYS + 0x4000),
-	FLASH(0x51472000, 0x5167e000, 0x72000),
+	FLASH(0x51472000, 0x514bd000, 0x72000),
+	FLASH(0x514be000, 0x514c1000, 0xbe000),
+	FLASH(0x514c3000, 0x5167e000, 0xc3000),
 	FLASH(0x5167e000, 0x51680000, PAGES_PHYS + 0x6000),
 	FLASH(0x51680000, 0x51900000, 0x280000),
 	FLASH(RAM_VIRT, RAM_VIRT + 0x100000, RAM_PHYS),
@@ -114,11 +119,103 @@ static struct map_desc enos_map[] __initdata = {
 
 static bool running;
 
+/*
+ * Symbian's programs (device/nglinux/symbian/epoc.c in ngage-emu) use the
+ * libraries in the flash, at their addresses there. Those are the kernel's
+ * here, so it lets every program read them. The page of euser.dll with the
+ * kernel calls is a copy, in which each one goes to ROM_CALL in the program,
+ * with its number in r12.
+ */
+#define ROM_CALL	0x003f0000
+#define CALLS_PAGE	0x503ac000
+#define CALLS_FIRST	(0x504 / 4)
+#define CALLS_LAST	(0x898 / 4)
+#define ROM_LAST	0x51300000
+#define STUBS		0x51a00000	/* not in the same 2 MB as sections */
+static u32 rom_pages[5][PAGE_SIZE / 4] __page_aligned_bss;
+
+/*
+ * The pages with the routines by which ENOS restarts the phone and switches it
+ * off, and with the one that would write its log: see enos_restart()
+ */
+#define RESTART_PAGE	0x514c1000
+#define RESTART		0x514c1138
+#define SWITCH_OFF	0x514c214c
+#define LOG_PAGE	0x514bd000
+#define LOG		0x514bd538
+
+static void __init rom_readable(u32 at, u32 end)
+{
+	while (at < end) {
+		pmd_t *pmd = pmd_off_k(at);
+
+		if (at & SECTION_SIZE)
+			pmd++;
+		if ((pmd_val(*pmd) & PMD_TYPE_MASK) == PMD_TYPE_SECT) {
+			*pmd = __pmd((pmd_val(*pmd) & ~PMD_SECT_AP_WRITE) | PMD_SECT_AP_READ);
+			flush_pmd_entry(pmd);
+			at += SECTION_SIZE;
+		} else {
+			pte_t *pte = pte_offset_kernel(pmd_off_k(at), at);
+
+			set_pte_ext(pte, __pte(pte_val(*pte) | L_PTE_USER | L_PTE_RDONLY), 0);
+			at += PAGE_SIZE;
+		}
+	}
+}
+
+static void __init rom_map(void)
+{
+	struct map_desc pages[] = {
+		FLASH(CALLS_PAGE, CALLS_PAGE + PAGE_SIZE, __pa(rom_pages[0])),
+		FLASH(STUBS, STUBS + PAGE_SIZE, __pa(rom_pages[1])),
+		FLASH(RESTART_PAGE, RESTART_PAGE + 2 * PAGE_SIZE, __pa(rom_pages[2])),
+		FLASH(LOG_PAGE, LOG_PAGE + PAGE_SIZE, __pa(rom_pages[4])),
+	};
+
+	iotable_init(pages, ARRAY_SIZE(pages));
+	rom_readable(0x50000000, 0x50001000);
+	rom_readable(0x50300000, ROM_LAST);
+	rom_readable(STUBS, STUBS + PAGE_SIZE);
+}
+
+/* Drivers in the flash call "new" by way of this pointer, and so do programs. */
+static u32 __init rom_new(u32 programs, void *function)
+{
+	u32 *stub = &rom_pages[1][PAGE_SIZE / 4 - 8];
+
+	stub[0] = 0xe10fc000;		/* mrs r12, cpsr */
+	stub[1] = 0xe31c000f;		/* tst r12, #15: user mode? */
+	stub[2] = 0x059fc008;		/* ldreq r12, programs */
+	stub[3] = 0x012fff1c;		/* bxeq r12 */
+	stub[4] = 0xe59ff004;		/* ldr pc, function */
+	stub[6] = programs;
+	stub[7] = (u32)function;
+	return STUBS + PAGE_SIZE - 32;
+}
+
+static void __init rom_for_programs(const u32 *page)
+{
+	u32 *copy = rom_pages[0], *stub = rom_pages[1], i;
+
+	memcpy(copy, page, PAGE_SIZE);
+	for (i = CALLS_FIRST; i < CALLS_LAST; i++, stub += 4) {
+		u32 from = CALLS_PAGE + i * 4 + 8, to = STUBS + (stub - rom_pages[1]) * 4;
+
+		stub[0] = 0xe59fc000;	/* ldr r12, the number */
+		stub[1] = 0xe59ff000;	/* ldr pc, ROM_CALL */
+		stub[2] = copy[i] & 0xffffff;
+		stub[3] = ROM_CALL;
+		copy[i] = 0xea000000 | ((to - from) >> 2 & 0xffffff);
+	}
+}
+
 void __init enos_map_io(void)
 {
 	pmd_t *to = pmd_off_k(0x0c000000), *from = pmd_off_k(0x58000000);
 
 	iotable_init(enos_map, ARRAY_SIZE(enos_map));
+	rom_map();
 	/*
 	 * The routines in the chip's ROM that ENOS calls take some registers at
 	 * their physical address (0x0c14c02a [DEV]); Symbian has them there, too.
@@ -132,7 +229,6 @@ void __init enos_map_io(void)
 void __init enos_reserve(void)
 {
 	memblock_remove(RAM_PHYS, 0x100000);
-	memblock_reserve(ENOS_SOUND, ENOS_SOUND_SIZE);
 }
 
 /* Imports that nobody has written yet, and faults */
@@ -163,6 +259,44 @@ static void enos_fault(const u32 *category, u32 reason)
 		name[i] = text[i];
 	local_irq_disable();
 	panic("enos: %s: %u", name, reason);
+}
+
+/*
+ * ENOS wants to restart the phone. Its routine does not come back, and nothing
+ * would tell why; the panic leaves a note (uem.c) and restarts, too.
+ */
+static void enos_restart(u32 reason)
+{
+	local_irq_disable();
+	/* 24: the parts of ENOS in this mask have not started in time; 1 is the DSP */
+	panic("restart %u %08lx %02x", reason & 0xff,
+	      (unsigned long)__builtin_return_address(0), *(u8 *)0x8001df52);
+}
+
+static void enos_switch_off(u32 how)
+{
+	local_irq_disable();
+	panic("off %u %08lx", how & 0xff, (unsigned long)__builtin_return_address(0));
+}
+
+/* What ENOS would log. The message that asks to switch the phone off or to restart it: */
+#define LOG_REQUEST	0xd000d		/* data: its byte 9 */
+
+static void enos_log(u32 size, u32 what, const u8 *data)
+{
+	if (what == LOG_REQUEST && (*data == 5 || *data == 6)) {
+		local_irq_disable();
+		panic("off %*phN", 13, data - 9);
+	}
+}
+
+/* ENOS's Thumb function at this address, in a copy of its page, becomes ours */
+static void __init enos_replace(u32 *copy, u32 at, void *function)
+{
+	copy += (at & ~PAGE_MASK) / 4;
+	copy[0] = 0x46c04778;		/* bx pc; nop */
+	copy[1] = 0xe51ff004;		/* ldr pc, the next word */
+	copy[2] = (u32)function;
 }
 
 /* Memory */
@@ -463,11 +597,14 @@ void enos_irq_enter(struct pt_regs *regs)
 		enos_in_mode(KERN_HOOK_ENTER, NULL, IRQ_MODE);
 }
 
+static void enos_calls(void);
+
 /* From the end of every interrupt, on the stack it came on (entry-armv.S) */
 asmlinkage void enos_irq_leave(void)
 {
 	static bool inside;	/* what was interrupted is a task of ENOS's */
 
+	enos_calls();
 	if (!running || enos_in_mode(KERN_HOOK_LEAVE, NULL, IRQ_MODE) != 1)
 		return;
 	if (inside) {
@@ -486,6 +623,7 @@ asmlinkage void enos_irq_leave(void)
 	local_irq_disable();
 	_local_bh_enable();
 	inside = false;
+	enos_calls();
 	if (!in_interrupt() && local_softirq_pending())
 		do_softirq();
 }
@@ -524,9 +662,19 @@ static void enos_run_dfcs(struct work_struct *w)
 }
 static DECLARE_WORK(dfc_work, enos_run_dfcs);
 
+/*
+ * At the end of an interrupt, where most of them come from: the irq_work below
+ * waits for the next tick, but the DSP wants its next samples within 4 ms.
+ */
+static void enos_calls(void)
+{
+	if (dfcs)
+		queue_work(system_highpri_wq, &dfc_work);
+}
+
 static void enos_kick_dfcs(struct irq_work *w)
 {
-	schedule_work(&dfc_work);
+	enos_calls();
 }
 static DEFINE_IRQ_WORK(dfc_kick, enos_kick_dfcs);
 
@@ -680,6 +828,58 @@ static void __init import(int n, void *function)
 	((void **)ROM_KERNEL)[n - 1] = function;
 }
 
+/*
+ * The DSP. ENOS loads its program and starts it by a bit that Symbian has set
+ * already, and that no write clears; so the DSP, which sleeps, would go on with
+ * the old program. It has no reset of its own that is known. Its memory is open
+ * here, though: all its interrupts get to lead to DSP_WAIT, which waits there
+ * until ENOS has the new program in place and clears the mailboxes, and goes
+ * to where the DSP starts after power-on.
+ */
+#define DSP_VECTORS	0x58010100	/* 32 of 8 bytes, for the DSP at 0x800100 */
+#define DSP_WAIT	0x5806fe00	/* 0x85fe00 */
+#define MAILBOX_SENT	((void __iomem *)0x581003e8)	/* writing it interrupts the DSP */
+#define MAILBOX_MARK	((void __iomem *)0x58100004)
+#define DSP_WAITS	0x5afe
+#define EVENTS_PENDING(g) ((void __iomem *)(0x581500b8 + (g) * 2))
+
+static void __init dsp_put(u32 at, const u16 *code, int n)
+{
+	int i;
+
+	/* The first of two words is the upper one */
+	for (i = 0; i < n; i++)
+		writew(code[i], (void __iomem *)(at + (i ^ 1) * 2));
+}
+
+static void __init dsp_hold(void)
+{
+	static const u16 vector[] __initconst = { 0x6a85, 0xfe00 };	/* goto DSP_WAIT */
+	static const u16 wait[] __initconst = {
+		0x46b3,			/* bit(ST1, #INTM) = 1 */
+		0x1600, 0x0120,		/* MDP05 = #0; nop */
+		0x7661, 0xf488,		/* AR0 = #MAILBOX_SENT */
+		0x7660, 0x0298,		/* AR1 = #MAILBOX_MARK */
+		0xfb21, DSP_WAITS,	/* *AR1 = #DSP_WAITS */
+		0xa401,			/* T0 = *AR0 */
+		0x0414, 0xfb20,		/* if (T0 != #0) goto the last; nop */
+		0x6a82, 0x0101,		/* goto the loader */
+	};
+	int i, ms;
+
+	dsp_put(DSP_WAIT, wait, ARRAY_SIZE(wait));
+	writew(0, MAILBOX_MARK);
+	for (i = 1; i < 32; i++)
+		dsp_put(DSP_VECTORS + i * 8, vector, ARRAY_SIZE(vector));
+	writew(1, MAILBOX_SENT);
+	for (ms = 0; ms < 3000 && readw(MAILBOX_MARK) != DSP_WAITS; ms++)
+		mdelay(1);
+	pr_info("enos: the DSP %s after %d ms\n",
+		readw(MAILBOX_MARK) == DSP_WAITS ? "waits" : "does not wait", ms);
+	for (i = 0; i < 2; i++)
+		writew(0xffff, EVENTS_PENDING(i));
+}
+
 static int __init enos_start(void)
 {
 	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000,
@@ -714,7 +914,22 @@ static int __init enos_start(void)
 	*(void **)ENOS_DELETE = enos_delete;
 	*(void **)ENOS_TRAP = enos_trap;
 	*(void **)ENOS_UNTRAP = enos_untrap;
-	*(void **)ROM_NEW = enos_alloc;
+	rom = ioremap(CALLS_PAGE - 0x50000000, PAGE_SIZE);
+	if (!rom)
+		return -ENOMEM;
+	rom_for_programs((const u32 __force *)rom);
+	iounmap(rom);
+	rom = ioremap(LOG_PAGE - 0x51400000, 6 * PAGE_SIZE);
+	if (!rom)
+		return -ENOMEM;
+	memcpy_fromio(rom_pages[4], rom, PAGE_SIZE);
+	memcpy_fromio(rom_pages[2], rom + RESTART_PAGE - LOG_PAGE, 2 * PAGE_SIZE);
+	iounmap(rom);
+	enos_replace(rom_pages[2], RESTART, enos_restart);
+	enos_replace(rom_pages[3], SWITCH_OFF, enos_switch_off);
+	enos_replace(rom_pages[4], LOG, enos_log);
+	*(u32 *)ROM_NEW = rom_new(*(u32 *)ROM_NEW, enos_alloc);
+	dsp_hold();
 	store_start();
 	/* The pages were written at another address than they are read at. */
 	flush_cache_all();

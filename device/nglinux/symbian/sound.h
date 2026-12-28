@@ -1,6 +1,6 @@
 /* CMdaAudioOutputStream, the class that games play sound with, in place of the
- * phone's, which needs the MediaServer. Silent so far: buffers are taken and
- * given back in the time that they would play.
+ * phone's, which needs the MediaServer. Buffers are taken and given back in the
+ * time that they would play. They go to /dev/sound, or nowhere without it.
  *
  * Not part of "kernel": the program calls these functions like a library's. The
  * tables have the layout of Symbian's compiler: two words, then the functions. */
@@ -17,10 +17,12 @@ enum
     SET_TIMER, /* which, in how many microseconds, status */
     STOP_TIMER,
     FREE_TIMER,
-    TIME
+    TIME,
+    PLAY /* 0, stream, buffer */
 };
 
 #define BUFFERS 32
+#define AHEAD   170000 /* microseconds: the phone takes almost three blocks of 64 ms ahead; 150 to 200 ms on Symbian */
 
 struct stream;
 struct active /* CActive */
@@ -38,13 +40,49 @@ static struct stream
     int used;
     struct active active;
     u32 *callback, timer, position[2];
-    int rate, channels, volume, opening, count;
+    int rate, step, channels, volume, opening, count;
+    int place, last; /* between two samples, in 1/65536; the one before */
     struct
     {
         u32 *data, start; /* when it is taken, in microseconds */
     } buffer[BUFFERS];
-    u32 end; /* of the last buffer */
+    u32 end; /* when the last buffer has been taken; AHEAD later it has been heard */
 } streams[4];
+
+/* On the kernel's stack: to /dev/sound, which wants 16000 samples a second. What
+ * it has no room for is lost. */
+static void play(struct stream *s, u32 *data)
+{
+    static int fd;
+    static short out[1024];
+    /* As loud as Symbian's (tone.cpp), whose amplifier has steps of 3 dB [HYP]: 0, 1, 2,
+     * 3, 4, 5, 7, 9 and 11 below the highest */
+    static const short loud[10] = { 0, 34, 68, 136, 272, 384, 543, 768, 1086, 1536 };
+    const short *in = text_of(data);
+    int n = length_of(data) / 2, i, k = 0;
+
+    if (!fd) {
+        fd = open("/dev/sound", O_WRONLY | O_NONBLOCK);
+    }
+    for (i = 0; fd > 0 && i + s->channels <= n; i += s->channels) {
+        int now = s->channels == 2 ? (in[i] + in[i + 1]) >> 1 : in[i];
+        for (; s->place < 0x10000; s->place += s->step) {
+            int v = s->last + (((now - s->last) * (s->place >> 4)) >> 12);
+            v = (v * loud[s->volume]) >> 10;
+            out[k++] = (short)(v > 32767 ? 32767 : v < -32768 ? -32768
+                                                              : v);
+            if (k == 1024) {
+                write(fd, out, sizeof out);
+                k = 0;
+            }
+        }
+        s->place -= 0x10000;
+        s->last = now;
+    }
+    if (k) {
+        write(fd, out, (u32)k * 2);
+    }
+}
 
 #define CALLBACK(s, n) ((void (*)(u32 *, int, u32 *))((u32 *)(s)->callback[0])[2 + (n)])
 
@@ -54,7 +92,7 @@ static void stream_wait(struct stream *s)
     if (s->active.active || !(s->opening || s->count || s->end)) {
         return;
     }
-    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end) - ask_kernel(TIME, 0, 0, 0));
+    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end + AHEAD) - ask_kernel(TIME, 0, 0, 0));
     s->active.status = 0x80000001u;
     s->active.active = 1;
     ask_kernel(SET_TIMER, s->timer, left > 0 ? (u32)left : 0, (u32)&s->active.status);
@@ -126,12 +164,13 @@ static void stream_properties(struct stream *s, int rate, int channels)
 {
     static const struct
     {
-        int bit, rate; /* and how long a sample lasts, in 1/256 microseconds */
-    } rates[] = { { 0x10, 32000 }, { 0x40, 23220 }, { 0x100, 16000 }, { 0x400, 11610 }, { 0x1000, 8000 }, { 0x4000, 5805 }, { 0x10000, 5333 } };
+        int bit, rate, step; /* how long a sample lasts, in 1/256 microseconds, and at 16000 a second, in 1/65536 */
+    } rates[] = { { 0x10, 32000, 0x8000 }, { 0x40, 23220, 0xb066 }, { 0x100, 16000, 0x10000 }, { 0x400, 11610, 0x160cd }, { 0x1000, 8000, 0x20000 }, { 0x4000, 5805, 0x2c19a }, { 0x10000, 5333, 0x30000 } };
     u32 i;
     for (i = 0; i < sizeof rates / sizeof rates[0]; i++) {
         if (rate == rates[i].bit) {
             s->rate = rates[i].rate;
+            s->step = rates[i].step;
         }
     }
     s->channels = channels == 0x04000000 ? 2 : 1;
@@ -146,7 +185,8 @@ static void stream_open(struct stream *s, u32 *settings)
 }
 static int stream_max_volume(struct stream *s) { return (void)s, 9; }
 static int stream_volume(struct stream *s) { return s->volume; }
-static void stream_set_volume(struct stream *s, int v) { s->volume = v; }
+static void stream_set_volume(struct stream *s, int v) { s->volume = v < 0 ? 0 : v > 9 ? 9
+                                                                                       : v; }
 static void stream_priority(struct stream *s, int a, int b) { (void)s, (void)a, (void)b; }
 static void stream_write(struct stream *s, u32 *data)
 {
@@ -154,9 +194,10 @@ static void stream_write(struct stream *s, u32 *data)
     if (s->count == BUFFERS) {
         return;
     }
-    if (!s->end || (int)(s->end - time) < 0) {
-        s->end = time | 1;
+    if (!s->end || (int)(s->end + AHEAD - time) < 0) { /* it ran dry */
+        s->end = (time - AHEAD) | 1;
     }
+    ask_kernel(PLAY, 0, (u32)s, (u32)data);
     s->buffer[s->count].data = data;
     s->buffer[s->count++].start = s->end;
     s->end = (s->end + (samples * (u32)s->rate >> 8)) | 1;
@@ -182,6 +223,7 @@ static struct stream *stream_new(u32 *callback)
     s->used = 1;
     s->callback = callback;
     s->rate = 32000;
+    s->step = 0x8000;
     s->channels = 1;
     s->volume = 9;
     s->timer = ask_kernel(NEW_TIMER, 0, 0, 0);

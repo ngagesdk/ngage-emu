@@ -53,7 +53,8 @@
 
 		lcd@c121200 {
 			compatible = "nokia,ngage-lcd";
-			reg = <0x0c121200 0x10>, <0x0c14f000 0x20>;	/* pin functions */
+			reg = <0x0c121200 0x10>, <0x0c14f000 0x20>,	/* pin functions */
+			      <0x0c120340 0x40>, <0x0c120060 0xc>;	/* DMA channel 1 */
 		};
 
 		uem@c150420 {
