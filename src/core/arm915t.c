@@ -718,7 +718,7 @@ static inline u8 *dcache_write(ArmCpu *c, const NgRegion *r, u32 va, u32 pa, u32
  * (docs/HARDWARE.md, "Injected faults"): only words loaded into the core go
  * wrong, data and instructions alike, by one bit read as 0 instead of 1,
  * always the same one on a given chip, at random moments. [HYP] The
- * ARM920T does the same, and a load that hits the D-cache too (they
+ * ARM915T does the same, and a load that hits the D-cache too (they
  * measured with the cache off). */
 static u32 lose_bits(ArmCpu *c, u32 v)
 {

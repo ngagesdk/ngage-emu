@@ -390,13 +390,18 @@ static void message(const char *title, const char *s)
 
 /* --- starting programs --- */
 
-static void run_program(const char *path)
+/* Runs a program, with one argument if arg is not NULL; returns its exit code
+ * if that is NOT_YET, which the caller explains, and 0 after any other end. */
+#define NOT_YET 3
+
+static int run_with(const char *path, const char *arg)
 {
-    char *argv[2], *envp[1] = { NULL }, b[64];
+    char *argv[3], *envp[1] = { NULL }, b[64];
     int status = 0, pid;
 
     argv[0] = (char *)path;
-    argv[1] = NULL;
+    argv[1] = (char *)arg;
+    argv[2] = NULL;
     pid = fork();
     if (!pid) {
         close(ng_fb);
@@ -406,7 +411,7 @@ static void run_program(const char *path)
     }
     if (pid < 0) {
         message("Error", "Not enough memory for another program.");
-        return;
+        return 0;
     }
     program = pid;
     while (waitpid(pid, &status, WNOHANG) != pid) {
@@ -417,6 +422,9 @@ static void run_program(const char *path)
     program = 0;
     while (ui_key(0)) { /* keys that were the program's */
     }
+    if (arg && WIFEXITED(status) && WEXITSTATUS(status) == NOT_YET) {
+        return NOT_YET;
+    }
     if (WIFEXITED(status) && WEXITSTATUS(status)) {
         snprintf(b, sizeof b, "The program ended with error %d.", WEXITSTATUS(status));
         message("Error", b);
@@ -424,6 +432,7 @@ static void run_program(const char *path)
         snprintf(b, sizeof b, "The program crashed (signal %d).", WTERMSIG(status));
         message("Error", b);
     }
+    return 0;
 }
 
 /* --- telephone --- */
@@ -1072,7 +1081,7 @@ static void files(void)
             continue;
         }
         if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_mode & 0111) {
-            run_program(path);
+            run_with(path, NULL);
         } else if (S_ISREG(st.st_mode)) {
             if (read_file(path, text, sizeof text) < 0) {
                 strlcpy(text, "This file cannot be read.", sizeof text);
@@ -1835,6 +1844,127 @@ static int tile_move(int key, int at, int n)
     }
 }
 
+/* --- games for Symbian --- */
+
+#define GAMES STORE "games" /* a folder for each, with what its own card had */
+#define GAME  200
+#define MOST  64
+
+static char game_folder[MOST][GAME]; /* sorted by name, as the list is */
+
+static int later(const char *a, const char *b)
+{
+    while (*a && (*a | 32) == (*b | 32)) {
+        a++;
+        b++;
+    }
+    return (*a | 32) > (*b | 32);
+}
+
+/* The folder's name without anything in brackets: "Name (v1.0) (MMC-ID ...)" is "Name" */
+static void game_title(char *to, const char *folder)
+{
+    int n = 0, depth = 0;
+    const char *p;
+
+    for (p = folder; *p && n < NAME - 1; p++) {
+        if (*p == '(' || *p == '[') {
+            depth++;
+        } else if (depth && (*p == ')' || *p == ']')) {
+            depth--;
+        } else if (!depth && (*p != ' ' || (n && to[n - 1] != ' '))) {
+            to[n++] = *p;
+        }
+    }
+    while (n && to[n - 1] == ' ') {
+        n--;
+    }
+    to[n] = 0;
+    if (!n) {
+        strlcpy(to, folder, NAME);
+    }
+}
+
+static int is_there(const char *folder, const char *name, const char *ending, char *path, int size)
+{
+    snprintf(path, (size_t)size, "%s/%s/%s%s", folder, name, name, ending);
+    return !access(path, R_OK);
+}
+
+/* Its programs are in system/apps/NAME/NAME.app, or .exe. Most have one. */
+static void game_start(const char *title, const char *folder)
+{
+    static List all, l;
+    static char apps_folder[GAME + 40], path[GAME + 2 * NAME + 50];
+    int i;
+
+    snprintf(apps_folder, sizeof apps_folder, GAMES "/%s/system/apps", folder);
+    list_dir(apps_folder, &all);
+    l.n = 0;
+    for (i = 0; i < all.n; i++) {
+        if (is_there(apps_folder, all.name[i], ".app", path, sizeof path) || is_there(apps_folder, all.name[i], ".exe", path, sizeof path)) {
+            list_add(&l, all.name[i]);
+        }
+    }
+    i = 0;
+    if (!l.n) {
+        message(title, "There is no game in this folder. It needs what the game's card had, with the folder \"system\".");
+        return;
+    }
+    if (l.n > 1 && (i = list_run(title, &l, &i, "Start", 0)) < 0) {
+        return;
+    }
+    if (!is_there(apps_folder, l.name[i], ".app", path, sizeof path)) {
+        is_there(apps_folder, l.name[i], ".exe", path, sizeof path);
+    }
+    if (run_with("/bin/epoc", path) == NOT_YET) {
+        message(title, "This game does not run on Linux yet.");
+    }
+}
+
+static void games(void)
+{
+    static List l;
+    static int at;
+
+    for (;;) {
+        DIR *d;
+        struct dirent e, *p;
+        int i, n = 0;
+
+        card_look();
+        d = opendir(GAMES);
+        while (d && n < MOST && !readdir_r(d, &e, &p) && p) {
+            if (e.d_name[0] == '.' || strlen(e.d_name) >= GAME) {
+                continue;
+            }
+            for (i = n++; i && later(game_folder[i - 1], e.d_name); i--) {
+                strlcpy(game_folder[i], game_folder[i - 1], GAME);
+            }
+            strlcpy(game_folder[i], e.d_name, GAME);
+        }
+        if (d) {
+            closedir(d);
+        }
+        l.n = 0;
+        for (i = 0; i < n; i++) {
+            char title[NAME];
+
+            game_title(title, game_folder[i]);
+            list_add(&l, title);
+        }
+        if (!n) {
+            message("Games", "Put each game's folder into nglinux/games on the memory card.");
+            return;
+        }
+        i = list_run("Games", &l, &at, "Start", 0);
+        if (i < 0) {
+            return;
+        }
+        game_start(l.name[i], game_folder[i]);
+    }
+}
+
 #define CARD_APPS STORE "apps"
 
 /* The calculator, the system's programs and the card's */
@@ -1872,7 +2002,7 @@ static void apps(void)
             char path[sizeof CARD_APPS + NAME];
 
             snprintf(path, sizeof path, "%s/%s", at - 1 < own ? "/apps" : CARD_APPS, l.name[at - 1]);
-            run_program(path);
+            run_with(path, NULL);
         }
     }
 }
@@ -1883,6 +2013,7 @@ static const Tile tiles[] = {
     { "Phone", phone, ng_icon_phone },
     { "Messages", messages, ng_icon_mail },
     { "Contacts", contact_list, ng_icon_users },
+    { "Games", games, ng_icon_circle_letter_n },
     { "Apps", apps, ng_icon_layout_grid },
     { "Files", files, ng_icon_folder },
     { "Bluetooth", bluetooth, ng_icon_bluetooth },

@@ -39,11 +39,13 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 ## The user interface
 
 The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
-the left softkey opens too. The home screen has Contacts, Apps, Files, Bluetooth,
-Settings and System, and with a telephone (below) Phone and Messages. There the
-left softkey and then star within 1.5 s lock the keys and unlock them again.
-Apps has Calculator, the programs in `/apps` and those in `nglinux/apps` on the
-memory card. System's left softkey has Tasks and Log.
+the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
+Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
+There the left softkey and then star within 1.5 s lock the keys and unlock them
+again. Games lists the folders in `nglinux/games` on the memory card, one for
+each game with what the game's own card had; commercial games do not run yet.
+Apps has Calc, the programs in `/apps` and those in `nglinux/apps` on the memory
+card. System's left softkey has Tasks and Log.
 
 Two keys work from anywhere: the power key opens Power (switch off, restart, and
 Symbian with the autostart on the card), and the menu key, held, opens Tasks. The
@@ -144,8 +146,8 @@ and a file of a program's own goes to `/card`, as in `ui/store.h`.
 `symbian/epoc.c` starts a Symbian program with the libraries in the phone's
 flash. It is a proof of concept: threads, timers, files, and the screen and keys
 of programs that draw on the whole screen themselves, like SDL games, work in the
-emulator. There is no sound yet, and programs with Symbian's user interface do
-not run.
+emulator. Sound needs the version with a telephone, and programs with Symbian's
+user interface do not run.
 [docs/LINUX.md](../../docs/LINUX.md#symbians-programs) has what is missing. With
 the N-Gage toolchain, in `device/nglinux/symbian`:
 
@@ -156,7 +158,8 @@ python ../nglinux.py --app epoc.c CARD
 ```
 
 Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
-firmware V4.03, choose Epoc, and see the Log page. `threads.cpp` tests the kernel
+firmware V4.03, choose Epoc in Apps, and see the Log page. Games starts a program
+in `nglinux/games/NAME/system/apps/X/X.exe` without that, with that folder as E:. `threads.cpp` tests the kernel
 calls in `kernel.h`, `files.cpp` the file calls in `files.h`, `window.cpp` the
 window and the keys in `screen.h`: all print the same on Symbian (`ngage-emu run --app`). For a program, E: is the card and C: the
 folder `nglinux/c` on it.

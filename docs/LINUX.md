@@ -506,8 +506,10 @@ A game gets a folder of its own in `nglinux/games` on the card, with the files
 that its own card had: `nglinux/games/NAME/system/apps/...`. That folder is the
 program's E:, and its C: is `nglinux/c` in there, so games cannot get at each
 other's files or saved games. `files.cpp` prints the same lines from such a folder
-[DEV]. Without a program in `nglinux/symbian` the runner starts the first game;
-choosing one is still to come.
+[DEV]. Games in the menu lists these folders, by name without what is in brackets,
+and starts the chosen one's `system/apps/X/X.app` or `X.exe`; with more than one
+it asks which. The runner is in the image, as `/bin/epoc`. It says so when it
+cannot run a game yet, which is so for every `.app`.
 
 `window.cpp` is for step 3: 77 lines about a window, the screen, and every key
 except the menu and red ones, with repeats; again the same on both [DEV]. How the

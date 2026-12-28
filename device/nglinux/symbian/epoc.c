@@ -220,6 +220,10 @@ int main(int argc, char **argv)
         say("no Symbian program in " PROGRAMS "\n");
         return 1;
     }
+    if (h[0] != 0x1000007a) { /* an .app is a library that Symbian's user interface starts */
+        say("%s is not a program of its own\n", path);
+        return 3;
+    }
     libraries();
     code = h[19];
     data = h[20];
