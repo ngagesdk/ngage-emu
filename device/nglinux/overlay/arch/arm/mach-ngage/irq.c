@@ -60,7 +60,7 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 	u32 n;
 	int b;
 
-	enos_irq_enter();
+	enos_irq_enter(regs);
 	do {
 		again = false;
 		for (b = 0; b < BANKS; b++) {

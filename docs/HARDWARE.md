@@ -601,6 +601,12 @@ emulator (the emulator's in brackets where they differ): MCU DPLL
 pair's `0x2A118480` as its reset value, and pin 23 high. The rest are
 interrupt and DSP state of the moment.
 
+The DPLL at `0x0C148000`, the DSP's, reads `0x2492` when Linux takes over from
+Symbian and does not lock again when ENOS's start sets it anew: bit 0 was still
+clear after 3 s, and after each of `0x1000`, `0x0C`, `0x03`, `0x80` and `0x400`
+to +120004 and setting it again [DEV]. ENOS waits for that bit without a limit
+(flash 0x27F9F0). [HYP] The DSP sleeps then, while after power-on it runs.
+
 ### Interrupt controller (ngbench)
 
 `device/ngbench/tests/intc.txt` read every word of the three IRQ banks
@@ -2347,3 +2353,8 @@ and without an access the emulator does not know.
   +F28) are told on this chip revision only: [HYP] it does the ciphers. No code
   in the flash touches it, only the on-chip ROM's routines, which the emulator
   replaces for both phones.
+  The NEM-4's ROM uses it, too, without being told: under Linux, a call of
+  ENOS's into the ROM faulted at 0x0C14C02A (link register 0x58000D35) [DEV].
+  So the routines need the peripherals at their physical address. Symbian maps
+  them there as well as at 0x58000000: 0x0C000432 and 0x0C100432 in both
+  places, seen at ENOS's calls in the emulator.

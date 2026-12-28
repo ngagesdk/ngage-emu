@@ -54,7 +54,12 @@ edit(t + "mm/mmu.c", [("	if (md->virtual != vectors_base() && md->virtual < TASK
                        "	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {\n		map.pfn = 0;\n		map.virtual = 0;\n"
                        "		map.length = PAGE_SIZE;\n		create_mapping(&map);\n	}\n\n"
                        "	/*\n	 * Ask the machine support to map in the statically mapped devices.\n")])
-edit(t + "mm/pgd.c", [("	if (!vectors_high()) {\n", "	if (!vectors_high() || IS_ENABLED(CONFIG_NGAGE_ENOS)) {\n")])
+# and the ROM's routines take the peripherals at their physical address, too (enos_map_io)
+edit(t + "mm/pgd.c", [("	if (!vectors_high()) {\n", "	if (!vectors_high() || IS_ENABLED(CONFIG_NGAGE_ENOS)) {\n"),
+                      ("	clean_dcache_area(new_pgd, PTRS_PER_PGD * sizeof(pgd_t));\n",
+                       "	if (IS_ENABLED(CONFIG_NGAGE_ENOS))\n"
+                       "		memcpy(new_pgd + pgd_index(0x0c000000), init_pgd + pgd_index(0x0c000000), sizeof(pgd_t));\n\n"
+                       "	clean_dcache_area(new_pgd, PTRS_PER_PGD * sizeof(pgd_t));\n")])
 with open(t + "boot/dts/Makefile") as f:
     s = f.read()
 if "nokia" not in s:

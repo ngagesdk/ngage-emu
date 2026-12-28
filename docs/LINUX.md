@@ -361,6 +361,12 @@ Open:
   write a line to the log yet;
 - the DSP on a phone: ngboot stops ENOS as it runs, and the new start has to
   find the DSP as after a reset. The emulator's stand-in does not mind;
+  So far ENOS does not start on a NEM-4 [DEV]. It waited without end for the
+  DSP's DPLL (enos.c now sets that with a limit), then the chip's ROM needed
+  the peripherals at their physical address (enos_map_io). With both changed,
+  the phone restarts some 3 s after Linux's start without a note, cause not
+  known. When ENOS does not come to an end within 8 s, Linux panics and notes
+  where ENOS was, in the on-chip RAM (uem.c), which ngpeek can read afterwards;
 - time: how late ENOS's interrupts may be when Linux holds them off.
 
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of

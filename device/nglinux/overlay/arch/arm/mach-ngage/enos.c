@@ -116,7 +116,17 @@ static bool running;
 
 void __init enos_map_io(void)
 {
+	pmd_t *to = pmd_off_k(0x0c000000), *from = pmd_off_k(0x58000000);
+
 	iotable_init(enos_map, ARRAY_SIZE(enos_map));
+	/*
+	 * The routines in the chip's ROM that ENOS calls take some registers at
+	 * their physical address (0x0c14c02a [DEV]); Symbian has them there, too.
+	 * For the kernel only, like the others; pgd_alloc copies it.
+	 */
+	to[0] = from[0];
+	to[1] = from[1];
+	flush_pmd_entry(to);
 }
 
 void __init enos_reserve(void)
@@ -265,6 +275,24 @@ static u32 store_lock(void)
 	return 0;
 }
 
+/*
+ * Sets a PLL and waits until it has locked. The DSP's does not while the DSP
+ * sleeps, as Symbian leaves it: a phone reads 0x2492 there before and after
+ * [DEV], which is what ENOS sets. After power-on the DSP runs at this point.
+ */
+static void pll_set(u16 __iomem *pll, u32 factor, u32 divider)
+{
+	int us;
+
+	writew(0x2000, pll);
+	udelay(5);
+	writew(0x2010 | (factor & 0x1f) << 7 | (divider & 3) << 5, pll);
+	for (us = 0; us < 1000 && !(readw(pll) & 1); us++)
+		udelay(1);
+	if (us == 1000)
+		pr_info("enos: the PLL at %px has not locked, %04x\n", pll, readw(pll));
+}
+
 /* Those for each kind of flash; ENOS takes them by what the chip answers. */
 static const struct {
 	u32 at;
@@ -284,6 +312,7 @@ static const struct {
 	{ 0x5167f768, store_erase },
 	{ 0x5167f82c, store_erase },
 	{ 0x5167f92c, store_lock },
+	{ 0x5167f9f0, pll_set },	/* also from this page */
 };
 
 #define STORE_CODE	0x5167e000
@@ -403,8 +432,33 @@ void enos_irq(u32 s)
 				enos_in_mode((void *)i->vtable[2], i, id < ID_IRQ ? FIQ_MODE : IRQ_MODE);
 }
 
-void enos_irq_enter(void)
+/*
+ * On a phone ENOS may wait for something that does not come, and Linux gets no
+ * further: then the phone would stand still until the UEM's watchdog switches
+ * it off. This says where that is instead, and restarts.
+ */
+#define PATIENCE	8	/* seconds */
+
+static time64_t deadline;	/* 0: ENOS does not run */
+
+static void enos_alive(struct timer_list *t)
 {
+	deadline = ktime_get_seconds() + PATIENCE;
+	mod_timer(t, jiffies + HZ);
+}
+static DEFINE_TIMER(alive, enos_alive);
+
+static void enos_check(u32 pc, u32 lr, u32 cpsr)
+{
+	if (deadline && ktime_get_seconds() > deadline) {
+		deadline = 0;
+		panic("enos %08x %08x %02x", pc, lr, cpsr & 0xff);
+	}
+}
+
+void enos_irq_enter(struct pt_regs *regs)
+{
+	enos_check(regs->ARM_pc, regs->ARM_lr, regs->ARM_cpsr);
 	if (running)
 		enos_in_mode(KERN_HOOK_ENTER, NULL, IRQ_MODE);
 }
@@ -505,6 +559,8 @@ static void enos_untrap(void)
 static void enos_wait(void)
 {
 	udelay(2);
+	if (irqs_disabled())
+		enos_check((u32)__builtin_return_address(0), 0, 0);
 }
 
 /* The object that Arch::Variant returns: a list of drivers */
@@ -694,11 +750,13 @@ static int __init enos_start(void)
 		readb(START_VALID), readb(START_COUNT));
 	writeb(1, START_VALID);
 	writeb(0, START_COUNT);
+	deadline = ktime_get_seconds() + PATIENCE;
 	i = ((int (*)(int))ENOS_ENTRY)(-1);
 	pr_info("enos: started, %d; hooks %px %px %px\n", i, KERN_HOOK_ENTER,
 		KERN_HOOK_LEAVE, KERN_HOOK_SCHED);
 	local_irq_save(flags);
 	running = KERN_HOOK_ENTER && KERN_HOOK_LEAVE && KERN_HOOK_SCHED;
+	mod_timer(&alive, jiffies + 1);
 	local_irq_restore(flags);
 	i = enos_sound_init();
 	return i ? i : enos_phonet_init();

@@ -84,7 +84,7 @@
 #define TEXT_SIZE	0x20
 #define NOTE_DEVICES	0x30	/* four words, see notes.h */
 #define NOTE_FAULT	0x40	/* status and address of the first oops */
-#define NOTE_REGS	0x48	/* r0 to r15, cpsr */
+#define NOTE_REGS	0x48	/* r0 to r15, cpsr; of the program at a panic */
 #define NOTE_CALLS	0x8c	/* code addresses on its stack, the last first */
 #define NOTE_SIZE	0x100
 
@@ -244,11 +244,19 @@ static void clock_init(void)
 
 static int note_panic(struct notifier_block *nb, unsigned long event, void *text)
 {
-	size_t i, n = min(strlen(text) + 1, (size_t)TEXT_SIZE);
+	size_t i, n = strlen(text) + 1;
 
+	if (n > TEXT_SIZE) {	/* the end says more: "... init! exitcode=0x0000000b" */
+		text += n - TEXT_SIZE;
+		n = TEXT_SIZE;
+	}
+	if (current->mm && !readl(notes + NOTE_REGS + 15 * 4))
+		for (i = 0; i < 17; i++)
+			writel(task_pt_regs(current)->uregs[i], notes + NOTE_REGS + i * 4);
 	for (i = 0; i < n; i++)
 		writeb(((const char *)text)[i], notes + NOTE_TEXT + i);
 	writel(END_PANIC, notes + NOTE_END);
+	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);	/* time to read it */
 	return NOTIFY_DONE;
 }
 static struct notifier_block panic_nb = { .notifier_call = note_panic };

@@ -5,6 +5,8 @@
 #include <linux/linkage.h>
 #include <linux/types.h>
 
+struct pt_regs;
+
 #ifdef CONFIG_NGAGE_ENOS
 extern u32 enos_irqs[3];
 void enos_map_io(void);
@@ -15,7 +17,7 @@ void enos_reserve(void);
 #define ENOS_SOUND	0x0a000000
 #define ENOS_SOUND_SIZE	0x3000
 void enos_irq(u32 source);
-void enos_irq_enter(void);
+void enos_irq_enter(struct pt_regs *regs);
 
 /* From assembly */
 asmlinkage void enos_irq_leave(void);
@@ -23,7 +25,7 @@ asmlinkage u32 enos_missing(u32 *r, u32 what, u32 lr);
 #else
 #define enos_irqs ((const u32[3]){ 0 })
 static inline void enos_irq(u32 source) { }
-static inline void enos_irq_enter(void) { }
+static inline void enos_irq_enter(struct pt_regs *regs) { }
 #endif
 
 /* For ENOS, in place of the Symbian kernel's */

@@ -695,7 +695,7 @@ static int do_stat(const char *p)
         return answer(from_errno(), 0);
     }
     if (readable(&st, p)) {
-        fd = open(p, O_RDONLY);
+        fd = open(p, O_RDONLY | O_NONBLOCK);
         if (fd < 0) {
             return answer(from_errno(), 0);
         }
@@ -752,7 +752,7 @@ static int do_get(const char *p, u32 from, u32 want)
     if (stat(p, &st)) {
         return answer(from_errno(), 0);
     }
-    fd = readable(&st, p) ? open(p, O_RDONLY) : -1;
+    fd = readable(&st, p) ? open(p, O_RDONLY | O_NONBLOCK) : -1; /* some in /proc wait for more */
     if (fd < 0) {
         return answer(ERR_DENIED, 0);
     }
