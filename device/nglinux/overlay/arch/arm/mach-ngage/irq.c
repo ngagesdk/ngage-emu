@@ -13,6 +13,7 @@
 #include <asm/exception.h>
 
 #include "enos.h"
+#include "notes.h"
 
 #define BANKS		3
 #define GROUPS		25	/* interrupt groups 2 to 6: ENOS has some, Linux others */
@@ -65,6 +66,8 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 		for (b = 0; b < BANKS; b++) {
 			n = readl(intc + BANK(b) + FIRST);
 			if (n) {
+				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && b * 32 + n - 1 == GROUPS)
+					ngage_power_irq();
 				if (enos_irqs[b] & BIT(n - 1))
 					enos_irq(b * 32 + n - 1);
 				if (!(enos_irqs[b] & BIT(n - 1)) || b * 32 + n - 1 == GROUPS)

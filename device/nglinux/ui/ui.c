@@ -102,8 +102,10 @@ static void card_look(void)
 static void take_call(void);
 static int calling; /* the call's own screen is up */
 static void tasks(void);
+static void power(void);
 static int no_tasks; /* they are on the screen, or the keys are locked */
-static int program;  /* the one that runs */
+static int no_power;
+static int program; /* the one that runs */
 
 /* As ng_key. */
 static int wait_key(int ms)
@@ -146,22 +148,22 @@ static int wait_key(int ms)
     }
 }
 
-/* The same, and the menu key held opens the tasks anywhere, as in Nokia's
- * software. A program stands still for that time. */
+/* The same, and two keys work anywhere: the menu key held opens the tasks, as in
+ * Nokia's software, and the power key its menu. A program stands still for that
+ * time. */
 static int ui_key(int ms)
 {
-    int key = wait_key(ms);
+    int key = wait_key(ms), pid = program;
+    void (*page)(void) = key == NG_TASKS ? tasks : power;
 
-    if (key != NG_TASKS) {
+    if (key != NG_TASKS && key != KEY_POWER) {
         return key;
     }
-    if (!no_tasks) {
-        int pid = program;
-
+    if (key == NG_TASKS ? !no_tasks : !no_power) {
         if (pid) {
             kill(pid, SIGSTOP);
         }
-        tasks();
+        page();
         if (pid) {
             kill(pid, SIGCONT);
         }
@@ -1126,6 +1128,25 @@ static void row(int y, const char *name, const char *value)
     ng_text(&ng_small, 62, y, NG_W - 62, NG_TEXT, value);
 }
 
+static void kernel_log(void);
+
+static void system_more(void)
+{
+    static List l;
+    int at = 0, i;
+
+    l.n = 0;
+    list_add(&l, "Tasks");
+    list_add(&l, "Log");
+    while ((i = list_run("System", &l, &at, "Open", 0)) >= 0) {
+        if (i) {
+            kernel_log();
+        } else {
+            tasks();
+        }
+    }
+}
+
 static void system_info(void)
 {
     static char b[2048];
@@ -1141,13 +1162,16 @@ static void system_info(void)
         if (is_back(key)) {
             return;
         }
+        if (is_ok(key) || key == NG_LSOFT) {
+            system_more();
+        }
         read_file("/proc/meminfo", b, sizeof b);
         total = meminfo(b, "MemTotal");
         cpu_time(&busy, &all);
         percent = all > was_all ? (int)((busy - was_busy) * 100 / (all - was_all)) : 0;
         was_busy = busy;
         was_all = all;
-        frame("System", "", "Back");
+        frame("System", "Options", "Back");
         ng_text(&ng_large, 8, 24, NG_W, NG_TEXT, "Nokia N-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
@@ -1728,6 +1752,7 @@ static void power(void)
     static List l;
     int at = 0, fd;
 
+    no_power++;
     l.n = 0;
     list_add(&l, "Switch off");
     list_add(&l, "Restart");
@@ -1756,6 +1781,7 @@ static void power(void)
     default:
         break;
     }
+    no_power--;
 }
 
 /* --- home --- */
@@ -1767,36 +1793,101 @@ typedef struct Tile
     const unsigned char *icon;
 } Tile;
 
+#define COLS   3
+#define CELL_W 58
+#define CELL_H 58
+#define PAGE   (COLS * 3)
+
+/* One of a page of tiles; without an icon it is a program. */
+static void tile(int i, int at, const char *title, const unsigned char *icon)
+{
+    int x = 1 + i % PAGE % COLS * CELL_W, y = TOP + 1 + i % PAGE / COLS * CELL_H;
+    char name[NAME];
+
+    strlcpy(name, title, sizeof name);
+    if (*name >= 'a' && *name <= 'z') { /* programs: the file's name, with a capital */
+        *name -= 32;
+    }
+    if (i == at) {
+        ng_rect(x, y, CELL_W, CELL_H, NG_ACCENT);
+        ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, NG_SELECT);
+    }
+    ng_icon(x + 17, y + 11, icon ? icon : ng_icon_gamepad_2, i == at ? NG_ACCENT : NG_SILVER);
+    ng_text_mid(&ng_small, x - 1, y + 42, CELL_W + 2, NG_TEXT, name); /* 10 characters */
+}
+
+/* The rocker moves among n tiles. */
+static int tile_move(int key, int at, int n)
+{
+    switch (key) {
+    case KEY_LEFT:
+        return at ? at - 1 : n - 1;
+    case KEY_RIGHT:
+        return at + 1 < n ? at + 1 : 0;
+    case KEY_UP:
+        return at >= COLS ? at - COLS : at;
+    case KEY_DOWN:
+        return at + COLS < n ? at + COLS : at;
+    default:
+        return at < n ? at : 0;
+    }
+}
+
+#define CARD_APPS STORE "apps"
+
+/* The calculator, the system's programs and the card's */
+static void apps(void)
+{
+    static List l;
+    static int at;
+
+    for (;;) {
+        char page[24] = "";
+        int n, i, key, own;
+
+        card_look();
+        list_dir("/apps", &l);
+        own = l.n;
+        list_more(CARD_APPS, &l);
+        n = 1 + l.n;
+        at = tile_move(0, at, n);
+        if (n > PAGE) {
+            snprintf(page, sizeof page, "Page %d of %d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
+        }
+        frame("Apps", page, "Back");
+        for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
+            tile(i, at, i ? l.name[i - 1] : "Calculator", i ? NULL : ng_icon_calculator);
+        }
+        ng_show();
+        key = ui_key(1000);
+        if (is_back(key)) {
+            return;
+        }
+        at = tile_move(key, at, n);
+        if (is_ok(key) && !at) {
+            calculator();
+        } else if (is_ok(key)) {
+            char path[sizeof CARD_APPS + NAME];
+
+            snprintf(path, sizeof path, "%s/%s", at - 1 < own ? "/apps" : CARD_APPS, l.name[at - 1]);
+            run_program(path);
+        }
+    }
+}
+
+#define TEL 2 /* tiles that need a telephone: the first ones */
+
 static const Tile tiles[] = {
-    { "Phone", phone, ng_icon_phone }, /* these two only if there is one */
+    { "Phone", phone, ng_icon_phone },
     { "Messages", messages, ng_icon_mail },
     { "Contacts", contact_list, ng_icon_users },
-    { "Calculator", calculator, ng_icon_calculator },
+    { "Apps", apps, ng_icon_layout_grid },
     { "Files", files, ng_icon_folder },
     { "Bluetooth", bluetooth, ng_icon_bluetooth },
     { "Settings", settings, ng_icon_settings },
     { "System", system_info, ng_icon_cpu },
-    { "Tasks", tasks, ng_icon_activity },
-    { "Log", kernel_log, ng_icon_scroll_text },
-    { "Power", power, ng_icon_power },
 };
 #define TILES ((int)(sizeof tiles / sizeof tiles[0]))
-
-#define COLS   3
-#define CELL_W 58
-#define CELL_H 58
-
-#define TEL   2 /* tiles that need a telephone */
-#define FIRST 3 /* these and the others before the programs */
-
-/* The first ones, of which not all may be there, the programs (NULL), then the
- * others. */
-static const Tile *home_tile(int i, int first, int programs)
-{
-    i -= first;
-    return i < 0 ? &tiles[i + FIRST] : i < programs ? NULL
-                                                    : &tiles[FIRST + i - programs];
-}
 
 /* The keypad lock, on and off as in Nokia's software: left softkey, then star
  * soon after it. Calls still come through. */
@@ -1832,6 +1923,7 @@ static void lock(void)
 
     light_for(LOCK_LIGHT);
     no_tasks++;
+    no_power++;
     for (;;) {
         int key;
 
@@ -1839,6 +1931,7 @@ static void lock(void)
         if (asked) {
             if (star()) {
                 no_tasks--;
+                no_power--;
                 light_for(set.light);
                 return;
             }
@@ -1850,63 +1943,32 @@ static void lock(void)
     }
 }
 
-#define CARD_APPS STORE "apps"
-
 static void home(void)
 {
-    static List apps; /* the system's, then the card's */
     static int at, asked;
 
     for (;;) {
-        int n, i, first, key, named, own, tel = ph.fd >= 0 ? TEL : 0, front = FIRST - TEL + tel;
+        int i, key, named, tel = ph.fd >= 0;
+        const Tile *t = tel ? tiles : tiles + TEL;
+        int n = tel ? TILES : TILES - TEL;
 
         card_look();
         if (ph.code != PH_NO_CODE && !asked) {
             asked = 1; /* once: the Phone tile asks again */
             sim_code();
         }
-        list_dir("/apps", &apps);
-        own = apps.n;
-        list_more(CARD_APPS, &apps);
-        n = front + apps.n + TILES - FIRST;
-        if (at >= n) {
-            at = 0;
-        }
-        first = at / (COLS * 3) * (COLS * 3);
         named = registered() && ph.network[0];
-        frame(named ? ph.network : "N-GAGE", "Lock", n > COLS * 3 ? "More" : "");
+        frame(named ? ph.network : "N-GAGE", "Lock", "");
         if (!named) {
             ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, "N");
         }
-        for (i = first; i < n && i < first + COLS * 3; i++) {
-            const Tile *t = home_tile(i, front, apps.n);
-            char name[NAME];
-            int x = 1 + (i - first) % COLS * CELL_W, y = TOP + 1 + (i - first) / COLS * CELL_H;
-
-            strlcpy(name, t ? t->name : apps.name[i - front], sizeof name);
-            if (*name >= 'a' && *name <= 'z') { /* programs: the file's name, with a capital */
-                *name -= 32;
-            }
-            if (i == at) {
-                ng_rect(x, y, CELL_W, CELL_H, NG_ACCENT);
-                ng_rect(x + 1, y + 1, CELL_W - 2, CELL_H - 2, NG_SELECT);
-            }
-            ng_icon(x + 17, y + 11, t ? t->icon : ng_icon_gamepad_2, i == at ? NG_ACCENT : NG_SILVER);
-            ng_text_mid(&ng_small, x - 1, y + 42, CELL_W + 2, NG_TEXT, name); /* 10 characters */
+        for (i = 0; i < n; i++) {
+            tile(i, at, t[i].name, t[i].icon);
         }
         ng_show();
         key = ui_key(1000); /* the time in the corner moves */
-        if (key == KEY_LEFT) {
-            at = at ? at - 1 : n - 1;
-        } else if (key == KEY_RIGHT) {
-            at = at + 1 < n ? at + 1 : 0;
-        } else if (key == KEY_UP && at >= COLS) {
-            at -= COLS;
-        } else if (key == KEY_DOWN && at + COLS < n) {
-            at += COLS;
-        } else if (key == NG_RSOFT) {
-            at = first + COLS * 3 < n ? first + COLS * 3 : 0;
-        } else if (tel && (digit(key) || key == KEY_SEND)) {
+        at = tile_move(key, at, n);
+        if (tel && (digit(key) || key == KEY_SEND)) {
             if (ph.code == PH_NO_CODE) {
                 dial(digit(key));
             } else {
@@ -1918,16 +1980,7 @@ static void home(void)
                 lock();
             }
         } else if (is_ok(key)) {
-            const Tile *t = home_tile(at, front, apps.n);
-
-            if (t) {
-                t->open();
-            } else {
-                char path[sizeof CARD_APPS + NAME];
-
-                snprintf(path, sizeof path, "%s/%s", at - front < own ? "/apps" : CARD_APPS, apps.name[at - front]);
-                run_program(path);
-            }
+            t[at].open();
         }
     }
 }

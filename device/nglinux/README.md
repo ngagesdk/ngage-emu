@@ -39,12 +39,15 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 ## The user interface
 
 The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
-the left softkey opens too. The home screen has Contacts, the programs in
-`/apps` and in `nglinux/apps` on the memory card, then Calculator, Files, Bluetooth, Settings, System, Tasks, Log and
-Power. There
-the left softkey and then star within 1.5 s lock the keys and unlock them again.
-The menu key, held, opens Tasks from anywhere. The End key ends a running
-program. With the autostart on the card, Power also has Symbian.
+the left softkey opens too. The home screen has Contacts, Apps, Files, Bluetooth,
+Settings and System, and with a telephone (below) Phone and Messages. There the
+left softkey and then star within 1.5 s lock the keys and unlock them again.
+Apps has Calculator, the programs in `/apps` and those in `nglinux/apps` on the
+memory card. System's left softkey has Tasks and Log.
+
+Two keys work from anywhere: the power key opens Power (switch off, restart, and
+Symbian with the autostart on the card), and the menu key, held, opens Tasks. The
+End key ends a running program.
 
 The calculator counts from left to right, 2 + 3 x 4 is 20. The digits type, star
 is the point, hash is =, C deletes a digit, and the rocker chooses the rest. The
@@ -211,4 +214,4 @@ CONFIG_NGAGE_ENOS=y' ./build.sh TREE OUT
 ```
 
 It knows firmware V4.03 of the NEM-4 only, takes 1 MB of memory, and Linux has
-no serial console then.
+no serial console then. ENOS's settings go to a copy in memory, not to the flash.

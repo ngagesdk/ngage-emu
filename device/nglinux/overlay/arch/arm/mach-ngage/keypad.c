@@ -4,7 +4,7 @@
  * rows on port E 0-5. The rocker has five GENIO lines of its own. While
  * nothing is pressed all columns are low and a key raises an interrupt; from
  * then on the lines are polled until all keys are up. The power key is the
- * UEM's and not here.
+ * UEM's, which raises an interrupt when it goes down.
  */
 #include <linux/delay.h>
 #include <linux/input.h>
@@ -41,6 +41,15 @@
 #define MATRIX_EVENT	0x04	/* group 2 */
 #define ROCKER_EVENTS	0xae	/* group 3 */
 
+/* The power key, as Symbian's driver takes it (docs/HARDWARE.md) */
+#define UEM_EVENT	0x8000	/* group 2 */
+#define UEM_PENDING	0x35	/* writing a 1 clears */
+#define UEM_MASK	0x36	/* a 1 keeps quiet */
+#define UEM_MASK_A	0x26	/* the same for the UEM's other events */
+#define UEM_POWER	BIT(9)
+#define UEM_KEYS	0x3f
+#define UEM_KEY_DOWN	BIT(1)
+
 #define COLS		6	/* the last one is the GPIO */
 #define ROWS		6
 #define COL_PINS	0x1f
@@ -64,9 +73,10 @@ static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13 };
 struct keypad {
 	void __iomem *ports, *genio, *gpio, *enables, *pending;
 	struct input_dev *input;
-	struct delayed_work work;
+	struct delayed_work work, power;
 	u64 last, reported;
 	bool waiting;	/* for the interrupt */
+	int enos_starts;
 };
 
 /* Pulls the given columns low and lets the others go. */
@@ -143,9 +153,74 @@ static void keypad_poll(struct work_struct *work)
 	schedule_delayed_work(&k->work, POLL);
 }
 
+/*
+ * ENOS changes its own bits of the mask by the driver it uses for the bus, which
+ * goes by a copy of what it wrote last (table 0x50383574, register 0x16: number
+ * 0x12).
+ */
+#define MASK_COPY	((void __iomem *)0x58004744)
+
+static void power_quiet(bool quiet)
+{
+	unsigned long flags;
+	u16 v;
+
+	local_irq_save(flags);
+	v = ngage_bus_read(UEM_MASK);
+	v = quiet ? v | UEM_POWER : v & ~UEM_POWER;
+	if (IS_ENABLED(CONFIG_NGAGE_ENOS))
+		writew(v, MASK_COPY);
+	ngage_bus_write(UEM_MASK, v);
+	local_irq_restore(flags);
+}
+
+static void power_poll(struct work_struct *work)
+{
+	struct keypad *k = container_of(work, struct keypad, power.work);
+	bool down = ngage_bus_read(UEM_KEYS) & UEM_KEY_DOWN;
+
+	input_report_key(k->input, KEY_POWER, down);
+	input_sync(k->input);
+	if (down)
+		schedule_delayed_work(&k->power, POLL);
+	else
+		power_quiet(false);
+	/* ENOS sets the mask to its own events while it starts, some 3 s from here. */
+	if (!down && k->enos_starts) {
+		k->enos_starts--;
+		schedule_delayed_work(&k->power, HZ);
+	}
+}
+
+/*
+ * Nokia's phone software takes the UEM's other events, if it runs. It would
+ * take this one, too, so irq.c calls this first.
+ */
+static struct keypad *power_key;
+
+bool ngage_power_irq(void)
+{
+	struct keypad *k = power_key;
+
+	if (!k || !(readw(k->pending + G_PENDING(2)) & UEM_EVENT) ||
+	    !(ngage_bus_read(UEM_PENDING) & UEM_POWER))
+		return false;
+	power_quiet(true);
+	ngage_bus_write(UEM_PENDING, UEM_POWER);
+	writew(UEM_EVENT, k->pending + G_PENDING(2));
+	ngage_light();
+	input_report_key(k->input, KEY_POWER, 1);
+	input_sync(k->input);
+	schedule_delayed_work(&k->power, POLL);
+	return true;
+}
+
 static irqreturn_t keypad_irq(int irq, void *data)
 {
 	struct keypad *k = data;
+
+	if (ngage_power_irq())
+		return IRQ_HANDLED;	/* and again, if there is more */
 
 	/* The events are pending while they are off, too. */
 	if (!k->waiting ||
@@ -189,7 +264,9 @@ static int keypad_probe(struct platform_device *pdev)
 	for (i = 0; i < KEYS; i++)
 		if (codes[i])
 			input_set_capability(k->input, EV_KEY, codes[i]);
+	input_set_capability(k->input, EV_KEY, KEY_POWER);
 	INIT_DELAYED_WORK(&k->work, keypad_poll);
+	INIT_DELAYED_WORK(&k->power, power_poll);
 
 	/* Symbian left the groups on for its own drivers. */
 	for (i = FIRST_GROUP; i < FIRST_GROUP + GROUPS; i++)
@@ -206,6 +283,19 @@ static int keypad_probe(struct platform_device *pdev)
 	if (err)
 		return err;
 	schedule_delayed_work(&k->work, 0);
+
+	if (!IS_ENABLED(CONFIG_NGAGE_ENOS))
+		ngage_bus_write(UEM_MASK_A, 0xffff);
+	ngage_bus_write(UEM_PENDING, UEM_POWER);
+	if (!IS_ENABLED(CONFIG_NGAGE_ENOS))
+		ngage_bus_write(UEM_MASK, (u16)~UEM_POWER);
+	writew(UEM_EVENT, k->pending + G_PENDING(2));
+	writew(UEM_EVENT, k->enables + G_ENABLE(2));
+	power_key = k;
+	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {
+		k->enos_starts = 10;	/* seconds */
+		schedule_delayed_work(&k->power, HZ);
+	}
 	return 0;
 }
 

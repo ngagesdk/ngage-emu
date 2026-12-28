@@ -42,8 +42,11 @@
 
 #define RAM_PHYS	0x0af00000	/* the last MB */
 #define RAM_VIRT	0x80000000
-#define PAGES		(RAM_VIRT + 0xfa000)	/* six pages of pointers */
-#define PAGES_PHYS	(RAM_PHYS + 0xfa000)
+#define PAGES		(RAM_VIRT + 0xf8000)	/* six pages of pointers, two of code */
+#define PAGES_PHYS	(RAM_PHYS + 0xf8000)
+#define COPY		(RAM_VIRT + 0xe8000)	/* of its settings, see store_write() */
+#define COPY_PHYS	(RAM_PHYS + 0xe8000)
+#define STORE_SIZE	0x10000
 
 /*
  * ENOS shows the flash at address 0 while it calls the chip's boot ROM, by way
@@ -51,8 +54,8 @@
  * has Linux show the flash there for good. ENOS reads through null pointers,
  * too.
  */
-#define TABLES		(RAM_VIRT + 0xf7000)
-#define TABLES_PHYS	(RAM_PHYS + 0xf7000)
+#define TABLES		(RAM_VIRT + 0xe5000)
+#define TABLES_PHYS	(RAM_PHYS + 0xe5000)
 #define SYM_DIRECTORY	0x41000000
 #define SYM_TABLE_INFO	0x41080000
 #define SYM_TABLES	0x42000000
@@ -79,7 +82,7 @@
 	{ virt, __phys_to_pfn(phys), (end) - (virt), MT_MEMORY_RWX }
 
 static struct map_desc enos_map[] __initdata = {
-	/* What is in the flash, with six pages of it from RAM */
+	/* What is in the flash, with eight pages of it from RAM */
 	FLASH(0x50000000, 0x50010000, 0),
 	FLASH(0x50010000, 0x50100000, 0x510000),
 	FLASH(0x50100000, 0x50180000, 0x600000),	/* in parts, for page tables: */
@@ -94,7 +97,9 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(0x5146e000, 0x5146f000, PAGES_PHYS + 0x3000),
 	FLASH(0x5146f000, 0x51470000, 0x6f000),
 	FLASH(0x51470000, 0x51472000, PAGES_PHYS + 0x4000),
-	FLASH(0x51472000, 0x51900000, 0x72000),
+	FLASH(0x51472000, 0x5167e000, 0x72000),
+	FLASH(0x5167e000, 0x51680000, PAGES_PHYS + 0x6000),
+	FLASH(0x51680000, 0x51900000, 0x280000),
 	FLASH(RAM_VIRT, RAM_VIRT + 0x100000, RAM_PHYS),
 	FLASH(SYM_DIRECTORY, SYM_DIRECTORY + 0x1000, TABLES_PHYS),
 	FLASH(SYM_TABLE_INFO, SYM_TABLE_INFO + 0x1000, TABLES_PHYS + 0x1000),
@@ -103,7 +108,7 @@ static struct map_desc enos_map[] __initdata = {
 	{ 0x58200000, __phys_to_pfn(0x0d000000), 0x1000000, MT_DEVICE },	/* DSP */
 	{ 0x59200000, __phys_to_pfn(0x02400000), 0x600000, MT_DEVICE },		/* the second flash chip */
 	FLASH(0x59800000, 0x59e00000, 0x02400000),
-	{ 0x5a0f0000, __phys_to_pfn(0x007f0000), 0x10000, MT_DEVICE },		/* STORE */
+	FLASH(0x5a0f0000, 0x5a100000, COPY_PHYS),	/* STORE */
 	{ 0x59e00000, __phys_to_pfn(0x08000000), 0x1000, MT_DEVICE },
 };
 
@@ -226,8 +231,79 @@ static void enos_chunk_new(struct hw_chunk *c, u32 phys, u32 size, u32 attribute
 	c->phys = phys;
 	c->size = size;
 	c->virt = phys - STORE_PHYS + STORE;
-	if (phys < STORE_PHYS || phys + size > STORE_PHYS + 0x10000)
+	if (phys < STORE_PHYS || phys + size > STORE_PHYS + STORE_SIZE)
 		panic("enos: no mapping for %08x+%x", phys, size);
+}
+
+/*
+ * ENOS writes its settings now and then. Under Linux they go to a copy in RAM,
+ * which is gone after a restart: the flash stays as Symbian left it, whatever
+ * happens here. These functions take the place of the ones that write to it.
+ */
+static u32 store_write(u32 chip, u16 *to, const u16 *from, u16 count)
+{
+	if ((u32)to < STORE || (u32)(to + count) > STORE + STORE_SIZE) {
+		pr_warn("enos: %u words for the flash at %px\n", count, to);
+		return 0;
+	}
+	while (count--)
+		*to++ &= *from++;	/* as the flash does: from 1 to 0 only */
+	return 0;
+}
+
+static u32 store_erase(u32 chip, u16 *at)
+{
+	if ((u32)at < STORE || (u32)at >= STORE + STORE_SIZE)
+		pr_warn("enos: erases the flash at %px\n", at);
+	else
+		memset((void *)((u32)at & ~0x3fff), 0xff, 0x4000);	/* a sector */
+	return 0;
+}
+
+static u32 store_lock(void)
+{
+	return 0;
+}
+
+/* Those for each kind of flash; ENOS takes them by what the chip answers. */
+static const struct {
+	u32 at;
+	void *function;
+} store_functions[] __initconst = {
+	{ 0x5167eb74, store_write },
+	{ 0x5167ec78, store_erase },
+	{ 0x5167edd8, store_lock },
+	{ 0x5167ee6c, store_write },
+	{ 0x5167ef28, store_erase },
+	{ 0x5167f064, store_lock },
+	{ 0x5167f094, store_write },
+	{ 0x5167f1c4, store_erase },
+	{ 0x5167f2f0, store_write },
+	{ 0x5167f4a8, store_erase },
+	{ 0x5167f688, store_write },
+	{ 0x5167f768, store_erase },
+	{ 0x5167f82c, store_erase },
+	{ 0x5167f92c, store_lock },
+};
+
+#define STORE_CODE	0x5167e000
+
+static void __init store_start(void)
+{
+	void __iomem *settings = ioremap(STORE_PHYS, STORE_SIZE);
+	u32 *p;
+	int i;
+
+	if (!settings)
+		panic("enos: no memory for its settings");
+	memcpy_fromio((void *)COPY, settings, STORE_SIZE);
+	iounmap(settings);
+	for (i = 0; i < ARRAY_SIZE(store_functions); i++) {
+		p = (void *)PAGES + 0x6000 + store_functions[i].at - STORE_CODE;
+		p[0] = 0x46c04778;	/* Thumb: bx pc, nop */
+		p[1] = 0xe51ff004;	/* ARM: ldr pc, the next word */
+		p[2] = (u32)store_functions[i].function;
+	}
 }
 
 /* Interrupts: FIQ sources are 0 up, IRQ sources 93 up, as the kernel has it */
@@ -550,7 +626,8 @@ static void __init import(int n, void *function)
 
 static int __init enos_start(void)
 {
-	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000 };
+	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000,
+					     0x27e000, 0x27f000 };
 	const u32 *header = (const u32 *)ENOS_HEADER;
 	unsigned long flags;
 	void __iomem *rom;
@@ -582,6 +659,7 @@ static int __init enos_start(void)
 	*(void **)ENOS_TRAP = enos_trap;
 	*(void **)ENOS_UNTRAP = enos_untrap;
 	*(void **)ROM_NEW = enos_alloc;
+	store_start();
 	/* The pages were written at another address than they are read at. */
 	flush_cache_all();
 	for (k = 0; k < 2; k++)

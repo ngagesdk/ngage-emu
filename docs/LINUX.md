@@ -90,14 +90,14 @@ What a phone may do otherwise:
 
 ## Linux in the emulator
 
-[EMU] NEM-4, V4.03, device/nglinux, an image of 1.5 MB with its one program
+[EMU] NEM-4, V4.03, device/nglinux, an image of 1.6 MB with its programs
 built in:
 
 - from the takeover to a prompt in under a second of the phone's time;
-  12.7 of 16 MB are left to use once the kernel is in;
+  12.9 of 16 MB are left to use once the kernel is in (more below);
 - the FBUS port is the console, both ways; the screen shows the messages;
-- the keys work, and the user interface starts by itself: a launcher with files,
-  system, tasks, log, power, and a game as an example of a program;
+- the keys work, and the user interface starts by itself: a launcher with contacts,
+  files, Bluetooth, settings, system and a page of programs;
 - interrupts, clock and sleep in the idle loop work. Rounds of eight processes
   that each fill and check 64 KB of their own came out right, 26 rounds with
   the D-cache as write-back and 4 as write-through; a longer test is open.
@@ -230,6 +230,16 @@ interface works as before; over a minute of phone time without an error.
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.
+- Keeps ENOS from writing to the flash. ENOS has its settings in the last 64 KB
+  of the first chip and writes there when it starts and with a call [EMU]. It
+  gets a copy of them in RAM, and the 14 functions that write, erase and unlock
+  for the kinds of flash it knows (0x5167E000-0x5167FFFF, table 0x516E51B4)
+  lead to three of Linux' own. The 64 KB stayed as Symbian had left them, byte
+  for byte, through a start and a call [EMU]. What ENOS wrote is gone after a
+  restart.
+- Takes the power key from it. ENOS masks the key's event at the UEM while it
+  starts, by Symbian's driver, which goes by its copy of that register at
+  0x58004744; so keypad.c changes both, over the first 10 s.
 - Runs its own interrupt handlers on a separate stack while an ENOS task was
   interrupted, and holds its softirqs back until ENOS has nothing more to do.
 
@@ -351,8 +361,7 @@ Open:
   write a line to the log yet;
 - the DSP on a phone: ngboot stops ENOS as it runs, and the new start has to
   find the DSP as after a reset. The emulator's stand-in does not mind;
-- time: how late ENOS's interrupts may be when Linux holds them off;
-- ENOS writes its settings to the flash, as it does under Symbian.
+- time: how late ENOS's interrupts may be when Linux holds them off.
 
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
 this can be tried without a phone and without a network.
@@ -383,15 +392,31 @@ Open before that:
 - **Flashing** needs the box and Michael's OK for the phone. The security
   record in sector 0 and the permanent memory at 0x007F0000 have to stay.
 
+**Memory** [EMU], with the user interface running, of 16384 KB: 13192 are left
+once the kernel is in, 11028 free and 10360 available to programs; before it was
+11876, 9204 and 8640. What it took (device/nglinux/ngage.config):
+
+| Left out | Kernel's code and constants |
+| --- | --- |
+| names of its functions, parts no program here uses (asynchronous I/O, namespaces, core dumps and others) | 3656 to 3317 KB |
+| what nothing refers to (`LD_DEAD_CODE_DATA_ELIMINATION`), 61 of 63 virtual consoles | to 2737 KB |
+
+The rest is in tables that now start small (`BASE_SMALL`, `SLUB_TINY`). Without
+the names, a crash in the log has addresses only; System.map of the build has
+the names. Largest in what is left: network with Bluetooth 0.9 MB, the
+kernel's core, drivers and file systems 0.6 MB each. The telephone takes 1 MB
+of its own. Open: compressed swap (zram) would give programs more, at the cost
+of time.
+
 ## What Linux needs
 
 1. **Done in device/nglinux:** the machine and its device tree, interrupt
    controller, clock event and clock source, the UEM's watchdog, restart and
-   power off, FBUS as serial port, the NEM-4's display, its light and keys,
-   memory card with DMA, the Bluetooth module, by which ngage-link reaches it
+   power off, FBUS as serial port, the NEM-4's display, its light and keys
+   with the power key, memory card with DMA, the Bluetooth module, by which ngage-link reaches it
    [DEV].
 2. **For an everyday phone:** ENOS (above), sound,
-   power key, battery and charger, deep sleep, without which the battery
+   battery and charger, deep sleep, without which the battery
    does not last.
 3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 

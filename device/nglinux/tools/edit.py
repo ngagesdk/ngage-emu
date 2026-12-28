@@ -29,6 +29,8 @@ def edit(path, changes):
         f.write(s)
 
 
+# Each has a device with files in /sys, some 5 KB; one for messages is enough
+edit(sys.argv[1] + "/include/uapi/linux/vt.h", [("#define MAX_NR_CONSOLES	63	", "#define MAX_NR_CONSOLES	2	/* NGAGE */	")])
 t = sys.argv[1] + "/arch/arm/"
 edit(t + "Makefile", [("machine-$(CONFIG_ARCH_NOMADIK)", "machine-$(CONFIG_ARCH_NGAGE)\t\t+= ngage\nmachine-$(CONFIG_ARCH_NOMADIK)")])
 edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/arm/mach-ngage/Kconfig"\n\nsource "arch/arm/mach-nomadik/Kconfig"')])
