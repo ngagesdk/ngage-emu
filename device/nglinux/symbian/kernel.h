@@ -42,7 +42,8 @@ enum
     SEMAPHORE,
     MUTEX,
     CHUNK,
-    TIMER
+    TIMER,
+    SESSION
 };
 
 #define NAME      80
@@ -385,6 +386,9 @@ static u64 timers(void)
     }
 }
 
+static void end_session(struct object *o);
+static void settle(void);
+
 static void let_go(struct object *o)
 {
     struct object *t;
@@ -399,6 +403,9 @@ static void let_go(struct object *o)
     }
     if (o->type == CHUNK) {
         munmap((void *)o->base, o->max);
+    }
+    if (o->type == SESSION) {
+        end_session(o);
     }
     o->type = FREE;
 }
@@ -427,6 +434,12 @@ static void ended(int why)
         }
     }
     say("\n");
+    for (i = 0; i < used; i++) {
+        if (objects[i].type == SESSION) {
+            end_session(&objects[i]);
+        }
+    }
+    settle();
     exit(0);
 }
 
@@ -658,6 +671,8 @@ static void panic(const char *what, int reason)
     end_thread(current, EXIT_PANIC, reason, c, n);
 }
 
+#include "files.h"
+
 /* The requests to Symbian's kernel server; a: their arguments */
 static int request(u32 number, u32 *a)
 {
@@ -695,6 +710,37 @@ static int request(u32 number, u32 *a)
         return o ? give(o, (u32 *)a[0], number) : E_BAD_HANDLE;
     case 0x10:
         return close_handle(a[0]);
+    case 0x16:
+    { /* a session with a server: this program is the only one here */
+        static const char server[] = "FileServer";
+        const u16 *t16 = text_of((u32 *)a[1]);
+        for (i = 0; server[i] && i < length_of((u32 *)a[1]) && t16[i] == (u8)server[i]; i++) {
+        }
+        if (server[i] || i != length_of((u32 *)a[1])) {
+            say("no server ");
+            text16(t16, length_of((u32 *)a[1]));
+            return E_NOT_FOUND;
+        }
+        o = new_object(SESSION, 0);
+        if (!o) {
+            return E_NO_MEMORY;
+        }
+        i = new_session(o);
+        if (i) {
+            o->type = FREE;
+            return i;
+        }
+        return give(o, (u32 *)a[0], number);
+    }
+    case 0x53: /* all threads may use a session here */
+        return 0;
+    case 0x54:
+        i = (int)(a[1] & 0x7fff) - 1;
+        if (!object(a[1], SESSION)) {
+            return E_BAD_HANDLE;
+        }
+        handles[i].thread = 0;
+        return 0;
     case 0x17:
     case 0x19:
         i = (number & 0xff) == 0x17 ? MUTEX : SEMAPHORE;
@@ -921,6 +967,23 @@ static u32 call(u32 *r, u32 swi)
         return upper(r[0]);
     case 0x53:
         return category(r[0]);
+    case 0x800055:
+    { /* does the text match, with * and ?; from where */
+        const u16 *w = text_of((u32 *)r[1]), *s = text_of((u32 *)r[0]);
+        int k = length_of((u32 *)r[1]), length = length_of((u32 *)r[0]);
+        for (i = 0; k && *w == '*'; w++, k--) {
+            i = 1;
+        }
+        if (!i || !k) {
+            return match(w, k, s, length, (int)r[2]) || (i && !k) ? 0 : (u32)E_NOT_FOUND;
+        }
+        for (i = 0; i <= length; i++) {
+            if (match(w, k, s + i, length - i, (int)r[2])) {
+                return (u32)i;
+            }
+        }
+        return (u32)E_NOT_FOUND;
+    }
     case 0x80005a:
     case 0x80005b:
         o = object(r[1], 0);
@@ -984,6 +1047,8 @@ static u32 call(u32 *r, u32 swi)
         }
         *(u32 *)r[1] = r[0] == 8 ? 4096 : 15625;
         return 0;
+    case 0x8000ab: /* the language's order of letters: none, then euser takes its own */
+        return 0;
     case 0x8000a8: /* that this chunk has a heap in it */
         return 0;
     case 0x8d:
@@ -996,6 +1061,21 @@ static u32 call(u32 *r, u32 swi)
         return old;
     case 0xbc: /* is it in the ROM? */
         return r[0] >= 0x50000000u && r[0] < 0x51800000u;
+    case 0xc000bf: /* a message to a server */
+    case 0xc00031:
+        o = object(r[0], SESSION);
+        if (!o) {
+            return (u32)E_BAD_HANDLE;
+        }
+        i = file_server(o, r[1], (u32 *)r[2]);
+        if (i == (int)PENDING) {
+            struct session *s = session_of(o);
+            s->status = (u32 *)r[3];
+            s->thread = current;
+        } else {
+            done(current, (u32 *)r[3], (u32)i);
+        }
+        return 0;
     case 0xc00097:
         if (*(u32 *)r[0] == 14) {
             text16(text_of((u32 *)r[1]), length_of((u32 *)r[1]));
@@ -1043,6 +1123,7 @@ static void next(void)
             say("all threads wait for ever\n");
             ended(-1);
         }
+        settle();
         time = now();
         if (at > time) {
             usleep(at - time > 1000000 ? 1000000 : (u32)(at - time));
@@ -1065,6 +1146,9 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     r0 = call(regs, swi);
     if (t->exit == EXIT_PENDING) {
         regs[0] = r0;
+    }
+    if (written && now() - written > 2000000) {
+        settle();
     }
     if (changed) {
         next();

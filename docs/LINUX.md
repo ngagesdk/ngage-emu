@@ -452,8 +452,8 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 ## Symbian's programs
 
-Can Linux run them? Yes: small ones do, with threads, in the emulator [DEV]. A
-game does not yet.
+Can Linux run them? Yes: small ones do, with threads and files, in the emulator
+[DEV]. A game does not yet.
 
 A program consists of its own code and calls into Symbian's libraries, which are
 in the phone's flash at fixed addresses, ready to run. All of them reach the
@@ -462,7 +462,7 @@ kernel through `euser.dll`, by 229 SWI instructions in one table at 0x503AC504
 own answers to these calls. `device/nglinux/symbian/epoc.c` shows the
 flash at its Symbian address in a process, puts branches to its own code in a
 copy of the table's page, loads the program, sets its imports and starts it.
-`kernel.h` there has the answers.
+`kernel.h` there has the answers, `files.h` those about files.
 
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
@@ -470,6 +470,20 @@ leaves and is caught, sorts an array and waits; it ended with the right results
 priorities, semaphores, mutexes, chunks, timers, active objects, panics and
 crashes. Symbian and Linux, both in the emulator with V4.03, print the same 69
 [DEV]; it makes 43 different calls. Emulator only, not on a phone.
+
+`files.cpp` is for step 2: 283 lines about names, wildcards, folders, sorted
+lists, reading, writing, sharing, attributes, times, renaming and drives, again
+the same on both [DEV].
+
+A program's file calls are in `efsrv.dll`, which stays in the flash as well. It
+turns each into a message to the server FileServer: a number and up to four
+values [ROM]. `files.h` answers these. For a program, E: is the memory card, C:
+the card's folder `nglinux/c`, D: a folder in memory, and Z: is empty. The phone's
+own C: is not touched. Linux keeps the card read-only and makes it writable only
+from a program's first change until it waits with no file open for writing.
+Not there: files in the ROM, locks on parts of a file, formatting, volume names,
+messages about changes by others (a request for them waits for ever), and names
+with letters outside Latin-1.
 
 All threads of a program are in one Linux thread, and `kernel.h` switches
 between them with Symbian's rule: the ready thread with the highest priority
@@ -493,6 +507,12 @@ its holder waits for ever; `Suspend` counts; the process ends with its main
 thread; a chunk's memory is not cleared, and its maximum is rounded up to 1 MB;
 `Logon` to a thread that has ended never completes (here it does, at once).
 
+And about files: a relative name may not contain a folder (`a\file.txt` is
+refused with -28, `\a\file.txt` is not); writing beyond a file's end writes at
+its end; a folder that is not empty cannot be removed (-14), a missing folder is
+-12, a missing drive -18; a read-only file cannot be written, replaced or
+deleted, but renamed; names of temporary files come back in capitals.
+
 What programs use, counted in the emulator while Symbian ran them [DEV]:
 
 | Program | Different calls | Servers |
@@ -511,7 +531,7 @@ The steps from here [HYP], each of use by itself:
 1. **Threads, semaphores, mutexes, chunks, timers** and handles for them: done,
    see above. Not there: chunks that grow at both ends, a thread's exception
    handler, reading another thread's memory, other processes.
-2. **Files.** FileServer's requests, with the memory card as E:.
+2. **Files**, with the memory card as E: (done, see above).
 3. **Screen and keys.** The screen's memory, `Lcd`, and as much of the
    Windowserver as a game in full screen uses. SDL games with sound off could
    run then.

@@ -22,6 +22,7 @@ typedef unsigned char u8;
 #define SWIS_END 0x503ac898u
 #define STUBS    0x51900000u
 #define EUSER    0x50397d20u
+#define EFSRV    0x503ddad0u
 #define PROGRAMS "/card/nglinux/symbian"
 
 /* Into the kernel's log, which the Log page shows */
@@ -75,7 +76,7 @@ static void libraries(void)
         exit(1);
     }
     map(0x50300000, 0x200000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
-    if (((u32 *)EUSER)[2] != 0x100039e5) {
+    if (((u32 *)EUSER)[2] != 0x100039e5 || ((u32 *)EFSRV)[2] != 0x100039e4) {
         say("no firmware V4.03 in the flash\n");
         exit(1);
     }
@@ -146,7 +147,8 @@ int main(int argc, char **argv)
     slot = code + h[24];
     for (p = (u32 *)(file + h[27] + 4), i = 0; i < h[21]; i++, p += 2 + n) {
         const char *library = (const char *)file + h[27] + p[0];
-        u32 lib = strstr(library, "100039e5") ? EUSER : 0;
+        u32 lib = strstr(library, "100039e5") ? EUSER : strstr(library, "100039e4") ? EFSRV
+                                                                                    : 0;
         n = p[1];
         for (end = 0; end < n; end++, slot += 4) {
             *(u32 *)slot = lib ? export(lib, p[2 + end]) : 0xdead0000 + p[2 + end];
