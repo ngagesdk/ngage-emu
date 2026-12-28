@@ -9,7 +9,7 @@
 #ifndef NG_BTCPU_H
 #define NG_BTCPU_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 #include "bus.h"
 
 #define NG_BTCPU_FLASH_SIZE 0x80000u /* M28R400CB: 4 Mbit */

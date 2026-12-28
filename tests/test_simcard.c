@@ -1,6 +1,6 @@
 /* Tests for the SIM card model (simcard.c): the exchange ENOS performs at
  * start-up, byte for byte (T=0, ISO/IEC 7816-3; commands from GSM 11.11). */
-#include "arm920t.h"
+#include "arm915t.h"
 #include "asic.h"
 #include "bus.h"
 #include "simcard.h"

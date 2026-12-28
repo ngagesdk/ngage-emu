@@ -11,7 +11,7 @@
 #ifndef NG_ASIC_H
 #define NG_ASIC_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 #include "btmod.h"
 #include "bus.h"
 #include "cell.h"

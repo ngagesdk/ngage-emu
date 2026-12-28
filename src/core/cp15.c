@@ -1,4 +1,4 @@
-/* ngage-emu: ARM920T system control coprocessor (CP15) and MMU.
+/* ngage-emu: ARM915T system control coprocessor (CP15) and MMU.
  *
  * Source: ARM920T Technical Reference Manual (ARM DDI 0151), chapters 2
  * (programmer's model) and 3 (MMU), and the ARMv4 MMU architecture.
@@ -8,7 +8,7 @@
  * a real N-Gage (tlb_victim_now).
  * A guest that edits page tables without invalidating the TLB therefore
  * sees stale translations, exactly as on hardware. */
-#include "arm920t.h"
+#include "arm915t.h"
 #include "log.h"
 #include "timing.h"
 
@@ -17,10 +17,10 @@
 /* Both read on a real N-Gage (NEM-4) with device/ngpeek [DEV]. The core is
  * not an ARM920T but TI's ARM915T (implementer 0x54 'T', part 0x915, r2):
  * a 16 KB instruction cache and an 8 KB data cache, both 2-way with
- * 16-byte lines (arm920t.c models them for timing). The rest of this file
+ * 16-byte lines (arm915t.c models them for timing). The rest of this file
  * follows the ARM920T manual. */
-#define ARM920T_ID         0x54029152u
-#define ARM920T_CACHE_TYPE 0x05109149u
+#define ARM915T_ID         0x54029152u
+#define ARM915T_CACHE_TYPE 0x05109149u
 #define CR_SBO             0x00000078u /* bits 6:3 read as one */
 
 static void tlb_drop(ArmTlb *t, int i)
@@ -272,7 +272,7 @@ u32 cp15_translate(ArmCpu *c, u32 va, int access, int user, u32 *pa, u8 *cb)
             return fsr;
         }
         /* An entry is replaced: the fast paths forget the pages that the
-         * old one or the new one covers (arm920t.c), and the idle skip
+         * old one or the new one covers (arm915t.c), and the idle skip
          * sees that the TLB changed. */
         e = tlb_victim(c, tlb);
         if (e->valid) {
@@ -428,7 +428,7 @@ int cp15_mrc(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 *out)
     }
     switch (crn) {
     case 0:
-        *out = (opc2 == 1) ? ARM920T_CACHE_TYPE : ARM920T_ID;
+        *out = (opc2 == 1) ? ARM915T_CACHE_TYPE : ARM915T_ID;
         return 1;
     case 1:
         *out = p->control;
@@ -530,7 +530,7 @@ int cp15_mcr(ArmCpu *c, int opc1, int crn, int crm, int opc2, u32 v)
         } /* wait for interrupt */
         /* Cache and write-buffer operations: these change timing, and
          * the I-cache's which instructions run, the D-cache's what memory
-         * and loads hold (arm920t.c). */
+         * and loads hold (arm915t.c). */
         {
             int cyc = arm_cache_op(c, crm, opc2, v);
             if (cyc < 0) {

@@ -1,4 +1,4 @@
-# ngbench: ARM920T (TI ARM915T) instruction timings and results.
+# ngbench: ARM915T instruction timings and results.
 # name copies iters [rN=hex] :: setup :: body   (see mkbench.py)
 # The loop adds subs + bne (4 cycles) per iteration; r0 points at the
 # scratch buffer (cacheable chunk memory) in most tests.

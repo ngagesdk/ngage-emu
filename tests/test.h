@@ -1,7 +1,7 @@
 #ifndef NG_TEST_H
 #define NG_TEST_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 #include "bus.h"
 
 #define TEST_RAM_SIZE 0x10000u

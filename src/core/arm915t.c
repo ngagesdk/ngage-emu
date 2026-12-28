@@ -1,5 +1,5 @@
-/* ngage-emu: ARM920T core: state, modes, exceptions, memory path, run loop. */
-#include "arm920t.h"
+/* ngage-emu: ARM915T core: state, modes, exceptions, memory path, run loop. */
+#include "arm915t.h"
 #include "arm_jit.h"
 #include "log.h"
 #include "timing.h"

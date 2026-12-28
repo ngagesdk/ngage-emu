@@ -331,7 +331,7 @@
 #include "keys.h"
 #include "log.h"
 
-/* The peripheral bus's access times, in ticks of its clock (arm920t.c,
+/* The peripheral bus's access times, in ticks of its clock (arm915t.c,
  * "memory timing"): reads timed on a phone with device/ngbench [DEV]
  * (docs/HARDWARE.md, "CPU and memory timing"); writes measured for the
  * on-chip RAM [DEV], two ticks less than its reads, and taken as two

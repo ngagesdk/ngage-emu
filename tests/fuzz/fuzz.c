@@ -7,7 +7,7 @@
 #include "fuzz.h"
 
 #include "adsp.h"
-#include "arm920t.h"
+#include "arm915t.h"
 #include "asic.h"
 #include "atcmd.h"
 #include "bus.h"

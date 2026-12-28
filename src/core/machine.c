@@ -20,7 +20,7 @@
  * The Symbian ROM image (linked at 0x50000000) is spread over them: its
  * first 7 MB in the chip at 0, the next 4 MB at 0x02000000 and the rest at
  * 0x04000000; the MMU joins them. The language pack fills the top of the
- * chip at 0x04000000. Line fills are timed (arm920t.c); an uncached read
+ * chip at 0x04000000. Line fills are timed (arm915t.c); an uncached read
  * [HYP] costs about half a line fill, 8 when it follows the last one. */
 #define FLASH_COST_N 23
 #define FLASH_COST_S 8
@@ -116,7 +116,7 @@ static void cdrive_first_boot(NgMachine *m)
 
 static int mmcif_hook(ArmCpu *c, void *ctx);
 #define SDRAM_SIZE 0x01000000u
-/* For accesses other than the CPU's, which arm920t.c times itself
+/* For accesses other than the CPU's, which arm915t.c times itself
  * (NG_MEM_SDRAM): an uncached word read [DEV]. */
 #define SDRAM_COST_N 13
 #define SDRAM_COST_S 13
@@ -299,7 +299,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     arm_init(&m->cpu, &m->bus);
     /* [ROM] ENOS's idle loop reads +14 of the interrupt controller's three
      * IRQ and three FIQ banks until one has something pending. Its passes are counted instead of run while
-     * nothing is (arm920t.c: the skip is exact, so this only says where
+     * nothing is (arm915t.c: the skip is exact, so this only says where
      * to look for it). */
     m->cpu.idle_pc = find_idle_loop(m->rom);
     m->asic.model = m->model;

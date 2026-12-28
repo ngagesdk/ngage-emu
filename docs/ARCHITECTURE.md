@@ -17,7 +17,7 @@ What has to be emulated is the hardware the ROM talks to:
 
 | Part | Status |
 | --- | --- |
-| ARM915T core (ARMv4T, ARM + Thumb; the files are still named arm920t) | done, unit-tested |
+| ARM915T core (ARMv4T, ARM + Thumb) | done, unit-tested |
 | CP15: MMU, 64-entry I/D TLBs, lockdown, FCSE, wait-for-interrupt | done, unit-tested |
 | Instruction timing (ARM9TDMI pipeline, load-use interlocks) | first pass, see ACCURACY.md |
 | I/D caches (16 KB and 8 KB, 2-way, with their contents) and 16-entry write buffer | done, measured on a phone |
@@ -37,7 +37,7 @@ provenance. Nothing unknown is ever silently answered with zero.
 ```
 src/core/        emulation core: portable C99, no SDL, no OS headers but in
                  arm_jit_mem.c
-  arm920t.*      CPU state, modes, exceptions, memory path, run loop
+  arm915t.*      CPU state, modes, exceptions, memory path, run loop
   arm_exec.c     ARM instruction set
   thumb_exec.c   Thumb instruction set
   arm_block.c    the JIT's front half: finds blocks of code, works out their

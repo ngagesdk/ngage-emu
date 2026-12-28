@@ -1,4 +1,4 @@
-/* ngage-emu: ARM920T (TI ARM915T) instruction timing, in core (FCLK) cycles.
+/* ngage-emu: ARM915T instruction timing, in core (FCLK) cycles.
  *
  * Source: ARM9TDMI Technical Reference Manual (ARM DDI 0180), chapter
  * "Instruction Cycle Timings", assuming cache hits, and measurements on a

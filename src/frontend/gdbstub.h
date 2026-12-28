@@ -1,7 +1,7 @@
 /* ngage-emu: GDB remote serial protocol server for the emulated CPU.
  *
  * The emulator is the debug target: gdb (or VS Code, Visual Studio) connects
- * to a TCP port and sees the phone's ARM920T. No agent, no Bluetooth: the
+ * to a TCP port and sees the phone's ARM915T. No agent, no Bluetooth: the
  * breakpoints, the registers and the memory are the emulator's own.
  *
  * This file is the protocol only (bytes in, bytes out through a callback);
@@ -15,7 +15,7 @@
 #ifndef NG_GDBSTUB_H
 #define NG_GDBSTUB_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 
 #define GDB_BUF 0x4400u
 

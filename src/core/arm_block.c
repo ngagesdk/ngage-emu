@@ -1,12 +1,12 @@
 /* ngage-emu: the JIT's front half: finds, decodes and times blocks of code.
  *
  * It gives the interpreter's results in the interpreter's cycles; the
- * interpreter (arm920t.c) is the reference, and tests/lockstep.c compares the
+ * interpreter (arm915t.c) is the reference, and tests/lockstep.c compares the
  * two. What the JIT saves is looking at things again that cannot have
  * changed:
  *
  * - The code. The phone runs what its I-cache holds, not what memory holds
- *   (arm920t.c, "memory timing"), so compiled code belongs to an I-cache line
+ *   (arm915t.c, "memory timing"), so compiled code belongs to an I-cache line
  *   and its contents. Every different line (address and 16 bytes) has a
  *   number, its ID, and JitState.live holds the ID of the line in each set
  *   and way. A block compares the ID each time it enters a line. Changed code
@@ -168,7 +168,7 @@ static int icache_has(const ArmMem *m, u32 mva)
     return t[0] == tag || t[1] == tag;
 }
 
-/* Not a line that a store near its own instruction may hit (arm920t.c,
+/* Not a line that a store near its own instruction may hit (arm915t.c,
  * prefetch_ahead): such a store goes into this line or the next. */
 void arm_jit_dline_dirty(ArmCpu *c, u32 va, int user, const u8 *host)
 {

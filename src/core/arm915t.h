@@ -1,4 +1,4 @@
-/* ngage-emu: ARM920T processor (ARM9TDMI core, ARMv4T, CP15 MMU).
+/* ngage-emu: ARM915T processor (ARM9TDMI core, ARMv4T, CP15 MMU).
  *
  * Instruction set: ARMv4T only. Everything that ARMv5 added (CLZ, BLX,
  * LDRD/STRD, PLD, Q-arithmetic, Thumb BLX) takes the Undefined
@@ -8,8 +8,8 @@
  * the ARM9TDMI pipeline: issue cycles, load-use interlocks and branch
  * refill, plus memory cycles from the bus for uncached accesses and page
  * table walks. All numbers live in timing.h with their provenance. */
-#ifndef NG_ARM920T_H
-#define NG_ARM920T_H
+#ifndef NG_ARM915T_H
+#define NG_ARM915T_H
 
 #include "bus.h"
 #include "ng_types.h"
@@ -30,7 +30,7 @@
 #define PSR_F 0x00000040u
 #define PSR_T 0x00000020u
 
-/* CP15 c1 control register bits (ARM920T) */
+/* CP15 c1 control register bits (ARM915T) */
 #define CR_M  (1u << 0)  /* MMU enable */
 #define CR_A  (1u << 1)  /* alignment fault checking */
 #define CR_C  (1u << 2)  /* D-cache */
@@ -85,7 +85,7 @@ typedef struct ArmCp15
     u32 fast_domains;
 } ArmCp15;
 
-/* Fast paths (arm920t.c): what one successful translation of a 1 KB
+/* Fast paths (arm915t.c): what one successful translation of a 1 KB
  * virtual page gave, so that later accesses to it skip the TLB search and
  * the bus lookup with the same result and the same cycles. Every mapping
  * and permission granule is at least 1 KB, so the whole page translates
@@ -111,7 +111,7 @@ typedef struct ArmFastPage
 #define ARM_MEM_CACHED   2 /* the page's C bit, with its cache on */
 #define ARM_MEM_BUFFERED 1 /* the page's B bit, with the MMU on */
 
-/* Caches, write buffer and memory timing (arm920t.c, "memory timing").
+/* Caches, write buffer and memory timing (arm915t.c, "memory timing").
  * Both caches hold their lines' contents. Code changed in memory runs as it
  * was until its line is invalidated or replaced; data that a DMA channel
  * wrote stays unseen likewise, and memory does not get a store to a dirty
@@ -145,7 +145,7 @@ typedef struct ArmMem
     u32 tick_fp;              /* CPU cycles per tick of the peripheral bus, x 256 */
 } ArmMem;
 
-/* The idle skip (arm920t.c): what the CPU looked like when it last came
+/* The idle skip (arm915t.c): what the CPU looked like when it last came
  * to ArmCpu.idle_pc. Compared whole with memcmp, so it is filled from a
  * zeroed one and copied with memcpy. */
 typedef struct ArmIdleState
@@ -239,7 +239,7 @@ typedef struct ArmCpu
     int strict; /* stop on unmapped physical accesses */
     /* [HYP] LDM/STM keep address bit 1 and move each word as two
      * halfwords, as on a 16-bit memory bus that does not drop A1 (the
-     * Bluetooth module's processor, see btcpu.c). 0 on the phone's ARM920T. */
+     * Bluetooth module's processor, see btcpu.c). 0 on the phone's ARM915T. */
     int block_a1;
     int trace;
     u64 trace_from; /* with trace: first cycle to log */
@@ -287,7 +287,7 @@ typedef struct ArmCpu
     void (*watch)(struct ArmCpu *c, void *ctx);
     void *watch_ctx;
 
-    /* Idle skip (arm920t.c): a PC where the software polls for something
+    /* Idle skip (arm915t.c): a PC where the software polls for something
      * that only an event outside the CPU brings (machine.c: ENOS's idle
      * loop); 0 = none. Passes of a loop through it that cannot differ
      * from the last one are counted instead of run. */
@@ -452,7 +452,7 @@ u32 cp15_translate(ArmCpu *cpu, u32 va, int access, int user, u32 *pa, u8 *cb);
 u32 cp15_itlb_mask(ArmCpu *cpu, u32 va);
 u32 cp15_mva(const ArmCpu *cpu, u32 va);
 
-/* arm920t.c: the fast paths forget every page in the range a TLB entry
+/* arm915t.c: the fast paths forget every page in the range a TLB entry
  * (mva, mask) covers: fetches for the I-TLB (fetch != 0), loads and
  * stores for the D-TLB. */
 void arm_fast_drop(ArmCpu *cpu, int fetch, u32 mva, u32 mask);

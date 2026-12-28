@@ -53,7 +53,7 @@
  * [HYP]: response ready comes this long before the bus is idle. epbus.dll
  * waits for either before each word and gives up if idle came without ready
  * (0x503F49F4); it reads the last word after idle. Its interrupt and thread
- * latency is thousands of cycles once memory stalls are counted (arm920t.c),
+ * latency is thousands of cycles once memory stalls are counted (arm915t.c),
  * more than a response's time on the bus, so the controller cannot go idle
  * while it has words for the driver to wait on: [HYP] the bus goes idle once
  * the tail has passed and all but the last word have been read. */

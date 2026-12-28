@@ -1,6 +1,6 @@
 /* Tests for what sets the N-Gage QD (RH-29) apart: model.c, its flash chips,
  * its display panel and its keypad. */
-#include "arm920t.h"
+#include "arm915t.h"
 #include "asic.h"
 #include "bus.h"
 #include "flash.h"

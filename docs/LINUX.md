@@ -440,7 +440,7 @@ N-Gage games do not run on it. The next section has what they would need.
 Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 - **Cleaning the D-cache by index.** On the N-Gage bit 31 selects the way
-  [HYP] (arm920t.c), and the ARM925 code goes through the 256 lines only
+  [HYP] (arm915t.c), and the ARM925 code goes through the 256 lines only
   [SRC], so half the cache would stay dirty. The port goes through both, a
   line at a time, as Symbian does. It first used TI's operation "clean the
   whole D-cache" (c7, c10, 0) and then invalidated the cache; on a phone that

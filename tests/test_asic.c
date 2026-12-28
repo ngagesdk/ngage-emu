@@ -1,7 +1,7 @@
 /* Tests for the ASIC's pins and the audio DSP stand-in (asic.c). */
 #include <string.h>
 
-#include "arm920t.h"
+#include "arm915t.h"
 #include "asic.h"
 #include "bus.h"
 #include "keys.h"
@@ -63,7 +63,7 @@ static void test_bus_divider(void)
 }
 
 /* The ticks a register takes back to back: its access's, one of rest after a
- * read and two after a write (arm920t.c, io_access). */
+ * read and two after a write (arm915t.c, io_access). */
 static u32 reg_ticks(u32 pa, int write)
 {
     const NgRegion *r = ng_bus_region(&a_bus, pa);

@@ -33,7 +33,7 @@ typedef struct NgFlashPart
     u32 bank;                            /* bytes of a bank (flash.c) */
     u32 boot;                            /* bytes of a boot sector */
     u32 erase_us, boot_us, erase_max_us; /* sector erase times: typical, a boot sector's, longest */
-    int fill, ifill;                     /* cycles of a D- and an I-cache line fill from it (arm920t.c) */
+    int fill, ifill;                     /* cycles of a D- and an I-cache line fill from it (arm915t.c) */
     int protects;                        /* 1 when power-on protects every sector until the software opens it (flash.c) */
     u16 id[5];                           /* autoselect words 00, 01, 0E, 0F and 03 */
     int mirrors;                         /* 1: it also answers at base + size */

@@ -1,9 +1,9 @@
-/* ngage-emu: physical address bus (behind the ARM920T MMU).
+/* ngage-emu: physical address bus (behind the ARM915T MMU).
  *
  * Every physical access goes through here. Regions are either backed by a
  * byte array (flash, SDRAM, internal SRAM) or by device callbacks (ASIC
  * peripherals). Each region has a kind that says how the CPU's memory
- * model (arm920t.c) times accesses to it; a region of kind NG_MEM_FIXED
+ * model (arm915t.c) times accesses to it; a region of kind NG_MEM_FIXED
  * carries its own access cost in CPU (FCLK) cycles for nonsequential and
  * sequential accesses.
  *
@@ -30,7 +30,7 @@ typedef const u8 *(*NgIoDirect)(void *ctx, u32 offset, u32 *avail);
  * `offset` takes, for a block whose cost differs from the region's. */
 typedef int (*NgIoTicks)(void *ctx, u32 offset, int write);
 
-/* How accesses to a region are timed (arm920t.c, "memory timing"). */
+/* How accesses to a region are timed (arm915t.c, "memory timing"). */
 enum
 {
     NG_MEM_FIXED = 0, /* cost_n / cost_s CPU cycles (tests, unmeasured parts) */
@@ -105,7 +105,7 @@ typedef struct NgBus
      * runs: every device register access (a device takes back a read
      * that changes nothing with ng_bus_no_effect), every write, every
      * fault, and the CPU's stores, cache line fills, exceptions,
-     * coprocessor writes and hooks (arm920t.c). The CPU's idle skip
+     * coprocessor writes and hooks (arm915t.c). The CPU's idle skip
      * compares it. */
     u64 effects;
 } NgBus;

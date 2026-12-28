@@ -9,7 +9,7 @@
 #ifndef NG_TASKS_H
 #define NG_TASKS_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 
 #define NG_TASKS_MAX 256 /* processes and threads together */
 #define NG_TASK_NAME 40

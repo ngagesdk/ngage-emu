@@ -4,7 +4,7 @@
 
 #include "adsp.h"
 #include "air.h"
-#include "arm920t.h"
+#include "arm915t.h"
 #include "asic.h"
 #include "battery.h"
 #include "bus.h"
@@ -68,7 +68,7 @@ typedef struct NgMachine
     u8 card_csd[16];
     int card_has_csd;
     u32 card_ocr;
-    /* Current ARM920T clock: NG_SYSCLK_HZ after reset, then whatever the
+    /* Current ARM915T clock: NG_SYSCLK_HZ after reset, then whatever the
      * guest programs into the MCU DPLL. */
     u32 cpu_hz;
     /* ng_machine_trace_mmcif: the driver's DoControl, its exit, and the

@@ -2,7 +2,7 @@
 #ifndef NG_ALU_H
 #define NG_ALU_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 
 /* Bodies the compiler copies into each caller, so that arguments
  * that are constants there fold away. */

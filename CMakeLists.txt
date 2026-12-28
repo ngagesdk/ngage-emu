@@ -178,7 +178,7 @@ add_library(ngcore STATIC
   src/core/c5509.c
   src/core/bus.c
   src/core/cp15.c
-  src/core/arm920t.c
+  src/core/arm915t.c
   src/core/arm_block.c
   src/core/arm_jit_mem.c
   src/core/arm_jit_make.c

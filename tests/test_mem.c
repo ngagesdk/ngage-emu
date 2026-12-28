@@ -1,4 +1,4 @@
-/* The CPU's memory timing (arm920t.c, "memory timing"): caches, write
+/* The CPU's memory timing (arm915t.c, "memory timing"): caches, write
  * buffer, SDRAM rows and the peripheral bus, against the costs measured
  * on a phone (docs/HARDWARE.md, "CPU and memory timing"), and the caches'
  * contents. */

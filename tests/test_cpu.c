@@ -341,7 +341,7 @@ static void ldm_writeback(void)
     CHECK_EQ("thumb ldmia r1!, {r1, r2}: loaded", ldm_base(0xC906u, 1, 1), 0x11);
 }
 
-/* An STMIA/LDMIA at an address 2 past a word boundary: the ARM920T drops
+/* An STMIA/LDMIA at an address 2 past a word boundary: the ARM915T drops
  * address bits 1:0, the Bluetooth module's core (block_a1) keeps bit 1. */
 static void block_a1(void)
 {

@@ -5,7 +5,7 @@
 #ifndef NG_ARM_JIT_H
 #define NG_ARM_JIT_H
 
-#include "arm920t.h"
+#include "arm915t.h"
 
 /* SH-4: its code can also be made and run in a simulator (tests/sh4sim.c), in a
  * 32-bit program for another processor, which defines NG_JIT_SH4 itself. */
@@ -175,7 +175,7 @@ struct JitState
  * the block cannot go on. */
 int arm_jit_step(JitState *j, u32 step);
 
-/* What arm920t.c tells the block engine (arm_block.c). */
+/* What arm915t.c tells the block engine (arm_block.c). */
 void arm_jit_line_filled(ArmCpu *c, u32 set, u32 way);           /* an I-cache line has new contents */
 void arm_jit_lines_gone(ArmCpu *c);                              /* lines may have left the I-cache */
 void arm_jit_page_gone(ArmCpu *c, int fetch, u32 mva, u32 mask); /* a TLB may no longer hold this */
