@@ -59,7 +59,7 @@ int main(void)
     test_asic();
     test_c55x();
     test_c5509();
-    test_tone();
+    test_pcm();
     test_cell();
     test_gsm();
     test_gprs();

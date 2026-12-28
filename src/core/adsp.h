@@ -30,7 +30,7 @@
 #include "c55x.h"
 #include "mmc.h"
 #include "ng_types.h"
-#include "tone.h"
+#include "pcm.h"
 
 #include <stddef.h>
 

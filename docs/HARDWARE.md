@@ -2035,6 +2035,130 @@ takes 30 dB away; the program counts on 66 to 150 dB (table at DSP word
 881Eh). The transmitted waveform turns the other way round than on the air:
 to the right for two equal bits.
 
+**Messages with ENOS**. Two rings of words in the MDI memory carry PhoNet
+frames; `src/core/asic.c` describes them. ENOS waits at its start for PhoNet
+device 0x7C, the DSP, and restarts the phone when it does not come [ROM].
+
+Link check [ROM]: ENOS's MDI receive task (0x514C4970) counts its wake-ups.
+A supervisor (0x514C4C74, run from 0x514C6738) looks at that count now and
+then: when the DSP has been quiet it sends it resource 0xDA, message 0, and
+when the DSP is still quiet at the next look it resets the phone with reason
+9 (0x514C4C9A).
+
+Sound, resource 0xF3, message 0x29 [IMG, EMU]: sub-block 0 is a tone. Bytes
+10-11 of the frame are flags, 00E1h when it starts and 00E0h when it ends,
+bytes 14-17 its two frequencies in quarter hertz (key 5: 14E0h and 0C08h, 4 x
+1336 and 4 x 770 Hz). Sub-block 1 comes when a sound starts and when its
+volume changes: bytes 12-13 follow the profile's ringing volume (level 3: 02
+04, 4: 03 06, 5: 04 08, 7: 06 0A), and bytes 14-15 are 00 03 while a call is
+answered. The volume itself is set in the UEM, behind the DSP.
+
+Samples (ring tones, digital sounds), resource 0xE8 [EMU]: Symbian's
+SoundDevice.mda builds its requests with isimsg.dll (0x503542D2-0x50354928).
+0x20 opens the stream; it carries a length and the physical addresses of two
+buffers in SDRAM. 0x23 starts it, 0x26 (from the DSP) asks for samples and says
+in its last byte for which buffer, 0x27 answers with the count, 0x28 stops and
+0x2A closes it. 0x22 and 0x25 from the DSP make the phone close it. The samples
+are 16-bit little-endian at 16000 Hz.
+
+What ENOS's layer 1 (Ph_ctrl.c and its helpers) asks of the DSP and
+takes back, as far as it is known [EMU: worked out with ENOS and a simple
+substitute for the DSP]; ids are PhoNet resource 0xF0 message ids, payload
+bytes counted from the first byte after the id:
+
+- F0/0x56 from ENOS: synchronise to a carrier; payload bytes 2-3 the
+  ARFCN. ENOS sends it at start-up for the carrier it tries first,
+  ARFCN 0 when it has no stored list. The DSP answers once with
+  F0/0x86, payload 0x80 (taken as its start-up indication, handler
+  0x515DD544), and, after the next synchronisation burst, with a
+  frame message (F0/0x80) of sub-type 0x40: byte 2 bit 0 set for a
+  failure, 3-5 the frame number, 6-7 the ARFCN (it must be the one
+  asked for), 10-13 the SCH information (BSIC, T1, T2, T3'), which
+  ENOS decodes at 0x515E1DEC. Bytes 1, 8 and 9 are not read.
+- F0/0x57 from ENOS: scan whole bands for carriers, when the cell found
+  is not of the SIM's home network. Payload byte 0 the bands, bit 0
+  GSM 900, 1 GSM 1800, 2 GSM 1900 (0x515D1FB0; the bits' bands
+  [HYP] from the most carriers ENOS keeps of each, 30, 40 and 40, as
+  45.008 6.2 has them, 0x515E3F24). The DSP answers with F0/0x8B: from
+  byte 2 on 40 entries of 4 bytes, strongest first [HYP], the ARFCN
+  in 0-1, 2 not read, 3 the signed level in dBm; ENOS stops at one
+  below -104 (0x515E3D8C). How long a DSP takes is not known. That
+  the scan wants this answer was pointed out by Project ITERUM
+  (RazvanG).
+- F0/0x02 from ENOS: the serving cell's set-up, sent when it starts to
+  camp and whenever it changes the cell's configuration. Payload
+  byte 1 is the BSIC it took from the SCH information; byte 12 bit
+  6 is a toggle that flips with every set-up (0x515D1CFC). ENOS
+  waits for F0/0x89 whose payload byte 0 bit 0 is that toggle.
+- Frame messages of sub-type 0x50 carry broadcast (BCCH) blocks and
+  0x60 paging and access-grant (CCCH) blocks: byte 1 the BSIC, 2
+  bit 0 a failed decode, 3-5 the block's first frame number, 6-7 the
+  ARFCN, 8-9 not read, 10-32 the 23-byte block as sent on the air
+  (pseudo-length, protocol discriminator, message type, body).
+  0x515DCC0C passes broadcast blocks to RR's decoder.
+- F0/0x1F from ENOS, before an access and with each set-up of a channel:
+  byte 0 the timing advance, valid with byte 1 bit 0; bytes 2-9 the
+  transmit power levels, 0xFF for none, valid with byte 1 bit 2
+  ([HYP] one for each timeslot). Before an access byte 2 is the
+  cell's limit from its system information.
+- F0/0x0C from ENOS: send an access burst; byte 1 is 0 for the first, 1
+  for a retry, byte 2 the access value, byte 3 the random number of
+  slots to wait, on top of a fixed 0x36 or 0x66. ENOS then waits
+  for F0/0x84 (0x514C965C): byte
+  0 the access value sent, 1-3 the burst's frame number. Layer 1
+  passes them to RR as the request reference (0x515DC5B4), and RR
+  keeps it only if the value's fixed bits are the cause it asked for.
+- An immediate assignment answering the reference (on a 0x60 block) puts
+  ENOS on the assigned channel: F0/0x1F, F0/0x3E and an F0/0x02 whose
+  payload byte 8, the downlink block sub-type, is 0x80 (0x60 when
+  idle). Blocks of sub-type 0x80 carry its downlink LAPDm frames to
+  Lapdm.c. For every uplink block the DSP sends F0/0x86, byte 0 the
+  sub-type (0x80); ENOS answers with F0/0x1B (0x515D1168): byte 1 the
+  sub-type, 4-26 the uplink LAPDm frame, a fill frame when it has
+  nothing to send. (The start-up indication is this same message.)
+- F0/0xA0 to ENOS: the serving cell's measurements (Ph_ctrl.c's
+  0x514CE070 passes it to Ph_mdh.c, 0x515CE610). Bytes 2 and 3 are
+  signed received levels in dBm (-128: none), averaged over the last
+  five reports; Cs.c reads the average of byte 3 as the cell's level
+  (+111 for RXLEV) and Cs_net.c turns it into the signal bars, which
+  it reports to the user interface only while registered (0x515FBCA8).
+  The field test display shows byte 5 bits 0-2 ([HYP] the quality,
+  RXQUAL). Bytes 0, 1, 4 and 6-7 are not understood.
+
+The packet data channel (GPRS) uses these too [EMU, except as noted]:
+
+- An access value 0x7X asks for it (one-phase access). The immediate
+  assignment is as on the air; ENOS then sends F0/0x02 with payload
+  byte 8 0x91, and with 0x60 again when it leaves the channel.
+- Downlink blocks are F0/0x80: byte 0 0x90 plus the coding scheme (1-4),
+  1 the BSIC, 2 bit 0 a failed decode and bits 1-3 the timeslot
+  counted from the first one assigned, 3-5 the frame number after
+  the block, 10 on the block with its MAC header. Control blocks go
+  to PhoNet object 0x03 as the rest of layer 1 does, data blocks to
+  object 0x25, RLC's (0x514AF758).
+- F0/0x82 to object 0x25: a downlink flow starts; byte 5 bits 0-2 the
+  timeslot, counted as above. RLC drops data blocks before it
+  (0x5155F0CC and on). [HYP] that the DSP sends it with the first
+  block.
+- F0/0x81 to object 0x25: the next uplink block is the phone's; byte 0
+  0x91, 5 [HYP] the timeslot. ENOS answers with resource 0xFD, id
+  0x01: byte 1 0x90 plus the coding scheme, 2 on the RLC data block.
+- F0/0x24 from ENOS: a downlink block polled it, and it wants the
+  channel's quality for its acknowledgement. The DSP answers with
+  F0/0x82 to object 0x03 (0x515E7288): byte 0 bit 7 clear, bits 4-6
+  RXQUAL, 1 bits 0-5 SIGN_VAR, 2 the level in dBm, 3 which timeslots
+  have an interference level (bit 7 slot 0), 4-11 those levels.
+- F0/0x1B from ENOS with sub-type 0x91: the answer to a poll; bytes 2-3
+  the low half of the frame number it is to be sent at.
+
+On the way to a traffic channel (a call):
+
+- The assignment command brings F0/0x1F, F0/0x3E and an F0/0x02 with
+  payload byte 8 0xC1. ENOS then sends its LAPDm frames for the
+  channel's FACCH in F0/0x1B with sub-type 0xB0, without being asked,
+  and takes the network's in frame messages (F0/0x80) of that
+  sub-type.
+
 ## Bluetooth module
 
 The link as a phone's module drives it [DEV: a NEM-4 with V4.03, Linux'

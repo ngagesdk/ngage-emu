@@ -5,7 +5,7 @@
 
 #include "c55x.h"
 #include "ng_types.h"
-#include "tone.h"
+#include "pcm.h"
 
 /* Its memory in words. [IMG] On-chip RAM lies in words 60h-DFFFh, among it
  * the memory shared with the main processor from 6000h, and the 384 KB the

@@ -1,13 +1,10 @@
-/* ngage-emu: a simulated GSM cell, as the cellular DSP would receive it.
+/* ngage-emu: a simulated GSM cell, near which the phone is.
  *
- * The cellular DSP stand-in (asic.c) has no DSP code to run, so it
- * answers ENOS's layer-1 commands (PhoNet resource 0xF0) as a DSP camped
- * near one GSM cell would: it synchronises to the cell, reads its
- * broadcast and paging channels, sends its access bursts and carries its
- * location update on the channel the cell assigns. NgCell keeps
- * the cell's TDMA frame clock and makes the DSP's F0 messages, through a
- * callback; see cell.c for the messages and what is known of them. All-
- * zero state is a cell that has not started. */
+ * It broadcasts, pages, takes access bursts, and plays the network's side
+ * of the location update, calls, text messages and packet data. NgCell has
+ * the 23-octet blocks of its channels; air.c sends them as bursts to the
+ * cellular DSP and brings the phone's back. All-zero state is a cell that
+ * nobody has used yet. */
 #ifndef NG_CELL_H
 #define NG_CELL_H
 
@@ -20,16 +17,10 @@
 #define NG_CELL_LEVEL     (-60)  /* received level in dBm: a strong signal, full bars */
 #define NG_CELL_LEVEL_MIN (-110) /* RXLEV 0 and 63 (45.008 8.1.4) */
 #define NG_CELL_LEVEL_MAX (-47)
-#define NG_CELL_HYPER     2715648u                     /* frame numbers wrap here */
-#define NG_CELL_DLQ       4u                           /* downlink frames that can wait */
-#define NG_CELL_L3Q       4u                           /* messages that wait for the phone's acknowledgement */
-#define NG_CELL_DIGITS    20u                          /* the longest telephone number */
-#define NG_CELL_SCAN_MAX  40u                          /* carriers a band scan reports */
-#define NG_CELL_SEND_MAX  (2u + 4u * NG_CELL_SCAN_MAX) /* the longest payload NgCellSend gets */
-
-/* Sends a DSP-to-MCU F0 message: the PhoNet object it is for, id, payload
- * (up to NG_CELL_SEND_MAX bytes). */
-typedef void NgCellSend(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n);
+#define NG_CELL_HYPER     2715648u /* frame numbers wrap here */
+#define NG_CELL_DLQ       4u       /* downlink frames that can wait */
+#define NG_CELL_L3Q       4u       /* messages that wait for the phone's acknowledgement */
+#define NG_CELL_DIGITS    20u      /* the longest telephone number */
 
 /* The one voice call there can be. */
 typedef enum NgCall
@@ -67,24 +58,9 @@ typedef struct NgSmsLink
 
 typedef struct NgCell
 {
-    s8 level;    /* received level in dBm, 0: NG_CELL_LEVEL; stays through ng_cell_start */
-    u8 on;       /* frame clock running */
-    u32 hz;      /* CPU clock the clock was set up with */
-    u64 base_at; /* cycle frame base_frame started */
-    u64 base_frame;
-    u64 frame;  /* frames since start that have been handled */
-    u8 started; /* start-up indication (F0/0x86) sent */
-    u8 sync_want;
-    u16 sync_arfcn; /* F0/0x56: carrier to synchronise to */
-    u8 scan_want;   /* F0/0x57: a band scan is running */
-    u8 scan_bands;  /* its payload byte 0 */
-    u64 scan_at;    /* the frame it ends with */
-    u8 camped;      /* F0/0x02 seen: read the broadcast and paging channels */
-    u8 access_want; /* F0/0x0C: burst to confirm */
+    s8 level;       /* received level in dBm, 0: NG_CELL_LEVEL; stays through ng_cell_start */
     u8 ra;          /* the access burst's value */
     u32 access_fn;  /* frame the last burst went out in */
-    u8 dedicated;   /* 1 on the assigned SDCCH, 2 on the traffic channel after it */
-    u8 has_tch;     /* the phone can be given one */
     u8 tch;         /* on the air: 1 assigned, 2 the phone is on it */
     u8 tch_t;       /* its blocks, to time calls with */
     u8 assign_want; /* answer it at the next paging block */
@@ -114,24 +90,12 @@ typedef struct NgCell
     u8 pdch_was_dl;         /* its last flow was a downlink one */
     u16 pdch_left;          /* on the air: blocks until the cell takes it back */
     u32 pdch_fn;            /* and the frame its next block starts in */
-    u8 answer_on;           /* the phone's answer to a poll waits for its block */
-    u16 answer_fn;          /* which starts at this frame (low 16 bits) */
-    u8 answer[23];
-    u8 dl_begun; /* the downlink flow's start was reported */
-    NgGprs gprs; /* the network on it */
-    u32 sent;    /* messages made */
+    NgGprs gprs;            /* the network on it */
 } NgCell;
 
-/* Starts the frame clock at cycle now (the DSP's release). */
-void ng_cell_start(NgCell *c, u64 now, u32 cpu_hz);
-
-/* An F0 message from ENOS: id and payload, at cycle now. */
-void ng_cell_command(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n,
-                     NgCellSend *send, void *ctx);
-
-/* A message on the packet data resource (0xFD) from ENOS. */
-void ng_cell_data(NgCell *c, u64 now, u32 cpu_hz, u8 id, const u8 *pl, u32 n, NgCellSend *send,
-                  void *ctx);
+/* A cell from the beginning, as when the DSP starts; the level and where
+ * the phone's packets go stay. */
+void ng_cell_start(NgCell *c);
 
 /* The received level, dBm. */
 int ng_cell_level(const NgCell *c);
@@ -147,18 +111,8 @@ int ng_cell_hang_up(NgCell *c);
  * no good, one is on its way already or the phone is not registered. */
 int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7]);
 
-/* Runs the frame clock to cycle now. */
-void ng_cell_run(NgCell *c, u64 now, u32 cpu_hz, NgCellSend *send, void *ctx);
-
-/* Cycle at which the cell next has a message to make; ~0 for none. */
-u64 ng_cell_next(const NgCell *c);
-
-/* The TDMA frame number of the frame running at the last ng_cell_run. */
-u32 ng_cell_fn(const NgCell *c);
-
-/* For the DSP's real program (air.c): the 23 octets of the control channel
- * block that starts in frame fn on timeslot tn; 0 if none does. To be asked
- * once for each. */
+/* The 23 octets of the control channel block that starts in frame fn on
+ * timeslot tn; 0 if none does. To be asked once for each. */
 int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23]);
 
 /* An access burst with this value arrived in frame fn. */

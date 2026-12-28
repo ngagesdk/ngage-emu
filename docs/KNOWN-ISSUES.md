@@ -107,8 +107,8 @@ opens data connections over GPRS. What is missing:
   phone says is not decoded.
 - Coding schemes CS-2 to CS-4 for packet data. The cell sends CS-1 and asks
   the phone for it, so nothing uses them.
-- Speed: the DSP is a second processor that runs all the time. The emulator
-  takes about twice as long as it did with the stand-in it had before.
+- Speed: the DSP is a second processor that runs all the time and takes about
+  half of the emulator's time.
 - The radio path has no noise, no fading and no frequency error, and there
   are no neighbour cells.
 
@@ -180,8 +180,8 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
   (~915M, event 3, "find the last serving cell") needs a stored last cell
   (`*0x800CD884` matching `*0x800CD8D0`); this flash has none, so it is
   left pending (result 4).
-- The answers, found with an experiment in the stand-in and now made by
-  `cell.c`:
+- The answers, found with an experiment and now made by the DSP's own
+  program:
   - A frame message (F0/0x80) of sub-type 0x40 is the synchronisation
     result. Taken while the count is non-zero (0x514D8B88), it goes to
     `Ph_cpdh.c` (0x515E4580): frame byte +06 bit 0 clear means success,
@@ -237,9 +237,9 @@ What is known of ENOS's layer 1 (the `Ph_*.c` files) [run with the phone]:
     0x36 or 0x66. RR drops an F0/0x84 whose value does not carry its
     cause. With that,
     `cell.c` answers with an Immediate Assignment and carries the location
-    update to acceptance (see its header for the dedicated-channel
-    messages). The SACCH is still missing.
-  - The received level is F0/0xA0 from the DSP (see `cell.c`'s header):
+    update to acceptance (`docs/HARDWARE.md`, "Cellular DSP", has the
+    dedicated channel's messages).
+  - The received level is F0/0xA0 from the DSP (see `docs/HARDWARE.md`):
     bytes 2-3 signed levels in dBm, averaged by `Ph_mdh.c`; `Cs_net.c`
     (0x515FBCA8) turns the average into the bars and tells the user
     interface (0x515FBEAC) only while a flag at 0x8000B9D8 is set. RM sets
@@ -264,18 +264,15 @@ too late, so after the one-byte UPDATE BINARY that ends ENOS's write of EF
 LOCI the card's answer reached the driver first and it fell out of step.
 Fixed as well.)
 
-- Can it be simulated? Yes. The cellular side could be a stand-in that
-  answers ENOS's physical-layer messages as a GSM cell would, so that ENOS
-  registers to a simulated home network with a fixed operator and signal
-  level.
+- Can it be simulated? Yes: the cellular DSP's real program receives a
+  simulated cell on the air, and ENOS registers to its network.
 - Started: a real GSM network through a SIMCom SIM800C USB GSM module (a
   CH340 USB-serial chip with the SIM800C behind it, driven with AT commands;
   https://www.simcom.com/product/SIM800C.html) or another AT modem. Done so
   far: the emulator finds such a modem at start-up and the phone takes its
-  IMEI (`src/frontend/modem.c`, `docs/USAGE.md`). Still to do: the cellular
-  stand-in passing registration, network status, calls and SMS through to
-  it, using its SIM and its network. When none is attached, the stand-in
-  simulates the GSM network as described above.
+  IMEI (`src/frontend/modem.c`, `docs/USAGE.md`). Still to do: the simulated
+  cell's network passing registration, network status, calls and SMS through to
+  it, using its SIM and its network.
 
 Also open for the real firmware: when it reads the memory card itself
 (which it does to serve the card over USB, so only with a cable

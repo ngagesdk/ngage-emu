@@ -32,7 +32,7 @@ static void send_up(NgGprs *g, u32 *fn, const u8 (*b)[BLK], u32 n)
             final = 1; /* the final acknowledgement, polled */
         }
         *fn += *fn % 13u == 8u ? 5u : 4u;
-        if (granted < n && ng_gprs_grant(g, *fn)) {
+        if (granted < n && (out[0] & 7u) == NG_GPRS_USF && !(g->poll_on && g->poll_fn == *fn)) {
             ng_gprs_uplink(g, b[granted++], BLK);
         }
     }

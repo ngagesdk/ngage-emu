@@ -49,7 +49,6 @@ void ng_air_start(NgAir *a, NgCell *cell, u32 dsp_hz)
         a->block_at[i] = ~(u64)0;
     }
     a->tch_n = a->tch_up_n = ~(u64)0;
-    cell->has_tch = 1;
 }
 
 /* A full rate traffic channel (45.002 clause 7): in 13 frames three blocks of

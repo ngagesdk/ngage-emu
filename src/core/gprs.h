@@ -78,10 +78,8 @@ typedef struct NgGprs
     u8 ul_assign; /* the phone asked for an uplink flow meanwhile */
 
     u8 poll_on;   /* an uplink block is reserved for an answer */
-    u8 on_air;    /* blocks come over the air, an uplink one after the downlink one beside it */
     u32 poll_fn;  /* its first frame */
     u8 poll_what; /* 1 downlink acknowledgement, 2 control acknowledgement */
-    u8 usf_on;    /* the last downlink block gave the phone the next uplink one */
 
     u32 blocks_up, blocks_down, bad_frames; /* counters */
 } NgGprs;
@@ -100,10 +98,6 @@ int ng_gprs_waiting(const NgGprs *g);
 /* Makes the downlink block that starts at frame fn; returns its length, and
  * the coding scheme (1-4) in cs. */
 u32 ng_gprs_downlink(NgGprs *g, u32 fn, u8 out[NG_GPRS_BLOCK], u8 *cs);
-
-/* Whether the uplink block starting at frame fn is the phone's for a block of
- * its choice; the answer to a poll has its own. */
-int ng_gprs_grant(const NgGprs *g, u32 fn);
 
 /* An uplink radio block of n octets. */
 void ng_gprs_uplink(NgGprs *g, const u8 *blk, u32 n);

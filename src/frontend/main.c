@@ -2705,7 +2705,6 @@ static int run_phone(int argc, char **argv)
     } else {
         ng_log(NG_LOG_INFO, "the %s has no audio DSP", m->model->name);
     }
-    m->cdsp_real = 1;
     memcpy(m->imei, imei, sizeof m->imei);
     if (sim_pin) {
         ng_simcard_set_pin(&m->asic.sim, sim_pin); /* it was checked above */

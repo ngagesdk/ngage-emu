@@ -17,8 +17,8 @@
 #include "cell.h"
 #include "mmc.h"
 #include "model.h"
+#include "pcm.h"
 #include "simcard.h"
-#include "tone.h"
 
 /* [ROM] Physical windows, from the bootstrap's memory-map table. The kernel
  * uses virtual 0x59E00000 for the memory controller and 0x58000000 for the
@@ -113,11 +113,10 @@ typedef struct NgAsic
     u8 sram[NG_SRAM_SIZE]; /* on-chip RAM, see above */
     u8 dspmem[NG_DSPMEM_SIZE];
     u8 mdi[NG_MDI_SIZE];
-    /* The cellular DSP running its own program (cdsp.h, owned by the
-     * machine): then the two memories above are its. cdsp_real asks for
-     * it, cdsp_start says that ENOS let it go. */
+    /* The cellular DSP (cdsp.h, owned by the machine), once ENOS has let it
+     * go (cdsp_start): then the two memories above are its. */
     struct NgCdsp *cdsp;
-    u8 cdsp_real, cdsp_start;
+    u8 cdsp_start;
     u16 cdsp_seen; /* its messages up to this word of the ring are recorded */
     /* Interrupt controller: per bank, the IRQ and FIQ enable masks and
      * the level of each source. */
@@ -244,27 +243,13 @@ typedef struct NgAsic
     u16 adsp_dsp_in_len;
     /* The Bluetooth module on serial bus device 5, see btmod.h. */
     NgBtModule bt;
-    /* Stand-in for the DSP's side of the MDI mailboxes, see asic.c. */
-    u64 dsp_hello_at; /* cycle of the DSP's first message; 0: none due */
-    u32 dsp_m2d_msgs; /* MCU-to-DSP messages taken */
-    u8 dsp_taking;    /* they are being taken: not again from inside that */
-    /* DevSound's sample stream to the DSP (resource 0xE8, asic.c) */
-    u8 pcm_open, pcm_run, pcm_asked;
-    u8 pcm_obj, pcm_dsp_obj; /* ENOS's object that opened it; the DSP's */
-    u32 pcm_buf;             /* where the phone puts the samples */
-    u32 pcm_len;             /* samples a request asks for */
-    u64 pcm_check_at;        /* when to look at the queue again */
-    u8 pcm_cut;              /* volume: 3 dB steps below full scale; DS_MUTE: none */
-    u8 speech;               /* the phone has opened a call's sound, both ways */
-    u8 talking;              /* the other side of a call is heard */
-    u32 talk_n;              /* samples of it so far */
-    NgTone tone;             /* the tones it is asked to play */
-    NgCell cell;             /* the GSM cell it receives (cell.h) */
-    u32 cell_dropped;        /* cell messages the full ring had no room for */
-    struct NgPnLog *pn_log;  /* where the messages with the DSP are recorded, or NULL */
-    u8 rom_seen[128];        /* on-chip ROM entries already reported, one bit a word */
-    const char *imei;        /* the phone's IMEI, 15 digits (set by the machine; NULL: none) */
-    NgMmc mmc;               /* MMC host controller 0x120600, see mmc.h */
+    u32 dsp_m2d_msgs;       /* messages from the phone to the cellular DSP so far */
+    NgPcmClock sound;       /* the samples due to the host */
+    NgCell cell;            /* the GSM cell it receives (cell.h) */
+    struct NgPnLog *pn_log; /* where the messages with the DSP are recorded, or NULL */
+    u8 rom_seen[128];       /* on-chip ROM entries already reported, one bit a word */
+    const char *imei;       /* the phone's IMEI, 15 digits (set by the machine; NULL: none) */
+    NgMmc mmc;              /* MMC host controller 0x120600, see mmc.h */
     /* SIM interface and card, see asic.c */
     NgSimCard sim;
     int sim_on;    /* card powered and out of reset */

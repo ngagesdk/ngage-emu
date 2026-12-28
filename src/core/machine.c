@@ -468,7 +468,7 @@ static ArmStop cdsp_follow(NgMachine *m)
             return ARM_STOP_UNSUPPORTED;
         }
         d->chip_rev = m->model->chip_rev; /* [HYP] on the RH-29, as the MCU reads it */
-        ng_cell_start(&a->cell, now, a->cpu_hz);
+        ng_cell_start(&a->cell);
         ng_air_start(&m->air, &a->cell, CDSP_HZ);
         d->sdram = m->sdram;
         d->sdram_size = SDRAM_SIZE;
@@ -509,9 +509,8 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
     /* The CPU runs up to the next timer event at most, then the timers
      * catch up (and may raise an interrupt) before it goes on. */
     u64 end = m->cpu.cycles + cycles;
-    ArmStop stop;
+    ArmStop stop, ds;
     m->asic.adsp_real = (u8)(m->adsp_real != 0);
-    m->asic.cdsp_real = (u8)(m->cdsp_real != 0);
     if (m->asic.power_off) {
         return ARM_STOP_POWER_OFF;
     }
@@ -535,15 +534,13 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
         stop = arm_run(&m->cpu, until > now ? until - now : 1);
         ng_asic_advance(&m->asic, m->cpu.cycles);
         ng_battery_advance(&m->battery, &m->asic.sense, m->asic.clock32k, m->cpu.cycles, m->cpu.idle_skipped);
-        if (m->cdsp_real) {
-            ArmStop ds = cdsp_follow(m);
-            if (ds != ARM_STOP_NONE) {
-                stop = ds;
-                break;
-            }
+        ds = cdsp_follow(m);
+        if (ds != ARM_STOP_NONE) {
+            stop = ds;
+            break;
         }
         if (m->adsp_real) {
-            ArmStop ds = adsp_follow(m);
+            ds = adsp_follow(m);
             if (ds != ARM_STOP_NONE) {
                 stop = ds;
                 break;
@@ -614,15 +611,16 @@ static void mix(s16 *out, int n, NgPcm *p)
     } while (k && done < n);
 }
 
-/* The key tones (asic.c, or cdsp.c when the cellular DSP runs its own
- * program) and, with the audio DSP's firmware running, its codec's DAC
- * (adsp.c), mixed. All run in step with the CPU's cycles (the DSPs within a
- * slice of them); their samples are added in the order they come. */
+/* The cellular DSP's sound and, with the audio DSP's firmware running, its
+ * codec's DAC (adsp.c), mixed; silence where there is none. All run in step
+ * with the CPU's cycles (the DSPs within a slice of them); their samples are
+ * added in the order they come. */
 int ng_machine_audio(NgMachine *m, s16 *out, int max)
 {
     int n;
-    ng_tone_run(&m->asic.tone, m->cpu.cycles, m->asic.cpu_hz);
-    n = ng_tone_take(&m->asic.tone, out, max);
+    ng_pcm_clock_run(&m->asic.sound, m->cpu.cycles, m->asic.cpu_hz);
+    n = ng_pcm_clock_take(&m->asic.sound, max);
+    memset(out, 0, (size_t)n * sizeof *out);
     if (m->adsp_running) {
         mix(out, n, &m->adsp.dac);
     }

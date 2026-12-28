@@ -38,9 +38,7 @@ typedef struct NgMachine
     int adsp_running; /* booted and let run by the UEM */
     u64 adsp_mcu_at;  /* CPU cycle the DSP has caught up with */
     u64 adsp_frac;    /* remainder of the clock conversion */
-    /* The cellular DSP with its own program, see cdsp.h: set by the host
-     * (0: asic.c's stand-in). */
-    int cdsp_real;
+    /* The cellular DSP, which runs its own program. */
     NgCdsp cdsp;
     NgAir air; /* what it receives */
     u64 cdsp_mcu_at, cdsp_frac;
@@ -109,7 +107,7 @@ void ng_machine_power_cut(NgMachine *m, int again);
 /* The host reports the held keys whenever they change. */
 void ng_machine_set_keys(NgMachine *m, u32 keys);
 /* Takes up to max samples of the phone's sound made so far (16-bit mono
- * at NG_AUDIO_HZ, see tone.h); returns how many. */
+ * at NG_AUDIO_HZ, see pcm.h); returns how many. */
 int ng_machine_audio(NgMachine *m, s16 *out, int max);
 
 #endif

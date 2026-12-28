@@ -137,7 +137,7 @@ static void test_channels(void)
     u8 blk[23];
     u32 fn, assigned = 0, ua = 0, si = 0, fill = 0;
     memset(&c, 0, sizeof c);
-    ng_cell_start(&c, 0, 104000000u);
+    ng_cell_start(&c);
     CHECK_EQ("BCCH block on timeslot 0", ng_cell_block(&c, 2, 0, blk), 1);
     CHECK_EQ("none in between", ng_cell_block(&c, 3, 0, blk), 0);
     CHECK_EQ("none on timeslot 2", ng_cell_block(&c, 2, 2, blk), 0);

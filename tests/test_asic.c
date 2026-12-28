@@ -872,46 +872,6 @@ static void test_dma(void)
     CHECK_EQ("dma: a step's low bits are ignored", dma_dst(4), 0x03020100u);
 }
 
-static void mdi_frame(const u8 *b, u32 n)
-{
-    u32 w = ng_bus_read(&a_bus, NG_MDI_PA + 0x3E8u, 2, NULL), i;
-    for (i = 0; i < n; i += 2) {
-        ng_bus_write(&a_bus, NG_MDI_PA + 2u * w, (u32)b[i] << 8 | b[i + 1], 2, NULL);
-        w = (w + 1u) % 250u;
-    }
-    ng_bus_write(&a_bus, NG_MDI_PA + 0x3E8u, w, 2, NULL);
-}
-
-/* A sample buffer at a timer's register: reading it brings the ASIC up to
- * date in the middle of the message, which must not be taken again. */
-static void test_dsp_samples_from_register(void)
-{
-    const u32 from = TIMER0 + 5 * 0x20 + 0x10;
-    u8 open[18] = { 0x12, 0, 0, 0xE8, 0, 12, 1, 1, 0, 0x20 };
-    u8 start[14] = { 0x12, 0, 0, 0xE8, 0, 8, 1, 1, 0, 0x23, 0, 0, 0, 64 };
-    u8 data[14] = { 0x12, 0, 0, 0xE8, 0, 8, 1, 1, 0, 0x27, 0, 0, 0, 64 };
-    u8 small[6] = { 0x12, 0, 0, 0xE8, 0, 0 };
-    ng_bus_init(&a_bus);
-    ng_asic_init(&a_asic, &a_bus, &a_cpu);
-    a_cpu.cycles = 0;
-    ng_asic_reset(&a_asic);
-    open[14] = (u8)(from >> 24);
-    open[15] = (u8)(from >> 16);
-    open[16] = (u8)(from >> 8);
-    open[17] = (u8)from;
-    mdi_frame(open, sizeof open);
-    mdi_frame(start, sizeof start);
-    a_cpu.cycles += 1000;
-    ng_asic_advance(&a_asic, a_cpu.cycles);
-    CHECK_EQ("dsp: stream started", a_asic.pcm_run && a_asic.pcm_buf == from, 1);
-    a_asic.dsp_m2d_msgs = 0;
-    mdi_frame(data, sizeof data);
-    mdi_frame(small, sizeof small);
-    a_cpu.cycles += 1000;
-    ng_asic_advance(&a_asic, a_cpu.cycles);
-    CHECK_EQ("dsp: each message taken once", a_asic.dsp_m2d_msgs, 2);
-}
-
 /* Commands sent to the SIM without reading its answers. */
 static void test_sim_unread(void)
 {
@@ -975,7 +935,6 @@ void test_asic(void)
     test_fbus();
     test_reset_cause();
     test_intc_ack();
-    test_dsp_samples_from_register();
     test_sim_unread();
     test_timer_far();
 }

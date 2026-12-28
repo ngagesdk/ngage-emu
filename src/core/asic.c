@@ -1654,7 +1654,7 @@ static void dpll_write(NgAsic *a, int n, u32 v)
         return;
     }
     ng_asic_advance(a, a->cpu->cycles);
-    ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
+    ng_pcm_clock_run(&a->sound, a->cpu->cycles, a->cpu_hz);
     a->dpll[n] = v & ~1u; /* bypass */
     a->dpll_lock_at = 0;
     own_clock_div(a);
@@ -1669,7 +1669,7 @@ static void dpll_locked(NgAsic *a)
 {
     a->dpll_lock_at = 0;
     a->dpll[DPLL_CPU] |= 1u;
-    ng_tone_run(&a->tone, a->now, a->cpu_hz);
+    ng_pcm_clock_run(&a->sound, a->now, a->cpu_hz);
     clocks_changed(a, a->dpll_hz);
 }
 
@@ -1818,10 +1818,10 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
     update_lines(a);
 }
 
-/* --- DSP stand-in ------------------------------------------------------
+/* --- The cellular DSP's mailboxes --------------------------------------
  *
- * The DSP is not emulated yet. ENOS talks to it through two rings of
- * 16-bit words in the MDI shared memory [ROM] (Hw_mdi.c, descriptor at
+ * The DSP runs its own program (cdsp.c). ENOS talks to it through two rings
+ * of 16-bit words in the MDI shared memory [ROM] (Hw_mdi.c, descriptor at
  * flash 0x2E76FC; Mdi_t.c reads and writes them):
  *
  *   MCU to DSP  ring +000, 250 words; MCU write index +3E8, DSP read +3EA
@@ -1830,120 +1830,23 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * Each message is a PhoNet frame as a byte stream (media, receiver
  * device, sender device, resource, 16-bit big-endian length, then the
  * length's bytes), padded to whole words, two bytes to a word with the
- * first in the high half (Hw_mdi.c swaps each word's bytes). ENOS signals the DSP with
- * group 2 bit 9 (interrupt 0x406) and takes the DSP's messages on
+ * first in the high half (Hw_mdi.c swaps each word's bytes). ENOS signals
+ * the DSP with group 2 bit 9 (interrupt 0x406) and takes the DSP's messages on
  * group 2 bit 10 (interrupt 0x405) [ROM].
  *
- * ENOS's start-up (MTC server, Mtc_srv.c) waits for PhoNet device 0x7C
- * to be known to the router (Pn_reg_host.c table at 0x800107B0) and
- * resets the phone when it is not [ROM]. The router learns a device from
- * any message it sends; device registration (resource 0xD0, message 4)
- * is the one meant for it [ROM]. The ENOS DSP loader (flash 0xC1C30)
- * copies the DSP's code and writes 500 to +14B004; the DSP starts when
- * Hw_mdi.c sets bit 0 of +150002, once.
- *
- * [HYP] Device 0x7C is the DSP, and its first message is a registration
- * request, sent DSP_HELLO_DELAY_US after release but not before ENOS has
- * set up the mailboxes (Hw_mdi.c clears the ring indices at 308M cycles,
- * after the release at 284M) and enabled their interrupt. Messages ENOS
- * sends to the DSP are taken and logged; the link check below is
- * answered, and layer 1's messages (resource 0xF0) go to the simulated
- * GSM cell (cell.h), whose answers are dropped when the ring is full.
- *
- * Link check [ROM]: ENOS's MDI receive task (0x514C4970) counts its
- * wake-ups, one for every batch of DSP messages. A supervisor
- * (0x514C4C74, run from 0x514C6738) looks at that count now and then:
- * when the DSP has been quiet it sends it resource 0xDA, message 0
- * (frame 12 7C 00 DA 00 04 00 00 00 00, built at 0x514BD0CC), and when
- * the DSP is still quiet at the next look it resets the phone with
- * reason 9 (0x514C4C9A). [HYP] The DSP answers with the same frame
- * turned around, message id + 1.
- *
- * Tones: for a key tone ENOS sends resource 0xF3, message 0x29, two
- * sub-blocks (frame bytes 8-9, 0 and 1) in two frames, once when the key
- * goes down and once when it goes up [IMG, run with the phone]. In
- * sub-block 0, bytes 10-11 are flags, 00E1h on the press and 00E0h on
- * the release, and bytes 14-17 are the two frequencies of the key's
- * DTMF pair in quarter hertz: key 5 sends 14E0h and 0C08h, 4 x 1336 and
- * 4 x 770 Hz, the pair ENOS's table at flash 0x2DF3DC gives key 5 in
- * hertz (keys 0-9, *, #, A-D); key 1 sends 4 x 1209 and 4 x 697, key #
- * 4 x 1477 and 4 x 941. Other beeps are one tone, the second frequency
- * 0 (1B80h, 1760 Hz, during start-up). [HYP] Flag bit 0 starts the tone and its
- * clearing stops it; bytes 12-13 (5FFFh) are its amplitude, Q15; the
- * rest of sub-block 0, and sub-block 1, are not understood (sub-block 1
- * bytes 12-15 are 0507 0022h on the press and 0504 0020h on the
- * release, perhaps the audio path). The stand-in plays the pair itself
- * (tone.h).
- *
- * DevSound's samples (ring tones, MIDI, digital sounds) [run with the
- * phone]: Symbian's SoundDevice.mda builds its requests with isimsg.dll
- * (builders at 0x503542D2-0x50354928, resource 0xE8: messages 0x19,
- * 0x1C, 0x1E, 0x20, 0x23, 0x27, 0x28, 0x2A) and ENOS's proxies pass them
- * to the DSP's object 1. Seen when a MIDI tone is previewed:
- *   0x20  opens the stream: bytes 14-17 are the sample buffer's physical
- *         address (0x0A061000, in SDRAM); the rest (82 02 15 E0, a
- *         second address 0x0A063BC0, 00 46) is not understood.
- *   0x23  starts it: byte 11 a buffer index (2), bytes 12-13 the samples
- *         a request gets (0x0780).
- *   0x26  (from the DSP) asks for samples; the phone writes them to the
- *         buffer, 16-bit little-endian (the next words correlate only
- *         that way), and answers 0x27 with the index and the count.
- *   0x22, 0x25 (from the DSP) make the phone close the stream (0x2A).
- * MiniBAE.dll mixes MIDI at its rate setting 3, 16000 Hz (0x50B22E00),
- * and the samples' pitches sit on the equal-tempered scale at that rate.
- * [HYP] the DSP plays the stream at 16000 Hz; it answers each request
- * with the message id + 1 and a zero status (0x21 and 0x24 keep the
- * phone going), 0x27 with nothing; it asks for the next samples when
- * one request's worth is left, so two are queued.
- *
- * Volume [run with the phone]: ENOS's Audio_control.c (0x5165947C) sends
- * resource 0xF3 sub-block 1 (frame bytes 8-9, 0 and 1) when a sound
- * starts and when its volume changes. Bytes 12-13 follow the profile's
- * ringing volume: level 3 sends 02 04, 4 sends 03 06, 5 sends 04 08,
- * 7 sends 06 0A; 05 09 (level 6) comes first with every stream, 05 07
- * and 05 04 with key tones, 00 00 at start-up. How the DSP turns them
- * into gain is in its own code. [HYP] byte 12 is the level less one,
- * 0-9; the stand-in plays the stream 3 dB lower (ds_gain) for each level
- * below 10, and not at all when byte 13 is 0. The audio path (ENOS's
- * audio server, resource 0x0B) is not applied.
- *
- * A call's sound [run with the phone]: bytes 14-15 of the same frame are
- * 00 03 from the moment a call is answered, either way, until it ends;
- * 00 22, 00 20 and 00 02 come with ring and key tones and in between.
- * [HYP] bits 0 and 1 open speech in the two directions. There is no speech
- * coding here: in its place the stand-in plays two short tones every two
- * seconds, at the volume set, as the other side of an answered call. What
- * the phone's side says goes nowhere.
+ * What the messages say is in docs/HARDWARE.md, "Cellular DSP". Here they
+ * are only recorded for the Messages tab and the monitor, which can also put
+ * one in for the phone.
  */
-#define DSP_HELLO_DELAY_US 5000u
-#define MDI_M2D_RING       0x000u
-#define MDI_D2M_RING       0x1F4u
-#define MDI_RING_WORDS     250u
-#define MDI_M2D_WRITE      0x3E8u
-#define MDI_M2D_READ       0x3EAu
-#define MDI_D2M_WRITE      0x3ECu
-#define MDI_D2M_READ       0x3EEu
-#define MDI_D2M_BIT        0x0400u /* group 2 bit 10, interrupt 0x405 */
-#define MDI_M2D_TAKEN_BIT  0x0200u /* group 2 bit 9, interrupt 0x406 */
-#define PN_DEV_DSP         0x7Cu
-#define PN_RES_ROUTER      0xD0u
-#define PN_REGISTER_REQ    0x04u
-#define PN_RES_LINK_CHECK  0xDAu
-#define PN_RES_TONE        0xF3u
-#define DSP_MSG_TONE       0x29u
-#define PN_RES_DEVSOUND    0xE8u
-#define PN_RES_CELL        0xF0u /* layer 1, cell.h */
-#define PN_RES_CELL_DATA   0xFDu /* its uplink packet data blocks */
-#define DS_OPEN            0x20u
-#define DS_START           0x23u
-#define DS_DATA_REQ        0x26u
-#define DS_DATA            0x27u
-#define DS_STOP            0x28u
-#define DS_CLOSE           0x2Au
-#define DS_HZ              16000u
-#define DS_MAX_LEN         4096u /* samples one request may bring */
-#define DS_LEVELS          10u   /* volume levels; the top one is full scale */
-#define DS_MUTE            0xFFu /* pcm_cut: silent */
+#define MDI_M2D_RING      0x000u
+#define MDI_D2M_RING      0x1F4u
+#define MDI_RING_WORDS    250u
+#define MDI_M2D_WRITE     0x3E8u
+#define MDI_M2D_READ      0x3EAu
+#define MDI_D2M_WRITE     0x3ECu
+#define MDI_D2M_READ      0x3EEu
+#define MDI_D2M_BIT       0x0400u /* group 2 bit 10, interrupt 0x405 */
+#define MDI_M2D_TAKEN_BIT 0x0200u /* group 2 bit 9, interrupt 0x406 */
 
 static u16 mdi_get(const NgAsic *a, u32 off)
 {
@@ -1990,8 +1893,6 @@ static void dsp_put(NgAsic *a, const u8 *msg, u32 len, int way)
     grp_raise(a, 2, MDI_D2M_BIT);
 }
 
-static void dsp_send(NgAsic *a, const u8 *msg, u32 len) { dsp_put(a, msg, len, NG_PN_TO_PHONE); }
-
 /* Free words in the DSP-to-MCU ring (one is kept empty). */
 static u32 dsp_room(const NgAsic *a)
 {
@@ -2022,170 +1923,6 @@ int ng_asic_dsp_inject(NgAsic *a, const u8 *frame, u32 n, char *err, int errlen)
     memcpy(m, frame, n);
     dsp_put(a, m, (n + 1u) & ~1u, NG_PN_PUT_IN);
     return 1;
-}
-
-/* NgCellSend: an F0 message from the DSP, dropped when ENOS has left no
- * room for it, as a DSP would have to. */
-static void cell_send(void *ctx, u8 obj, u8 id, const u8 *pl, u32 n)
-{
-    NgAsic *a = (NgAsic *)ctx;
-    u8 m[10 + NG_CELL_SEND_MAX] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_CELL, 0, 0, 0, 0x01, 0x00, 0 };
-    u32 len = 4u + n;
-    if (n > sizeof m - 10u) {
-        return;
-    }
-    m[4] = (u8)(len >> 8);
-    m[5] = (u8)len;
-    m[6] = obj;
-    m[9] = id;
-    memcpy(m + 10, pl, n);
-    len = (len + 1u) & ~1u;
-    if (dsp_room(a) < (6u + len) / 2u) {
-        a->cell_dropped++;
-        return;
-    }
-    dsp_send(a, m, 6u + len);
-}
-
-/* The stream's gain, Q15, for each 3 dB step below full scale [HYP]. */
-static const u16 ds_gain[DS_LEVELS] = { 32767, 23197, 16423, 11627, 8231,
-                                        5827, 4125, 2920, 2067, 1464 };
-
-/* The volume frame (resource 0xF3, sub-block 1): bytes 12-13. */
-static void ds_volume(NgAsic *a, u8 level, u8 fine)
-{
-    a->pcm_cut = !fine ? DS_MUTE : level >= DS_LEVELS - 1u ? 0
-                                                           : (u8)(DS_LEVELS - 1u - level);
-}
-
-/* Sends the stream's owner a DevSound message with a two-byte payload. */
-static void ds_send(NgAsic *a, u8 trans, u8 id, u8 p0, u8 p1)
-{
-    u8 m[12] = { 0x12, 0x00, PN_DEV_DSP, PN_RES_DEVSOUND, 0x00, 0x06, 0, 0, 0, 0, 0, 0 };
-    m[6] = a->pcm_obj;
-    m[7] = a->pcm_dsp_obj;
-    m[8] = trans;
-    m[9] = id;
-    m[10] = p0;
-    m[11] = p1;
-    dsp_send(a, m, sizeof m);
-}
-
-static void ds_request(NgAsic *a)
-{
-    a->pcm_asked = 1;
-    ds_send(a, 0, DS_DATA_REQ, 0, 0);
-}
-
-/* A DevSound request from the phone (frame b, n bytes). */
-static void ds_take(NgAsic *a, const u8 *b, u32 n)
-{
-    u8 id;
-    if (n < 10) {
-        return;
-    }
-    id = b[9];
-    a->pcm_obj = b[7];
-    a->pcm_dsp_obj = b[6];
-    switch (id) {
-    case DS_OPEN:
-        if (n >= 18) {
-            a->pcm_buf = (u32)b[14] << 24 | (u32)b[15] << 16 | (u32)b[16] << 8 | b[17];
-        }
-        a->pcm_open = 1;
-        ng_log(NG_LOG_DEBUG, "dsp: sample stream opened, buffer %08X", (unsigned)a->pcm_buf);
-        break;
-    case DS_START:
-        if (n >= 14) {
-            a->pcm_len = (u32)(b[12] << 8 | b[13]);
-        }
-        if (a->pcm_len > DS_MAX_LEN) {
-            a->pcm_len = DS_MAX_LEN;
-        }
-        a->pcm_run = a->pcm_open && a->pcm_len;
-        break;
-    case DS_DATA:
-        if (n >= 14 && a->pcm_run) {
-            s16 v[DS_MAX_LEN];
-            u32 k, len = (u32)(b[12] << 8 | b[13]);
-            int cyc;
-            if (len > DS_MAX_LEN) {
-                len = DS_MAX_LEN;
-            }
-            for (k = 0; k < len; k++) {
-                s32 x = (s16)ng_bus_read(a->bus, a->pcm_buf + 2 * k, 2, &cyc);
-                v[k] = a->pcm_cut == DS_MUTE ? 0 : (s16)((x * ds_gain[a->pcm_cut]) >> 15);
-            }
-            ng_tone_run(&a->tone, a->cpu->cycles, a->cpu_hz);
-            ng_tone_stream(&a->tone, v, (int)len, DS_HZ);
-            a->pcm_asked = 0;
-            a->pcm_check_at = a->cpu->cycles;
-        }
-        return; /* no answer [HYP] */
-    case DS_STOP:
-    case DS_CLOSE:
-        a->pcm_run = a->pcm_asked = 0;
-        a->pcm_open = id == DS_STOP && a->pcm_open;
-        break;
-    default:
-        break;
-    }
-    ds_send(a, b[8], (u8)(id + 1u), 0, 0);
-    if (id == DS_START && a->pcm_run) {
-        ds_request(a);
-    }
-}
-
-/* Asks for more samples once one request's worth is left to play. */
-static void ds_advance(NgAsic *a, u64 now)
-{
-    u32 level;
-    if (!a->pcm_run || a->pcm_asked || now < a->pcm_check_at) {
-        return;
-    }
-    ng_tone_run(&a->tone, now, a->cpu_hz);
-    level = ng_tone_stream_level(&a->tone);
-    if (level <= a->pcm_len) {
-        ds_request(a);
-    } else {
-        a->pcm_check_at = now + (u64)(level - a->pcm_len) * a->cpu_hz / DS_HZ;
-    }
-}
-
-/* The other side's sample n: 600 Hz and 800 Hz, 150 ms each, every 2 s. */
-static s16 talk_sample(u32 n)
-{
-    u32 at = n % (2u * DS_HZ), part = DS_HZ * 3u / 20u, hz = at < part ? 600u : 800u;
-    s32 x, y;
-    if (at >= 2u * part) {
-        return 0;
-    }
-    x = (s32)(at * hz % DS_HZ * 0x8000u / DS_HZ); /* a turn is 8000h: a sine out of two parabolas */
-    y = (x & 0x3FFF) * (0x4000 - (x & 0x3FFF)) >> 13;
-    return (s16)(x & 0x4000 ? -2 * y : 2 * y);
-}
-
-/* The sound of a call: keeps half a second of it queued. */
-static void talk_advance(NgAsic *a, u64 now)
-{
-    int on = a->speech && a->cell.dedicated == 2u && a->cell.call == NG_CALL_ACTIVE && !a->pcm_run;
-    if (on != a->talking) {
-        ng_tone_run(&a->tone, now, a->cpu_hz);
-        a->talking = (u8)on;
-        a->talk_n = 0;
-        if (!a->pcm_run) {
-            a->tone.pcm_n = 0;
-        }
-    }
-    if (!on) {
-        return;
-    }
-    ng_tone_run(&a->tone, now, a->cpu_hz);
-    while (ng_tone_stream_level(&a->tone) < DS_HZ / 2u) {
-        s16 v = a->pcm_cut == DS_MUTE ? 0 : (s16)((talk_sample(a->talk_n) * ds_gain[a->pcm_cut]) >> 15);
-        ng_tone_stream(&a->tone, &v, 1, DS_HZ);
-        a->talk_n++;
-    }
 }
 
 /* Logs a frame between ENOS and the DSP. */
@@ -2234,108 +1971,6 @@ static void dsp_watch(NgAsic *a, u32 ring, u32 r, u32 w, int way)
         a->dsp_m2d_msgs += way == NG_PN_FROM_PHONE;
         dsp_record(a, way, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
         r = (r + i) % MDI_RING_WORDS;
-    }
-}
-
-/* Takes what ENOS has put in the MCU-to-DSP ring, logging each frame. */
-static void dsp_take(NgAsic *a)
-{
-    u32 w = mdi_get(a, MDI_M2D_WRITE), r = mdi_get(a, MDI_M2D_READ);
-    if (w >= MDI_RING_WORDS || r >= MDI_RING_WORDS) {
-        return;
-    }
-    while (r != w) {
-        u8 b[256];
-        u32 n = 0, words, len, i;
-        u32 avail = (w + MDI_RING_WORDS - r) % MDI_RING_WORDS;
-        for (i = 0; i < 3 && i < avail; i++) {
-            u16 v = mdi_get(a, MDI_M2D_RING + 2 * ((r + i) % MDI_RING_WORDS));
-            b[n++] = (u8)(v >> 8);
-            b[n++] = (u8)v;
-        }
-        len = n == 6 ? (u32)((b[4] << 8) | b[5]) : 0;
-        words = 3 + (len + 1) / 2;
-        if (words > avail) {
-            words = avail;
-        }
-        for (i = 3; i < words && n < sizeof b; i++) {
-            u16 v = mdi_get(a, MDI_M2D_RING + 2 * ((r + i) % MDI_RING_WORDS));
-            b[n++] = (u8)(v >> 8);
-            b[n++] = (u8)v;
-        }
-        dsp_log(NG_PN_FROM_PHONE, b, n, len);
-        dsp_record(a, NG_PN_FROM_PHONE, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
-        a->dsp_m2d_msgs++;
-        r = (r + words) % MDI_RING_WORDS;
-        if (n >= 18 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 0) {
-            u32 f1 = (u32)(b[14] << 8 | b[15]), f2 = (u32)(b[16] << 8 | b[17]);
-            int on = b[11] & 1;
-            ng_tone_set(&a->tone, a->cpu->cycles, a->cpu_hz, on, (u16)(b[12] << 8 | b[13]), f1, f2);
-            ng_log(NG_LOG_DEBUG, "dsp: tone %s, %u.%02u Hz + %u.%02u Hz", on ? "on" : "off",
-                   (unsigned)(f1 / 4), (unsigned)(f1 % 4 * 25), (unsigned)(f2 / 4),
-                   (unsigned)(f2 % 4 * 25));
-        }
-        if (n >= 14 && b[3] == PN_RES_TONE && b[7] == DSP_MSG_TONE && b[8] == 0 && b[9] == 1) {
-            ds_volume(a, b[12], b[13]);
-            a->speech = n >= 16 && (b[15] & 3) == 3;
-        }
-        if (n >= 10 && b[3] == PN_RES_DEVSOUND) {
-            ds_take(a, b, n);
-        }
-        if (n >= 10 && b[3] == PN_RES_CELL && len >= 4) {
-            u32 pn = len - 4u < n - 10u ? len - 4u : n - 10u;
-            ng_cell_command(&a->cell, a->cpu->cycles, a->cpu_hz, b[9], b + 10, pn, cell_send, a);
-        }
-        if (n >= 10 && b[3] == PN_RES_CELL_DATA && len >= 4) {
-            u32 pn = len - 4u < n - 10u ? len - 4u : n - 10u;
-            ng_cell_data(&a->cell, a->cpu->cycles, a->cpu_hz, b[9], b + 10, pn, cell_send, a);
-        }
-        if (n >= 10 && b[3] == PN_RES_LINK_CHECK && len == 4) {
-            u8 reply[10];
-            memcpy(reply, b, sizeof reply);
-            reply[1] = b[2];
-            reply[2] = b[1];
-            reply[7] = (u8)(b[7] + 1u);
-            dsp_send(a, reply, sizeof reply);
-        }
-    }
-    mdi_put(a, MDI_M2D_READ, (u16)r);
-    grp_raise(a, 2, MDI_M2D_TAKEN_BIT);
-}
-
-static void dsp_release(NgAsic *a)
-{
-    a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
-    a->pcm_open = a->pcm_run = a->pcm_asked = a->speech = a->talking = 0;
-    a->tone.pcm_n = 0;
-    ng_cell_start(&a->cell, a->cpu->cycles, a->cpu_hz);
-}
-
-static void dsp_advance(NgAsic *a, u64 now)
-{
-    if (a->cdsp_real) {
-        return;
-    }
-    if (a->dsp_hello_at && now >= a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT)) {
-        static const u8 hello[8] = {
-            0x00, 0x00, PN_DEV_DSP, PN_RES_ROUTER, 0x00, 0x02, PN_REGISTER_REQ, 0x00
-        };
-        a->dsp_hello_at = 0;
-        ng_log(NG_LOG_INFO, "dsp: registers as PhoNet device %02X (stand-in)", PN_DEV_DSP);
-        dsp_send(a, hello, sizeof hello);
-    }
-    /* Taking a message can read memory for the phone (the samples of
-       DS_DATA). An address there that is a register's brings the ASIC up to
-       date and comes back here with the message not yet marked as taken. */
-    if (!a->dsp_taking && mdi_get(a, MDI_M2D_WRITE) != mdi_get(a, MDI_M2D_READ)) {
-        a->dsp_taking = 1;
-        dsp_take(a);
-        a->dsp_taking = 0;
-    }
-    ds_advance(a, now);
-    talk_advance(a, now);
-    if ((a->grp_en[2] & MDI_D2M_BIT) && now >= ng_cell_next(&a->cell)) {
-        ng_cell_run(&a->cell, now, a->cpu_hz, cell_send, a);
     }
 }
 
@@ -3105,7 +2740,6 @@ static void advance(NgAsic *a, u64 now)
     u64 d = now > a->now ? now - a->now : 0, slow;
     int n;
     a->now = now;
-    dsp_advance(a, now);
     adsp_advance(a, now);
     fbus_advance(a, now);
     a->bt.hz = a->cpu_hz;
@@ -3254,15 +2888,6 @@ u64 ng_asic_next_event(const NgAsic *a)
             if (at < best) {
                 best = at;
             }
-        }
-    }
-    if (a->dsp_hello_at && (a->grp_en[2] & MDI_D2M_BIT) && a->dsp_hello_at < best) {
-        best = a->dsp_hello_at > a->now ? a->dsp_hello_at : a->now;
-    }
-    if (!a->cdsp_real && (a->grp_en[2] & MDI_D2M_BIT)) {
-        u64 at = ng_cell_next(&a->cell);
-        if (at < best) {
-            best = at > a->now ? at : a->now;
         }
     }
     if (a->adsp_boot_at && a->adsp_boot_at < best) {
@@ -4761,11 +4386,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         u16 keep = (v & CLKMODE_TYPE) ? 0u : (u16)(a->clkmode & CLKMODE_TYPE);
         /* The DSP starts once; setting the bit again changes nothing. */
         if ((v & CLKMODE_DSP_RUN) && !(a->clkmode & CLKMODE_DSP_RUN)) {
-            if (a->cdsp_real) {
-                a->cdsp_start = 1;
-            } else {
-                dsp_release(a);
-            }
+            a->cdsp_start = 1;
         }
         a->clkmode = (u16)(v | keep | (a->clkmode & CLKMODE_STAYS));
         return;
