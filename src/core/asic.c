@@ -3662,8 +3662,8 @@ static u32 periph_read(void *ctx, u32 off, int size)
         }
     }
     if (size == 4 && !(off & 3)) {
-        if (off == 0x120014 || off == 0x120018) {
-            return a->clock;
+        if (off >= 0x120010 && off <= 0x12001C) {
+            return a->clock; /* +10 and +1C read the same as the pair [DEV] */
         }
         if (off == 0x120004) {
             return a->clk_ctrl;
@@ -3681,6 +3681,24 @@ static u32 periph_read(void *ctx, u32 off, int size)
         }
         if (off == 0x120020) {
             return a->clk_ack;
+        }
+        /* [DEV] what a phone read once at its menu (2026-12-28). [HYP] +00
+         * and +0C are the clocks asked for, seen by each side; they do not
+         * follow the requests here. */
+        if (off == 0x120000) {
+            return 0x0101367Fu;
+        }
+        if (off == 0x12000C) {
+            return 0x0001267Fu;
+        }
+        if (off == 0x120024) {
+            return 1;
+        }
+        if (off == 0x120028 || off == 0x12002C) {
+            return 0xFFFFFFFFu;
+        }
+        if (off == 0x120030 || off == 0x12003C) {
+            return 0x0Bu;
         }
         if (off == 0x120034) {
             return a->clk_34;

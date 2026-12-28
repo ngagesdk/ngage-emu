@@ -605,7 +605,30 @@ The DPLL at `0x0C148000`, the DSP's, reads `0x2492` when Linux takes over from
 Symbian and does not lock again when ENOS's start sets it anew: bit 0 was still
 clear after 3 s, and after each of `0x1000`, `0x0C`, `0x03`, `0x80` and `0x400`
 to +120004 and setting it again [DEV]. ENOS waits for that bit without a limit
-(flash 0x27F9F0). [HYP] The DSP sleeps then, while after power-on it runs.
+(flash 0x27F9F0). The DSP sleeps then, while after power-on it runs.
+
+**The DSP sleeps most of the time in Symbian, too** [DEV]. Read on a phone at
+its menu (ngpeek, 2026-12-28), awake once and asleep in all of five later
+samples:
+
+| | awake | asleep |
+| --- | --- | --- |
+| DPLL `0x0C148000` | `0x3493`, locked | `0x2492` |
+| `0x0C120000` | `0x0101367F` | `0x0001267F` |
+
+Linux finds the values on the right after the takeover. While the DSP sleeps
+its memory (0x0C010100) keeps nothing that is written, and the DPLL does not
+lock. For 3 s none of these brought it back: writing the mailbox that interrupts
+it every 100 ms, `0x1000` to +120008, `0x40`, `0x20` and `0x10` to +120004,
+`0x0101367F` to +120004 (+120000 still read `0x0001267F` then), and setting the
+DPLL again. [OPEN] What wakes it; [HYP] a timer of its own, for the paging
+channel. The emulator's DSP never sleeps.
+
+The other words, awake: +120004 `0x0001367F`, +120008 `0x0101367F`, +12000C
+`0x0001267F`, +120010 to +12001C `0x2A118480`, +120024 1, +120028 and +12002C
+all ones, +120030, +120034 and +12003C `0x0B`, +120038 `0x0010000B`. The
+emulator returns these, but for +120004, +120008, +120034 and +120038, which
+read back what was written.
 
 ### Interrupt controller (ngbench)
 
