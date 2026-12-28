@@ -17,16 +17,22 @@ static struct
     int light;           /* seconds */
 } set = { "", SET_LOUDEST, 15 };
 
-static void set_light(int seconds)
+/* Turns it on, too. */
+static void light_for(int seconds)
 {
     char b[12];
     int fd = open(NG_LIGHT, O_WRONLY);
 
-    set.light = seconds;
     if (fd >= 0) {
         write(fd, b, snprintf(b, sizeof b, "%d", seconds));
         close(fd);
     }
+}
+
+static void set_light(int seconds)
+{
+    set.light = seconds;
+    light_for(seconds);
 }
 
 static void set_load(void)

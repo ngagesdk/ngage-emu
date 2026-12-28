@@ -40,7 +40,7 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
 the left softkey opens too. The home screen has Contacts, the programs in
-`/apps`, then Calculator, Files, Bluetooth, Settings, System, Tasks, Log and
+`/apps` and in `nglinux/apps` on the memory card, then Calculator, Files, Bluetooth, Settings, System, Tasks, Log and
 Power. There
 the left softkey and then star within 1.5 s lock the keys and unlock them again.
 The menu key, held, opens Tasks from anywhere. The End key ends a running
@@ -61,7 +61,8 @@ Linux: digits type over what is there, the rocker goes from one to the next. The
 difference is kept on the memory card and Symbian's clock stays as it is. In the
 emulator without a firmware there is only the time of day until the date is set.
 
-Settings also has how long the light stays on, and with a telephone (below) the
+Settings also has how long the light stays on (3 seconds while the keys are
+locked), and with a telephone (below) the
 ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
 or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
@@ -117,22 +118,53 @@ can lose one when the phone is busy.
 
 ## A new program
 
-One C file in `apps/`; the script builds it into `/apps`, where the launcher
-finds it. There is none at present. `ui/ng.h` has the screen, text and keys:
-`ng_open()` first, then draw into `ng_px` and call `ng_show()`, and `ng_key()`
-for the keys. Programs use the kernel's nolibc, not a full C library.
+One C file. `examples/stopwatch.c` is one to start from. This builds it, puts it
+on the card of the emulator and starts that, in a few seconds, as Linux itself
+is not built again:
+
+```
+python device/nglinux/nglinux.py --app device/nglinux/examples/stopwatch.c --run
+```
+
+With `--send` instead it goes to the card in a phone, through
+ngage-link, and with a drive or a folder to the card there. The home screen
+shows what is in `nglinux/apps` on the card as soon as it is there. A program in
+`device/nglinux/apps/` becomes part of the system instead.
+
+`ui/ng.h` has the screen, text and keys: `ng_open()` first, then draw into
+`ng_px` and call `ng_show()`, and `ng_key()` for the keys. Programs use the
+kernel's nolibc, not a full C library: no floating point in `printf`, no `%02d`,
+and a file of a program's own goes to `/card`, as in `ui/store.h`.
+
+## Symbian's programs
+
+`symbian/epoc.c` starts a small Symbian program with the libraries in the
+phone's flash. It is a proof of concept: no screen, keys, files or sound yet.
+[docs/LINUX.md](../../docs/LINUX.md#symbians-programs) has what is missing. With
+the N-Gage toolchain, in `device/nglinux/symbian`:
+
+```
+cmake -G Ninja -B out -DCMAKE_TOOLCHAIN_FILE=$NGAGESDK/cmake/ngage-toolchain.cmake
+cmake --build out
+python ../nglinux.py --app epoc.c CARD
+```
+
+Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
+firmware V4.03, choose Epoc, and see the Log page.
 
 ## Files
 
 | Path | What |
 | --- | --- |
-| `nglinux.py` | creates or updates a system; `build.sh` is its part on Linux |
+| `nglinux.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
+| `examples/` | a program to start from |
+| `symbian/` | starts a Symbian program: a proof of concept |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
 | `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
-| `apps/` | programs |
+| `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
 fonts that programs get from the kernel. The icons have their licence beside

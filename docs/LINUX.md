@@ -395,7 +395,7 @@ Open before that:
    does not last.
 3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 
-Symbian's programs and N-Gage games do not run on it.
+N-Gage games do not run on it. The next section has what they would need.
 
 Changed in Linux' own code (device/nglinux/tools/edit.py):
 
@@ -418,6 +418,57 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
   so the port leaves the register alone.
 - **Restart.** The ARM925 code resets an OMAP chip by a register the N-Gage
   does not have; that is left out.
+
+## Symbian's programs
+
+Can Linux run them? Yes: a small one does, in the emulator [DEV]. A game does
+not yet.
+
+A program consists of its own code and calls into Symbian's libraries, which are
+in the phone's flash at fixed addresses, ready to run. All of them reach the
+kernel through `euser.dll`, by 229 SWI instructions in one table at 0x503AC504
+(V4.03) [ROM]. So Linux needs neither the libraries nor their source, only its
+own answers to these calls. `device/nglinux/symbian/epoc.c` (300 lines) shows the
+flash at its Symbian address in a process, puts branches to its own code in a
+copy of the table's page, loads the program, sets its imports and starts it.
+
+`hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
+leaves and is caught, sorts an array and waits; it ended with the right results
+after 12 different calls [DEV]. Emulator only, not on a phone.
+
+What programs use, counted in the emulator while Symbian ran them [DEV]:
+
+| Program | Different calls | Servers |
+|---|---|---|
+| `main()` that returns | 11 | Loader |
+| an SDL game drawing triangles | 48 | not recorded |
+| an SDL game, Celeste | 51 | Loader, FileServer, Windowserver, Fontbitmapserver, MediaServer |
+
+Celeste made about 30 different requests to these servers in its first half
+minute. It takes the address of the screen from the kernel (call 0x7C) and
+tells the device `Lcd` when a picture is ready. These are home-made games; the
+commercial ones were not measured.
+
+The steps from here [HYP], each of use by itself:
+
+1. **Threads, semaphores, mutexes, chunks, timers** and handles for them, on top
+   of Linux's own. About half of the 229 calls; many of the others are for
+   Symbian's own servers and drivers.
+2. **Files.** FileServer's requests, with the memory card as E:.
+3. **Screen and keys.** The screen's memory, `Lcd`, and as much of the
+   Windowserver as a game in full screen uses. SDL games with sound off could
+   run then.
+4. **Sound**: MediaServer, or the audio stream's library, replaced.
+5. **Programs with Symbian's user interface**, which commercial games are too:
+   they need the whole Windowserver, fonts and the application framework. The
+   phone's own servers for these are in the flash and could run on the same
+   calls as the programs, once processes and messages between them work.
+
+Open points: the addresses hold for V4.03 only, but can be found by content on
+the other versions. A Linux with the telephone has the flash's addresses in the
+kernel's part of the address space (`VMSPLIT_1G`), so there the kernel has to
+let programs read it and answer the calls. Memory: Symbian's libraries stay in
+the flash, so a program needs its own only.
 
 ## Which kernel
 

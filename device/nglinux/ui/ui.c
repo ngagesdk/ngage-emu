@@ -1016,12 +1016,12 @@ static void contact_list(void)
 
 /* --- files --- */
 
-static void list_dir(const char *path, List *l)
+/* The names in a folder, after those that the list has. */
+static void list_more(const char *path, List *l)
 {
     DIR *d = opendir(path);
     struct dirent e, *p;
 
-    l->n = 0;
     if (!d) {
         return;
     }
@@ -1031,6 +1031,12 @@ static void list_dir(const char *path, List *l)
         }
     }
     closedir(d);
+}
+
+static void list_dir(const char *path, List *l)
+{
+    l->n = 0;
+    list_more(path, l);
 }
 
 static void files(void)
@@ -1794,7 +1800,8 @@ static const Tile *home_tile(int i, int first, int programs)
 
 /* The keypad lock, on and off as in Nokia's software: left softkey, then star
  * soon after it. Calls still come through. */
-#define LOCK_MS 1500
+#define LOCK_MS    1500
+#define LOCK_LIGHT 3 /* seconds: there is little to see */
 
 static int star(void)
 {
@@ -1823,6 +1830,7 @@ static void lock(void)
 {
     int asked = 0;
 
+    light_for(LOCK_LIGHT);
     no_tasks++;
     for (;;) {
         int key;
@@ -1831,6 +1839,7 @@ static void lock(void)
         if (asked) {
             if (star()) {
                 no_tasks--;
+                light_for(set.light);
                 return;
             }
             asked = 0;
@@ -1841,13 +1850,15 @@ static void lock(void)
     }
 }
 
+#define CARD_APPS STORE "apps"
+
 static void home(void)
 {
-    static List apps;
+    static List apps; /* the system's, then the card's */
     static int at, asked;
 
     for (;;) {
-        int n, i, first, key, named, tel = ph.fd >= 0 ? TEL : 0, front = FIRST - TEL + tel;
+        int n, i, first, key, named, own, tel = ph.fd >= 0 ? TEL : 0, front = FIRST - TEL + tel;
 
         card_look();
         if (ph.code != PH_NO_CODE && !asked) {
@@ -1855,6 +1866,8 @@ static void home(void)
             sim_code();
         }
         list_dir("/apps", &apps);
+        own = apps.n;
+        list_more(CARD_APPS, &apps);
         n = front + apps.n + TILES - FIRST;
         if (at >= n) {
             at = 0;
@@ -1910,9 +1923,9 @@ static void home(void)
             if (t) {
                 t->open();
             } else {
-                char path[NAME + 8];
+                char path[sizeof CARD_APPS + NAME];
 
-                snprintf(path, sizeof path, "/apps/%s", apps.name[at - front]);
+                snprintf(path, sizeof path, "%s/%s", at - front < own ? "/apps" : CARD_APPS, apps.name[at - front]);
                 run_program(path);
             }
         }

@@ -30,11 +30,8 @@ fi
 mk headers
 python3 "$here/tools/fonts.py" "$tree" > "$out/ngfonts.h"
 python3 "$here/tools/icons.py" "$here/ui/icons" > "$out/ngicons.h"
-prog() { # source, result
-	clang --target=arm-linux-gnueabi -march=armv4t -marm -mfloat-abi=soft -Os -static -nostdlib -ffreestanding \
-		-Wall -Wextra -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fuse-ld=lld -Wl,-s \
-		-nostdlibinc -I"$tree/tools/include/nolibc" -isystem "$out/k/usr/include" -I"$out" -I"$here/ui" -o "$2" "$1"
-}
+tr -d '\r' < "$here/prog.sh" > "$out/prog.sh"
+prog() { NGLINUX=$here bash "$out/prog.sh" "$tree" "$out" "$1" "$2"; } # source, result
 rm -rf "${out:?}/root"
 mkdir -p "$out/root/bin" "$out/root/apps"
 prog "$here/ui/init.c" "$out/root/init"

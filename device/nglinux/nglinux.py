@@ -3,6 +3,8 @@
 
     python nglinux.py E:/              the card in a reader
     python nglinux.py out/card         a folder, as the card of ngage-emu
+    python nglinux.py --app my.c --run      only one program, and starts ngage-emu
+    python nglinux.py --app my.c --send     the same to a phone with ngage-link
 
 Fetches the kernel's source on the first run and checks it, builds what is new
 or changed, and puts ngboot and the system on the card. Nothing else on the
@@ -12,6 +14,7 @@ ngboot on the phone.
 On Windows the building happens in WSL.
 """
 import argparse
+import glob
 import hashlib
 import os
 import re
@@ -99,6 +102,19 @@ def build(a):
     return os.path.join(out, "image.bin")
 
 
+def build_app(a, result):
+    """One program, with the kernel's headers from the last build."""
+    work = os.path.expanduser(a.work)
+    tree, out = os.path.join(work, "tree-" + a.kernel), os.path.join(work, "out-" + a.kernel)
+    if not os.path.exists(os.path.join(out, "image.bin")):
+        build(a)
+    with open(os.path.join(HERE, "prog.sh"), newline="") as f:
+        script = f.read().replace("\r", "")
+    r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, a.app, result], env=dict(os.environ, NGLINUX=HERE))
+    if r.returncode:
+        sys.exit("%s does not build; see above." % os.path.basename(a.app))
+
+
 # --- the part that runs anywhere ---
 
 
@@ -115,6 +131,8 @@ def build_in_wsl(a, image):
             "--kernel", a.kernel, "--work", a.work]
     if a.files:
         args += ["--files", wsl_path(a.files)]
+    if a.app:
+        args += ["--app", wsl_path(a.app)]
     if subprocess.run(args).returncode:
         sys.exit(1)
 
@@ -153,6 +171,38 @@ def put(src, dst, old=None):
     say("  %s: %s" % (dst, "updated" if was else "created"))
 
 
+def tool(name):
+    """ngage-emu or ngage-link: a build of this repository, the toolchain's, or in PATH."""
+    file = name + (".exe" if sys.platform == "win32" else "")
+    found = glob.glob(os.path.join(HERE, "..", "..", "out", "build", "*", file))
+    if found:
+        return max(found, key=os.path.getmtime)
+    sdk = os.path.join(os.environ.get("NGAGESDK", ""), "bin", file)
+    path = sdk if os.path.exists(sdk) else shutil.which(name)
+    if not path:
+        sys.exit("%s is not in PATH." % name)
+    return path
+
+
+def app(a):
+    """Builds a program, puts it on the card and starts it if asked."""
+    name = os.path.splitext(os.path.basename(a.app))[0]
+    card = a.card or os.path.join(HERE, "out", "card")
+    built = os.path.join(HERE, "out", name)
+    os.makedirs(os.path.dirname(built), exist_ok=True)
+    if sys.platform == "win32":
+        build_in_wsl(a, built)
+    else:
+        build_app(a, built)
+    if a.send:
+        sys.exit(subprocess.run([tool("ngage-link"), "put", built, "E:\\nglinux\\apps\\" + name]).returncode)
+    put(built, os.path.join(card, "nglinux", "apps", name))
+    if a.run:
+        image = os.path.join(HERE, "out", "image.bin")
+        args = [tool("ngage-emu"), "run"] + (["--linux", image] if os.path.exists(image) else ["--linux"])
+        sys.exit(subprocess.run(args + ["--mmc-writable", card]).returncode)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("card", nargs="?", help="the card's drive or a folder; created if it is a folder")
@@ -162,8 +212,15 @@ def main():
                    help="where source and build are kept, on Linux (default %(default)s, 2 GB)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
+    p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
+    p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/nglinux/out/card if none is given")
+    p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
     a = p.parse_args()
-    if not a.card and not a.build:
+    if (a.run or a.send) and not a.app:
+        p.error("--run and --send go with --app")
+    if a.app and not os.path.isfile(a.app):
+        p.error("there is no " + a.app)
+    if not a.card and not a.build and not a.app:
         p.error("which card? A drive or a folder")
     if not re.fullmatch(r"6\.18(\.\d+)?", a.kernel):
         p.error("the N-Gage's part is for Linux 6.18")
@@ -177,6 +234,8 @@ def main():
         if not os.path.isdir(root):
             p.error("there is no card in " + root)
 
+    if a.app:
+        return build_app(a, a.build) if a.build else app(a)
     image = a.build or os.path.join(HERE, "out", "image.bin")
     os.makedirs(os.path.dirname(os.path.abspath(image)), exist_ok=True)
     if windows:
