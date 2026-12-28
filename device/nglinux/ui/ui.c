@@ -1173,8 +1173,8 @@ static void system_info(void)
         was_all = all;
         frame("System", "Options", "Back");
         x = ng_text(&ng_large, 8, 24, NG_W, NG_TEXT, "Nokia ");
-        x = ng_text(&ng_large, x, 24, NG_W, NG_RED, "N-");
-        ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "Gage");
+        x = ng_text(&ng_large, x, 24, NG_W, NG_RED, "N");
+        ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
         row(108, "System", u.sysname);
