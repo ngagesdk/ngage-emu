@@ -10,6 +10,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/vmalloc.h>
+#include <asm/cacheflush.h>
 
 #include "notes.h"
 
@@ -101,6 +102,9 @@ static void lcd_update(struct fb_info *info)
 	for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
 		lcd_put(p[i]);
 	lcd_finish();
+	/* A program has the picture at another address: what the cache keeps
+	 * under this one would hide its next drawing. */
+	__cpuc_flush_dcache_area(info->screen_buffer, BYTES);
 	ngage_note(NOTE_LCD_PICTURES, ++pictures);
 	ngage_note(NOTE_LCD_TIMEOUTS, timeouts);
 	ngage_note(NOTE_LCD_CONTROL, readl(lcd + CONFIG));

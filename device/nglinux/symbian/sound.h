@@ -1,0 +1,192 @@
+/* CMdaAudioOutputStream, the class that games play sound with, in place of the
+ * phone's, which needs the MediaServer. Silent so far: buffers are taken and
+ * given back in the time that they would play.
+ *
+ * Not part of "kernel": the program calls these functions like a library's. The
+ * tables have the layout of Symbian's compiler: two words, then the functions. */
+
+static u32 ask_kernel(u32 what, u32 a, u32 b, u32 c)
+{
+    register u32 r0 asm("r0") = what, r1 asm("r1") = a, r2 asm("r2") = b, r3 asm("r3") = c, r12 asm("r12") = 0xc000fe;
+    asm volatile("bl entered" : "+r"(r0) : "r"(r1), "r"(r2), "r"(r3), "r"(r12) : "memory", "cc", "lr");
+    return r0;
+}
+enum
+{
+    NEW_TIMER,
+    SET_TIMER, /* which, in how many microseconds, status */
+    STOP_TIMER,
+    FREE_TIMER,
+    TIME
+};
+
+#define BUFFERS 32
+
+struct stream;
+struct active /* CActive */
+{
+    const void *table;
+    u32 status;
+    int active;
+    u32 link[2];
+    int priority;
+    struct stream *stream;
+};
+static struct stream
+{
+    const void *table;
+    int used;
+    struct active active;
+    u32 *callback, timer, position[2];
+    int rate, channels, volume, opening, count;
+    struct
+    {
+        u32 *data, start; /* when it is taken, in microseconds */
+    } buffer[BUFFERS];
+    u32 end; /* of the last buffer */
+} streams[4];
+
+#define CALLBACK(s, n) ((void (*)(u32 *, int, u32 *))((u32 *)(s)->callback[0])[2 + (n)])
+
+static void stream_wait(struct stream *s)
+{
+    int left;
+    if (s->active.active || !(s->opening || s->count || s->end)) {
+        return;
+    }
+    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end) - ask_kernel(TIME, 0, 0, 0));
+    s->active.status = 0x80000001u;
+    s->active.active = 1;
+    ask_kernel(SET_TIMER, s->timer, left > 0 ? (u32)left : 0, (u32)&s->active.status);
+}
+
+static void stream_run(struct active *a)
+{
+    struct stream *s = a->stream;
+    if (s->opening) {
+        s->opening = 0;
+        CALLBACK(s, 0)
+        (s->callback, 0, 0);
+    } else if (s->count) {
+        u32 *data = s->buffer[0].data;
+        int i;
+        for (i = 1; i < s->count; i++) {
+            s->buffer[i - 1] = s->buffer[i];
+        }
+        s->count--;
+        CALLBACK(s, 1)
+        (s->callback, 0, data);
+    } else if (s->end) {
+        s->end = 0;
+        CALLBACK(s, 2)
+        (s->callback, -10, 0); /* it ran dry */
+    }
+    if (s->used) {
+        stream_wait(s);
+    }
+}
+
+static void stream_cancel(struct active *a) { ask_kernel(STOP_TIMER, a->stream->timer, 0, 0); }
+static int stream_error(struct active *a, int e) { return (void)a, e; }
+static void stream_delete_active(struct active *a, int how) { (void)a, (void)how; }
+
+static void stream_stop(struct stream *s)
+{
+    int count = s->count, i;
+    u32 *data[BUFFERS];
+
+    ((void (*)(struct active *)) export(EUSER, 152))(&s->active); /* CActive::Cancel */
+    for (i = 0; i < count; i++) {
+        data[i] = s->buffer[i].data;
+    }
+    s->count = 0;
+    for (i = 0; i < count; i++) {
+        CALLBACK(s, 1)
+        (s->callback, -3, data[i]);
+    }
+    if (count || s->end) {
+        s->end = 0;
+        CALLBACK(s, 2)
+        (s->callback, -3, 0);
+    }
+}
+static void stream_delete(struct stream *s, int how)
+{
+    (void)how;
+    ((void (*)(struct active *)) export(EUSER, 152))(&s->active);
+    if (s->active.link[0]) { /* out of the scheduler's list */
+        u32 *next = (u32 *)s->active.link[0], *before = (u32 *)s->active.link[1];
+        before[0] = (u32)next;
+        next[1] = (u32)before;
+    }
+    ask_kernel(FREE_TIMER, s->timer, 0, 0);
+    s->used = 0;
+}
+static void stream_properties(struct stream *s, int rate, int channels)
+{
+    static const struct
+    {
+        int bit, rate; /* and how long a sample lasts, in 1/256 microseconds */
+    } rates[] = { { 0x10, 32000 }, { 0x40, 23220 }, { 0x100, 16000 }, { 0x400, 11610 }, { 0x1000, 8000 }, { 0x4000, 5805 }, { 0x10000, 5333 } };
+    u32 i;
+    for (i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        if (rate == rates[i].bit) {
+            s->rate = rates[i].rate;
+        }
+    }
+    s->channels = channels == 0x04000000 ? 2 : 1;
+}
+static void stream_open(struct stream *s, u32 *settings)
+{
+    if (settings) {
+        stream_properties(s, (int)settings[7], (int)settings[8]);
+    }
+    s->opening = 1;
+    stream_wait(s);
+}
+static int stream_max_volume(struct stream *s) { return (void)s, 9; }
+static int stream_volume(struct stream *s) { return s->volume; }
+static void stream_set_volume(struct stream *s, int v) { s->volume = v; }
+static void stream_priority(struct stream *s, int a, int b) { (void)s, (void)a, (void)b; }
+static void stream_write(struct stream *s, u32 *data)
+{
+    u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels;
+    if (s->count == BUFFERS) {
+        return;
+    }
+    if (!s->end || (int)(s->end - time) < 0) {
+        s->end = time | 1;
+    }
+    s->buffer[s->count].data = data;
+    s->buffer[s->count++].start = s->end;
+    s->end = (s->end + (samples * (u32)s->rate >> 8)) | 1;
+    if (s->active.active && s->count == 1) { /* it waits for the end of the sound */
+        ((void (*)(struct active *)) export(EUSER, 152))(&s->active);
+    }
+    stream_wait(s);
+}
+static u32 *stream_position(struct stream *s) { return s->position; }
+
+static struct stream *stream_new(u32 *callback)
+{
+    static const void *const active_table[] = { 0, 0, (void *)stream_delete_active, (void *)stream_cancel, (void *)stream_run, (void *)stream_error };
+    static const void *const table[] = { 0, 0, (void *)stream_delete, (void *)stream_properties, (void *)stream_open, (void *)stream_max_volume, (void *)stream_volume, (void *)stream_set_volume, (void *)stream_priority, (void *)stream_write, (void *)stream_stop, (void *)stream_position };
+    struct stream *s;
+    for (s = streams; s < streams + 4 && s->used; s++) {
+    }
+    if (s == streams + 4) {
+        ((void (*)(int)) export(EUSER, 630))(E_NO_MEMORY); /* User::Leave */
+    }
+    memset(s, 0, sizeof *s);
+    s->table = table;
+    s->used = 1;
+    s->callback = callback;
+    s->rate = 32000;
+    s->channels = 1;
+    s->volume = 9;
+    s->timer = ask_kernel(NEW_TIMER, 0, 0, 0);
+    s->active.table = active_table;
+    s->active.stream = s;
+    ((void (*)(struct active *)) export(EUSER, 13))(&s->active); /* CActiveScheduler::Add */
+    return s;
+}

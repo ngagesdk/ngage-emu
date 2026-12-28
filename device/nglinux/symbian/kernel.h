@@ -43,8 +43,12 @@ enum
     MUTEX,
     CHUNK,
     TIMER,
-    SESSION
+    SESSION,
+    LIBRARY,
+    SERVER,
+    CHANNEL
 };
+#define OBJECT_HANDLE 0x7e000000u /* and an object's place: a handle for any of them */
 
 #define NAME      80
 #define OBJECTS   256
@@ -56,6 +60,9 @@ enum
 #define ON_THREAD 0x40000000u /* in a request's number: the thread owns the handle */
 
 struct object;
+
+static u16 program[256]; /* its file's name, as Symbian would write it */
+static int program_length;
 
 struct timer
 {
@@ -251,6 +258,8 @@ static struct object *object(u32 handle, int type)
         o = current;
     } else if ((handle | 0x8000) == 0xffff8000u) {
         o = process;
+    } else if ((handle & 0xff000000u) == OBJECT_HANDLE && (handle & 0xffffffu) < OBJECTS) {
+        o = &objects[handle & 0xffffffu];
     } else if (i < HANDLES && handles[i].number == (handle & ~0x8000u)) {
         o = handles[i].object;
     }
@@ -387,6 +396,11 @@ static u64 timers(void)
 }
 
 static void end_session(struct object *o);
+static void end_own_session(struct object *o);
+static void end_server(struct object *o);
+static u64 utc(void);
+static void wait_for_keys(u32 time);
+static void read_keys(void);
 static void settle(void);
 
 static void let_go(struct object *o)
@@ -405,7 +419,14 @@ static void let_go(struct object *o)
         munmap((void *)o->base, o->max);
     }
     if (o->type == SESSION) {
-        end_session(o);
+        if (o->owner) {
+            end_own_session(o);
+        } else {
+            end_session(o);
+        }
+    }
+    if (o->type == SERVER) {
+        end_server(o);
     }
     o->type = FREE;
 }
@@ -672,6 +693,8 @@ static void panic(const char *what, int reason)
 }
 
 #include "files.h"
+#include "screen.h"
+#include "servers.h"
 
 /* The requests to Symbian's kernel server; a: their arguments */
 static int request(u32 number, u32 *a)
@@ -710,28 +733,28 @@ static int request(u32 number, u32 *a)
         return o ? give(o, (u32 *)a[0], number) : E_BAD_HANDLE;
     case 0x10:
         return close_handle(a[0]);
-    case 0x16:
-    { /* a session with a server: this program is the only one here */
-        static const char server[] = "FileServer";
-        const u16 *t16 = text_of((u32 *)a[1]);
-        for (i = 0; server[i] && i < length_of((u32 *)a[1]) && t16[i] == (u8)server[i]; i++) {
-        }
-        if (server[i] || i != length_of((u32 *)a[1])) {
-            say("no server ");
-            text16(t16, length_of((u32 *)a[1]));
+    case 0x05: /* load a driver: what it does is in here */
+        return 0;
+    case 0x0a: /* a connection to one; the screen is the only one */
+        if (!is_name((u32 *)a[1], "LCD")) {
+            say("no driver ");
+            text16(text_of((u32 *)a[1]), length_of((u32 *)a[1]));
             return E_NOT_FOUND;
         }
-        o = new_object(SESSION, 0);
+        o = new_object(CHANNEL, 0);
+        return o ? give(o, (u32 *)a[0], number) : E_NO_MEMORY;
+    case 0x15: /* a server */
+        o = new_object(SERVER, (u32 *)a[1]);
         if (!o) {
             return E_NO_MEMORY;
         }
-        i = new_session(o);
-        if (i) {
-            o->type = FREE;
-            return i;
-        }
-        return give(o, (u32 *)a[0], number);
-    }
+        i = give(o, (u32 *)a[0], number);
+        server_is_there();
+        return i;
+    case 0x21: /* the end of another process: there is none */
+        return 0;
+    case 0x16:
+        return connect(a, number);
     case 0x53: /* all threads may use a session here */
         return 0;
     case 0x54:
@@ -1040,13 +1063,131 @@ static u32 call(u32 *r, u32 swi)
         old = current->trap_handler;
         current->trap_handler = r[0];
         return old;
-    case 0x800083: /* UserHal: the size of a page, the length of a tick */
-        if (r[0] != 8 && r[0] != 10) {
+    case 0x8000c9: /* the light stays on */
+        return 0;
+    case 0x8000b7: /* the state of a driver that may be on a card */
+        return 0;
+    case 0xc0000e:
+        return (u32)screen_driver(r[0], (u32 *)r[1]);
+    case 0x80007c:
+    { /* where the screen is */
+        u32 d[] = { 0, 0, 1, screen(), WIDTH, HEIGHT };
+        memcpy(text_of((u32 *)r[0]), d, sizeof d);
+        set_length((u32 *)r[0], sizeof d);
+        return 0;
+    }
+    case 0x800083:   /* UserHal, by number */
+        if (!r[0]) { /* the machine: version, input, light, screen, processor, colours */
+            static const u32 machine[] = { 0x10, 0, 1, 1, WIDTH, HEIGHT, 0, 0, TWIPS_X, TWIPS_Y, 0, 0, 0, 0, 0, 0, 0, 104000, 0, 4096 };
+            memcpy(text_of((u32 *)r[1]), machine, sizeof machine);
+            set_length((u32 *)r[1], sizeof machine);
+        } else if (r[0] == 1) { /* memory: RAM, ROM, free */
+            static const u32 memory[] = { 0x1000000, 0x11c0000, 0x400000, 0x400000, 0, 1 };
+            memcpy(text_of((u32 *)r[1]), memory, sizeof memory);
+            set_length((u32 *)r[1], sizeof memory);
+        } else if (r[0] == 8 || r[0] == 10) { /* the size of a page, the length of a tick */
+            *(u32 *)r[1] = r[0] == 8 ? 4096 : 15625;
+        } else {
             say("UserHal %u is missing\n", r[0]);
             return (u32)E_NOT_SUPPORTED;
         }
-        *(u32 *)r[1] = r[0] == 8 ? 4096 : 15625;
         return 0;
+    case 0x800010: /* a library's function */
+        o = object(r[1], LIBRARY);
+        i = (int)r[0];
+        return o && i > 0 && i <= (int)((u32 *)o->base)[15] ? ((u32 *)((u32 *)o->base)[16])[i - 1] : 0;
+    case 0x8000a9: /* its UIDs */
+        o = object(r[1], LIBRARY);
+        if (o) {
+            memcpy((void *)r[0], (void *)o->base, 12);
+        }
+        return 0;
+    case 0x8000c0: /* the command line: empty */
+        return 0;
+    case 0x80001f:
+        set_length((u32 *)r[0], 0);
+        return 0;
+    case 0xc000fe: /* not Symbian's: for sound.h */
+        o = r[0] ? &objects[r[1]] : new_object(TIMER, 0);
+        switch (r[0]) {
+        case 0:
+            o->refs = 1;
+            return (u32)(o - objects);
+        case 1:
+            start_timer(&o->timer, now() + r[2], (u32 *)r[3]);
+            return 0;
+        case 2:
+            stop_timer(&o->timer, E_CANCEL);
+            return 0;
+        case 3:
+            let_go(o);
+            return 0;
+        }
+        return (u32)now();
+    case 0x80005c: /* how often a handle is open; more than once: a library is there already */
+        ((u32 *)r[0])[0] = ((u32 *)r[0])[1] = 2;
+        ((u32 *)r[0])[2] = ((u32 *)r[0])[3] = 1;
+        return 0;
+    case 0x80001e: /* the program's file */
+        write16((u32 *)r[0], program, program_length);
+        return 0;
+    case 0x80002d:
+    { /* TFindServer: the next one whose name matches */
+        u32 *place = (u32 *)r[1], *wild = (u32 *)r[2];
+        for (i = (int)*place & 0xffff; i < used; i++) {
+            o = &objects[i];
+            if (o->type == SERVER && match(text_of(wild), length_of(wild), o->name, o->length, 1)) {
+                *place = (u32)i + 1;
+                write16((u32 *)r[0], o->name, o->length);
+                return 0;
+            }
+        }
+        /* The server for serial ports is not there, but a program that does not
+         * find it starts it, and the C library ends if that fails */
+        static const u16 ports[] = { 'C', 'o', 'm', 'm', 'S', 'e', 'r', 'v', 'e', 'r' };
+        if (*place <= (u32)used && match(text_of(wild), length_of(wild), ports, 10, 1)) {
+            *place = (u32)used + 1;
+            write16((u32 *)r[0], ports, 10);
+            return 0;
+        }
+        say("no server found for ");
+        text16(text_of(wild), length_of(wild));
+        return (u32)E_NOT_FOUND;
+    }
+    case 0xc0002e: /* the server's next message */
+        o = object(r[0], SERVER);
+        if (!o) {
+            return (u32)E_BAD_HANDLE;
+        }
+        o->owner = current;
+        o->base = r[1];
+        o->size = r[2];
+        deliver(o);
+        return 0;
+    case 0xc0002f:
+        o = object(r[0], SERVER);
+        if (o && o->base) {
+            u32 *status = (u32 *)o->base;
+            o->base = 0;
+            done(o->owner, status, (u32)E_CANCEL);
+        }
+        return 0;
+    case 0xc00030: /* what the server wants to get with each message of a session */
+        if (r[0] - 1 < 64 && messages[r[0] - 1].state == 2 && messages[r[0] - 1].session) {
+            messages[r[0] - 1].session->base = r[1];
+        }
+        return 0;
+    case 0xc0006b:
+        return (u32)complete(r[0], r[1]);
+    case 0x800040:
+        return r[0] ? (u32)length_of((u32 *)r[0]) : (u32)E_BAD_DESCRIPTOR;
+    case 0x800041:
+        return r[0] ? ((u32 *)r[0])[1] : (u32)E_BAD_DESCRIPTOR;
+    case 0x800042:
+    case 0x800043:
+    case 0x800044:
+    case 0x800045:
+        return (u32)copy_text(r, n >= 0x44, n & 1);
     case 0x8000ab: /* the language's order of letters: none, then euser takes its own */
         return 0;
     case 0x8000a8: /* that this chunk has a heap in it */
@@ -1059,15 +1200,20 @@ static u32 call(u32 *r, u32 swi)
         old = *(u32 *)r[0];
         *(u32 *)r[0] = old - 1;
         return old;
-    case 0xbc: /* is it in the ROM? */
-        return r[0] >= 0x50000000u && r[0] < 0x51800000u;
-    case 0xc000bf: /* a message to a server */
+    case 0xbc:             /* is it in the ROM? */
+        return ROM_HEADER; /* its size is at +0x90 */
+    case 0xc000bf:         /* a message to a server */
     case 0xc00031:
         o = object(r[0], SESSION);
         if (!o) {
             return (u32)E_BAD_HANDLE;
         }
-        i = file_server(o, r[1], (u32 *)r[2]);
+        if (o->owner) {
+            return (u32)send(o->owner, o, r[1], (u32 *)r[2], (u32 *)r[3]);
+        }
+        i = o->count == 0   ? file_server(o, r[1], (u32 *)r[2])
+            : o->count == 1 ? window_server(o, r[1], (u32 *)r[2])
+                            : loader(r[1], (u32 *)r[2]);
         if (i == (int)PENDING) {
             struct session *s = session_of(o);
             s->status = (u32 *)r[3];
@@ -1119,6 +1265,9 @@ static void next(void)
         if (best()) {
             continue;
         }
+        if (input.status && input.keys > 0 && (!at || (input.repeat && input.repeat < at))) {
+            at = input.repeat ? input.repeat : now() + 1000000;
+        }
         if (!at) {
             say("all threads wait for ever\n");
             ended(-1);
@@ -1126,7 +1275,7 @@ static void next(void)
         settle();
         time = now();
         if (at > time) {
-            usleep(at - time > 1000000 ? 1000000 : (u32)(at - time));
+            wait_for_keys(at - time > 1000000 ? 1000000 : (u32)(at - time));
         }
     }
     if (t != current) {
@@ -1139,6 +1288,7 @@ static void next(void)
  * same of the thread that goes on. */
 u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
 {
+    static u32 calls_made;
     struct object *t = current;
     u32 r0;
     t->sp = (u32)regs;
@@ -1146,6 +1296,9 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     r0 = call(regs, swi);
     if (t->exit == EXIT_PENDING) {
         regs[0] = r0;
+    }
+    if (input.status && !(++calls_made & 15)) {
+        read_keys(); /* some games never wait */
     }
     if (written && now() - written > 2000000) {
         settle();

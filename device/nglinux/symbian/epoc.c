@@ -18,12 +18,14 @@ typedef unsigned u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
-#define SWIS     0x503ac504u
-#define SWIS_END 0x503ac898u
-#define STUBS    0x51900000u
-#define EUSER    0x50397d20u
-#define EFSRV    0x503ddad0u
-#define PROGRAMS "/card/nglinux/symbian"
+#define SWIS       0x503ac504u
+#define SWIS_END   0x503ac898u
+#define STUBS      0x51900000u
+#define EUSER      0x50397d20u
+#define ROM_HEADER 0x50000000u
+#define ROM        0x50300000u
+#define ROM_END    0x51300000u
+#define PROGRAMS   "/card/nglinux/symbian"
 
 /* Into the kernel's log, which the Log page shows */
 static void say(const char *f, ...)
@@ -65,6 +67,7 @@ static void flush(u32 a, u32 b)
 static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])[ordinal - 1]; }
 
 #include "kernel.h"
+#include "sound.h"
 
 static void libraries(void)
 {
@@ -75,8 +78,12 @@ static void libraries(void)
         say("no /dev/mem\n");
         exit(1);
     }
-    map(0x50300000, 0x200000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
-    if (((u32 *)EUSER)[2] != 0x100039e5 || ((u32 *)EFSRV)[2] != 0x100039e4) {
+    map(ROM_HEADER, 0x1000, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0);
+    /* The ROM's three parts, one in each flash chip */
+    map(ROM, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
+    map(0x50700000, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
+    map(0x50b00000, ROM_END - 0x50b00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x04000000);
+    if (((u32 *)EUSER)[2] != 0x100039e5) {
         say("no firmware V4.03 in the flash\n");
         exit(1);
     }
@@ -95,6 +102,21 @@ static void libraries(void)
     memcpy((void *)page, copy, 0x1000);
     flush(page, page + 0x1000);
     flush(STUBS, STUBS + 0x2000);
+}
+
+/* A library in the flash, by the number in an import's name: "WS32[10003b21].DLL" */
+static u32 find_library(const char *name)
+{
+    const char *number = strchr(name, '[');
+    u32 uid = number ? (u32)strtoul(number + 1, 0, 16) : 0, a;
+
+    for (a = ROM; uid && a < ROM_END; a += 16) { /* its header is right before its code */
+        u32 *h = (u32 *)a;
+        if (h[0] == 0x10000079 && h[2] == uid && h[5] == a + 100) {
+            return a;
+        }
+    }
+    return 0;
 }
 
 /* The first one on the card, in PROGRAMS */
@@ -116,7 +138,7 @@ static void find(char *path, int size)
 int main(int argc, char **argv)
 {
     static u8 file[1024 * 1024];
-    static char path[300], name[80];
+    static char path[300], where[300], name[80];
     u32 h[31], code, data, size, i, n, *p, end, slot;
     int fd, got = 0, k;
 
@@ -147,10 +169,13 @@ int main(int argc, char **argv)
     slot = code + h[24];
     for (p = (u32 *)(file + h[27] + 4), i = 0; i < h[21]; i++, p += 2 + n) {
         const char *library = (const char *)file + h[27] + p[0];
-        u32 lib = strstr(library, "100039e5") ? EUSER : strstr(library, "100039e4") ? EFSRV
-                                                                                    : 0;
+        u32 lib = find_library(library);
         n = p[1];
         for (end = 0; end < n; end++, slot += 4) {
+            if (strstr(library, "10003996")) {
+                *(u32 *)slot = (u32)stream_new;
+                continue;
+            }
             *(u32 *)slot = lib ? export(lib, p[2 + end]) : 0xdead0000 + p[2 + end];
         }
         say("%s: %u imports%s\n", library, n, lib ? "" : ", not there yet");
@@ -163,6 +188,11 @@ int main(int argc, char **argv)
     if (n > 4 && n < 60) {
         snprintf(name + n - 4, 20, "[%08x]0001", h[2]);
     }
+    snprintf(where, sizeof where, "E:%s", strncmp(path, "/card/", 6) ? path : path + 5);
+    for (k = 0; where[k] && k < 256; k++) {
+        program[k] = where[k] == '/' ? '\\' : (u8)where[k];
+    }
+    program_length = k;
     run(name, code + h[18], h[16], h[14], h[15]);
     return 0;
 }

@@ -47,7 +47,7 @@ static const struct drive
     { 'C', 6, 0x91, 0x04, CARD "/nglinux/c" },
     { 'D', 5, 0x11, 0x05, "/tmp/epoc" },
     { 'E', 3, 0x21, 0x14, CARD },
-    { 'Z', 7, 0x12, 0x08, 0 } /* the ROM: nothing is found there yet */
+    { 'Z', 7, 0x12, 0x08, "/tmp/rom" } /* the ROM */
 };
 #define DRIVES (sizeof drives / sizeof drives[0])
 
@@ -104,6 +104,16 @@ enum
 };
 
 static int letter(u32 c) { return upper(c) >= 'A' && upper(c) <= 'Z'; }
+static int same(const u16 *a, const u16 *b, int n)
+{
+    while (n > 0 && upper(*a) == upper(*b)) {
+        a++;
+        b++;
+        n--;
+    }
+    return n <= 0;
+}
+
 /* Cuts a name into its parts. 0, or an error. */
 static int cut(const u16 *s, int n, const u16 *part[4], int length[4])
 {
@@ -217,6 +227,140 @@ static const struct drive *drive_of(u32 c)
     return 0;
 }
 
+static int is_name(u32 *d, const char *name) /* which is in capitals */
+{
+    const u16 *s = text_of(d);
+    int i, n = length_of(d);
+    for (i = 0; i < n && name[i] && upper(s[i]) == (u8)name[i]; i++) {
+    }
+    return i == n && !name[i];
+}
+
+/* --- The ROM's files, which Linux gets as files of its own when they are asked for --- */
+
+/* The ROM's file system: a table of root folders (one here); a folder is its size
+ * in bytes and entries: size, address, attributes, length of the name, the name.
+ * Finds a file by its name in a folder. */
+static u32 rom_file(u32 folder, const u16 *name, int length)
+{
+    u32 at = folder + 4, end = folder + 4 + *(u32 *)folder;
+    while (at < end) {
+        u8 *e = (u8 *)at;
+        if (e[9] == length && same((u16 *)(e + 10), name, length)) {
+            return ((u32 *)at)[1];
+        }
+        at += (10u + e[9] * 2u + 3u) & ~3u;
+    }
+    return 0;
+}
+
+static u32 rom_path(const char *path) /* "system/libs" */
+{
+    u32 at = ((u32 *)0x50317000)[2]; /* the first root folder */
+    u16 name[32];
+    int n;
+    while (at && *path) {
+        for (n = 0; *path && *path != '/'; path++) {
+            name[n++] = (u8)*path;
+        }
+        path += *path == '/';
+        at = rom_file(at, name, n);
+    }
+    return at;
+}
+
+/* Where a file of the ROM is; 0: it is not one */
+static u32 in_rom(const u16 *s, int n)
+{
+    u32 at = ((u32 *)0x50317000)[2];
+    int i, k;
+    if (upper(s[0]) != 'Z') {
+        return 0;
+    }
+    for (i = 3; at && i < n; i = k + 1) {
+        for (k = i; k < n && s[k] != '\\'; k++) {
+        }
+        at = rom_file(at, s + i, k - i);
+    }
+    return at;
+}
+
+/* With nothing to copy it only gets its size, and is executable as a sign of that */
+static void rom_copy(const char *path, const void *from, u32 size)
+{
+    struct stat t;
+    int fd;
+    if (!stat(path, &t) && (!from || !(t.st_mode & 0100))) {
+        return;
+    }
+    fd = open(path, O_CREAT | O_WRONLY, 0755);
+    if (from) {
+        write(fd, from, size);
+        chmod(path, 0444);
+    } else {
+        my_syscall2(__NR_ftruncate, fd, size);
+    }
+    close(fd);
+}
+
+/* Appends the name of something in the ROM to Linux' path, and makes the file or
+ * the folder, or with a \\ at the end all that is in the folder. */
+static void from_rom(char *to, const u16 *s, int n)
+{
+    u32 folder = ((u32 *)0x50317000)[2], at = 0, file, end;
+    char *p = to + strlen(to);
+    u8 *e = 0;
+    int i, k, all = s[n - 1] == '\\';
+
+    mkdir(to, 0755);
+    for (i = 3; i < n; i = k + 1) {
+        for (k = i; k < n && s[k] != '\\'; k++) {
+        }
+        for (at = folder + 4, end = at + (folder ? *(u32 *)folder : 0), e = 0; at < end; at += (10u + e[9] * 2u + 3u) & ~3u, e = 0) {
+            e = (u8 *)at;
+            if (e[9] == k - i && same((u16 *)(e + 10), s + i, k - i)) {
+                break;
+            }
+        }
+        *p++ = '/';
+        if (!e) {
+            for (; i < k; i++) {
+                *p++ = (char)s[i];
+            }
+            *p = 0;
+            folder = 0;
+            continue;
+        }
+        for (; i < k; i++) {
+            *p++ = (char)*(u16 *)(e + 10 + 2 * (e[9] - (k - i)));
+        }
+        *p = 0;
+        file = ((u32 *)at)[1];
+        folder = e[8] & FOLDER ? file : 0;
+        if (folder) {
+            mkdir(to, 0755);
+        } else {
+            rom_copy(to, (void *)file, *(u32 *)at);
+        }
+    }
+    if (all && folder) {
+        for (at = folder + 4, end = at + *(u32 *)folder; at < end; at += (10u + e[9] * 2u + 3u) & ~3u) {
+            e = (u8 *)at;
+            *p = '/';
+            for (i = 0; i < e[9]; i++) {
+                p[i + 1] = (char)*(u16 *)(e + 10 + 2 * i);
+            }
+            p[i + 1] = 0;
+            if (e[8] & FOLDER) {
+                mkdir(to, 0755);
+            } else {
+                rom_copy(to, 0, *(u32 *)at);
+            }
+        }
+        *p = 0;
+    }
+}
+
 /* Linux' path for the first n characters of a whole name */
 static int linux_path(char *to, const u16 *s, int n)
 {
@@ -231,6 +375,10 @@ static int linux_path(char *to, const u16 *s, int n)
         return E_NOT_READY;
     }
     strlcpy(to, d->folder ? d->folder : "/nowhere", PATH_SIZE);
+    if (upper(s[0]) == 'Z') {
+        from_rom(to, s, n);
+        return 0;
+    }
     p = to + strlen(to);
     while (n > 3 && s[n - 1] == '\\') {
         n--;
@@ -620,8 +768,16 @@ static int read_or_write(struct open *o, int write_it, u32 *a)
 static int seek(struct open *o, u32 *a)
 {
     int offset = (int)a[0], size = size_of(o), at;
+    if (!a[1]) { /* the address in the ROM */
+        u32 rom = in_rom(o->name, o->length);
+        if (rom) {
+            rom += a[0];
+            memcpy(text_of((u32 *)a[2]), &rom, 4);
+            return 0;
+        }
+    }
     if (a[1] < 1 || a[1] > 3) {
-        return E_NOT_SUPPORTED; /* the address of a file in the ROM */
+        return E_NOT_SUPPORTED;
     }
     if (a[1] == 1 && offset < 0) {
         return E_ARGUMENT;
@@ -1276,7 +1432,8 @@ static int file_server(struct object *object, u32 number, u32 *a)
     case 0x3f:
         return 0;
     case 0x40:
-        v[0] = 0;
+        r = parse(&p, s, (u32 *)a[0], 0, 0);
+        v[0] = r ? 0 : in_rom(p.name, p.length);
         answer((u32 *)a[1], v, 4);
         return 0;
     case 0x41:

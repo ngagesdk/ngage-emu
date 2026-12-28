@@ -452,8 +452,10 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 ## Symbian's programs
 
-Can Linux run them? Yes: small ones do, with threads and files, in the emulator
-[DEV]. A game does not yet.
+Can Linux run them? Yes: programs with threads, files, pictures, text and keys
+do, among them games made with SDL, still without sound and in the emulator only
+[DEV]. Programs with Symbian's user interface, like most commercial games, do
+not yet.
 
 A program consists of its own code and calls into Symbian's libraries, which are
 in the phone's flash at fixed addresses, ready to run. All of them reach the
@@ -462,7 +464,9 @@ kernel through `euser.dll`, by 229 SWI instructions in one table at 0x503AC504
 own answers to these calls. `device/nglinux/symbian/epoc.c` shows the
 flash at its Symbian address in a process, puts branches to its own code in a
 copy of the table's page, loads the program, sets its imports and starts it.
-`kernel.h` there has the answers, `files.h` those about files.
+`kernel.h` there has the answers, `files.h` those about files, `servers.h`
+connects programs with servers and loads libraries, `screen.h` is the screen and
+the keys, `sound.h` takes sound and throws it away at the right pace.
 
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
@@ -478,12 +482,40 @@ the same on both [DEV].
 A program's file calls are in `efsrv.dll`, which stays in the flash as well. It
 turns each into a message to the server FileServer: a number and up to four
 values [ROM]. `files.h` answers these. For a program, E: is the memory card, C:
-the card's folder `nglinux/c`, D: a folder in memory, and Z: is empty. The phone's
-own C: is not touched. Linux keeps the card read-only and makes it writable only
+the card's folder `nglinux/c`, D: a folder in memory, and Z: the ROM, whose files
+are copied to memory when a program asks for them. The phone's own C: is not touched. Linux keeps the card read-only and makes it writable only
 from a program's first change until it waits with no file open for writing.
-Not there: files in the ROM, locks on parts of a file, formatting, volume names,
+Not there: locks on parts of a file, formatting, volume names,
 messages about changes by others (a request for them waits for ever), and names
 with letters outside Latin-1.
+
+`window.cpp` is for step 3: 77 lines about a window, the screen, and every key
+except the menu and red ones, with repeats; again the same on both [DEV]. How the
+screen works [ROM, DEV]:
+
+- **Pictures and fonts.** Symbian's bitmap server, `fbserv.exe`, has no variables
+  of its own, so it runs straight from the flash as one more thread of the
+  program. It makes the bitmaps and reads the phone's own fonts. The libraries
+  for drawing (`fbscli`, `bitgdi`, `fntstr`) and the screen driver (`scdv`) are
+  the phone's as well.
+- **Drawing.** `scdv` gets the screen's address from the kernel, draws there and
+  tells the device `Lcd`. Linux's framebuffer has the same format, 4096 colours
+  in 16 bits, so that is where it draws. The picture begins 32 bytes after the
+  address that the kernel gives.
+- **Windows and keys.** The window server has variables, and more to do than a
+  game in full screen needs. `screen.h` answers for it: windows are remembered
+  but nobody draws them, only `CDirectScreenAccess` is there. The red key ends
+  the program.
+
+Celeste, an SDL game, starts and shows the same picture on both. The build tried
+here has a pink field where the game should be, on Symbian too, so it was not
+played. The SDL example "triangle" shows the same on both: 52 pictures a second on
+Symbian and 70 on Linux, in the emulator, whose timing is approximate [DEV].
+
+In the phone's mathematics (`Math::PolyX` and others) a number's sign is kept in
+bit 0 of the return address, and `mov pc, lr` returns [ROM]. ARMv4T ignores the
+bit; an ARMv7 would go on in Thumb. So for a try in `qemu-arm` choose an old
+processor (`-cpu arm926`).
 
 All threads of a program are in one Linux thread, and `kernel.h` switches
 between them with Symbian's rule: the ready thread with the highest priority
@@ -532,9 +564,8 @@ The steps from here [HYP], each of use by itself:
    see above. Not there: chunks that grow at both ends, a thread's exception
    handler, reading another thread's memory, other processes.
 2. **Files**, with the memory card as E: (done, see above).
-3. **Screen and keys.** The screen's memory, `Lcd`, and as much of the
-   Windowserver as a game in full screen uses. SDL games with sound off could
-   run then.
+3. **Screen and keys**, for programs that draw on the whole screen themselves
+   (done, see above).
 4. **Sound**: MediaServer, or the audio stream's library, replaced.
 5. **Programs with Symbian's user interface**, which commercial games are too:
    they need the whole Windowserver, fonts and the application framework. The
