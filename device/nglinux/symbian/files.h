@@ -38,15 +38,19 @@ enum
     WITH_TYPES = 0x10000000
 };
 
+/* E: and C: of the program: the card, or the folder a game has for itself, see
+ * own_card() */
+static char card_folder[PATH_SIZE] = CARD, c_folder[PATH_SIZE] = CARD "/nglinux/c";
+
 static const struct drive
 {
     char letter;
     u8 type, attributes, media; /* as a phone reports them, see TDriveInfo */
     const char *folder;
 } drives[] = {
-    { 'C', 6, 0x91, 0x04, CARD "/nglinux/c" },
+    { 'C', 6, 0x91, 0x04, c_folder },
     { 'D', 5, 0x11, 0x05, "/tmp/epoc" },
-    { 'E', 3, 0x21, 0x14, CARD },
+    { 'E', 3, 0x21, 0x14, card_folder },
     { 'Z', 7, 0x12, 0x08, "/tmp/rom" } /* the ROM */
 };
 #define DRIVES (sizeof drives / sizeof drives[0])
@@ -1193,7 +1197,9 @@ static int new_session(struct object *o)
     mkdir(drives[1].folder, 0755);
     if (stat(drives[0].folder, &t)) {
         writable(drives[0].folder);
-        mkdir(CARD "/nglinux", 0755);
+        *strrchr(c_folder, '/') = 0;
+        mkdir(c_folder, 0755);
+        c_folder[strlen(c_folder)] = '/';
         mkdir(drives[0].folder, 0755);
     }
     s->object = o;

@@ -27,6 +27,7 @@ typedef unsigned char u8;
 #define ROM_END    0x51300000u
 #define ROM_CALL   0x003f0000u /* as in mach-ngage/enos.c */
 #define PROGRAMS   "/card/nglinux/symbian"
+#define GAMES      "/card/nglinux/games" /* a folder for each */
 
 /* Into the kernel's log, which the Log page shows */
 static void say(const char *f, ...)
@@ -133,18 +134,66 @@ static u32 find_library(const char *name)
     return 0;
 }
 
-/* The first one on the card, in PROGRAMS */
+/* The first file in the folder with one of the endings, or the first folder */
+static int first_in(const char *folder, const char *ending, char *name, int size)
+{
+    DIR *d = opendir(folder);
+    DIR *inner;
+    struct dirent e, *p;
+    int found = 0, n;
+
+    while (d && !found && !readdir_r(d, &e, &p) && p) {
+        n = (int)strlen(e.d_name);
+        if (e.d_name[0] == '.' || (ending && (n < 5 || strcmp(e.d_name + n - 4, ending)))) {
+            continue;
+        }
+        snprintf(name, (u32)size, "%s/%s", folder, e.d_name);
+        found = 1;
+        if (!ending) {
+            inner = opendir(name);
+            found = inner != 0;
+            if (inner) {
+                closedir(inner);
+            }
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    return found;
+}
+
+/* The first program on the card, or that of the first game */
 static void find(char *path, int size)
 {
-    DIR *d = opendir(PROGRAMS);
-    struct dirent e, *p;
+    static char folder[300], app[300];
 
-    while (d && !readdir_r(d, &e, &p) && p) {
-        int n = (int)strlen(e.d_name);
+    if (!first_in(PROGRAMS, ".exe", path, size) && first_in(GAMES, 0, folder, sizeof folder)) {
+        strlcat(folder, "/system/apps", sizeof folder);
+        if (first_in(folder, 0, app, sizeof app) && !first_in(app, ".exe", path, size)) {
+            first_in(app, ".app", path, size);
+        }
+    }
+}
 
-        if (n > 4 && !strcmp(e.d_name + n - 4, ".exe")) {
-            snprintf(path, (u32)size, "%s/%s", PROGRAMS, e.d_name);
-            break;
+/* A game's files lie as on the card it was sold on, which has a folder "system"
+ * at the top. The folder that one is in becomes the program's E:, so each game
+ * finds its own files there, and what it saves on C: stays in it, too. */
+static void own_card(const char *path)
+{
+    const char *p;
+    int n, k;
+
+    for (p = path; (p = strchr(p, '/')) != 0; p++) {
+        n = (int)(p - path);
+        for (k = 0; k < 8 && upper((u8)p[k]) == (u32) "/SYSTEM/"[k]; k++) {
+        }
+        if (k == 8 && n > 5 && !strncmp(path, "/card/", 6) && n < PATH_SIZE - 20) {
+            memcpy(card_folder, path, n);
+            card_folder[n] = 0;
+            snprintf(c_folder, sizeof c_folder, "%s/nglinux/c", card_folder);
+            say("the card is %s\n", card_folder);
+            return;
         }
     }
 }
@@ -161,6 +210,7 @@ int main(int argc, char **argv)
     } else {
         find(path, sizeof path);
     }
+    own_card(path);
     fd = open(path, O_RDONLY);
     while (fd >= 0 && (k = read(fd, file + got, sizeof file - got)) > 0) {
         got += k;
@@ -202,7 +252,8 @@ int main(int argc, char **argv)
     if (n > 4 && n < 60) {
         snprintf(name + n - 4, 20, "[%08x]0001", h[2]);
     }
-    snprintf(where, sizeof where, "E:%s", strncmp(path, "/card/", 6) ? path : path + 5);
+    k = (int)strlen(card_folder);
+    snprintf(where, sizeof where, "E:%s", strncmp(path, card_folder, k) || path[k] != '/' ? path : path + k);
     for (k = 0; where[k] && k < 256; k++) {
         program[k] = where[k] == '/' ? '\\' : (u8)where[k];
     }

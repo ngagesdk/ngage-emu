@@ -502,6 +502,13 @@ Not there: locks on parts of a file, formatting, volume names,
 messages about changes by others (a request for them waits for ever), and names
 with letters outside Latin-1.
 
+A game gets a folder of its own in `nglinux/games` on the card, with the files
+that its own card had: `nglinux/games/NAME/system/apps/...`. That folder is the
+program's E:, and its C: is `nglinux/c` in there, so games cannot get at each
+other's files or saved games. `files.cpp` prints the same lines from such a folder
+[DEV]. Without a program in `nglinux/symbian` the runner starts the first game;
+choosing one is still to come.
+
 `window.cpp` is for step 3: 77 lines about a window, the screen, and every key
 except the menu and red ones, with repeats; again the same on both [DEV]. How the
 screen works [ROM, DEV]:
