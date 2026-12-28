@@ -181,6 +181,13 @@ void ngage_light(void)
 	mod_timer(&light_timer, jiffies + light_seconds * HZ);
 }
 
+/* Somebody else has switched it off. */
+void ngage_light_again(void)
+{
+	light_level = 0;
+	ngage_light();
+}
+
 static int light_set(const char *text, const struct kernel_param *kp)
 {
 	int err = param_set_uint_minmax(text, kp, 1, 3600);

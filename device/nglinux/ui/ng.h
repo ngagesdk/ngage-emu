@@ -191,6 +191,11 @@ static __attribute__((unused)) unsigned int ng_ms(void)
     return (unsigned int)t.tv_sec * 1000u + (unsigned int)t.tv_nsec / 1000000u;
 }
 
+static int ng_repeats(int key) /* while held; a digit of a PIN had better not */
+{
+    return key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT || key == NG_CLEAR;
+}
+
 /* The next key pressed (or repeated, if held), or 0 after ms milliseconds;
  * waits for ever with -1. */
 static __attribute__((unused)) int ng_key(int ms)
@@ -210,7 +215,7 @@ static __attribute__((unused)) int ng_key(int ms)
             }
             menu = e.value == 1 ? ng_ms() | 1 : e.value ? menu
                                                         : 0;
-        } else if (e.type == EV_KEY && e.value) {
+        } else if (e.type == EV_KEY && (e.value == 1 || (e.value && ng_repeats(e.code)))) {
             return e.code;
         }
     }

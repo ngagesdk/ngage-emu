@@ -25,6 +25,7 @@
 #include <asm/ptrace.h>
 
 #include "enos.h"
+#include "notes.h"
 
 /* Firmware V4.03 */
 #define ENOS_ENTRY	0x5149d284
@@ -261,14 +262,33 @@ static void enos_fault(const u32 *category, u32 reason)
 	panic("enos: %s: %u", name, reason);
 }
 
-/* The DSP: +2 runs it (bit 0), +4 stops it; its PLL; how many words each side has
- * sent and taken; the events of its messages, group 2 (irq.c). */
+/* The DSP: +2 runs it (bit 0), +4 stops it; its clock and its PLL; what opens
+ * its memory to us, and its first word of what ENOS loads. */
 #define DSP_START	((void __iomem *)0x58150002)
 #define DSP_STOP	((void __iomem *)0x58150004)
+#define DSP_CLOCK_ON	((void __iomem *)0x58120008)
+#define DSP_CLOCK	0x1000
 #define DSP_PLL		((void __iomem *)0x58148000)
-#define DSP_MAILBOX(n)	((void __iomem *)(0x581003e8 + (n) * 2))
+#define DSP_PLL_SET	0x2492
+#define DSP_PLL_LOCKED	1
+#define DSP_OPEN	((void __iomem *)0x5814b002)	/* 2 here, then 0x2a to the next */
+#define DSP_PROGRAM	((void __iomem *)0x58030100)
 #define DSP_EVENTS	((void __iomem *)0x58150100)
-#define DSP_EVENTS_ON	((void __iomem *)0x58150012)
+
+static u16 dsp_opened;	/* what its memory kept in dsp_stop() */
+
+/*
+ * Did it get its program? +14B004 says how far its loader got: 0x5911 is before
+ * its first read from the flash, 0x5980 at the end.
+ */
+static void dsp_report(void)
+{
+	u16 open = readw(DSP_OPEN + 2), pll = readw(DSP_PLL);
+
+	writew(2, DSP_OPEN);
+	writew(0x2a, DSP_OPEN + 2);
+	panic("24 %04x %04x %04x %04x", pll, open, dsp_opened, readw(DSP_PROGRAM));
+}
 
 /*
  * ENOS wants to restart the phone. Its routine does not come back, and nothing
@@ -282,9 +302,7 @@ static void enos_restart(u32 reason)
 	 * DSP. The note has room for 31 characters.
 	 */
 	if ((reason & 0xff) == 24 && *(u8 *)0x8001df52 == 1)
-		panic("24 %04x %x %x %x %x %04x %04x", readw(DSP_PLL), readw(DSP_MAILBOX(0)),
-		      readw(DSP_MAILBOX(1)), readw(DSP_MAILBOX(2)), readw(DSP_MAILBOX(3)),
-		      readw(DSP_EVENTS), readw(DSP_EVENTS_ON));
+		dsp_report();
 	panic("restart %u %08lx %02x", reason & 0xff,
 	      (unsigned long)__builtin_return_address(0), *(u8 *)0x8001df52);
 }
@@ -863,8 +881,9 @@ static void __init import(int n, void *function)
 
 /*
  * The DSP. Symbian has started it, and it sleeps most of the time, without a
- * clock. Writing its start bit to +4 stops it, and ENOS, which gives it a clock
- * and its program, can start it as after power-on.
+ * clock. Writing its start bit to +4 stops it, and ENOS can start it as after
+ * power-on. But ENOS copies the DSP's loader before it sets the DSP's clock,
+ * and without that the memory keeps nothing.
  */
 #define EVENTS_PENDING(g) ((void __iomem *)(0x581500b8 + (g) * 2))
 
@@ -873,15 +892,37 @@ static void __init dsp_stop(void)
 	int i;
 
 	writew(1, DSP_STOP);
-	pr_info("enos: the DSP is stopped, %04x\n", readw(DSP_START));
+	writel(DSP_CLOCK, DSP_CLOCK_ON);
+	writew(DSP_PLL_SET, DSP_PLL);
+	for (i = 0; i < 1000 && !(readw(DSP_PLL) & DSP_PLL_LOCKED); i++)
+		udelay(10);
+	writew(2, DSP_OPEN);
+	writew(0x2a, DSP_OPEN + 2);
+	writew(0x5afe, DSP_PROGRAM);
+	dsp_opened = readw(DSP_PROGRAM);
+	pr_info("enos: the DSP is stopped, %04x %04x %04x\n", readw(DSP_START),
+		readw(DSP_PLL), dsp_opened);
 	/* What Symbian has not seen to yet is not for ENOS. */
 	for (i = 0; i < 2; i++)
 		writew(0xffff, EVENTS_PENDING(i));
 	writew(0xffff, DSP_EVENTS);
 }
 
+/*
+ * What its start does to pins that are not its own. The driver for the bus
+ * leaves only two bits of the pins' configuration, without which the rocker's
+ * lines are not seen most of the time, and ENOS switches the card's supply off,
+ * and the light.
+ * On Symbian the drivers of those start later. Here the card's does, too
+ * (mmc.c).
+ */
+#define PINS_SET	((void __iomem *)0x58150202)	/* GENIO 0-15, write ones */
+#define PINS_CONFIG	((void __iomem *)0x5815021a)
+#define CARD_SUPPLY	BIT(12)
+
 static int __init enos_start(void)
 {
+	u16 pins = readw(PINS_CONFIG);
 	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000,
 					     0x27e000, 0x27f000 };
 	const u32 *header = (const u32 *)ENOS_HEADER;
@@ -955,6 +996,7 @@ static int __init enos_start(void)
 	((void *(*)(void *))BUS_NEW)(bus);
 	variant.driver[0] = bus;
 	((void (*)(void *))BUS_START)(bus);
+	writew(pins, PINS_CONFIG);
 	/*
 	 * After a restart ENOS takes the state it is to start in from the on-chip
 	 * RAM, where its last start after power-on put it, but only once: Symbian's
@@ -967,6 +1009,8 @@ static int __init enos_start(void)
 	writeb(0, START_COUNT);
 	deadline = ktime_get_seconds() + PATIENCE;
 	i = ((int (*)(int))ENOS_ENTRY)(-1);
+	writew(CARD_SUPPLY, PINS_SET);
+	ngage_light_again();
 	pr_info("enos: started, %d; hooks %px %px %px\n", i, KERN_HOOK_ENTER,
 		KERN_HOOK_LEAVE, KERN_HOOK_SCHED);
 	local_irq_save(flags);

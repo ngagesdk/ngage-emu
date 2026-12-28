@@ -124,6 +124,13 @@ static int wait_key(int ms)
         if (n <= 0) {
             return 0;
         }
+        if (p[0].revents) { /* first: a network can have a lot to say */
+            int key = ng_key(0);
+
+            if (key) {
+                return key;
+            }
+        }
         if (p[1].revents && ph_read()) {
             if (sms.came) {
                 sms.came = 0;
@@ -137,13 +144,6 @@ static int wait_key(int ms)
                 take_call();
             }
             return UI_REDRAW;
-        }
-        if (p[0].revents) {
-            int key = ng_key(0);
-
-            if (key) {
-                return key;
-            }
         }
     }
 }
@@ -551,13 +551,15 @@ static void dial(char first)
         }
         ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
         ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, number);
-        ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, n ? "Send key: call" : "Type a number");
+        ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, n ? "Send key: call" : "Type a number, ** for +");
         if (contacts.n) {
             ng_text_mid(&ng_small, 0, 144, NG_W, NG_DIM, "Up or down: contacts");
         }
         ng_show();
         key = ui_key(-1);
-        if (digit(key) && n < PH_DIGITS) {
+        if (key == KEY_NUMERIC_STAR && n == 1 && *number == '*') {
+            *number = '+';
+        } else if (digit(key) && n < PH_DIGITS) {
             number[n] = digit(key);
             number[n + 1] = 0;
         } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && n) {

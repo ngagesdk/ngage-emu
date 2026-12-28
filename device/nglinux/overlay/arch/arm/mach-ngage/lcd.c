@@ -209,7 +209,7 @@ static int lcd_probe(struct platform_device *pdev)
 	lcd = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(lcd))
 		return PTR_ERR(lcd);
-	port = res->start;
+	port = 0x10000000 | (res->start & 0xffffff);	/* as the DMA controller sees it */
 	dma = devm_platform_ioremap_resource(pdev, 2);
 	if (IS_ERR(dma))
 		return PTR_ERR(dma);

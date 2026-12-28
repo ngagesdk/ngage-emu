@@ -227,6 +227,17 @@ interface works as before; over a minute of phone time without an error.
   connects the line of the rocker's "up" to another pin. From cleared copies ENOS
   writes nearly the same to the UEM as at a cold start of Symbian [EMU: all writes
   compared].
+- Puts right what this start does to pins of others. The driver for the bus sets
+  0x5815021A to 6, where Symbian has 0x84F6, and ENOS clears GENIO 12, the card's
+  supply, and switches the light off. On a NEM-4 [DEV] most presses of the
+  rocker's directions were lost then, the memory card did not answer any more, and
+  the light stayed off. On Symbian the drivers of all these start after ENOS. So
+  enos.c restores the pins and turns the light on again, and the card's driver
+  starts last. With that all three work [DEV].
+- Stops the DSP and gives it its clock, see "The cellular DSP" in HARDWARE.md. On a
+  NEM-4 the DSP starts now, ENOS runs on and answers, and Bluetooth works beside it
+  [DEV]. [OPEN] It has no network there: its answers are those it gives in the
+  emulator without a SIM card.
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.

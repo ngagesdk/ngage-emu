@@ -332,4 +332,10 @@ static struct platform_driver card_driver = {
 	},
 	.probe = card_probe,
 };
-builtin_platform_driver(card_driver);
+
+/* After ENOS, which switches the card off and on when it starts (enos.c) */
+static int __init card_init(void)
+{
+	return platform_driver_register(&card_driver);
+}
+late_initcall_sync(card_init);
