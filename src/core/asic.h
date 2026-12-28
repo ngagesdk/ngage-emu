@@ -118,6 +118,7 @@ typedef struct NgAsic
      * it, cdsp_start says that ENOS let it go. */
     struct NgCdsp *cdsp;
     u8 cdsp_real, cdsp_start;
+    u16 cdsp_seen; /* its messages up to this word of the ring are recorded */
     /* Interrupt controller: per bank, the IRQ and FIQ enable masks and
      * the level of each source. */
     u32 irq_enable[NG_INTC_BANKS];
@@ -306,6 +307,9 @@ void ng_asic_set_cpu_clock(NgAsic *a, u32 dpll);
 /* The cellular DSP's signals for the main processor: NG_CDSP_SENT and
  * NG_CDSP_TOOK. */
 void ng_asic_cdsp_signal(NgAsic *a, int what);
+
+/* The gain of the amplifier behind the cellular DSP's sound, Q15. */
+u16 ng_asic_sound_gain(const NgAsic *a);
 void ng_asic_reset(NgAsic *a);
 /* What the phone's boot code does that a system started after it counts on:
  * the processor's clock is at 104 MHz, and the UEM's watchdog can be set. */

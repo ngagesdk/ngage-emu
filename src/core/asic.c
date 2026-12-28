@@ -405,11 +405,17 @@ static const u32 grp_disable[NG_IRQ_GROUPS] = {
 static const u32 grp_enable[NG_IRQ_GROUPS] = {
     0x15000Au, 0x15000Eu, 0x150012u, 0x150016u, 0x15001Au, 0x15001Eu, 0x150022u
 };
-#define SETCLR             0x150030u
-#define SETCLR2            0x150034u
-#define CLKMODE            0x150002u
-#define CLKMODE_TYPE       0x0078u /* bits 3-6, the system type */
-#define CLKMODE_DSP_RUN    0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
+#define SETCLR          0x150030u
+#define SETCLR2         0x150034u
+#define CLKMODE         0x150002u
+#define CLKMODE_TYPE    0x0078u /* bits 3-6, the system type */
+#define CLKMODE_DSP_RUN 0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
+/* [DEV] A phone reads 0343 here under Symbian, though ENOS writes 0040, 2
+ * and last 1 [ROM]: these two stay set, until a reset [HYP]. An ENOS that
+ * starts a second time, as beside Linux, so finds the DSP running and does
+ * not start it again: it waited for device 0x7C and reset the phone with
+ * reason 24 [DEV]. */
+#define CLKMODE_STAYS      0x0003u
 #define FBUS               0x150500u
 #define FRAME_CMP_BIT      0x0100u /* group 2, see the frame counter */
 #define FRAME_TICK_BIT     0x0080u
@@ -1833,7 +1839,8 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * resets the phone when it is not [ROM]. The router learns a device from
  * any message it sends; device registration (resource 0xD0, message 4)
  * is the one meant for it [ROM]. The ENOS DSP loader (flash 0xC1C30)
- * releases the DSP with 500 written to +14B004, after copying its code.
+ * copies the DSP's code and writes 500 to +14B004; the DSP starts when
+ * Hw_mdi.c sets bit 0 of +150002, once.
  *
  * [HYP] Device 0x7C is the DSP, and its first message is a registration
  * request, sent DSP_HELLO_DELAY_US after release but not before ENOS has
@@ -1908,8 +1915,6 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
  * seconds, at the volume set, as the other side of an answered call. What
  * the phone's side says goes nowhere.
  */
-#define DSP_RELEASE        0x14B004u
-#define DSP_RELEASE_RUN    0x0500u
 #define DSP_HELLO_DELAY_US 5000u
 #define MDI_M2D_RING       0x000u
 #define MDI_D2M_RING       0x1F4u
@@ -1942,11 +1947,18 @@ void ng_asic_set_source(NgAsic *a, int id, int level)
 
 static u16 mdi_get(const NgAsic *a, u32 off)
 {
+    if (a->cdsp) {
+        return (u16)ng_cdsp_mdi_read(a->cdsp, off, 2);
+    }
     return (u16)(a->mdi[off] | (a->mdi[off + 1] << 8));
 }
 
 static void mdi_put(NgAsic *a, u32 off, u16 v)
 {
+    if (a->cdsp) {
+        ng_cdsp_mdi_write(a->cdsp, off, v, 2);
+        return;
+    }
     a->mdi[off] = (u8)v;
     a->mdi[off + 1] = (u8)(v >> 8);
 }
@@ -1974,6 +1986,7 @@ static void dsp_put(NgAsic *a, const u8 *msg, u32 len, int way)
         }
     }
     mdi_put(a, MDI_D2M_WRITE, (u16)w);
+    a->cdsp_seen = (u16)w; /* recorded here already */
     grp_raise(a, 2, MDI_D2M_BIT);
 }
 
@@ -2175,8 +2188,8 @@ static void talk_advance(NgAsic *a, u64 now)
     }
 }
 
-/* Logs a frame ENOS has put in the MCU-to-DSP ring. */
-static void dsp_log(NgAsic *a, const u8 *b, u32 n, u32 len)
+/* Logs a frame between ENOS and the DSP. */
+static void dsp_log(int way, const u8 *b, u32 n, u32 len)
 {
     static const char d[] = "0123456789ABCDEF";
     char hex[3 * 256 + 1];
@@ -2190,7 +2203,38 @@ static void dsp_log(NgAsic *a, const u8 *b, u32 n, u32 len)
         hex[3 * i + 2] = ' ';
     }
     hex[n ? 3 * n - 1 : 0] = 0;
-    ng_log(NG_LOG_DEBUG, "dsp: from MCU (%u bytes, frame %u): %s", (unsigned)(len + 6), (unsigned)ng_cell_fn(&a->cell), hex);
+    ng_log(NG_LOG_DEBUG, "dsp: %s (%u bytes): %s", way == NG_PN_TO_PHONE ? "to MCU" : "from MCU", (unsigned)(len + 6), hex);
+}
+
+/* Records the frames that have come into one of the rings of the real DSP,
+ * from the word r on up to w. */
+static void dsp_watch(NgAsic *a, u32 ring, u32 r, u32 w, int way)
+{
+    if (w >= MDI_RING_WORDS || r >= MDI_RING_WORDS) {
+        return;
+    }
+    while (r != w) {
+        u8 b[NG_PN_BYTES];
+        u32 n = 0, len = 0, words = 3, i, avail = (w + MDI_RING_WORDS - r) % MDI_RING_WORDS;
+        for (i = 0; i < words && i < avail; i++) {
+            u16 v = mdi_get(a, ring + 2 * ((r + i) % MDI_RING_WORDS));
+            if (n + 1u < sizeof b) {
+                b[n++] = (u8)(v >> 8);
+                b[n++] = (u8)v;
+            }
+            if (i == 2) {
+                len = (u32)(b[4] << 8 | b[5]);
+                words = 3 + (len + 1) / 2;
+            }
+        }
+        if (i < 3) {
+            return;
+        }
+        dsp_log(way, b, n, len);
+        a->dsp_m2d_msgs += way == NG_PN_FROM_PHONE;
+        dsp_record(a, way, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
+        r = (r + i) % MDI_RING_WORDS;
+    }
 }
 
 /* Takes what ENOS has put in the MCU-to-DSP ring, logging each frame. */
@@ -2219,7 +2263,7 @@ static void dsp_take(NgAsic *a)
             b[n++] = (u8)(v >> 8);
             b[n++] = (u8)v;
         }
-        dsp_log(a, b, n, len);
+        dsp_log(NG_PN_FROM_PHONE, b, n, len);
         dsp_record(a, NG_PN_FROM_PHONE, b, n < NG_PN_HEAD + len ? n : NG_PN_HEAD + len);
         a->dsp_m2d_msgs++;
         r = (r + words) % MDI_RING_WORDS;
@@ -2261,9 +2305,6 @@ static void dsp_take(NgAsic *a)
 
 static void dsp_release(NgAsic *a)
 {
-    if (a->cdsp_real) {
-        return; /* it still waits for CLKMODE_DSP_RUN */
-    }
     a->dsp_hello_at = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * DSP_HELLO_DELAY_US;
     a->pcm_open = a->pcm_run = a->pcm_asked = a->speech = a->talking = 0;
     a->tone.pcm_n = 0;
@@ -4718,10 +4759,15 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
     }
     if (size == 2 && off == CLKMODE) {
         u16 keep = (v & CLKMODE_TYPE) ? 0u : (u16)(a->clkmode & CLKMODE_TYPE);
-        if (a->cdsp_real && (v & CLKMODE_DSP_RUN)) {
-            a->cdsp_start = 1;
+        /* The DSP starts once; setting the bit again changes nothing. */
+        if ((v & CLKMODE_DSP_RUN) && !(a->clkmode & CLKMODE_DSP_RUN)) {
+            if (a->cdsp_real) {
+                a->cdsp_start = 1;
+            } else {
+                dsp_release(a);
+            }
         }
-        a->clkmode = (u16)(v | keep);
+        a->clkmode = (u16)(v | keep | (a->clkmode & CLKMODE_STAYS));
         return;
     }
     if (size == 2 && off == SETCLR) {
@@ -4870,9 +4916,6 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
     if (!(off & (u32)(size - 1)) && (i = plain_find(off, size)) >= 0) {
         a->plain[i] = size == 4 ? v : size == 2 ? (v & 0xFFFF)
                                                 : (v & 0xFF);
-        if (off == DSP_RELEASE && (v & DSP_RELEASE_RUN) == DSP_RELEASE_RUN) {
-            dsp_release(a);
-        }
         if (off == ASIC_WATCHDOG) {
             asic_watchdog(a, v);
         }
@@ -5075,14 +5118,36 @@ static void mdi_write(void *ctx, u32 off, u32 v, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
     if (a->cdsp) {
+        u32 was = mdi_get(a, MDI_M2D_WRITE);
         ng_cdsp_mdi_write(a->cdsp, off, v, size);
+        if (off == MDI_M2D_WRITE) {
+            dsp_watch(a, MDI_M2D_RING, was, mdi_get(a, MDI_M2D_WRITE), NG_PN_FROM_PHONE);
+        }
     } else {
         le_put(a->mdi + off, v, size);
     }
 }
 
+/* The cellular DSP keeps the volume that ENOS sends it (resource 0xF3) but its
+ * sound is as loud at every volume [EMU]. ENOS sets the UEM's amplifier: the low
+ * four bits of register 0x17 are 15 less the finer of the two volumes, 2 at
+ * Symbian's volume 9 and 13 at volume 1 [ROM, EMU]. [HYP] A step is 3 dB, and 15
+ * is silence. */
+#define UEM_SOUND 0x17u
+u16 ng_asic_sound_gain(const NgAsic *a)
+{
+    static const u16 gain[16] = { 32767, 23197, 16423, 11627, 8231, 5827, 4125, 2920,
+                                  2067, 1464, 1036, 734, 519, 368, 260, 0 };
+    return gain[a->sbus_regs[UEM_REG(UEM_SOUND)] & 15u];
+}
+
 void ng_asic_cdsp_signal(NgAsic *a, int what)
 {
+    if (what & NG_CDSP_SENT) {
+        u32 w = mdi_get(a, MDI_D2M_WRITE);
+        dsp_watch(a, MDI_D2M_RING, a->cdsp_seen, w, NG_PN_TO_PHONE);
+        a->cdsp_seen = (u16)w;
+    }
     grp_raise(a, 2, (u16)((what & NG_CDSP_SENT ? MDI_D2M_BIT : 0u) | (what & NG_CDSP_TOOK ? MDI_M2D_TAKEN_BIT : 0u)));
 }
 

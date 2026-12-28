@@ -84,7 +84,9 @@ typedef struct NgCell
     u8 ra;          /* the access burst's value */
     u32 access_fn;  /* frame the last burst went out in */
     u8 dedicated;   /* 1 on the assigned SDCCH, 2 on the traffic channel after it */
-    u8 has_tch;     /* the DSP can be given one: only the stand-in's, not the air's */
+    u8 has_tch;     /* the phone can be given one */
+    u8 tch;         /* on the air: 1 assigned, 2 the phone is on it */
+    u8 tch_t;       /* its blocks, to time calls with */
     u8 assign_want; /* answer it at the next paging block */
     u8 vs, vr;      /* the network's LAPDm send and receive state variables */
     u8 lu;          /* the location update was accepted */
@@ -165,6 +167,12 @@ void ng_cell_access(NgCell *c, u32 fn, u8 ra);
 /* Which burst of a block the phone sends in frame fn on timeslot tn, 0 to
  * 3; -1 where the cell listens to nothing. And the block, once whole. */
 int ng_cell_uplink_burst(const NgCell *c, u32 fn, u32 tn);
+
+/* The traffic channel's fast associated channel, which takes speech's place:
+ * its next block, 0 when there is none, and one from the phone. */
+#define NG_CELL_TCH_TN 2u
+int ng_cell_facch(NgCell *c, u8 blk[23]);
+void ng_cell_facch_uplink(NgCell *c, const u8 blk[23]);
 void ng_cell_uplink(NgCell *c, u32 tn, const u8 blk[23]);
 
 /* SCH information for frame fn: BSIC, T1, T2 and T3' (44.018 9.1.30). */

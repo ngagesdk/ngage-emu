@@ -24,6 +24,15 @@ void ng_gsm_block_bursts(u8 b[4][NG_GSM_BURST], const u8 block[NG_GSM_BLOCK], u3
 /* The block four received normal bursts carry; 0 if its parity is wrong. */
 int ng_gsm_block_decode(u8 block[NG_GSM_BLOCK], u8 b[4][NG_GSM_BURST]);
 
+/* A block on a traffic channel's fast associated channel (45.003 4.2): half
+ * the data bits of each of eight bursts, of which this fills in its own and
+ * their stealing flags. The training sequence is ng_gsm_normal_burst's. */
+void ng_gsm_normal_burst(u8 b[NG_GSM_BURST], u32 tsc);
+void ng_gsm_facch_bursts(u8 b[8][NG_GSM_BURST], const u8 block[NG_GSM_BLOCK]);
+
+/* The way back; 0 when it is speech or the parity is wrong. */
+int ng_gsm_facch_decode(u8 block[NG_GSM_BLOCK], u8 b[8][NG_GSM_BURST]);
+
 /* The phase of a slot carrying burst b at each quarter bit from the slot's
  * start, 65536 a turn, modulated as 45.004 says (GMSK, BT 0.3). */
 void ng_gsm_modulate(u16 phase[NG_GSM_SLOT], const u8 b[NG_GSM_BURST]);

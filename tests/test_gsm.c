@@ -57,6 +57,30 @@ static void test_bursts(void)
     CHECK_EQ("a wrong bit noticed", ng_gsm_block_decode(back, b), 0);
 }
 
+/* Two blocks after each other on a traffic channel share four bursts. */
+static void test_facch(void)
+{
+    u8 one[NG_GSM_BLOCK], two[NG_GSM_BLOCK], back[NG_GSM_BLOCK], b[12][NG_GSM_BURST];
+    u32 i, ones = 0;
+    for (i = 0; i < sizeof one; i++) {
+        one[i] = (u8)(37u * i + 5u);
+        two[i] = (u8)(91u * i + 2u);
+    }
+    for (i = 0; i < 12; i++) {
+        ng_gsm_normal_burst(b[i], 3);
+    }
+    ng_gsm_facch_bursts(b, one);
+    CHECK_EQ("facch: one block alone", ng_gsm_facch_decode(back, b), 1);
+    CHECK_EQ("facch: half a block is none", ng_gsm_facch_decode(back, b + 4), 0);
+    ng_gsm_facch_bursts(b + 4, two);
+    CHECK_EQ("facch: the first of two", ng_gsm_facch_decode(back, b) && !memcmp(one, back, sizeof one), 1);
+    CHECK_EQ("facch: the second", ng_gsm_facch_decode(back, b + 4) && !memcmp(two, back, sizeof two), 1);
+    for (i = 0; i < 12; i++) {
+        ones += (u32)(b[i][60] + b[i][87]);
+    }
+    CHECK_EQ("facch: stealing flags", ones, 16);
+}
+
 /* An access burst after 45.002 5.2.7 and 45.003 4.6, put together here. */
 static void access_burst(u8 b[NG_GSM_BURST], u8 ra, u32 bsic)
 {
@@ -343,6 +367,7 @@ void test_gsm(void)
 {
     static const u8 mem[4] = { 0 };
     test_bursts();
+    test_facch();
     test_access();
     test_channels();
     test_packet_channel();

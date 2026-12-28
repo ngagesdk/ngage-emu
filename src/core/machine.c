@@ -476,6 +476,7 @@ static ArmStop cdsp_follow(NgMachine *m)
         d->rx = ng_air_rx;
         d->tx = ng_air_tx;
         a->cdsp = d;
+        a->cdsp_seen = 0;
         m->cdsp_mcu_at = now;
         m->cdsp_frac = 0;
         ng_log(NG_LOG_INFO, "cdsp: started (its own program)");
@@ -483,6 +484,7 @@ static ArmStop cdsp_follow(NgMachine *m)
     if (!a->cdsp || now <= m->cdsp_mcu_at) {
         return ARM_STOP_NONE;
     }
+    d->gain = ng_asic_sound_gain(a);
     num = (now - m->cdsp_mcu_at) * d->hz + m->cdsp_frac;
     m->cdsp_frac = num % a->cpu_hz;
     m->cdsp_mcu_at = now;

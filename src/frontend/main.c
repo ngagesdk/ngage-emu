@@ -196,9 +196,6 @@ static void usage(void)
             "  --adsp-stand-in  let a stand-in answer for the audio DSP instead of its\n"
             "                   installed firmware (no music then)\n"
             "  --adsp-firmware  run the audio DSP's firmware (the default when installed)\n"
-            "  --cdsp-firmware  run the cellular DSP's own program, which is part of the\n"
-            "                   phone's firmware, instead of a stand-in (real key tones and\n"
-            "                   radio timing; slower)\n"
             "  --sim-pin PIN    have the made-up SIM card ask for this PIN, 4 to 8 digits; its\n"
             "                   PUK is 12345678 (without this it asks for none)\n"
             "  --press C KEY    with --headless: hold KEY (as \"ngage-emu keys\" names it)\n"
@@ -2277,7 +2274,7 @@ static int run_phone(int argc, char **argv)
     char *default_recognizer = NULL;
     char imei[NG_IMEI_DIGITS + 1], err[256], cid_hex[2 * NG_CID_BYTES + 1], cid_desc[160];
     u8 cid[NG_CID_BYTES];
-    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_stand_in = 0, cdsp_real = 0, writable = 0, ecp,
+    int i, trace = 0, lenient = 0, verbose = 0, code, from_rom, fresh = 0, adsp_stand_in = 0, writable = 0, ecp,
            from_name = 0, idle_skip = 1, interpreter = 0, trace_mmcif = 0;
     u8 token[NG_ECP_TOKEN];
     NgCard card;
@@ -2344,7 +2341,7 @@ static int run_phone(int argc, char **argv)
         } else if (!strcmp(argv[i], "--adsp-stand-in")) {
             adsp_stand_in = 1;
         } else if (!strcmp(argv[i], "--cdsp-firmware")) {
-            cdsp_real = 1;
+            /* It always does since 2026-12-28; still accepted. */
         } else if (!strcmp(argv[i], "--press") && i + 2 < argc && opt.presses < NG_HOST_PRESSES) {
             int k;
             opt.press_at[opt.presses] = strtoull(argv[++i], NULL, 0);
@@ -2708,10 +2705,7 @@ static int run_phone(int argc, char **argv)
     } else {
         ng_log(NG_LOG_INFO, "the %s has no audio DSP", m->model->name);
     }
-    m->cdsp_real = cdsp_real;
-    if (cdsp_real) {
-        ng_log(NG_LOG_INFO, "the cellular DSP runs its own program");
-    }
+    m->cdsp_real = 1;
     memcpy(m->imei, imei, sizeof m->imei);
     if (sim_pin) {
         ng_simcard_set_pin(&m->asic.sim, sim_pin); /* it was checked above */

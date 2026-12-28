@@ -48,6 +48,73 @@ void ng_air_start(NgAir *a, NgCell *cell, u32 dsp_hz)
     for (i = 0; i < 8; i++) {
         a->block_at[i] = ~(u64)0;
     }
+    a->tch_n = a->tch_up_n = ~(u64)0;
+    cell->has_tch = 1;
+}
+
+/* A full rate traffic channel (45.002 clause 7): in 13 frames three blocks of
+ * four bursts, then a frame for the slow associated channel or none. A block
+ * is spread over its own four bursts and the next one's. The place of the
+ * burst in its block, -1 for that frame; *n the block's number. */
+static int tch_place(u64 frame, u64 *n)
+{
+    u32 t13 = (u32)(frame % NG_CELL_HYPER % 13u);
+    *n = frame / 13u * 3u + t13 / 4u;
+    return t13 == 12u ? -1 : (int)(t13 % 4u);
+}
+
+/* Its burst: with no speech to send there is only the fast associated
+ * channel; 0 when that is silent, too. */
+static int tch_burst(NgAir *a, u8 b[NG_GSM_BURST], u64 frame)
+{
+    u64 n;
+    int k = tch_place(frame, &n), i;
+    if (k < 0) {
+        return 0;
+    }
+    if (n != a->tch_n) {
+        u8 blk[NG_GSM_BLOCK];
+        int next = n == a->tch_n + 1u;
+        memcpy(a->tch[0], a->tch[4], sizeof a->tch / 2);
+        a->tch_on[0] = next ? a->tch_on[1] : 0;
+        a->tch_on[1] = 0;
+        a->tch_n = n;
+        for (i = 0; i < 8; i++) {
+            if (i >= 4 || !next) {
+                ng_gsm_normal_burst(a->tch[i], NG_CELL_BSIC & 7u);
+            }
+        }
+        if (ng_cell_facch(a->cell, blk)) {
+            ng_gsm_facch_bursts(a->tch, blk);
+            a->tch_on[0] = a->tch_on[1] = 1;
+        }
+    }
+    if (!a->tch_on[0]) {
+        return 0;
+    }
+    memcpy(b, a->tch[k], NG_GSM_BURST);
+    return 1;
+}
+
+static void tch_received(NgAir *a, const u8 b[NG_GSM_BURST], u64 frame)
+{
+    u8 blk[NG_GSM_BLOCK];
+    u64 n;
+    int k = tch_place(frame, &n);
+    if (k < 0) {
+        return;
+    }
+    if (n != a->tch_up_n) {
+        memcpy(a->tch_up[0], a->tch_up[4], sizeof a->tch_up / 2);
+        a->tch_got[0] = n == a->tch_up_n + 1u ? a->tch_got[1] : 0;
+        a->tch_got[1] = 0;
+        a->tch_up_n = n;
+    }
+    memcpy(a->tch_up[4 + k], b, NG_GSM_BURST);
+    a->tch_got[1] |= (u8)(1u << k);
+    if (k == 3 && a->tch_got[0] == 15u && a->tch_got[1] == 15u && ng_gsm_facch_decode(blk, a->tch_up)) {
+        ng_cell_facch_uplink(a->cell, blk);
+    }
 }
 
 static void burst(NgAir *a, u8 b[NG_GSM_BURST], u64 slot)
@@ -63,6 +130,22 @@ static void burst(NgAir *a, u8 b[NG_GSM_BURST], u64 slot)
         u8 sch[4];
         ng_cell_sch(sch, NG_CELL_BSIC, fn);
         ng_gsm_sync_burst(b, sch);
+        return;
+    }
+    if (tn == NG_CELL_TCH_TN && a->cell->tch) {
+        if (fn % 26u == 12u) { /* its slow associated channel: a burst every 26 frames */
+            if (ng_cell_block(a->cell, fn, tn, blk)) {
+                ng_gsm_block_bursts(a->block[tn], blk, NG_CELL_BSIC & 7u);
+                a->block_at[tn] = frame;
+            }
+            if (a->block_at[tn] <= frame && frame - a->block_at[tn] < 104u) {
+                memcpy(b, a->block[tn][(frame - a->block_at[tn]) / 26u], NG_GSM_BURST);
+                return;
+            }
+        } else if (tch_burst(a, b, frame)) {
+            return;
+        }
+        ng_gsm_dummy_burst(b);
         return;
     }
     if (ng_cell_block(a->cell, fn, tn, blk)) {
@@ -128,6 +211,10 @@ static void received(NgAir *a)
         if (ng_gsm_access_decode(&ra, b + at + 49, NG_CELL_BSIC) && tn == 0) {
             ng_cell_access(a->cell, fn, ra);
         }
+        return;
+    }
+    if (tn == NG_CELL_TCH_TN && a->cell->tch) {
+        tch_received(a, b + at, frame);
         return;
     }
     k = ng_cell_uplink_burst(a->cell, fn, tn);

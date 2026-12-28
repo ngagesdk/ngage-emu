@@ -890,6 +890,11 @@ phone off; a 16-bit frame switches it off at once. From a reset an 8-bit
 write can only shorten the time; after the UEM 0x16 sequence below each one
 starts it again [HYP] (see ACCURACY.md). A phone with a full C: keeps writing it in the emulator.
 
+Register 0x17 sets the loudness of what the cellular DSP plays: the low four
+bits are 15 less the volume, 2 at Symbian's volume 9 and 13 at volume 1 [ROM,
+EMU]. The DSP gets the volume, too, and does not use it for this. [HYP] 3 dB a
+step, and 15 is silence.
+
 [DEV] `device/ngbench/tests/watchdog.txt` wrote 1 to UEM register 0x12
 once from kernel mode (the transfer finished after 35 polls, as in the
 emulator) and the phone switched itself off: it still answered over
@@ -1946,7 +1951,7 @@ stays a hypothesis.
 
 The DSP of the phone's radio lies inside the UPP_WD2 chip next to the
 ARM9. Its program is part of the MCU file. All of this was read from that
-program (V4.03) and checked by running it (`--cdsp-firmware`), unless it is
+program (V4.03) and checked by running it, unless it is
 tagged otherwise.
 
 **Core** [IMG]: the first revision of TI's C55x. Its instructions are those
@@ -1976,6 +1981,20 @@ Its clock is not known; the emulator takes 117 MHz [HYP].
 
 **Start** [ROM]: ENOS copies the interrupt vectors and a loader to the
 SRAM, clears the mailboxes, writes 1 to 0x0C150002 and gives the DSP 200 ms.
+
+That word reads 0x0343 on a phone with Symbian [DEV], though ENOS wrote 0x40,
+2 and last 1 [ROM]: bits 0 and 1 stay set, until a reset [HYP]. So the DSP
+starts once. When Linux had taken over from Symbian and started ENOS again,
+the DSP did not come: ENOS waited for its device 0x7C and restarted the phone
+with reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. The DSP starts
+again when the interrupt vectors that its program uses (DSP bytes 0x800100,
+0x0C010100 for the main processor) lead it back to its loader: with that a
+phone's ENOS went on [DEV].
+
+ENOS restarts the phone through 0x514C1138 with a reason in r0 and switches it
+off through 0x514C214C or, asked by a message (resource 0x15, byte 9 of the
+message 5: off, 6: restart), through 0x514C64F4, which ends in deep sleep with
+one interrupt left on (0x514AF630) [ROM].
 The loader (entry 0x820101) copies the rest from the flash with the table at
 DSP word 0x60EDE4.
 

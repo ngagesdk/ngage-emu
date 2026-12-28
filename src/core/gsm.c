@@ -17,6 +17,8 @@
 #define CODED_IN   228u /* information, parity and 4 tail bits */
 #define CODED      456u
 #define HALF       57u /* data bits on each side of the training sequence */
+#define STEAL_ODD  60u /* 45.002 5.2.3: the stealing flags, of the odd data bits */
+#define STEAL_EVEN 87u /* and of the even ones */
 #define SCH_INFO   25u
 #define SCH_PARITY 10u
 #define SCH_IN     39u
@@ -113,32 +115,58 @@ static u32 place(u32 k)
     return j < HALF ? 3 + j : 88 + (j - HALF);
 }
 
-void ng_gsm_block_bursts(u8 b[4][NG_GSM_BURST], const u8 block[NG_GSM_BLOCK], u32 tsc)
+void ng_gsm_normal_burst(u8 b[NG_GSM_BURST], u32 tsc)
 {
-    u8 in[CODED_IN] = { 0 }, c[CODED];
+    memset(b, 0, NG_GSM_BURST);
+    put_text(b + 61, training[tsc & 7]);
+}
+
+static void encode(u8 c[CODED], const u8 block[NG_GSM_BLOCK])
+{
+    u8 in[CODED_IN] = { 0 };
     u32 i;
     for (i = 0; i < INFO; i++) {
         in[i] = (u8)(block[i / 8] >> (i % 8) & 1);
     }
     fire(in + INFO, in);
     convolve(c, in, CODED_IN);
+}
+
+void ng_gsm_block_bursts(u8 b[4][NG_GSM_BURST], const u8 block[NG_GSM_BLOCK], u32 tsc)
+{
+    u8 c[CODED];
+    u32 i;
+    encode(c, block);
     for (i = 0; i < 4; i++) {
-        memset(b[i], 0, NG_GSM_BURST);
-        b[i][60] = b[i][87] = 1; /* stealing flags: a control block */
-        put_text(b[i] + 61, training[tsc & 7]);
+        ng_gsm_normal_burst(b[i], tsc);
+        b[i][STEAL_ODD] = b[i][STEAL_EVEN] = 1; /* a control block */
     }
     for (i = 0; i < CODED; i++) {
         b[i % 4][place(i)] = c[i];
     }
 }
 
-int ng_gsm_block_decode(u8 block[NG_GSM_BLOCK], u8 b[4][NG_GSM_BURST])
+void ng_gsm_facch_bursts(u8 b[8][NG_GSM_BURST], const u8 block[NG_GSM_BLOCK])
+{
+    u8 c[CODED];
+    u32 i;
+    encode(c, block);
+    for (i = 0; i < 8; i++) {
+        b[i][i < 4 ? STEAL_EVEN : STEAL_ODD] = 1;
+    }
+    for (i = 0; i < CODED; i++) {
+        b[i % 8][place(i)] = c[i];
+    }
+}
+
+/* Block or fast associated channel: the code is one, over n bursts. */
+static int decode(u8 block[NG_GSM_BLOCK], u8 (*b)[NG_GSM_BURST], u32 n)
 {
     u8 in[CODED_IN], p[PARITY];
     u32 i, s = 0;
     memset(block, 0, NG_GSM_BLOCK);
     for (i = 0; i < CODED_IN; i++) {
-        in[i] = (u8)((b[2 * i % 4][place(2 * i)] ^ (s >> 2) ^ (s >> 3)) & 1);
+        in[i] = (u8)((b[2 * i % n][place(2 * i)] ^ (s >> 2) ^ (s >> 3)) & 1);
         s = s << 1 | in[i];
         if (i < INFO) {
             block[i / 8] |= (u8)(in[i] << (i % 8));
@@ -146,6 +174,19 @@ int ng_gsm_block_decode(u8 block[NG_GSM_BLOCK], u8 b[4][NG_GSM_BURST])
     }
     fire(p, in);
     return memcmp(p, in + INFO, PARITY) == 0;
+}
+
+int ng_gsm_block_decode(u8 block[NG_GSM_BLOCK], u8 b[4][NG_GSM_BURST]) { return decode(block, b, 4); }
+
+int ng_gsm_facch_decode(u8 block[NG_GSM_BLOCK], u8 b[8][NG_GSM_BURST])
+{
+    u32 i;
+    for (i = 0; i < 8; i++) {
+        if (!b[i][i < 4 ? STEAL_EVEN : STEAL_ODD]) {
+            return 0;
+        }
+    }
+    return decode(block, b, 8);
 }
 
 /* The share of a symbol's quarter turn that falls into each quarter bit from

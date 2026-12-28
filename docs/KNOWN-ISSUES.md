@@ -94,37 +94,30 @@ passes the IP packets on to the host's network through SDL3_net. Missing:
   reports a time-out. The answer it gets is "no such name"; whether a real
   network's answer (with an SOA record) ends it sooner has not been tried.
 
-## Ring tone volume is a guess
+## The cellular DSP's radio is simplified
 
-ENOS tells the cellular DSP the profile's volume level (resource 0xF3,
-sub-block 1), but how the DSP turns it into gain is in the DSP's own
-program. With `--cdsp-firmware` the tones are the real ones: that program
-also takes the low notes away, which the phone's small loudspeaker cannot
-play (at one volume setting, 29 dB less at 150 Hz and 2 dB less at 2 kHz).
-The stand-in plays DevSound's stream unfiltered and 3 dB quieter for each
-level below 10. The audio path the phone sets through ENOS's audio server
-(resource 0x0B) is not applied. Loud passages of some tunes are clipped by
-the phone's own MIDI mixer (MiniBAE), before the DSP.
+The cellular DSP runs its own program. The phone starts, registers with the
+simulated cell and stays on it, with the right signal bars, plays the real
+key and ring tones, takes and makes calls, gets and sends text messages and
+opens data connections over GPRS. What is missing:
 
-## The cellular DSP's own program does less than the stand-in
-
-`--cdsp-firmware` runs the program of the cellular DSP. The phone starts,
-registers with the simulated cell and stays on it, with the right signal
-bars, plays the real key and ring tones, and opens data connections over
-GPRS. What is missing:
-
+- Speech. On the traffic channel the cell sends only signalling, as a
+  network with discontinuous transmission does while nobody speaks, but
+  without the descriptions of silence (SID) that come with it. What the
+  phone says is not decoded.
 - Coding schemes CS-2 to CS-4 for packet data. The cell sends CS-1 and asks
   the phone for it, so nothing uses them.
-- Traffic channels. Calls stay on the signalling channel and were not tried;
-  SMS is missing as with the stand-in.
-- Speed: the DSP is a second processor that runs all the time, so the
-  emulator takes about twice as long as with the stand-in.
+- Speed: the DSP is a second processor that runs all the time. The emulator
+  takes about twice as long as it did with the stand-in it had before.
 - The radio path has no noise, no fading and no frequency error, and there
   are no neighbour cells.
 
+Loud passages of some ring tones are clipped by the phone's own MIDI mixer
+(MiniBAE), before the DSP.
+
 ## Only a simulated network, without SACCH
 
-The cellular DSP stand-in simulates one GSM cell (`src/core/cell.c`): ENOS
+The emulator simulates one GSM cell (`src/core/cell.c`): ENOS
 synchronises to it, camps, reads its system information and registers. The
 cell assigns an SDCCH, accepts the location update and releases the channel,
 and ENOS writes the new location area to the SIM. Once camped, the cell
@@ -133,8 +126,7 @@ shows full signal bars and the SIM's service provider name, "EmuTel" (the
 test network itself has no name, so without it ENOS shows "001 01"). Data
 connections (GPRS) work, see "Data connections are slow and partly simplified". There is
 no SACCH, so nothing is measured in dedicated mode. Calls have
-their signalling, both ways, but no speech: the other side sounds two short
-tones every two seconds, and hears nothing. Any number answers after three
+their signalling, both ways, but no speech. Any number answers after three
 seconds, and `call from NUMBER` on the monitor calls the phone.
 Text messages go both ways: `sms NUMBER TEXT` on the monitor sends one to the
 phone, and `sms` shows the last one that the phone sent, which goes nowhere

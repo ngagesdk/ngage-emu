@@ -213,8 +213,8 @@ In the phone, the operating system (ENOS) and the cellular DSP exchange
 PhoNet messages: which carrier to listen to, blocks received from the
 network, frames to send, tones, sound. The Messages tab lists them with the
 phone's time since its start, the direction, a name for those that are
-understood, and all bytes up to the 256th. A stand-in plays the DSP's side,
-so the list shows what the phone really sends, and what the stand-in answers.
+understood, and all bytes up to the 256th. The DSP runs its own
+program, so the list shows what each side really sends.
 
 - Routine ones, too: also keeps the network's broadcasts, paging blocks that
   call nobody and signal reports, about 45 a second. The last 4096 messages
@@ -259,7 +259,6 @@ Common options include:
 --trace
 --lenient
 --adsp-stand-in
---cdsp-firmware
 --no-idle-skip
 --interpreter
 --profile
@@ -271,7 +270,7 @@ Use `--headless --press C KEY` to hold a key from the emulated CPU cycle C for 1
 
 The audio DSP runs its own firmware when `E403A400H450.USB` is installed; the Music player needs it to play MP3 files. `--adsp-stand-in` lets a simple stand-in answer for the DSP instead, as when no image is installed: the phone starts and games run the same, but the Music player plays nothing. Use it if a slow computer stutters while music plays, or if the DSP stops the emulator at something not modelled yet.
 
-A stand-in also answers for the cellular DSP, the processor of the phone's radio and key tones. `--cdsp-firmware` runs that DSP's own program instead, which is part of the phone's firmware and needs no extra file: the key tones are the real ones, and the phone receives and sends real radio bursts with the simulated cell. GPRS works with it too. It needs a faster computer.
+The cellular DSP, the processor of the phone's radio and key tones, always runs its own program, which is part of the phone's firmware and needs no extra file: the key tones are the real ones, and the phone receives and sends real radio bursts with the simulated cell. `--cdsp-firmware`, which used to ask for it, is accepted and changes nothing.
 
 The SIM card is a made-up one that asks for no PIN. With `--sim-pin PIN` (4 to 8 digits) it does, and behaves as a real one: three wrong ones block it until its PUK, 12345678, is entered. Each start of the emulator has a new card, with three tries.
 

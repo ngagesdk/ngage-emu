@@ -111,10 +111,11 @@
  *       and takes the network's in frame messages (F0/0x80) of that
  *       sub-type.
  * The speech itself is missing, so a call has all its signalling but no
- * voice; asic.c plays two tones in its place. The air interface for the DSP's real program (ng_cell_block) has no
- * TCH yet: there calls stay on the SDCCH. Whatever number the phone calls
- * rings for three seconds and answers. */
+ * voice: the cell uses discontinuous transmission and never has any to send.
+ * Whatever number the phone calls rings for three seconds and answers. */
 #include "cell.h"
+
+#include "log.h"
 
 #include <string.h>
 
@@ -483,6 +484,7 @@ static void assign_tch(NgCell *c)
                              SACCH_POWER, 0x63, 0x01 };
     if (c->has_tch) {
         l3_send(c, m, sizeof m);
+        c->tch = 1;
     }
 }
 
@@ -1009,7 +1011,15 @@ int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
         return pdch_block(c, fn, blk);
     }
     if (tn == 1 && t51 == 0u) { /* subchannel 0 of the SDCCH/8 */
-        l2_downlink(c, blk);
+        if (c->tch == 2u) {
+            memcpy(blk, l2_fill, BLOCK);
+        } else {
+            l2_downlink(c, blk);
+        }
+        return 1;
+    }
+    if (tn == NG_CELL_TCH_TN && c->tch && fn % 104u == 38u) { /* 45.002 table 1: its SACCH */
+        sacch_block(fn, blk);
         return 1;
     }
     if (tn == 1 && fn % 102u == 32u) {
@@ -1024,7 +1034,33 @@ void ng_cell_access(NgCell *c, u32 fn, u8 ra)
     c->ra = ra;
     c->access_fn = fn;
     c->assign_want = 1;
+    c->tch = 0;
     l3_clear(c);
+}
+
+int ng_cell_facch(NgCell *c, u8 blk[23])
+{
+    if (c->tch != 2u) {
+        return 0;
+    }
+    if (++c->tch_t == 12u) { /* near enough a multiframe of the SDCCH */
+        c->tch_t = 0;
+        cc_tick(c);
+    }
+    return l2_next(c, blk);
+}
+
+void ng_cell_facch_uplink(NgCell *c, const u8 blk[23])
+{
+    if (c->tch == 1u) { /* the phone has changed over: the SDCCH's frames are void */
+        ng_log(NG_LOG_INFO, "cell: the phone is on the traffic channel");
+        c->tch = 2;
+        c->tch_t = 0;
+        c->dl_n = 0;
+    }
+    if (c->tch) {
+        l2_uplink(c, blk);
+    }
 }
 
 int ng_cell_uplink_burst(const NgCell *c, u32 fn, u32 tn)

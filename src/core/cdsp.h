@@ -77,6 +77,7 @@ typedef struct NgCdsp
     int out_on; /* some came before the last interrupt */
     s16 out_last;
     NgPcm pcm;    /* on their way to the host */
+    u16 gain;     /* the amplifier's behind it, Q15 */
     u16 fire[14]; /* the block code unit's words */
     u32 fire_at;
     NgRf rf;

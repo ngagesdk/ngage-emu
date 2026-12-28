@@ -731,7 +731,7 @@ static void audio_frame(NgCdsp *d)
     d->out_on = d->out_n != 0;
     for (i = 0; i < 5; i++) {
         s16 v = i < (int)d->out_n ? d->out[i] : 0;
-        ng_pcm_put(&d->pcm, (s16)(d->out_on ? ((s32)v + d->out_last) / 2 : 0), 40000u);
+        ng_pcm_put(&d->pcm, (s16)(d->out_on ? ((s32)v + d->out_last) / 2 * (s32)d->gain / 32767 : 0), 40000u);
         d->out_last = v;
     }
     d->out_n = 0;

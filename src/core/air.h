@@ -18,6 +18,12 @@ typedef struct NgAir
     u8 up[4][NG_GSM_BURST];       /* the block the phone is sending */
     u64 up_at;                    /* the frame it began in */
     int up_n;                     /* and its bursts so far */
+    u8 tch[8][NG_GSM_BURST];      /* the traffic channel's bursts of this block and the next */
+    u8 tch_on[2];                 /* something of them is to be sent */
+    u64 tch_n;                    /* this block, counted from the start; ~0 none */
+    u8 tch_up[8][NG_GSM_BURST];   /* and the phone's, of the last block and this one */
+    u64 tch_up_n;                 /* this one */
+    u8 tch_got[2];                /* bursts of each */
     u16 tx[1024];                 /* what the phone is sending */
     u32 tx_n;
     u64 tx_at; /* since this tick of the air's clock */
