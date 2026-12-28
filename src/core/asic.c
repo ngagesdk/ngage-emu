@@ -286,8 +286,9 @@
  *     +14B000 (16 bit)       read: 0082 on a phone [DEV]; the kernel
  *                            (flash 0xBF3E4) compares it with 107F to
  *                            pick a hardware variant: [HYP] a chip
- *                            revision, read-only. (+14B002/+14B004 are
- *                            written by the DSP loader, stored.)
+ *                            revision, read-only. +14B002 is
+ *                            written by the DSP loader, stored;
+ *                            +14B004: see DSP_MEM.
  *     +148000, +14A000       two more DPLLs [ROM]: one kernel driver
  *                            (flash 0x1B7E90) accepts exactly these
  *                            three bases and writes 2000 (bit 13
@@ -400,8 +401,13 @@
 #define CLK_MMC_180  0x00000200u
 static void dma_finish(NgAsic *a, int ch);
 #define CHIP_REV 0x14B000u
-#define FRAME    0x150112u
-#define GENIO    0x150200u
+/* [DEV] A stopped DSP's memory opens to the main processor with 2A here and
+ * closes with 500 [ROM: ENOS writes the one before it copies the loader, the
+ * other after]. [HYP] Any other value closes it. */
+#define DSP_MEM      0x14B004u
+#define DSP_MEM_OPEN 0x2Au
+#define FRAME        0x150112u
+#define GENIO        0x150200u
 static const u32 grp_pending[NG_IRQ_GROUPS] = {
     0x1500B8u, 0x1500BAu, 0x150100u, 0x150102u, 0x150104u, 0x150106u, 0x150108u
 };
@@ -4502,6 +4508,9 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
             }
         }
     }
+    if (size == 2 && off == DSP_MEM) {
+        a->cdsp_open = v == DSP_MEM_OPEN; /* and stored, below */
+    }
     if (size == 2 && off == GENIO + 0x00) {
         a->genio_ctl = (u16)v;
         return;
@@ -4767,9 +4776,14 @@ static void le_put(u8 *p, u32 v, int size)
     }
 }
 
+/* [DEV] Closed, the memory reads all ones and keeps nothing that is written.
+ * A phone's is closed, too, while its DSP sleeps; here it never does. */
 static u32 dspmem_read(void *ctx, u32 off, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
+    if (!a->cdsp && !a->cdsp_open) {
+        return size == 4 ? ~0u : (1u << (8 * size)) - 1u;
+    }
     return a->cdsp ? ng_cdsp_sram_read(a->cdsp, off, size) : le_get(a->dspmem + off, size);
 }
 
@@ -4778,7 +4792,7 @@ static void dspmem_write(void *ctx, u32 off, u32 v, int size)
     NgAsic *a = (NgAsic *)ctx;
     if (a->cdsp) {
         ng_cdsp_sram_write(a->cdsp, off, v, size);
-    } else {
+    } else if (a->cdsp_open) {
         le_put(a->dspmem + off, v, size);
     }
 }
