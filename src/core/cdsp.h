@@ -16,6 +16,7 @@
 #define NG_CDSP_SRAM      0x400000u
 #define NG_CDSP_MDI       0x6000u /* words of the shared memory (MDI) */
 #define NG_CDSP_MDI_WORDS 0x2000u
+#define NG_CDSP_MEM_PORT  0x5802u   /* the main processor's 0x0C14B004 */
 #define NG_CDSP_FLASH     0x600000u /* the phone's flash, read only */
 
 /* A bank of the interrupt controller. */

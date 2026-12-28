@@ -475,6 +475,7 @@ static ArmStop cdsp_follow(NgMachine *m)
         d->air = &m->air;
         d->rx = ng_air_rx;
         d->tx = ng_air_tx;
+        d->io[NG_CDSP_MEM_PORT] = a->cdsp_mem;
         a->cdsp = d;
         a->cdsp_seen = 0;
         m->cdsp_mcu_at = now;

@@ -2022,7 +2022,12 @@ there (0x515BFAD8) and never calls it [ROM].
   0x2492 to the DPLL then locks: 0x2493.
 - Its memory still reads 0xFFFF then. After 0x2A to 0x0C14B004 it keeps what
   is written. ENOS writes that before it copies the loader (0x514C1C30), and
-  0x500 when it has. Symbian leaves 0x5980 there.
+  0x500 when it has. The DSP has that register, too, as its port 5802h: its
+  loader writes 0x5911 while it clears the memory and copies the program from
+  the flash, and 0x5980 then [IMG]. Symbian leaves 0x5980 there.
+- Without the clock the copied loader does not arrive. ENOS sets the clock
+  after it has copied, which does for the DSP after power-on, but not for a
+  stopped one.
 - With its clock on, the loader copied as ENOS does it, the mailboxes cleared,
   0x500 in 0x0C14B004 and the start bit set again, the DSP starts: it changes
   0x0C14B004 to 0x5911 and 0x5980, sends its first message, takes ENOS's
@@ -2032,8 +2037,8 @@ there (0x515BFAD8) and never calls it [ROM].
 An ENOS that starts a second time, as beside Linux, finds the DSP running and
 does not start it again: it waits for device 0x7C and restarts the phone with
 reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. nglinux stops the DSP
-first; ENOS then sets the start bit and the DPLL locks, but on a phone the
-device does not come yet [DEV] [OPEN].
+first and gives it its clock. The loader then runs, but stops at its first
+read from the flash [DEV] [OPEN].
 
 [ROM] Its clocks: ENOS writes 0x1000 to +120008 and sets the DPLL at 0x0C148000
 to 9 x 26 MHz (0x514C1DFC), and before it starts the DSP writes 0x40 and 0x20

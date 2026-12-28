@@ -403,7 +403,9 @@ static void dma_finish(NgAsic *a, int ch);
 #define CHIP_REV 0x14B000u
 /* [DEV] A stopped DSP's memory opens to the main processor with 2A here and
  * closes with 500 [ROM: ENOS writes the one before it copies the loader, the
- * other after]. [HYP] Any other value closes it. */
+ * other after]. [HYP] Any other value closes it. The DSP has the register,
+ * too, as a port: its loader writes 5911 while it copies the program from the
+ * flash, and 5980 then [IMG]; a phone shows both here. */
 #define DSP_MEM      0x14B004u
 #define DSP_MEM_OPEN 0x2Au
 #define FRAME        0x150112u
@@ -1470,7 +1472,6 @@ static const PlainReg plain_regs[] = {
     { 0x14200A, 2, "[ROM] kernel or driver (pc 514C1C42, lr 514A6AD0): configuration (write, or read-modify-write)" },
     { 0x14200C, 2, "[ROM] kernel or driver (pc 514C1C44, lr 514A6AD0): configuration (write, or read-modify-write)" },
     { 0x14B002, 2, "[ROM] kernel or driver (pc 514C1C4A, lr 514A6AD0): configuration (write, or read-modify-write)" },
-    { 0x14B004, 2, "[ROM] kernel or driver (pc 514C1C4E, lr 514A6AD0): configuration (write, or read-modify-write)" },
     { 0x1204C4, 4, "[ROM] the start register of an eighth DMA channel: before it puts the SDRAM into self-refresh (flash 0xAED10), ENOS checks that eight are off; the Symbian kernel uses seven" },
     { 0x120078, 4, "[ROM] ENOS's sleep set-up (flash 0xAF2F8) writes 3 before it loads the TLBs for the sleep code, then 3 to +120074 (0xAF3EC) [HYP] the clear word of +120074; storage" },
     { 0x14D006, 2, "[ROM] ENOS Hw_sti.c (the trace port at +14D000): 0 at start-up (flash 0x128B4C), or a command's 16-bit argument (0x128D46)" },
@@ -3859,6 +3860,9 @@ static u32 periph_read(void *ctx, u32 off, int size)
          * bypass too (0x2492, 0x2213, 0x2C02), whatever was written */
         return a->dpll[i] | 2u;
     }
+    if (size == 2 && off == DSP_MEM) {
+        return a->cdsp ? a->cdsp->io[NG_CDSP_MEM_PORT] : a->cdsp_mem;
+    }
     if (size == 2 && off == CHIP_REV) {
         return a->model->chip_rev;
     }
@@ -4235,6 +4239,7 @@ static void cdsp_stop(NgAsic *a)
     for (i = 0; i < NG_MDI_SIZE; i += 2) {
         le_put(a->mdi + i, ng_cdsp_mdi_read(a->cdsp, i, 2), 2);
     }
+    a->cdsp_mem = a->cdsp->io[NG_CDSP_MEM_PORT];
     a->cdsp = NULL;
     ng_log(NG_LOG_INFO, "cdsp: stopped");
 }
@@ -4509,7 +4514,11 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         }
     }
     if (size == 2 && off == DSP_MEM) {
-        a->cdsp_open = v == DSP_MEM_OPEN; /* and stored, below */
+        a->cdsp_mem = (u16)v;
+        if (a->cdsp) {
+            a->cdsp->io[NG_CDSP_MEM_PORT] = (u16)v;
+        }
+        return;
     }
     if (size == 2 && off == GENIO + 0x00) {
         a->genio_ctl = (u16)v;
@@ -4781,7 +4790,7 @@ static void le_put(u8 *p, u32 v, int size)
 static u32 dspmem_read(void *ctx, u32 off, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
-    if (!a->cdsp && !a->cdsp_open) {
+    if (!a->cdsp && a->cdsp_mem != DSP_MEM_OPEN) {
         return size == 4 ? ~0u : (1u << (8 * size)) - 1u;
     }
     return a->cdsp ? ng_cdsp_sram_read(a->cdsp, off, size) : le_get(a->dspmem + off, size);
@@ -4792,7 +4801,7 @@ static void dspmem_write(void *ctx, u32 off, u32 v, int size)
     NgAsic *a = (NgAsic *)ctx;
     if (a->cdsp) {
         ng_cdsp_sram_write(a->cdsp, off, v, size);
-    } else if (a->cdsp_open) {
+    } else if (a->cdsp_mem == DSP_MEM_OPEN) {
         le_put(a->dspmem + off, v, size);
     }
 }

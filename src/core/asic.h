@@ -117,8 +117,8 @@ typedef struct NgAsic
      * go (cdsp_start): then the two memories above are its. */
     struct NgCdsp *cdsp;
     u8 cdsp_start;
-    u8 cdsp_open;  /* the main processor reaches its memory, see DSP_MEM */
     u8 cdsp_gate;  /* its clock is off, asked for by +120004 bit 12 */
+    u16 cdsp_mem;  /* +14B004, see DSP_MEM */
     u16 cdsp_seen; /* its messages up to this word of the ring are recorded */
     /* Interrupt controller: per bank, the IRQ and FIQ enable masks and
      * the level of each source. */
