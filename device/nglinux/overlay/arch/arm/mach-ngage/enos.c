@@ -261,6 +261,15 @@ static void enos_fault(const u32 *category, u32 reason)
 	panic("enos: %s: %u", name, reason);
 }
 
+/* The DSP: +2 runs it (bit 0), +4 stops it; its PLL; how many words each side has
+ * sent and taken; the events of its messages, group 2 (irq.c). */
+#define DSP_START	((void __iomem *)0x58150002)
+#define DSP_STOP	((void __iomem *)0x58150004)
+#define DSP_PLL		((void __iomem *)0x58148000)
+#define DSP_MAILBOX(n)	((void __iomem *)(0x581003e8 + (n) * 2))
+#define DSP_EVENTS	((void __iomem *)0x58150100)
+#define DSP_EVENTS_ON	((void __iomem *)0x58150012)
+
 /*
  * ENOS wants to restart the phone. Its routine does not come back, and nothing
  * would tell why; the panic leaves a note (uem.c) and restarts, too.
@@ -268,7 +277,14 @@ static void enos_fault(const u32 *category, u32 reason)
 static void enos_restart(u32 reason)
 {
 	local_irq_disable();
-	/* 24: the parts of ENOS in this mask have not started in time; 1 is the DSP */
+	/*
+	 * 24: the parts of ENOS in this mask have not started in time; 1 is the
+	 * DSP. The note has room for 31 characters.
+	 */
+	if ((reason & 0xff) == 24 && *(u8 *)0x8001df52 == 1)
+		panic("24 %04x %x %x %x %x %04x %04x", readw(DSP_PLL), readw(DSP_MAILBOX(0)),
+		      readw(DSP_MAILBOX(1)), readw(DSP_MAILBOX(2)), readw(DSP_MAILBOX(3)),
+		      readw(DSP_EVENTS), readw(DSP_EVENTS_ON));
 	panic("restart %u %08lx %02x", reason & 0xff,
 	      (unsigned long)__builtin_return_address(0), *(u8 *)0x8001df52);
 }
@@ -276,7 +292,11 @@ static void enos_restart(u32 reason)
 static void enos_switch_off(u32 how)
 {
 	local_irq_disable();
-	panic("off %u %08lx", how & 0xff, (unsigned long)__builtin_return_address(0));
+	/* the state it was to start in, whether that was valid, and two more, see enos_start() */
+	panic("off %u %08lx %02x%02x%02x%02x%02x", how & 0xff,
+	      (unsigned long)__builtin_return_address(0), *(u8 *)0x8000ceb5,
+	      readb(START_STATE), readb(START_VALID), readb(START_VALID - 4),
+	      readb(START_VALID + 2));
 }
 
 /* What ENOS would log. The message that asks to switch the phone off or to restart it: */
@@ -716,7 +736,7 @@ static void enos_wait(void)
 #define VARIANT_ADD	(0xfc / 4)
 #define VARIANT_GET	(0x100 / 4)
 #define VARIANT_ONE	(0xc4 / 4)	/* asked once at the start, 1 on the phone */
-#define VARIANT_STATE	(0xd0 / 4)	/* 1 on the phone */
+#define VARIANT_STATE	(0xd0 / 4)
 #define VARIANT_VERSION	(0x10c / 4)	/* 4, 4, 4 on the phone */
 #define VARIANT_CLOCK	(0x104 / 4)
 #define VARIANT_NOTE	(0x128 / 4)
@@ -765,6 +785,19 @@ static void *variant_get(struct enos_object *o, u32 n)
 static u32 variant_one(void)
 {
 	return 1;
+}
+
+/*
+ * The state ENOS is to start in: it makes 1 of 0 here, 3 of 1 and so on
+ * (0x514c235c). After a restart it switches the phone off unless this gives
+ * the one its start before had, and Symbian's was that.
+ */
+static u32 variant_state(void)
+{
+	static const u8 before[] = { 1, 0, 4, 1, 5, 6 };
+	u8 state = readb(START_STATE);
+
+	return state < ARRAY_SIZE(before) ? before[state] : 1;
 }
 
 static void __iomem *flash;
@@ -829,55 +862,22 @@ static void __init import(int n, void *function)
 }
 
 /*
- * The DSP. ENOS loads its program and starts it by a bit that Symbian has set
- * already, and that no write clears; so the DSP, which sleeps, would go on with
- * the old program. It has no reset of its own that is known. Its memory is open
- * here, though: all its interrupts get to lead to DSP_WAIT, which waits there
- * until ENOS has the new program in place and clears the mailboxes, and goes
- * to where the DSP starts after power-on.
+ * The DSP. Symbian has started it, and it sleeps most of the time, without a
+ * clock. Writing its start bit to +4 stops it, and ENOS, which gives it a clock
+ * and its program, can start it as after power-on.
  */
-#define DSP_VECTORS	0x58010100	/* 32 of 8 bytes, for the DSP at 0x800100 */
-#define DSP_WAIT	0x5806fe00	/* 0x85fe00 */
-#define MAILBOX_SENT	((void __iomem *)0x581003e8)	/* writing it interrupts the DSP */
-#define MAILBOX_MARK	((void __iomem *)0x58100004)
-#define DSP_WAITS	0x5afe
 #define EVENTS_PENDING(g) ((void __iomem *)(0x581500b8 + (g) * 2))
 
-static void __init dsp_put(u32 at, const u16 *code, int n)
+static void __init dsp_stop(void)
 {
 	int i;
 
-	/* The first of two words is the upper one */
-	for (i = 0; i < n; i++)
-		writew(code[i], (void __iomem *)(at + (i ^ 1) * 2));
-}
-
-static void __init dsp_hold(void)
-{
-	static const u16 vector[] __initconst = { 0x6a85, 0xfe00 };	/* goto DSP_WAIT */
-	static const u16 wait[] __initconst = {
-		0x46b3,			/* bit(ST1, #INTM) = 1 */
-		0x1600, 0x0120,		/* MDP05 = #0; nop */
-		0x7661, 0xf488,		/* AR0 = #MAILBOX_SENT */
-		0x7660, 0x0298,		/* AR1 = #MAILBOX_MARK */
-		0xfb21, DSP_WAITS,	/* *AR1 = #DSP_WAITS */
-		0xa401,			/* T0 = *AR0 */
-		0x0414, 0xfb20,		/* if (T0 != #0) goto the last; nop */
-		0x6a82, 0x0101,		/* goto the loader */
-	};
-	int i, ms;
-
-	dsp_put(DSP_WAIT, wait, ARRAY_SIZE(wait));
-	writew(0, MAILBOX_MARK);
-	for (i = 1; i < 32; i++)
-		dsp_put(DSP_VECTORS + i * 8, vector, ARRAY_SIZE(vector));
-	writew(1, MAILBOX_SENT);
-	for (ms = 0; ms < 3000 && readw(MAILBOX_MARK) != DSP_WAITS; ms++)
-		mdelay(1);
-	pr_info("enos: the DSP %s after %d ms\n",
-		readw(MAILBOX_MARK) == DSP_WAITS ? "waits" : "does not wait", ms);
+	writew(1, DSP_STOP);
+	pr_info("enos: the DSP is stopped, %04x\n", readw(DSP_START));
+	/* What Symbian has not seen to yet is not for ENOS. */
 	for (i = 0; i < 2; i++)
 		writew(0xffff, EVENTS_PENDING(i));
+	writew(0xffff, DSP_EVENTS);
 }
 
 static int __init enos_start(void)
@@ -929,7 +929,7 @@ static int __init enos_start(void)
 	enos_replace(rom_pages[3], SWITCH_OFF, enos_switch_off);
 	enos_replace(rom_pages[4], LOG, enos_log);
 	*(u32 *)ROM_NEW = rom_new(*(u32 *)ROM_NEW, enos_alloc);
-	dsp_hold();
+	dsp_stop();
 	store_start();
 	/* The pages were written at another address than they are read at. */
 	flush_cache_all();
@@ -942,7 +942,7 @@ static int __init enos_start(void)
 	vtables[0][VARIANT_CLOCK] = (u32)variant_clock;
 	vtables[0][VARIANT_NOTE] = (u32)variant_note;
 	vtables[0][VARIANT_PRODUCT] = (u32)variant_product;
-	vtables[0][VARIANT_STATE] = (u32)variant_one;
+	vtables[0][VARIANT_STATE] = (u32)variant_state;
 	flash = ioremap(0, 0x10000);
 	vtables[0][VARIANT_FLASH] = (u32)variant_flash;
 	vtables[0][VARIANT_VERSION] = (u32)variant_version;

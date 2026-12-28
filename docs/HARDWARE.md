@@ -618,11 +618,8 @@ samples:
 
 Linux finds the values on the right after the takeover. While the DSP sleeps
 its memory (0x0C010100) keeps nothing that is written, and the DPLL does not
-lock. For 3 s none of these brought it back: writing the mailbox that interrupts
-it every 100 ms, `0x1000` to +120008, `0x40`, `0x20` and `0x10` to +120004,
-`0x0101367F` to +120004 (+120000 still read `0x0001267F` then), and setting the
-DPLL again. [OPEN] What wakes it; [HYP] a timer of its own, for the paging
-channel. The emulator's DSP never sleeps.
+lock. Nothing tried brings it back, but it can be stopped and started anew: see
+"Stop, clock and memory" at the cellular DSP. The emulator's DSP never sleeps.
 
 The other words, awake: +120004 `0x0001367F`, +120008 `0x0101367F`, +12000C
 `0x0001267F`, +120010 to +12001C `0x2A118480`, +120024 1, +120028 and +12002C
@@ -2009,20 +2006,44 @@ Its clock is not known; the emulator takes 117 MHz [HYP].
 SRAM, clears the mailboxes, writes 1 to 0x0C150002 and gives the DSP 200 ms.
 
 That word reads 0x0343 on a phone with Symbian [DEV], though ENOS wrote 0x40,
-2 and last 1 [ROM]: bits 0 and 1 stay set, until a reset [HYP]. So the DSP
-starts once. When Linux had taken over from Symbian and started ENOS again,
-the DSP did not come: ENOS waited for its device 0x7C and restarted the phone
-with reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. The DSP starts
-again when the interrupt vectors that its program uses (DSP bytes 0x800100,
-0x0C010100 for the main processor) lead it back to its loader: with that a
-phone's ENOS went on [DEV].
+2 and last 1 [ROM]. 0x0C150004 clears its bits: 1 there gives 0x0342, 0x300
+gives 0x0042, but bit 1 stays set [DEV]. ENOS has a function that writes 1
+there (0x515BFAD8) and never calls it [ROM].
+
+**Stop, clock and memory**, measured from Symbian on a NEM-4 [DEV]:
+
+- While the DSP runs it mostly sleeps: its DPLL at 0x0C148000 reads 0x2492
+  (not locked), +120000 0x0001267F, and its memory 0xFFFF; what is written
+  there is lost. In 65 s of polling at the menu and at start-up it was never
+  seen awake; once, just after a restart, 0x3493 and 0x0101367F were read.
+- Stopped, its DPLL reads 0x2C02 and bit 29 of +120020 goes off. 0x1000 to
+  +120004 then sets bit 12 of +120000 and bit 29 of +120020: the DSP's clock
+  is off, and the DPLL does not lock. 0x1000 to +120008 clears both.
+  0x2492 to the DPLL then locks: 0x2493.
+- Its memory still reads 0xFFFF then. After 0x2A to 0x0C14B004 it keeps what
+  is written. ENOS writes that before it copies the loader (0x514C1C30), and
+  0x500 when it has. Symbian leaves 0x5980 there.
+- With its clock on, the loader copied as ENOS does it, the mailboxes cleared,
+  0x500 in 0x0C14B004 and the start bit set again, the DSP starts: it changes
+  0x0C14B004 to 0x5911 and 0x5980, sends its first message, takes ENOS's
+  answer and sleeps.
+- A Symbian whose DSP is stopped restarts the phone after a while.
+
+An ENOS that starts a second time, as beside Linux, finds the DSP running and
+does not start it again: it waits for device 0x7C and restarts the phone with
+reason 24 (0x514C1138, called from 0x515C02B4) [DEV]. nglinux stops the DSP
+first; ENOS then sets the start bit and the DPLL locks, but on a phone the
+device does not come yet [DEV] [OPEN].
 
 [ROM] Its clocks: ENOS writes 0x1000 to +120008 and sets the DPLL at 0x0C148000
 to 9 x 26 MHz (0x514C1DFC), and before it starts the DSP writes 0x40 and 0x20
 to +120004, waits for bit 26 of +120020 and writes 0x10 (0x514C138C).
-[DEV] When Linux takes over from a Symbian that is on the network, the DSP does
-not come to those vectors: 30 writes to the mailbox's index (0x0C1003E8) in 3 s
-did not wake it.
+
+**The state ENOS starts in** [ROM]: Symbian's variant gives it (method +0xD0),
+ENOS turns 0 into 1, 1 and 2 into 3 (0x514C235C) and keeps the result at
+0x0C004206. After a restart (bit 2 or 3 of 0x0C150000) it compares the two,
+and switches the phone off when they differ (0x514C2424). A phone with Symbian
+has 1 there [DEV].
 
 ENOS restarts the phone through 0x514C1138 with a reason in r0 and switches it
 off through 0x514C214C or, asked by a message (resource 0x15, byte 9 of the

@@ -105,21 +105,23 @@
  *              the same time; its handler (0xAE1F4) runs ENOS's timers and
  *              reprograms +118, so [HYP] it is raised each time +116
  *              counts: the per-frame tick (about 205 Hz).
- *     +150002 (16 bit)       clock mode [ROM]: bits 3-6 hold ENOS's
- *                            "system type" (flash 0xC1698 sets bit 6 for
- *                            types 1 and 5, 5 for 2, 4 for 3 and 6, 3 for
- *                            4 with a read-modify-write that clears the
- *                            others; 0xC1604 reads them back and
+ *     +150002/+150004        set / clear of one latch: a phone read 0042,
+ *             (16 bit)       and after 0300 written to +150002 0342
+ *                            [DEV]. Bits 3-6 hold ENOS's "system type"
+ *                            [ROM] (flash 0xC1698 sets bit 6 for types 1
+ *                            and 5, 5 for 2, 4 for 3 and 6, 3 for 4;
+ *                            0xC1604 reads them back and
  *                            hw_mbus_bitrate_set() asserts when none is
- *                            set). Symbian sets type 1 at 283M cycles; the
- *                            ENOS hardware init (0xC138C) later writes a
- *                            plain 2 after switching the clock. With a
- *                            plain register that write loses the type and
- *                            the MBUS start-up asserts, which a phone does
- *                            not do. Modelled [HYP]: a write that sets none
- *                            of bits 3-6 leaves them as they are. A phone
- *                            reads 0x000A [DEV], which a later set to type
- *                            4 over 0x0042 would also give.
+ *                            set). Symbian sets type 1 at 283M cycles. The
+ *                            ENOS hardware init (0xC138C) writes 2 after
+ *                            switching the clock; that bit does not clear
+ *                            [DEV]. Bit 0 runs the cellular DSP: ENOS's
+ *                            mailbox driver sets it, and has a function,
+ *                            never called, that clears it (0x515BFAD8)
+ *                            [ROM], which stops the DSP [DEV]. The
+ *                            bootstrap clears bit 7 [ROM]. A phone with
+ *                            Symbian reads 0343 [DEV]; [OPEN] what sets
+ *                            bits 8 and 9.
  *     +150030/+150032 (16 bit) set / clear of one latch [ROM]: ENOS
  *                            (flash 0x2178EC) writes bit 7 to one or the
  *                            other by its argument and always bit 9 to
@@ -303,7 +305,6 @@
  *                            manual). Written, it locks anew, the same
  *                            value too; until then [HYP] the CPU runs
  *                            at 26 MHz (dpll_write).
- *     +150004 (16 bit)       bootstrap writes 0x80; role unknown [ROM]
  *
  * Chip id (serial bus register 0x80, read as command 0x180) [ROM]: the
  * kernel (0x50383038) needs bits 8-15 to read 0x04, else it faults.
@@ -363,6 +364,11 @@
 #define TIMER_STEP 0x20u
 #define DPLL_BASE  0x148000u /* three DPLLs, 0x1000 apart */
 #define DPLL_CPU   1         /* the one at 0x149000 */
+#define DPLL_DSP   0         /* the cellular DSP's */
+#define DPLL_RESET 0x2C02u   /* [DEV] what it reads when the DSP is stopped */
+#define CLK_DSP    0x1000u   /* +120000, +120004, +120008: the DSP's clock off */
+#define CLK_DSP_ON 0x01000000u
+#define ACK_DSP    0x20000000u /* +120020: the DSP's clock is off */
 #define GPIO       0x120C00u
 #define LCD_IF     0x121200u
 /* MMC host controller and card, see mmc.h. */
@@ -405,17 +411,11 @@ static const u32 grp_disable[NG_IRQ_GROUPS] = {
 static const u32 grp_enable[NG_IRQ_GROUPS] = {
     0x15000Au, 0x15000Eu, 0x150012u, 0x150016u, 0x15001Au, 0x15001Eu, 0x150022u
 };
-#define SETCLR          0x150030u
-#define SETCLR2         0x150034u
-#define CLKMODE         0x150002u
-#define CLKMODE_TYPE    0x0078u /* bits 3-6, the system type */
-#define CLKMODE_DSP_RUN 0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
-/* [DEV] A phone reads 0343 here under Symbian, though ENOS writes 0040, 2
- * and last 1 [ROM]: these two stay set, until a reset [HYP]. An ENOS that
- * starts a second time, as beside Linux, so finds the DSP running and does
- * not start it again: it waited for device 0x7C and reset the phone with
- * reason 24 [DEV]. */
-#define CLKMODE_STAYS      0x0003u
+#define SETCLR             0x150030u
+#define SETCLR2            0x150034u
+#define CLKMODE            0x150002u
+#define CLKMODE_DSP_RUN    0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
+#define CLKMODE_STAYS      0x0002u /* [DEV] this bit does not clear */
 #define FBUS               0x150500u
 #define FRAME_CMP_BIT      0x0100u /* group 2, see the frame counter */
 #define FRAME_TICK_BIT     0x0080u
@@ -1650,6 +1650,7 @@ static void dpll_write(NgAsic *a, int n, u32 v)
     int on = (v & 0x10) && mult >= 2;
     v &= 0xFFFFu;
     if (n != DPLL_CPU) {
+        on = on && !(n == DPLL_DSP && a->cdsp_gate);
         a->dpll[n] = on ? v | 1u : v & ~1u; /* [HYP] at once */
         return;
     }
@@ -1687,6 +1688,10 @@ void ng_asic_boot_state(NgAsic *a)
 static void clk_request(NgAsic *a, u32 v)
 {
     a->clk_ctrl = v;
+    if ((v & CLK_DSP) && !(a->clkmode & CLKMODE_DSP_RUN)) {
+        a->cdsp_gate = 1;
+        a->dpll[DPLL_DSP] &= ~1u;
+    }
     if ((v & 0x3) == 0x3) {
         a->clk_ack |= 1u << 27;
     }
@@ -3680,13 +3685,16 @@ static u32 periph_read(void *ctx, u32 off, int size)
             return a->clk_08;
         }
         if (off == 0x120020) {
-            return a->clk_ack;
+            return !(a->clkmode & CLKMODE_DSP_RUN) && !a->cdsp_gate ? a->clk_ack & ~ACK_DSP : a->clk_ack;
         }
         /* [DEV] what a phone read once at its menu (2026-12-28). [HYP] +00
          * and +0C are the clocks asked for, seen by each side; they do not
          * follow the requests here. */
         if (off == 0x120000) {
-            return 0x0101367Fu;
+            if (a->clkmode & CLKMODE_DSP_RUN) {
+                return 0x0001267Fu | CLK_DSP | CLK_DSP_ON;
+            }
+            return 0x0001267Fu | (a->cdsp_gate ? CLK_DSP : 0u);
         }
         if (off == 0x12000C) {
             return 0x0001267Fu;
@@ -4203,6 +4211,28 @@ static void dbgport_write(void *ctx, u32 off, u32 v, int size)
     }
 }
 
+static void le_put(u8 *p, u32 v, int size);
+
+/* Stops the cellular DSP. Its memories stay as they are [HYP]. */
+static void cdsp_stop(NgAsic *a)
+{
+    u32 i;
+    a->cdsp_start = 0;
+    a->cdsp_gate = 0;
+    a->dpll[DPLL_DSP] = DPLL_RESET;
+    if (!a->cdsp) {
+        return;
+    }
+    for (i = 0; i < NG_DSPMEM_SIZE; i += 2) {
+        le_put(a->dspmem + i, ng_cdsp_sram_read(a->cdsp, i, 2), 2);
+    }
+    for (i = 0; i < NG_MDI_SIZE; i += 2) {
+        le_put(a->mdi + i, ng_cdsp_mdi_read(a->cdsp, i, 2), 2);
+    }
+    a->cdsp = NULL;
+    ng_log(NG_LOG_INFO, "cdsp: stopped");
+}
+
 static void periph_write(void *ctx, u32 off, u32 v, int size)
 {
     NgAsic *a = (NgAsic *)ctx;
@@ -4236,6 +4266,10 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         }
         if (off == 0x120008) {
             a->clk_08 = v;
+            if ((v & CLK_DSP) && a->cdsp_gate) {
+                a->cdsp_gate = 0;
+                dpll_write(a, DPLL_DSP, a->dpll[DPLL_DSP]);
+            }
             return;
         }
         if (off == 0x120034) {
@@ -4391,6 +4425,10 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
     }
     if (size == 2 && off == 0x150004) {
         a->reg_150004 = (u16)v;
+        if (v & CLKMODE_DSP_RUN) {
+            cdsp_stop(a);
+        }
+        a->clkmode &= (u16)(~v | CLKMODE_STAYS);
         return;
     }
     if ((size == 2 || size == 4) && (i = dpll_index(off)) >= 0) {
@@ -4401,12 +4439,10 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         return; /* read-only [HYP] */
     }
     if (size == 2 && off == CLKMODE) {
-        u16 keep = (v & CLKMODE_TYPE) ? 0u : (u16)(a->clkmode & CLKMODE_TYPE);
-        /* The DSP starts once; setting the bit again changes nothing. */
         if ((v & CLKMODE_DSP_RUN) && !(a->clkmode & CLKMODE_DSP_RUN)) {
             a->cdsp_start = 1;
         }
-        a->clkmode = (u16)(v | keep | (a->clkmode & CLKMODE_STAYS));
+        a->clkmode |= (u16)v;
         return;
     }
     if (size == 2 && off == SETCLR) {
