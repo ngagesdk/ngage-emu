@@ -211,6 +211,7 @@ int main(int argc, char **argv)
         find(path, sizeof path);
     }
     own_card(path);
+    read_card_number(card_folder, path);
     fd = open(path, O_RDONLY);
     while (fd >= 0 && (k = read(fd, file + got, sizeof file - got)) > 0) {
         got += k;

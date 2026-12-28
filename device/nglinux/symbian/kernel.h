@@ -106,6 +106,7 @@ struct object
     u16 category[16];
     int category_length;
     u32 function, parameter, heap, heap_min, heap_max;
+    int is_card; /* a connection to the card's driver, not to the screen's */
     u32 trap[TRAPS], trap_handler, scheduler;
     int traps;
     struct
@@ -778,6 +779,8 @@ static void panic(const char *what, int reason)
 #include "screen.h"
 #include "servers.h"
 
+#include "card.h"
+
 /* The requests to Symbian's kernel server; a: their arguments */
 static int request(u32 number, u32 *a)
 {
@@ -817,13 +820,17 @@ static int request(u32 number, u32 *a)
         return close_handle(a[0]);
     case 0x05: /* load a driver: what it does is in here */
         return 0;
-    case 0x0a: /* a connection to one; the screen is the only one */
-        if (!is_name((u32 *)a[1], "LCD")) {
+    case 0x0a: /* a connection to one: the screen's or the card's */
+        i = is_name((u32 *)a[1], "MMCIF");
+        if (!i && !is_name((u32 *)a[1], "LCD")) {
             say("no driver ");
             text16(text_of((u32 *)a[1]), length_of((u32 *)a[1]));
             return E_NOT_FOUND;
         }
         o = new_object(CHANNEL, 0);
+        if (o) {
+            o->is_card = i;
+        }
         return o ? give(o, (u32 *)a[0], number) : E_NO_MEMORY;
     case 0x15: /* a server */
         o = new_object(SERVER, (u32 *)a[1]);
@@ -1150,7 +1157,11 @@ static u32 call(u32 *r, u32 swi)
         return 0;
     case 0x8000b7: /* the state of a driver that may be on a card */
         return 0;
-    case 0xc0000e:
+    case 0xc0000e: /* RBusLogicalChannel::DoControl() */
+        o = object(r[3], CHANNEL);
+        if (o && o->is_card) {
+            return (u32)card_driver(o, r[0], (u32 *)r[1]);
+        }
         return (u32)screen_driver(r[0], (u32 *)r[1]);
     case 0x80007c:
     { /* where the screen is */

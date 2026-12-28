@@ -601,8 +601,8 @@ int ng_card_ecp(const NgCard *c, u8 token[NG_ECP_TOKEN], char *msg, int msglen)
         size_t dlen = (size_t)(base_name(f->path) - f->path);
         int k, j, have = 0, apps = 0;
         const NgCardFile *n = NULL, *w = NULL;
-        if (f->is_dir || !ieq(base_name(f->path), "nc.dat")) {
-            continue;
+        if (f->is_dir || !ieq(base_name(f->path), "nc.dat") || !strncmp(f->path, "nglinux/", 8)) {
+            continue; /* nglinux has games in folders of their own: this is not their card */
         }
         for (j = 0; j < c->n; j++) {
             const NgCardFile *g = &c->files[j];

@@ -522,6 +522,13 @@ and starts the chosen one's `system/apps/X/X.app` or `X.exe`; with more than one
 it asks which. The runner is in the image, as `/bin/epoc`. It says so when it
 cannot run a game yet, which is so for every `.app`.
 
+Games ask Symbian's driver `MmcIf` for the number of their card (CID).
+`card.h` answers it as Symbian's own does [ROM; see KNOWN-ISSUES.md, "An ECP
+game's card"]: with the number in the folder's name ("MMC-ID ..."), else with
+that of the card in the phone. An ECP game's own files hold a part of it, which
+goes in if the name has another or none; this and the reading of names is the
+emulator's code. `card.cpp` shows the answer [EMU].
+
 `window.cpp` is for step 3: 77 lines about a window, the screen, and every key
 except the menu and red ones, with repeats; again the same on both [DEV]. How the
 screen works [ROM, DEV]:

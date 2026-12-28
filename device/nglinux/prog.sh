@@ -4,4 +4,4 @@
 set -e
 clang --target=arm-linux-gnueabi -march=armv4t -marm -mfloat-abi=soft -Os -static -nostdlib -ffreestanding \
 	-Wall -Wextra -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fuse-ld=lld -Wl,-s \
-	-nostdlibinc -I"$1/tools/include/nolibc" -isystem "$2/k/usr/include" -I"$2" -I"$NGLINUX/ui" -o "$4" "$3"
+	-nostdlibinc -I"$1/tools/include/nolibc" -isystem "$2/k/usr/include" -I"$2" -I"$NGLINUX/ui" -I"$NGLINUX/../../src/core" -o "$4" "$3"
