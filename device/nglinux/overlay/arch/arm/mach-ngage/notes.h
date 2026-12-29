@@ -13,6 +13,7 @@ void ngage_note(unsigned int n, u32 value);
 
 /* Turns the light of the display and keys on, for a while: see uem.c */
 void ngage_light(void);
+void ngage_bus_clock(u32 hz);
 void ngage_light_again(void);
 bool ngage_power_irq(void);	/* in keypad.c, true if it was the power key */
 

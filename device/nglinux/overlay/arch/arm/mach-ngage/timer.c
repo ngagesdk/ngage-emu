@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * UPP_WD2 timers: timer 1 gives the clock events, timer 2 runs free as the
- * clock source. Both count down at the peripheral bus' clock.
+ * clock source. Both count down at the peripheral bus' clock. That is 26 MHz, or
+ * a little less at some clocks of the processor (speed.c). Linux always gets 26
+ * MHz: the difference is worked out here.
  */
 #include <linux/clk.h>
 #include <linux/clockchips.h>
@@ -10,7 +12,9 @@
 #include <linux/io.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
+#include <linux/math64.h>
 #include <linux/sched_clock.h>
+#include "notes.h"
 
 #define TIMERS		6
 #define TIMER(n)	((n) * 0x20)
@@ -22,15 +26,64 @@
 #define SOURCE		TIMER(2)
 #define FAR_AWAY	0x7fffffff
 
+#define SHIFT		24
+
 static void __iomem *timers;
+static u32 full_hz;
+static u32 to_full;		/* full_hz / the bus' << SHIFT; 0: they are the same */
+static u32 count_raw, count_full, count_rest;
+
+/* The time in ticks of full_hz: counts on from the last call. */
+static u32 notrace count_on(void)
+{
+	unsigned long flags;
+	u32 raw, now;
+	u64 more;
+
+	raw_local_irq_save(flags);
+	raw = ~readl_relaxed(timers + SOURCE + COUNTER);
+	if (to_full) {
+		more = (u64)(raw - count_raw) * to_full + count_rest;
+		count_rest = more & ((1 << SHIFT) - 1);
+		count_full += more >> SHIFT;
+	} else {
+		count_full += raw - count_raw;
+	}
+	count_raw = raw;
+	now = count_full;
+	raw_local_irq_restore(flags);
+	return now;
+}
 
 static u64 notrace sched_read(void)
 {
-	return ~readl_relaxed(timers + SOURCE + COUNTER);
+	return count_on();
+}
+
+static u64 notrace source_read(struct clocksource *c)
+{
+	return count_on();
+}
+
+static struct clocksource source = {
+	.name	= "upp-wd2",
+	.rating	= 200,
+	.read	= source_read,
+	.mask	= CLOCKSOURCE_MASK(32),
+	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
+};
+
+/* The bus runs at hz from now on. Interrupts are off. */
+void ngage_bus_clock(u32 hz)
+{
+	count_on();
+	to_full = hz == full_hz ? 0 : div_u64((u64)full_hz << SHIFT, hz);
 }
 
 static int event_next(unsigned long delta, struct clock_event_device *evt)
 {
+	if (to_full)
+		delta = div_u64((u64)delta << SHIFT, to_full);
 	writel(delta, timers + EVENT + COUNTER);
 	return 0;
 }
@@ -83,11 +136,11 @@ static int __init upp_timers_init(struct device_node *node)
 		writel(0, timers + TIMER(n) + MODE);
 		writel(0, timers + TIMER(n) + PRESCALER);
 	}
+	full_hz = hz;
 	writel(~0, timers + SOURCE + COUNTER);
 	writel(1, timers + SOURCE + MODE);
 	sched_clock_register(sched_read, 32, hz);
-	clocksource_mmio_init(timers + SOURCE + COUNTER, "upp-wd2", hz, 200, 32,
-			      clocksource_mmio_readl_down);
+	clocksource_register_hz(&source, hz);
 
 	if (request_irq(irq, event_irq, IRQF_TIMER | IRQF_IRQPOLL, "timer", &event))
 		return -EINVAL;

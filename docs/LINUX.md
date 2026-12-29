@@ -768,10 +768,12 @@ clock is right: a half of 2 minutes takes about that long [EMU]. It goes by the 
 and not by the pictures: 21 seconds of the match in one with 11 pictures at 104
 MHz, 23.4 with 16 pictures at 156, where 22.5 are due.
 
-The menu can run games at 130 or 156 MHz (`speed.c`), with the bus still at 26 MHz so
-that nothing else has to know (PULSE.md, presets 10 and 15). Tony Hawk's level
-then has 19 pictures per second at 156 MHz [EMU]. Not tried on a
-phone with a game or with the memory card in use.
+The menu can run games at 123.5, 130 or 147.33 MHz (`speed.c`). At 130 the bus stays
+at 26 MHz (PULSE.md, preset 10). The other two cannot be divided to that. With
+dividers of 5 and 6 the bus has 24.7 and 24.56 MHz, never more than usual, and
+`timer.c` converts: Linux's clock was right to 0.1 % over 11 s [EMU]. ENOS's own timer
+is not converted and runs 5 % slower. 156 MHz gave Tony Hawk's level 19 pictures
+per second [EMU] but was not stable in games on a phone [DEV], so it is gone.
 
 Seen on Symbian on the way [DEV]: a mutex is not recursive, a second `Wait` by
 its holder waits for ever; `Suspend` counts; the process ends with its main
