@@ -27,6 +27,7 @@
 #include "log.h"
 #include "machine.h"
 #include "modem.h"
+#include "modemnet.h"
 #include "monnet.h"
 #include "netgw.h"
 #include "nokiadat.h"
@@ -2258,6 +2259,8 @@ static int run_phone(int argc, char **argv)
 {
     NgHostOptions opt;
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL, *sim_pin = NULL;
+    char modem_port[64] = "";
+    int modem_baud = 0;
     const char *bt_arg = NULL, *firmware = NULL, *linux_arg = NULL;
     u8 *linux_image = NULL; /* it runs instead of a firmware */
     size_t linux_size = 0;
@@ -2526,20 +2529,24 @@ static int run_phone(int argc, char **argv)
         }
     } else if (!load_imei(imei)) {
         return 1;
-    } else {
+    }
+    {
         /* A GSM modem's IMEI, when one is attached, before the kept one. */
         NgModemInfo modem;
-        char where[64], port[64], desc[256];
-        int baud;
+        char where[64], desc[256];
         if (modem_arg) {
             SDL_strlcpy(where, modem_arg, sizeof where);
         } else {
             load_modem_setting(where, sizeof where);
         }
-        if (find_modem(where, &modem, port, (int)sizeof port, &baud)) {
-            describe_modem(&modem, port, baud, desc, sizeof desc);
-            ng_log(NG_LOG_INFO, "GSM modem: %s; the phone takes its IMEI", desc);
-            memcpy(imei, modem.imei, sizeof imei);
+        if (find_modem(where, &modem, modem_port, (int)sizeof modem_port, &modem_baud)) {
+            describe_modem(&modem, modem_port, modem_baud, desc, sizeof desc);
+            ng_log(NG_LOG_INFO, "GSM modem: %s%s", desc, imei_arg ? "" : "; the phone takes its IMEI");
+            if (!imei_arg) {
+                memcpy(imei, modem.imei, sizeof imei);
+            }
+        } else {
+            modem_port[0] = 0;
         }
     }
     if (!ng_card_load(&card, app_dir, err, (int)sizeof err)) {
@@ -2821,6 +2828,14 @@ static int run_phone(int argc, char **argv)
             ng_log(NG_LOG_WARN, "network: cannot be used: %s", err);
         }
     }
+    if (modem_port[0]) {
+        opt.modem = ng_modemnet_open(modem_port, modem_baud, err, (int)sizeof err);
+        if (opt.modem) {
+            ng_log(NG_LOG_INFO, "GSM modem: the phone's calls and text messages go through it, and may cost money");
+        } else {
+            ng_log(NG_LOG_WARN, "GSM modem: the phone's calls do not go through it: %s", err);
+        }
+    }
     for (i = 0; i < faults && ng_fault_add(m, fault[i], err, (int)sizeof err); i++) {
     }
     if (i < faults) {
@@ -2851,6 +2866,7 @@ static int run_phone(int argc, char **argv)
     SDL_free(linux_image);
     m->asic.cell.gprs.ip = NULL;
     ng_netgw_close(opt.net);
+    ng_modemnet_close(opt.modem);
     ng_bt_attach(&m->asic.bt, NULL);
     ng_bt_attach_firmware(&m->asic.bt, NULL);
     ng_bthost_close(bt_link);

@@ -270,9 +270,11 @@ Fixed as well.)
   CH340 USB-serial chip with the SIM800C behind it, driven with AT commands;
   https://www.simcom.com/product/SIM800C.html) or another AT modem. Done so
   far: the emulator finds such a modem at start-up and the phone takes its
-  IMEI (`src/frontend/modem.c`, `docs/USAGE.md`). Still to do: the simulated
-  cell's network passing registration, network status, calls and SMS through to
-  it, using its SIM and its network.
+  IMEI (`src/frontend/modem.c`, `docs/USAGE.md`), and calls and text messages go
+  through it, both ways (`src/frontend/modemnet.c`). Still to do: a call's
+  speech, which a SIM800C has at analogue pins only, so it needs a cable to a
+  sound card and speech in the simulated cell; delivery reports; and the
+  network's name.
 
 Also open for the real firmware: when it reads the memory card itself
 (which it does to serve the card over USB, so only with a cable

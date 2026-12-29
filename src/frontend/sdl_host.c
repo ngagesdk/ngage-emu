@@ -4,6 +4,7 @@
 #include "input.h"
 #include "layout.h"
 #include "log.h"
+#include "modemnet.h"
 #include "monnet.h"
 #include "netgw.h"
 
@@ -508,6 +509,9 @@ static int run_headless(NgMachine *m, const NgHostOptions *opt)
             }
             held |= !ng_monnet_runnable(mon);
         }
+        if (opt->modem) {
+            ng_modemnet_poll(opt->modem, &m->asic.cell, 1, SDL_GetTicks());
+        }
         if (held) {
             SDL_Delay(1);
             continue;
@@ -615,6 +619,9 @@ static int SDLCALL emu_thread(void *data)
             if (ng_monnet_quit(sh->mon)) {
                 SDL_SetAtomicInt(&sh->end, 1);
             }
+        }
+        if (sh->opt->modem) {
+            ng_modemnet_poll(sh->opt->modem, &m->asic.cell, !halted, SDL_GetTicks());
         }
         if (keys != m->keys) {
             ng_machine_set_keys(m, keys);

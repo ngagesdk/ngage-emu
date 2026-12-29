@@ -160,6 +160,10 @@ void gui_start(GuiApp *a)
         gui_say(a, 1, "%s", err);
         return;
     }
+    if (a->modem.tool && SDL_strcasecmp(a->opt.modem, "off") != 0) {
+        gui_modem_close(a); /* only one program can have the serial port */
+        log_text(a, "The modem console was disconnected: the emulator needs the modem for the phone's calls");
+    }
     gui_args_show(args, shown, sizeof shown);
     log_text(a, shown);
     a->process = gui_spawn(a, args, 0);

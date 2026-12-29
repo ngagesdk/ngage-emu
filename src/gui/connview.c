@@ -191,8 +191,8 @@ static void modem(GuiApp *a, int arg)
     GuiConn *c = &a->conn;
     (void)arg;
     row(ctx, "Where to look",
-        "A modem, such as a SIM800C board, gives the phone its IMEI. It is not used for anything else yet: the phone's "
-        "network stays the simulated one.",
+        "A modem, such as a SIM800C board, gives the phone its IMEI, and the phone's calls and text messages go through it, "
+        "for what they cost with its SIM card. Calls have no sound. Emergency calls are never passed on.",
         2);
     choice(ctx, where, (int)SDL_arraysize(where), &c->modem);
     gui_cell(ctx);

@@ -9,6 +9,7 @@ static int failures, checks;
 
 void test_card(int *checks, int *failures);
 void test_modem(int *checks, int *failures);
+void test_modemnet(int *checks, int *failures);
 void test_bthost(int *checks, int *failures);
 void test_netgw(int *checks, int *failures);
 void test_gui(int *checks, int *failures);
@@ -111,6 +112,7 @@ int main(int argc, char **argv)
 
     test_card(&checks, &failures);
     test_modem(&checks, &failures);
+    test_modemnet(&checks, &failures);
     test_bthost(&checks, &failures);
     test_netgw(&checks, &failures);
     test_gui(&checks, &failures);

@@ -160,6 +160,7 @@ static void l2_acked(NgCell *c, u8 nr)
 static void l3_clear(NgCell *c)
 {
     memset(&c->sl, 0, sizeof c->sl);
+    c->sms_out = c->dtmf_n = c->call_end = 0;
     c->dl_n = c->l3_n = c->ul_n = 0;
     c->unacked = c->lu = 0;
 }
@@ -239,16 +240,14 @@ static void sms_send(NgCell *c, const u8 *m, u32 n)
 /* The message for the phone: RP-DATA in CP-DATA. */
 static void sms_deliver(NgCell *c)
 {
-    static const u8 centre[] = { SMS_CENTRE };
     u8 m[NG_CELL_SMS_MAX];
     u32 n = 3;
     m[0] = 0x09;
     m[1] = SMS_CP_DATA;
     m[n++] = SMS_RP_DATA + 1u;
     m[n++] = ++c->sms_ref;
-    m[n++] = sizeof centre;
-    memcpy(m + n, centre, sizeof centre);
-    n += (u32)sizeof centre;
+    memcpy(m + n, c->sms_centre, 1u + c->sms_centre[0]);
+    n += 1u + c->sms_centre[0];
     m[n++] = 0; /* no destination address */
     m[n++] = (u8)c->sms_n;
     memcpy(m + n, c->sms_pdu, c->sms_n);
@@ -257,10 +256,33 @@ static void sms_deliver(NgCell *c)
     sms_send(c, m, n);
 }
 
+/* The network's report on a message from the phone. */
+static void sms_report(NgCell *c, u8 ti, u8 ref, u8 cause)
+{
+    u8 m[7] = { 0, SMS_CP_DATA, 2, SMS_RP_ACK + 1u, 0, 1, 0 };
+    m[0] = ti;
+    m[4] = ref;
+    if (cause) {
+        m[2] = 4;
+        m[3] = SMS_RP_ERROR + 1u;
+        m[6] = cause;
+    }
+    sms_send(c, m, cause ? 7 : 5);
+}
+
+void ng_cell_sms_sent(NgCell *c, u8 cause)
+{
+    if (c->sms_out) {
+        c->sms_out = 0;
+        sms_report(c, c->sms_out_ti, c->sms_out_ref, cause);
+        sms_next(c);
+    }
+}
+
 /* A whole message from the phone on SAPI 3. */
 static void sms_uplink(NgCell *c, const u8 *m, u32 n)
 {
-    u8 ti, a[5];
+    u8 ti, a[2];
     if (n < 2u || (m[0] & 0x0Fu) != 0x09u) {
         return;
     }
@@ -281,21 +303,18 @@ static void sms_uplink(NgCell *c, const u8 *m, u32 n)
             if (at < n) {
                 at += 1u + m[at];
             }
-            a[1] = SMS_CP_DATA;
-            a[2] = 2;
-            a[3] = SMS_RP_ACK + 1u;
-            a[4] = m[4];
             if (at < n && at + 1u + m[at] <= n && ng_sms_submit(m + at + 1u, m[at], c->sms_number, c->sms_text)) {
                 c->sms_got++;
-                sms_send(c, a, 5);
+                if (c->real && m[at] && m[at] <= sizeof c->sms_submit) {
+                    memcpy(c->sms_submit, m + at + 1u, m[at]);
+                    c->sms_out = m[at];
+                    c->sms_out_ti = ti;
+                    c->sms_out_ref = m[4];
+                } else {
+                    sms_report(c, ti, m[4], 0);
+                }
             } else {
-                u8 e[7];
-                memcpy(e, a, 5);
-                e[2] = 4;
-                e[3] = SMS_RP_ERROR + 1u;
-                e[5] = 1;
-                e[6] = 0x6F; /* protocol error, unspecified */
-                sms_send(c, e, 7);
+                sms_report(c, ti, m[4], 0x6F); /* protocol error, unspecified */
             }
         } else if (c->sms == NG_SMS_SENDING) { /* the phone's report on one for it */
             c->sms = m[3] == SMS_RP_ACK ? NG_SMS_DONE : NG_SMS_FAILED;
@@ -355,10 +374,20 @@ static int sms_pages(const NgCell *c)
 int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7])
 {
     u8 pdu[NG_SMS_TPDU];
-    u32 n = ng_sms_deliver(pdu, number, text, time);
-    if (!n || c->sms == NG_SMS_PAGING || c->sms == NG_SMS_SENDING || !c->imsi_n) {
+    return ng_cell_sms_pdu(c, NULL, pdu, ng_sms_deliver(pdu, number, text, time));
+}
+
+int ng_cell_sms_pdu(NgCell *c, const u8 *centre, const u8 *pdu, u32 n)
+{
+    static const u8 own[] = { 5, SMS_CENTRE };
+    if (!centre) {
+        centre = own;
+    }
+    if (!n || n > sizeof c->sms_pdu || (pdu[0] & 3u) || centre[0] >= sizeof c->sms_centre || c->sms == NG_SMS_PAGING ||
+        c->sms == NG_SMS_SENDING || !c->imsi_n) {
         return 0;
     }
+    memcpy(c->sms_centre, centre, 1u + centre[0]);
     memcpy(c->sms_pdu, pdu, n);
     c->sms_n = (u16)n;
     c->sms = NG_SMS_PAGING;
@@ -377,6 +406,8 @@ int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7
 #define CC_DISCONNECT  0x25u
 #define CC_COMPLETE    0x2Au /* release complete */
 #define CC_RELEASE     0x2Du
+#define CC_STOP_DTMF   0x31u /* one more: its acknowledgement */
+#define CC_START_DTMF  0x35u
 
 /* Assignment command (44.018 9.1.2): a TCH/F on timeslot 2, speech. */
 static void assign_tch(NgCell *c)
@@ -413,11 +444,14 @@ static void cc_called(NgCell *c, const u8 *m, u32 n)
             continue;
         }
         if (m[i] == 0x5Eu) {
+            if (i + 2u < n && (m[i + 2u] & 0x70u) == 0x10u) {
+                c->call_number[k++] = '+'; /* international */
+            }
             for (j = i + 3u; j < n && j < i + 2u + m[i + 1u]; j++) {
                 u32 d[2], h;
                 d[0] = m[j] & 15u;
                 d[1] = m[j] >> 4;
-                for (h = 0; h < 2u && d[h] != 15u && k < NG_CELL_DIGITS; h++) {
+                for (h = 0; h < 2u && d[h] != 15u && k < NG_CELL_DIGITS + (c->call_number[0] == '+'); h++) {
                     c->call_number[k++] = bcd_digits[d[h]];
                 }
             }
@@ -434,13 +468,14 @@ static void cc_called(NgCell *c, const u8 *m, u32 n)
 static void cc_setup(NgCell *c)
 {
     u8 m[20] = { 0x03, CC_SETUP, 0x04, 0x01, 0xA0, 0x34, 0x01 };
-    u32 n = 7, i, len = (u32)strlen(c->call_number);
+    const char *number = c->call_number + (c->call_number[0] == '+');
+    u32 n = 7, i, len = (u32)strlen(number);
     if (len) {
         m[n++] = 0x5C; /* calling party's number (10.5.4.9) */
         m[n++] = (u8)(1u + (len + 1u) / 2u);
-        m[n++] = 0x81; /* type unknown, telephone numbering plan */
+        m[n++] = number != c->call_number ? 0x91 : 0x81; /* international or unknown, telephone numbering plan */
         for (i = 0; i < len; i++) {
-            u8 d = (u8)(strchr(bcd_digits, c->call_number[i]) - bcd_digits);
+            u8 d = (u8)(strchr(bcd_digits, number[i]) - bcd_digits);
             if (i & 1u) {
                 m[n++] |= (u8)(d << 4);
             } else {
@@ -471,7 +506,9 @@ static void cc_uplink(NgCell *c, const u8 *m, u32 n)
         assign_tch(c);
         break;
     case CC_CONFIRMED:
-        assign_tch(c);
+        if (c->call != NG_CALL_ENDING) {
+            assign_tch(c);
+        }
         break;
     case CC_ALERTING:
         c->call = NG_CALL_RINGING;
@@ -496,6 +533,18 @@ static void cc_uplink(NgCell *c, const u8 *m, u32 n)
         c->call = NG_CALL_ENDING;
         channel_release(c);
         break;
+    case CC_START_DTMF: /* with its key (10.5.4.17), which the acknowledgement repeats */
+        if (n >= 4u && m[2] == 0x2Cu) {
+            const u8 ack[4] = { c->call_cc, CC_START_DTMF + 1u, 0x2C, m[3] };
+            if (c->dtmf_n < sizeof c->dtmf) {
+                c->dtmf[c->dtmf_n++] = (char)(m[3] & 0x7Fu);
+            }
+            l3_send(c, ack, sizeof ack);
+        }
+        break;
+    case CC_STOP_DTMF:
+        cc_send(c, CC_STOP_DTMF + 1u);
+        break;
     default:
         break;
     }
@@ -504,7 +553,7 @@ static void cc_uplink(NgCell *c, const u8 *m, u32 n)
 /* The network's part of a call the phone made, once a multiframe. */
 static void cc_tick(NgCell *c)
 {
-    if (c->call_in || (c->call != NG_CALL_SETUP && c->call != NG_CALL_RINGING)) {
+    if (c->call_in || c->real || (c->call != NG_CALL_SETUP && c->call != NG_CALL_RINGING)) {
         return;
     }
     c->call_t++;
@@ -518,8 +567,8 @@ static void cc_tick(NgCell *c)
 
 int ng_cell_call(NgCell *c, const char *number)
 {
-    size_t n = strlen(number);
-    if (n > NG_CELL_DIGITS || strspn(number, "0123456789*#") != n || c->call != NG_CALL_NONE || !c->imsi_n) {
+    size_t n = strlen(number), plus = number[0] == '+';
+    if (n - plus > NG_CELL_DIGITS || strspn(number + plus, "0123456789*#") != n - plus || c->call != NG_CALL_NONE || !c->imsi_n) {
         return 0;
     }
     memcpy(c->call_number, number, n + 1u);
@@ -529,9 +578,30 @@ int ng_cell_call(NgCell *c, const char *number)
     return 1;
 }
 
-int ng_cell_hang_up(NgCell *c)
+int ng_cell_alert(NgCell *c)
 {
-    u8 m[5] = { 0, CC_DISCONNECT, 0x02, 0xE0, 0x90 }; /* cause: normal clearing */
+    if (c->call != NG_CALL_SETUP || c->call_in || c->tch != 2u) {
+        return 0;
+    }
+    c->call = NG_CALL_RINGING;
+    cc_send(c, CC_ALERTING);
+    return 1;
+}
+
+int ng_cell_connect(NgCell *c)
+{
+    if ((c->call != NG_CALL_SETUP && c->call != NG_CALL_RINGING) || c->call_in || c->tch != 2u) {
+        return 0;
+    }
+    cc_send(c, CC_CONNECT); /* active once the phone acknowledges it */
+    return 1;
+}
+
+int ng_cell_hang_up(NgCell *c) { return ng_cell_end(c, 16); } /* normal clearing */
+
+int ng_cell_end(NgCell *c, u8 cause)
+{
+    u8 m[5] = { 0, CC_DISCONNECT, 0x02, 0xE0, 0 };
     if (c->call == NG_CALL_PAGING) {
         c->call = NG_CALL_NONE;
         return 1;
@@ -540,7 +610,12 @@ int ng_cell_hang_up(NgCell *c)
         return 0;
     }
     m[0] = c->call_cc;
+    m[4] = (u8)(0x80u | cause);
     c->call = NG_CALL_ENDING;
+    if (c->tch == 1u) { /* it is changing channels, and would miss this */
+        c->call_end = m[4];
+        return 1;
+    }
     l3_send(c, m, sizeof m);
     return 1;
 }
@@ -588,6 +663,11 @@ static void l3_uplink(NgCell *c, const u8 *m, u32 n)
             channel_release(c);
         }
     } else if (pd == 0x06u && (m[1] == 0x29u || m[1] == 0x2Fu)) { /* assignment complete, or failed */
+        if (c->call_end) {
+            const u8 end[5] = { c->call_cc, CC_DISCONNECT, 0x02, 0xE0, c->call_end };
+            c->call_end = 0;
+            l3_send(c, end, sizeof end);
+        }
         l3_next(c);
     } else if (pd == 0x03u) {
         cc_uplink(c, m, n);
@@ -892,8 +972,10 @@ void ng_cell_start(NgCell *c)
     NgGprsIpSend *ip = c->gprs.ip;
     void *ip_ctx = c->gprs.ip_ctx;
     s8 level = c->level;
+    u8 real = c->real;
     memset(c, 0, sizeof *c);
     c->level = level;
+    c->real = real;
     c->gprs.ip = ip;
     c->gprs.ip_ctx = ip_ctx;
 }

@@ -77,7 +77,7 @@ int ng_modem_find(NgModemInfo *info, char *port, int cap, int *baud)
             snprintf(port, (size_t)cap, "%s", ports[i].name);
             return 1;
         }
-        ng_log(NG_LOG_INFO, "GSM modem: not on %s: %s", ports[i].name, err);
+        ng_log(strstr(err, "in use") ? NG_LOG_WARN : NG_LOG_INFO, "GSM modem: not on %s: %s", ports[i].name, err);
     }
     return 0;
 }

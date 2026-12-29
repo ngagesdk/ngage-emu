@@ -230,7 +230,7 @@ program, so the list shows what each side really sends.
 A message put in does not change the simulated network, which knows nothing
 of it. To call the phone, use the monitor's `call from NUMBER`
 ([Monitor](#monitor)), and `sms NUMBER TEXT` to send it a text message; a call the phone makes is answered after
-three seconds, whatever the number. Instead of a voice, the other side sounds two short tones every two seconds.
+three seconds, whatever the number, and is silent. With a [GSM modem](#gsm-modem) it goes to the real network instead.
 
 ## Run options
 
@@ -377,7 +377,8 @@ The IMEI and memory-card CID are preserved between runs. Use `ngage-emu imei` or
 
 A GSM modem on a serial port, such as a SIM800C USB board (a CH340
 USB-serial chip with the SIMCom module behind it) or another module that
-answers AT commands, gives the phone its IMEI. At start-up the emulator
+answers AT commands, gives the phone its IMEI, and calls and text messages
+go through it. At start-up the emulator
 looks for one on USB serial ports from makers of modem modules or of the
 USB-serial chips modem boards use (WCH, Silicon Labs, FTDI, Prolific,
 SIMCom, Quectel and others). It tries 115200 baud first, which a SIM800 set
@@ -408,8 +409,38 @@ message's text, `^[` gives it up. This is the modem's own SIM card and a real
 network, and may cost money. The console has not been tried with a real
 modem yet, only with a simulated one.
 
-The phone does not use the modem for anything but its IMEI yet: its network
-is still the simulated cell.
+While the phone runs, the emulator keeps the serial port. The phone is still in
+the simulated cell, but its calls and text messages go through the modem:
+
+- When someone calls the modem's number, the phone rings and shows the
+  caller's number. The modem takes the call when you answer on the phone. A call
+  that comes before the phone has registered rings as soon as it has.
+- A number you dial on the phone is dialled by the modem, and the phone shows
+  when the other side rings, answers or is busy. Keys pressed in a call are
+  passed on as tones. Hanging up on either side ends a call.
+- **Emergency calls are never passed on.** The phone reports that the call
+  failed.
+- **Calls have no sound.** A SIM800C has a call's speech at its analogue
+  microphone and speaker pins, not on the serial port. The other side hears
+  what the board's microphone input picks up.
+- A text message goes to the phone as the network sent it. The modem's SIM card
+  keeps its copy: the emulator deletes nothing there, so a full SIM card takes no
+  more messages until you delete some (`AT+CMGD`). Messages that came while
+  the emulator did not run stay on the SIM card only.
+- A text message you send on the phone goes out through the message centre that
+  the modem's SIM card names, and the phone says it is sent only once the real
+  network has taken it. Delivery reports do not come back.
+- The signal bars follow the modem's signal.
+
+**Calls and messages from the phone cost what they cost with that SIM card**,
+also those that `--press` or a program on the phone makes. `--modem off` keeps
+them in the simulated cell, where any number answers.
+
+Only one program can have the serial port. The front-end disconnects its Modem
+tab when it starts a phone that may use a modem; a console in a terminal has to
+be ended by hand. If the port is taken, the emulator says so in its log and the
+phone runs without the modem. All this has been tried with a simulated modem and
+the phone's stock firmware, not with a real network yet.
 
 ## Network
 

@@ -8,6 +8,7 @@ void gui_modem_close(GuiApp *a)
     GuiModem *m = &a->modem;
     if (m->tool) {
         SDL_KillProcess(m->tool, true);
+        SDL_WaitProcess(m->tool, true, NULL); /* the port is free once it is gone */
         SDL_DestroyProcess(m->tool);
         m->tool = NULL;
     }

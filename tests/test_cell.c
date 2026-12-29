@@ -209,6 +209,28 @@ static void test_sms(void)
     CHECK_EQ("sms: channel released", next_l3(m) == 0x0D && m[3] == 0x06, 1);
     go_idle();
 
+    /* The same with a real network behind the cell, which refuses it. */
+    c->real = 1;
+    open_channel(service, sizeof service);
+    CHECK_EQ("sms: accepted for the real network", next_l3(m), 0x21);
+    i_frame(0, 1, service, 0, 0);
+    sms_frame(0x0D, 0x3F, NULL, 0, 0);
+    CHECK_EQ("sms: UA again", next_msg(m) && (m[0] == 0x0D || (next_msg(m) && m[0] == 0x0D)) && m[1] == 0x73, 1);
+    sms_frame(0x0D, 0x00, submit, 20, 1);
+    sms_frame(0x0D, 0x02, submit + 20, sizeof submit - 20u, 1);
+    sms_frame(0x0D, 0x04, tail, sizeof tail, 0);
+    CHECK_EQ("sms: waits for the real network", c->sms_out == 22u && !memcmp(c->sms_submit, submit + 13, 20), 1);
+    ns = 0;
+    n = sms_get(&ns, all);
+    CHECK_EQ("sms: only acknowledged so far", n == 2 && all[1] == 0x04 && !c->sl.out_n, 1);
+    ng_cell_sms_sent(c, 38);
+    n = sms_get(&ns, all);
+    CHECK_EQ("sms: then refused", n == 7 && all[3] == 0x05 && all[4] == 0x07 && all[6] == 38, 1);
+    ng_cell_sms_sent(c, 0);
+    CHECK_EQ("sms: one report", c->sl.out_n, 0);
+    c->real = 0;
+    go_idle();
+
     memset(long_text, 'x', sizeof long_text);
     long_text[NG_SMS_TEXT + 1u] = 0;
     CHECK_EQ("sms: too long", ng_cell_sms(c, "123", long_text, stamp), 0);
@@ -286,6 +308,22 @@ static void test_calls(void)
     go_idle();
     CHECK_EQ("call: over", c->call, NG_CALL_NONE);
 
+    /* Ended while the phone changes to the traffic channel. */
+    c->real = 1;
+    open_channel(service, sizeof service);
+    CHECK_EQ("call: accepted for the real network", next_l3(m), 0x21);
+    i_frame(0, 1, setup1, sizeof setup1, 1);
+    i_frame(1, 1, setup2, sizeof setup2, 0);
+    CHECK_EQ("call: too early to connect", ng_cell_connect(c), 0);
+    CHECK_EQ("call: refused", ng_cell_end(c, 63), 1);
+    CHECK_EQ("call: proceeding all the same", next_l3(m), 0x02);
+    i_frame(2, 2, setup2, 0, 0);
+    CHECK_EQ("call: the traffic channel first", next_l3(m), 0x2E);
+    take_tch();
+    CHECK_EQ("call: then the reason", next_l3(m) == 0x25 && m[7] == 0xBF, 1);
+    c->real = 0;
+    go_idle();
+
     /* Supplementary services are not there. */
     open_channel(other, sizeof other);
     CHECK_EQ("call: other services rejected", next_l3(m), 0x22);
@@ -314,6 +352,12 @@ static void test_calls(void)
     CHECK_EQ("call: release complete", next_l3(m), 0x2A);
     i_frame(5, 3, setup2, 0, 0);
     CHECK_EQ("call: then the channel's release", next_l3(m), 0x0D);
+    go_idle();
+
+    /* An international number. */
+    CHECK_EQ("call: with a +", ng_cell_call(c, "+123"), 1);
+    open_channel(paged, sizeof paged);
+    CHECK_EQ("call: international", next_l3(m) == 0x05 && m[3 + 9] == 0x91 && m[3 + 10] == 0x21 && m[3 + 11] == 0xF3, 1);
     go_idle();
 
     /* A phone that does not answer is given up. */

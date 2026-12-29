@@ -21,6 +21,7 @@
 #define NG_CELL_DLQ       4u       /* downlink frames that can wait */
 #define NG_CELL_L3Q       4u       /* messages that wait for the phone's acknowledgement */
 #define NG_CELL_DIGITS    20u      /* the longest telephone number */
+#define NG_CELL_CENTRE    12u      /* a message centre's address with its length */
 
 /* The one voice call there can be. */
 typedef enum NgCall
@@ -68,21 +69,28 @@ typedef struct NgCell
     u8 lu;          /* the location update was accepted */
     u8 unacked;     /* an I frame waits for its acknowledgement: only one may */
     u8 l3_n, l3_len[NG_CELL_L3Q];
-    u8 l3[NG_CELL_L3Q][20]; /* messages for the I frames after it */
-    u8 ul_n, ul[128];       /* the phone's message so far, sent in pieces */
-    u8 imsi_n, imsi[9];     /* whom to page: the identity of the last location update */
-    u8 call;                /* NgCall */
-    u8 call_cc;             /* the first octet of the network's messages on it */
-    u8 call_in;             /* it is for the phone */
-    u16 call_t;             /* its age: multiframes on the channel, blocks while paging */
-    char call_number[NG_CELL_DIGITS + 1u];
-    u8 sms;     /* NgSmsState */
-    u8 sms_ref; /* the last message's reference */
-    u16 sms_t;  /* paging blocks */
+    u8 l3[NG_CELL_L3Q][20];                /* messages for the I frames after it */
+    u8 ul_n, ul[128];                      /* the phone's message so far, sent in pieces */
+    u8 imsi_n, imsi[9];                    /* whom to page: the identity of the last location update */
+    u8 call;                               /* NgCall */
+    u8 call_cc;                            /* the first octet of the network's messages on it */
+    u8 real;                               /* the frontend passes calls and messages on; stays through ng_cell_start */
+    u8 call_in;                            /* it is for the phone */
+    u8 call_end;                           /* the reason, for a phone that is changing channels when the call is ended */
+    u16 call_t;                            /* its age: multiframes on the channel, blocks while paging */
+    char call_number[NG_CELL_DIGITS + 2u]; /* a + before it: international */
+    u8 sms;                                /* NgSmsState */
+    u8 sms_ref;                            /* the last message's reference */
+    u16 sms_t;                             /* paging blocks */
     u16 sms_n;
     u8 sms_pdu[NG_SMS_TPDU];
-    u32 sms_got; /* messages from the phone, and the last one */
+    u8 sms_centre[NG_CELL_CENTRE]; /* where it comes from: length, type and digits */
+    u32 sms_got;                   /* messages from the phone, and the last one */
     char sms_number[NG_SMS_DIGITS + 2u], sms_text[NG_SMS_TEXT + 1u];
+    u8 sms_out, sms_out_ti, sms_out_ref; /* with real: one from the phone waits */
+    u8 sms_submit[NG_SMS_TPDU];
+    char dtmf[NG_CELL_DIGITS]; /* keys pressed in a call, for whoever passes them on */
+    u8 dtmf_n;
     NgSmsLink sl;
     u8 dl_head, dl_n;
     u8 dl[NG_CELL_DLQ][23]; /* LAPDm frames waiting for the SDCCH */
@@ -100,7 +108,7 @@ void ng_cell_start(NgCell *c);
 /* The received level, dBm. */
 int ng_cell_level(const NgCell *c);
 
-/* Calls the phone from this number (digits, * and #; may be empty). 0 if the
+/* Calls the phone from this number (digits, * and #, a + before them or not; may be empty). 0 if the
  * number is no good, a call is on already or the phone is not registered. */
 int ng_cell_call(NgCell *c, const char *number);
 
@@ -110,6 +118,24 @@ int ng_cell_hang_up(NgCell *c);
 /* Sends the phone a text message, see ng_sms_deliver. 0 if number or text are
  * no good, one is on its way already or the phone is not registered. */
 int ng_cell_sms(NgCell *c, const char *number, const char *text, const u8 time[7]);
+
+/* The same with a message as a real network sent it: n octets of its
+ * SMS-DELIVER, and its centre's address, the length first (24.011 8.2.5.1);
+ * NULL: the cell's own. 0 also if it is none. */
+int ng_cell_sms_pdu(NgCell *c, const u8 *centre, const u8 *pdu, u32 n);
+
+/* With real set, calls and messages from the phone are not played by the cell
+ * but wait for a real network's answer. A call from the phone is then in
+ * NG_CALL_SETUP with call_in 0 until ng_cell_alert, ng_cell_connect or
+ * ng_cell_end; these return 0 when there is no such call, and the first two
+ * until it has its traffic channel. */
+int ng_cell_alert(NgCell *c);
+int ng_cell_connect(NgCell *c);
+/* As ng_cell_hang_up, with the reason (24.008 10.5.4.11). */
+int ng_cell_end(NgCell *c, u8 cause);
+/* The network has taken the message that waits (sms_out is its length, its
+ * SMS-SUBMIT is in sms_submit), cause 0, or refuses it (24.011 8.2.5.4). */
+void ng_cell_sms_sent(NgCell *c, u8 cause);
 
 /* The 23 octets of the control channel block that starts in frame fn on
  * timeslot tn; 0 if none does. To be asked once for each. */
