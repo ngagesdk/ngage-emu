@@ -85,6 +85,13 @@ What a phone may do otherwise:
 - **The other processors.** The cellular DSP, the audio DSP and the Bluetooth
   module go on running. ngboot stops the DMA channels, but nothing tells those
   chips. The phone should have no call or data connection when it starts.
+- **The card after a hang.** Linux mounts it for reading, and for writing only
+  while a file is written. If the phone goes off just then, the next start finds
+  its mark and checks the file system before it mounts it (ui/fatcheck.h, FAT16
+  and FAT32): clusters of no file are free again, a file whose chain breaks off
+  ends there, and the second table is as the first. It looks at everything first,
+  and with a broken folder, or two files in one place, it writes nothing and asks
+  for a PC [tests/test_fatcheck.c, EMU].
 - **Files.** To Symbian it is as if the battery was pulled. ngboot waits 2 s
   after its last write, but another program could be writing to C: just then.
 

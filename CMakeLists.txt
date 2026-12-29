@@ -287,7 +287,7 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_calc.c tests/test_date.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_calc.c tests/test_fatcheck.c tests/test_date.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})

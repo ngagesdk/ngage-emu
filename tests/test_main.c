@@ -65,6 +65,7 @@ int main(void)
     test_gprs();
     test_btmod();
     test_calc();
+    test_fatcheck();
     test_date();
     test_gdb();
     test_monitor();

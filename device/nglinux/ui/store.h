@@ -6,6 +6,7 @@
 #ifndef STORE_H
 #define STORE_H
 
+#include "fatcheck.h"
 #include "ng.h"
 
 #define STORE     "/card/nglinux/"
@@ -20,13 +21,64 @@ typedef struct Store
 static int store_mounted;
 static int store_broken; /* a file could not be read to its end: do not write a shorter one */
 
+static int store_check;          /* what the check of the card said, if there was one */
+static void (*store_wait)(void); /* says that the check takes some time */
+
+static int store_sector(void *with, unsigned int sector, unsigned char *b, int write_it)
+{
+    static int n;
+    int fd = *(int *)with;
+    __kernel_loff_t at;
+
+    if (++n == 200 && store_wait) { /* a card without the mark needs two */
+        store_wait();
+    }
+    if (my_syscall5(__NR__llseek, fd, sector >> 23, sector << 9, &at, SEEK_SET) < 0) {
+        return 1;
+    }
+    return (write_it ? write(fd, b, 512) : read(fd, b, 512)) != 512;
+}
+
+/* Before the card is mounted: corrects what a hang or an empty battery left. */
+static void store_repair(const char *dev)
+{
+    char b[80];
+    int log, fd = open(dev, O_RDWR | O_EXCL); /* not if it is mounted */
+
+    if (fd < 0) {
+        return;
+    }
+    store_check = fat_check(store_sector, &fd);
+    fsync(fd);
+    close(fd);
+    log = store_check ? open("/dev/kmsg", O_WRONLY) : -1;
+    if (log >= 0) {
+        snprintf(b, sizeof b, store_check > 0 ? "memory card: was not unmounted, corrected (%d)\n" : "memory card: not checked, %d\n", store_check);
+        write(log, b, strlen(b));
+        close(log);
+    }
+}
+
+static int store_is_mounted(void)
+{
+    struct stat card, root;
+
+    return !stat("/card", &card) && !stat("/", &root) && card.st_dev != root.st_dev;
+}
+
 /* The card is found some time after the start, so this is to be tried again
- * for a while. 1 once it is there. */
+ * for a while. 1 once it is there. Only the user interface checks and mounts it,
+ * other programs (STORE_WAITS) wait for that. */
 static int store_open(void)
 {
     static unsigned int seen; /* the card, but no partition so far */
     const char *dev = "/dev/mmcblk0p1";
 
+    /* Mounted, too, from before the user interface was started again */
+    store_mounted = store_mounted || store_is_mounted();
+#ifdef STORE_WAITS
+    return store_mounted;
+#endif
     if (store_mounted) {
         return 1;
     }
@@ -38,12 +90,12 @@ static int store_open(void)
             return 0;
         }
         seen = seen ? seen : ng_ms() | 1;
-        if (ng_ms() - seen < 1000) {
+        if ((int)(ng_ms() - seen) < 1000) { /* can be a ms ahead */
             return 0;
         }
     }
-    /* EBUSY: from before the user interface was started again */
-    store_mounted = !mount(dev, "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL) || errno == EBUSY;
+    store_repair(dev);
+    store_mounted = !mount(dev, "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL);
     return store_mounted;
 }
 

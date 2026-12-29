@@ -72,6 +72,17 @@ static void uptime(char *b, int max)
 
 /* --- what is kept on the memory card --- */
 
+static void frame(const char *title, const char *left, const char *right);
+static void message(const char *title, const char *s);
+
+static void card_wait(void)
+{
+    frame("Memory card", "", "");
+    ng_text(&ng_small, 8, 24, NG_W, NG_TEXT, "Linux was not shut down.");
+    ng_text(&ng_small, 8, 38, NG_W, NG_TEXT, "Checking the card ...");
+    ng_show();
+}
+
 /* Looks for the card, some times after the start, and reads what is on it. */
 static void card_look(void)
 {
@@ -82,8 +93,12 @@ static void card_look(void)
         return;
     }
     tries--;
+    store_wait = card_wait;
     if (store_open()) {
         tries = 0;
+        if (store_check == FAT_BROKEN) {
+            message("Memory card", "The card has errors. Check it on a PC.");
+        }
         set_load();
         contacts_load();
         sms_load();

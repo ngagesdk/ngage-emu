@@ -13,6 +13,7 @@
  * interface makes the file LINK_PAIR; for two minutes the phone can then be
  * found, and shows a new PIN for each try. The keys are in bt.txt on the card.
  */
+#define STORE_WAITS
 #include "store.h"
 
 #include "link.h"
