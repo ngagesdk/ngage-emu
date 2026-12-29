@@ -447,7 +447,8 @@ Only one program can have the serial port. The front-end disconnects its Modem
 tab when it starts a phone that may use a modem; a console in a terminal has to
 be ended by hand. If the port is taken, the emulator says so in its log and the
 phone runs without the modem. All this has been tried with a simulated modem and
-the phone's stock firmware, not with a real network yet.
+the phone's stock firmware. With a SIM800C on a real network, a call to the phone
+has been tried: it rang, was answered and ended by the caller.
 
 ## Network
 
