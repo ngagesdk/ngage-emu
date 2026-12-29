@@ -48,7 +48,8 @@ each game with what the game's own card had. Some commercial games run.
 Apps has Calc, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
-or Move, go to the new place and press it again, or C to leave it.
+or Move, go to the new place and press it again, or C to leave it. C alone asks
+whether to delete what is chosen.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
 red for the last one; System has the voltage, too. With a telephone Nokia's phone

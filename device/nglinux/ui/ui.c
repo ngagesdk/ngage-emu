@@ -1303,6 +1303,21 @@ static int files_delete(int unused)
     return fl_delete();
 }
 
+/* Deletes the file or folder at path, if that is meant. */
+static void files_ask_delete(const char *path)
+{
+    static List l;
+    int at = 0;
+
+    l.n = 0;
+    list_add(&l, "No, keep it");
+    list_add(&l, "Yes, delete it");
+    if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
+        strlcpy(fl.from, path, sizeof fl.from);
+        files_do("Delete", files_delete, 0);
+    }
+}
+
 /* What the left softkey offers for the file or folder at path: 1 to copy it, 2 to
  * move it, once the place is chosen. */
 static int files_options(const char *name, const char *path)
@@ -1320,13 +1335,7 @@ static int files_options(const char *name, const char *path)
     case 1:
         return 2;
     case 2:
-        l.n = at = 0;
-        list_add(&l, "No, keep it");
-        list_add(&l, "Yes, delete it");
-        if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
-            strlcpy(fl.from, path, sizeof fl.from);
-            files_do("Delete", files_delete, 0);
-        }
+        files_ask_delete(path);
         break;
     default:
         break;
@@ -1352,11 +1361,11 @@ static void files(void)
                                              : take        ? "Move here"
                                              : l.n         ? "Options"
                                                            : NULL;
-        clear_ends = take != 0;
+        clear_ends = take || card;
         i = list_run(path, &l, &at, "Open", 0);
         list_left = NULL;
         clear_ends = 0;
-        if (i == -3) { /* C: neither copy nor move */
+        if (i == -3 && (take || !l.n)) { /* C: neither copy nor move */
             take = 0;
             continue;
         }
@@ -1370,10 +1379,14 @@ static void files(void)
             take = 0;
             continue;
         }
-        if (i == -4) {
+        if (i == -4 || i == -3) {
             if (fl_name(path, at, name, sizeof name) && n + (int)strlen(name) < (int)sizeof path) {
                 strlcat(path, name, sizeof path);
-                take = files_options(l.name[at], path);
+                if (i == -3) {
+                    files_ask_delete(path);
+                } else {
+                    take = files_options(l.name[at], path);
+                }
                 strcpy(source, path);
                 path[n] = 0;
             }
