@@ -88,6 +88,8 @@ static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])
 
 #include "network.h" /* needs that */
 
+#include "vibra.h"
+
 static void known_rom(void)
 {
     if (((u32 *)EUSER)[2] != 0x100039e5) {

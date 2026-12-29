@@ -61,6 +61,10 @@ static struct module
 
 static u32 stream_new_for_games(u32 *callback);
 
+/* The library for vibration, and the model that it does nothing on: see vibra.h */
+#define VIBRA_LIBRARY 0x101fb429u
+#define NGAGE         0x101f8c19u
+
 /* The name of a file as Symbian would write it */
 static int symbian_name(u16 *to, const char *path)
 {
@@ -287,6 +291,11 @@ static u32 load_module(const char *path, int *error)
     m->header[ROM_EXPORT_LIST] = (u32)list;
     for (i = 0; i < h[E32_EXPORTS]; i++) {
         list[i] += code;
+    }
+    for (i = 0; h[E32_UID1 + 2] == VIBRA_LIBRARY && i < h[E32_TEXT]; i += 4) {
+        if (*(u32 *)(code + i) == NGAGE) {
+            *(u32 *)(code + i) = 0;
+        }
     }
     slot = (u32 *)(code + h[E32_TEXT]);
     p = (const u32 *)(file + h[E32_IMPORT_AT] + 4);

@@ -1241,7 +1241,7 @@ static struct session *session_of(struct object *o)
 static void first_profile(void)
 {
     static int looked;
-    static const char text[] = "RingType=0\r\nRingVol=7\r\nVibrAlert=0\r\nKeyVolume=2\r\nWarnTone=1\r\nMsgAlert=1\r\n";
+    static const char text[] = "RingType=0\r\nRingVol=7\r\nVibrAlert=1\r\nKeyVolume=2\r\nWarnTone=1\r\nMsgAlert=1\r\n";
     u16 wide[sizeof text];
     char path[PATH_SIZE];
     struct stat t;

@@ -18,9 +18,10 @@ enum
     STOP_TIMER,
     FREE_TIMER,
     TIME,
-    PLAY,   /* 0, stream, buffer */
-    LINK,   /* what, its words: see socket.h */
-    NETWORK /* what, its words: see network.h */
+    PLAY,    /* 0, stream, buffer */
+    LINK,    /* what, its words: see socket.h */
+    NETWORK, /* what, its words: see network.h */
+    VIBRATE  /* 1 or 0: see vibra.h */
 };
 
 #define BUFFERS 32

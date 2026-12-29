@@ -678,6 +678,9 @@ static int close_handle(u32 handle)
     return 0;
 }
 
+static int vibra_on; /* see vibra.h */
+static void vibrate(int on);
+
 static void ended(int why)
 {
     int i, n = 0;
@@ -695,6 +698,9 @@ static void ended(int why)
         if (objects[i].type == SESSION) {
             end_session(&objects[i]);
         }
+    }
+    if (vibra_on) {
+        vibrate(0);
     }
     settle();
     exit(0);
@@ -1077,6 +1083,10 @@ static void panic(const char *what, int reason)
 
 #include "link.h"
 #include "modules.h"
+
+/* See vibra.h */
+static u32 vibra_driver(void);
+static int is_vibra_driver(const u16 *file, int length);
 
 static u32 *request_status; /* where the answer to the request goes */
 
@@ -1876,6 +1886,9 @@ static u32 call(u32 *r, u32 swi)
             return link_call(r[1], (u32 *)r[2]);
         case 7:
             return net_call(r[1], (u32 *)r[2]);
+        case 8:
+            vibrate((int)r[1]);
+            return 0;
         }
         return (u32)now();
     case 0x80005c: /* how often a handle is open; more than once: a library is there already */

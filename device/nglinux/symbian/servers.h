@@ -285,6 +285,9 @@ static int load_library(u32 *info)
     if (!at) {
         at = header_of(text_of(d), length_of(d), "system/libs", &error);
     }
+    if (is_vibra_driver(text_of(d), length_of(d))) {
+        at = vibra_driver();
+    }
     if (at && at == rom_path("system/media/SoundDevice.mda")) {
         /* The media server's way to the phone's sound hardware, which is Linux'
          * here. Programs get their sound from sound.h. */

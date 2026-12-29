@@ -416,7 +416,7 @@ them]:
 
 Open:
 
-- what a phone needs on top: vibration;
+- what a phone needs on top: vibration for calls and messages;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
@@ -697,6 +697,12 @@ What games count on [EMU, unless noted]:
   SharedDataServer if the active profile allows it, and ends the game when nobody
   has said so. On Symbian the phone's own programs copy these settings
   (`100058fa.ini`) to C: when a new phone starts; `first_profile()` writes them.
+- **Vibration.** The games' library for it, `VIBRACTRL.DLL`, does nothing on an
+  N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
+  from the ROM. `vibra.h` is that driver on both, and the library no longer finds
+  the model that it leaves out. It ends each vibration after 15 s; the kernel does so
+  after 16, and when the game ends. In the emulator the values arrive in the
+  UEM's register [EMU]; no phone has vibrated with it yet.
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.

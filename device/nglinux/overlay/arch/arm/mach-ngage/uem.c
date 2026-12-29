@@ -60,6 +60,13 @@
 #define LIGHT_ON        0xc0
 #define LIGHT_OFF       0x40
 
+/* The vibration motor: its strength in the high four bits. Reading the same address
+ * gives the clock's seconds. ENOS writes this (Hw_vibra.c). */
+#define UEM_VIBRA     0x31
+#define VIBRA_ON      0x0a
+#define VIBRA_MOST    15
+#define VIBRA_LONGEST 16000 /* ms */
+
 #define ASIC_WATCHDOG 0x06 /* after the restart register */
 #define ASIC_TIME     0x28 /* as Symbian writes it, every 2.9 s */
 #define ASIC_LONGEST  0xFF /* and before it switches off */
@@ -205,6 +212,35 @@ static const struct kernel_param_ops light_ops = {
 	.get = param_get_uint,
 };
 module_param_cb(light, &light_ops, &light_seconds, 0644);
+
+static void vibra_off(struct timer_list *t)
+{
+	uem_write8(UEM_VIBRA, 0);
+}
+static DEFINE_TIMER(vibra_timer, vibra_off);
+
+/* "250 15": for how many milliseconds, how strong. "0 0" ends it. */
+static int vibrate_set(const char *text, const struct kernel_param *kp)
+{
+	unsigned int ms, strength;
+
+	if (sscanf(text, "%u %u", &ms, &strength) != 2 || ms > VIBRA_LONGEST || strength > VIBRA_MOST)
+		return -EINVAL;
+	if (!bus)
+		return -ENODEV;
+	timer_delete_sync(&vibra_timer);
+	if (!ms || !strength) {
+		vibra_off(NULL);
+		return 0;
+	}
+	uem_write8(UEM_VIBRA, strength << 4 | VIBRA_ON);
+	mod_timer(&vibra_timer, jiffies + msecs_to_jiffies(ms));
+	return 0;
+}
+static const struct kernel_param_ops vibrate_ops = {
+	.set = vibrate_set,
+};
+module_param_cb(vibrate, &vibrate_ops, NULL, 0200);
 
 /*
  * The clock. ngboot writes Symbian's date and time into the device tree, in
@@ -435,6 +471,7 @@ void ngage_note(unsigned int n, u32 value)
 
 static int uem_restart(struct sys_off_data *data)
 {
+	uem_write8(UEM_VIBRA, 0);
 	if (readl(notes + NOTE_END) == END_NONE)
 		writel(END_RESTART, notes + NOTE_END);
 	if (starts) {
@@ -450,6 +487,7 @@ static int uem_restart(struct sys_off_data *data)
 static int uem_power_off(struct sys_off_data *data)
 {
 	timer_delete(&feeder);
+	uem_write8(UEM_VIBRA, 0);
 	writel(END_POWER_OFF, notes + NOTE_END);
 	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);
 	uem_write8(UEM_WATCHDOG, 0);

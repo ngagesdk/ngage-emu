@@ -940,6 +940,12 @@ phone off; a 16-bit frame switches it off at once. From a reset an 8-bit
 write can only shorten the time; after the UEM 0x16 sequence below each one
 starts it again [HYP] (see ACCURACY.md). A phone with a full C: keeps writing it in the emulator.
 
+Register 0x11 drives the vibration motor when it is written; reading it gives the
+clock's seconds. ENOS (Hw_vibra.c, flash 0x29CA68) writes the strength, 0 to 15,
+into the high four bits and 0x0A into the low ones, and clears bit 3 to switch it
+off [ROM]. Its server for accessories makes 6 to 15 of a strength in per cent,
+100 at first.
+
 Register 0x17 sets the loudness of what the cellular DSP plays: the low four
 bits are 15 less the volume, 2 at Symbian's volume 9 and 13 at volume 1 [ROM,
 EMU]. The DSP gets the volume, too, and does not use it for this. [HYP] 3 dB a
