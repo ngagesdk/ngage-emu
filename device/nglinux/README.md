@@ -101,7 +101,8 @@ English is. The words stay on the card and are read only while something is writ
 What you wrote is in `words/en.txt` beside them, also parts of messages; delete the
 file to forget it. Names and passwords for servers are not kept there.
 
-Settings also has how long the light stays on (3 seconds while the keys are
+A key turns the light on, and so does a charger when it is plugged in.
+Settings has how long it stays on (3 seconds while the keys are
 locked), and with a telephone (below) the
 ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono

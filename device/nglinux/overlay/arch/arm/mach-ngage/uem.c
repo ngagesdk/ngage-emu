@@ -6,7 +6,8 @@
  * Restart is the UPP_WD2's own, power off a watchdog time of zero.
  *
  * The UEM also has the light: a key turns it on, or a write to
- * /sys/module/uem/parameters/light, which takes the seconds it stays on. And it
+ * /sys/module/uem/parameters/light, which takes the seconds it stays on. So does
+ * a charger when it is plugged in. And it
  * has a clock, and it measures the battery.
  *
  * The on-chip RAM outlives a restart, so how long the system has run and how
@@ -304,6 +305,26 @@ static const struct kernel_param_ops charger_ops = {
 module_param_cb(charger, &charger_ops, NULL, 0444);
 
 /*
+ * One that is plugged in turns the light on. This looks every second, as the
+ * event for it is ENOS's. Gone is only what was not there twice, so that a bad
+ * contact does not keep the light on.
+ */
+static void charger_look(struct timer_list *t)
+{
+	static unsigned int gone;
+
+	if (!(ngage_bus_read(UEM_STATES) & CHARGER_THERE)) {
+		gone++;
+	} else {
+		if (gone > 1)
+			ngage_light();
+		gone = 0;
+	}
+	mod_timer(t, jiffies + HZ);
+}
+static DEFINE_TIMER(charger_timer, charger_look);
+
+/*
  * The IMEI: 14 digits in 8 bytes, the low half of the first and the high half of
  * the last are none (docs/ACCURACY.md); the 15th follows from the others.
  */
@@ -498,6 +519,7 @@ static int uem_probe(struct platform_device *pdev)
 	clock_init();
 	feed(&feeder);
 	ngage_light();
+	charger_look(&charger_timer);
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_DEFAULT,
 	                              uem_restart, NULL);
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_DEFAULT,
