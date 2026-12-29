@@ -87,7 +87,7 @@ static void pk_block(const PkKey *k, unsigned int *l, unsigned int *r, int decry
 static void pk_key(PkKey *k, const char *imei, const unsigned char *salt)
 {
     unsigned char text[PK_IMEI + PK_SALT];
-    unsigned int l = 0, r = 0, *w = k->p;
+    unsigned int l = 0, r = 0;
     int n = (int)strlen(imei), i, j, at = 0;
 
     n = n > PK_IMEI ? PK_IMEI : n;
@@ -104,13 +104,15 @@ static void pk_key(PkKey *k, const char *imei, const unsigned char *salt)
         }
         k->p[i] ^= v;
     }
-    for (i = 0; i < 18 + 4 * 256; i += 2) {
-        if (i == 18) {
-            w = k->s[0] - 18;
-        }
+    for (i = 0; i < 18; i += 2) {
         pk_block(k, &l, &r, 0);
-        w[i] = l;
-        w[i + 1] = r;
+        k->p[i] = l;
+        k->p[i + 1] = r;
+    }
+    for (i = 0; i < 4 * 256; i += 2) {
+        pk_block(k, &l, &r, 0);
+        k->s[i / 256][i % 256] = l;
+        k->s[i / 256][i % 256 + 1] = r;
     }
 }
 
