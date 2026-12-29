@@ -4,9 +4,9 @@ Runs Linux with a user interface of its own on a Nokia N-Gage (NEM-4) from
 its memory card, in place of Symbian. Nothing in the phone's own memory is
 changed: without the card it is as it was.
 
-**It is an experiment.** On a phone it finds the network and receives text
-messages. Calls, sending and sound have been tried in the emulator only, so do
-not rely on it, least of all for an emergency call: with a SIM card that waits
+**It is an experiment.** On a phone it finds the network, receives text messages
+and takes calls, with speech. Calling somebody and sending messages have been
+tried in the emulator only, so do not rely on it, least of all for an emergency call: with a SIM card that waits
 for its PIN there is none. The
 battery runs down faster than in Symbian. Date and time are Symbian's, and
 Settings can change them for Linux.

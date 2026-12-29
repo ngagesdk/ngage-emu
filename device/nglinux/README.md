@@ -224,8 +224,8 @@ Contacts show with their names in calls and messages, also if one of the two
 numbers has the country's code and the other a 0. Up or down chooses one where
 a number is asked for, and `*` in a message adds its sender.
 
-On a NEM-4 it finds the network and receives messages; calls, sending and sound have
-been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`
+On a NEM-4 it finds the network, receives messages and takes calls, with speech.
+Calling somebody and sending messages have been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`
 has it. The emulator's packages have the version without, which needs no firmware.
 
 It knows firmware V4.03 of the NEM-4 only, takes 1 MB of memory, and Linux has

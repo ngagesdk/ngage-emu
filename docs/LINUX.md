@@ -4,12 +4,13 @@ The goal is to replace Symbian with a Linux system that you can use as your
 everyday phone, with programs, and without flashing it if possible. The memory card, with Symbian as the boot loader,
 does that; Linux in the flash, from power-on, is the other way and stays open.
 
-State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
+State on 2026-12-29: **Linux 6.18.71 runs in the emulator**, started from the
 memory card by device/ngboot, with the port in device/nglinux. The processor is
 one that Linux already supports, there is enough memory for a small system, and
 the way in writes nothing to the phone's flash. It has a user interface of its
-own. Calls are the big open part: "Calls: ENOS beside Linux" below. **It also
-runs on a phone**, a NEM-4: "Linux on a phone" below.
+own. **It also runs on a phone**, a NEM-4: "Linux on a phone" below. There it
+finds the network, receives text messages and takes calls, with speech: "Calls:
+ENOS beside Linux" below.
 
 Tags: [EMU] seen in the emulator, [DEV] measured on a phone, [SRC] read in
 Linux' source, [HYP] an assumption.
@@ -361,7 +362,9 @@ four, contents:
 
 The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
 network and signal, dials, takes calls, also while a program runs, and has text
-messages and contacts, which it keeps on the memory card.
+messages and contacts, which it keeps on the memory card. On a NEM-4 with a SIM
+card it registered, a text message arrived, and a call from another phone could be
+taken and spoken in [DEV]. Calling and sending from there are untried.
 
 **Sound** [EMU]. While a program is late with its samples the DSP gets silence.
 Without an answer it repeats what it had. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
