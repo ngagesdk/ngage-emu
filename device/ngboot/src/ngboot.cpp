@@ -82,7 +82,7 @@ static TInt WriteFile(const TDesC &aPath, const TDesC8 &aData)
 }
 
 // Writes the driver to the card with the request patched in.
-static TInt WriteDriver(TUint32 aChunk, TUint32 aPages)
+static TInt WriteDriver(TUint32 aChunk, TUint32 aPages, TUint32 aFlags)
 {
     HBufC8 *ldd = HBufC8::New(sizeof ngboot_ldd);
     if (!ldd) {
@@ -103,7 +103,7 @@ static TInt WriteDriver(TUint32 aChunk, TUint32 aPages)
     }
     Wr32(d + slot + 4, aChunk);
     Wr32(d + slot + 8, aPages);
-    Wr32(d + slot + 12, KFlags);
+    Wr32(d + slot + 12, aFlags);
     for (o = codeOff; o + 4 <= codeOff + codeSize; o += 4) { // iCheckSumCode: sum of the code's words
         sum += Rd32(d + o);
     }
@@ -129,6 +129,18 @@ static void PutTime(TUint8 *aImage, TInt aSize)
             return;
         }
     }
+}
+
+// Where the image has a place for the note of the system before, for ngboot_k.c.
+static TUint32 FindNote(const TUint8 *aImage, TInt aSize)
+{
+    const TInt need = 4 + 4 * NGBOOT_NOTE_WORDS;
+    for (TInt o = Max(0, aSize - (TInt)NGBOOT_TIME_IN) & ~3; o + need <= aSize; o += 4) {
+        if (Rd32(aImage + o) == NGBOOT_NOTE_MARK && !Rd32(aImage + o + 4)) {
+            return (TUint32)(o + 4) << 2;
+        }
+    }
+    return 0;
 }
 
 static TInt Run()
@@ -166,7 +178,7 @@ static TInt Run()
         r = WriteFile(KDllFile, TPtrC8(ngboot_dll, sizeof ngboot_dll));
     }
     if (r == KErrNone) {
-        r = WriteDriver((TUint32)c.Base(), pages);
+        r = WriteDriver((TUint32)c.Base(), pages, KFlags | FindNote(c.Base(), size));
     }
     if (r != KErrNone) {
         Log(_L8("preparing: %d"), r);

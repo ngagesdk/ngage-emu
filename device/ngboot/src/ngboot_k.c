@@ -29,6 +29,7 @@ typedef volatile unsigned int vu32;
  * end, repeated, at +160 or before. */
 #define ONCHIP_VA  0x580042A0u
 #define ONCHIP_PA  0x0C0042A0u
+#define NOTE_VA    0x58004300u
 #define LEVEL1_VA  0x41000000u /* the level 1 table [DEV: docs/HARDWARE.md] */
 #define DMA_VA     0x58120300u
 #define DMA_STEP   0x40u
@@ -166,7 +167,7 @@ static int key_held(void)
 void *ngboot_kernel(const volatile NgBootRequest *req)
 {
     vu32 *l1 = (vu32 *)LEVEL1_VA, *to = (vu32 *)ONCHIP_VA;
-    u32 chunk = req->chunk, pages = req->pages, ttb, i, cpsr;
+    u32 chunk = req->chunk, pages = req->pages, note_at = NGBOOT_NOTE_AT(req->flags), ttb, i, cpsr;
 
     if (req->magic != NGBOOT_SLOT_MAGIC || !pages || pages > NGBOOT_MAX_PAGES || (chunk & (NGBOOT_PAGE - 1u))) {
         return 0;
@@ -183,7 +184,9 @@ void *ngboot_kernel(const volatile NgBootRequest *req)
         }
     }
     /* No way back from here. */
-    __asm__ volatile("msr cpsr_c, #0xD3"); /* supervisor, IRQ and FIQ off; no stack use follows */
+    /* Supervisor, IRQ and FIQ off; no stack use follows. The mode before may be
+     * another one, with an lr of its own, so nothing may be kept in that. */
+    __asm__ volatile("msr cpsr_c, #0xD3" : : : "lr");
     __asm__ volatile("mcr p15, 0, %0, c3, c0, 0" : : "r"(0xFFFFFFFFu));
     __asm__ volatile("mrc p15, 0, %0, c2, c0, 0" : "=r"(ttb));
     for (i = 0; i < INTC_COUNT; i++) {
@@ -193,6 +196,12 @@ void *ngboot_kernel(const volatile NgBootRequest *req)
         vu32 *ch = (vu32 *)(DMA_VA + i * DMA_STEP);
         ch[2] = 0; /* stop */
         ch[1] = 0; /* off */
+    }
+    if (note_at) {
+        vu32 *note = (vu32 *)(chunk + note_at);
+        for (i = 0; i < NGBOOT_NOTE_WORDS; i++) {
+            note[i] = ((vu32 *)NOTE_VA)[i];
+        }
     }
     WATCHDOG = 0x28; /* the image has the whole time to take over the feeding */
     for (i = 0; ngboot_tramp + i < ngboot_tramp_end; i++) {

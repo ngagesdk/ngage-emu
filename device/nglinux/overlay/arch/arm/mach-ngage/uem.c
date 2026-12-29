@@ -89,6 +89,7 @@
 #define NOTE_REGS	0x48	/* r0 to r15, cpsr; of the program at a panic */
 #define NOTE_CALLS	0x8c	/* code addresses on its stack, the last first */
 #define NOTE_SIZE	0x100
+#define LAST_SIZE	(48 * 4)	/* what ngboot saves of it */
 
 static void __iomem *bus, *reset, *reason, *starts, *notes;	/* notes: once cleared */
 static DEFINE_SPINLOCK(bus_lock);
@@ -371,6 +372,42 @@ static int uem_power_off(struct sys_off_data *data)
 	return NOTIFY_DONE;
 }
 
+/*
+ * Tells in the log how Linux ended last time, unless the phone was off since:
+ * a phone in use has nothing else that could show it. ngboot saves the note into
+ * the device tree, as its code goes over the place in the on-chip RAM.
+ */
+static void last_end(void)
+{
+	static const char *const ends[] = { "unknown, maybe a watchdog", "restart", "switched off", "panic" };
+	char text[TEXT_SIZE + 1];
+	u32 old[LAST_SIZE / 4], end;
+	const void *saved;
+	int i;
+
+	saved = of_get_property(of_chosen, "nokia,last-end", &i);
+	if (!saved || i < 4 + LAST_SIZE)
+		return;
+	memcpy(old, saved + 4, LAST_SIZE);	/* after ngboot's mark */
+	end = old[NOTE_END / 4];
+	if (old[NOTE_MARK / 4] != 0x584c474e || end > END_PANIC)
+		return;
+	pr_notice("last end: %s after %u s\n", ends[end], old[NOTE_SECONDS / 4]);
+	if (end == END_RESTART || end == END_POWER_OFF)
+		return;
+	memcpy(text, &old[NOTE_TEXT / 4], TEXT_SIZE);
+	text[TEXT_SIZE] = 0;
+	for (i = 0; text[i]; i++)
+		if (text[i] < ' ' || text[i] > '~')
+			text[i] = '?';
+	pr_notice("last end: \"%s\" fault %x at %x\n", text, old[NOTE_FAULT / 4],
+		  old[NOTE_FAULT / 4 + 1]);
+	pr_notice("last end: pc %x lr %x sp %x cpsr %x\n", old[NOTE_REGS / 4 + 15],
+		  old[NOTE_REGS / 4 + 14], old[NOTE_REGS / 4 + 13], old[NOTE_REGS / 4 + 16]);
+	for (i = NOTE_CALLS / 4; i < NOTE_CALLS / 4 + 12; i += 4)
+		pr_notice("last end: %x %x %x %x\n", old[i], old[i + 1], old[i + 2], old[i + 3]);
+}
+
 static int uem_probe(struct platform_device *pdev)
 {
 	void __iomem *ram;
@@ -388,6 +425,7 @@ static int uem_probe(struct platform_device *pdev)
 	if (IS_ERR(ram))
 		return PTR_ERR(ram);
 	starts = devm_ioremap(&pdev->dev, STARTS, 0x10);
+	last_end();
 	memset_io(ram, 0, NOTE_SIZE);
 	notes = ram;
 	writel(0x584c474e, notes + NOTE_MARK);
