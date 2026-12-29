@@ -619,7 +619,17 @@ samples:
 Linux finds the values on the right after the takeover. While the DSP sleeps
 its memory (0x0C010100) keeps nothing that is written, and the DPLL does not
 lock. Nothing tried brings it back, but it can be stopped and started anew: see
-"Stop, clock and memory" at the cellular DSP. The emulator's DSP never sleeps.
+"Stop, clock and memory" at the cellular DSP.
+
+The DSP's program has two ways to idle [IMG, EMU: its own code, traced while it
+ran]. Between tasks it executes `IDLE` with 0x000B in the idle configuration
+register (port 1): processor, DMA and peripherals stop, the clock runs on. For the
+deep sleep (code at byte address 0x01BDE2) it saves and masks its interrupts,
+writes 0x001F, which stops the clock generator, too, and after waking waits
+0x1965 turns for the clock. In the emulator, with a network, it goes there once,
+0.2 s long during the start, and then only idles, some 8000 times a second. [HYP] The
+phone above was in its offline profile, so its DSP had nothing to stay awake for.
+The emulator does not stop the DPLL then.
 
 The other words, awake: +120004 `0x0001367F`, +120008 `0x0101367F`, +12000C
 `0x0001267F`, +120010 to +12001C `0x2A118480`, +120024 1, +120028 and +12002C

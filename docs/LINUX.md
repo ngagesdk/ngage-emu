@@ -567,8 +567,8 @@ screen works [ROM, DEV]:
 
 ### Commercial games
 
-Tried with V4.03, in the version of Linux without the telephone, in the emulator
-only [EMU]:
+Tried with V4.03, in the emulator only [EMU], FIFA 2005 and Tony Hawk's Pro Skater
+in the version with the telephone and sound as well:
 
 | Game | On Linux |
 |---|---|
