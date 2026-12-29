@@ -103,7 +103,7 @@ static struct running
     struct sigcontext_arm
     {
         u32 trap_no, error_code, oldmask, r[16], cpsr, fault;
-    } context;
+    } context, before; /* before: an exception that another thread raised */
     u16 category[16];
     u32 trap[TRAPS];
     struct
@@ -1047,6 +1047,9 @@ static u32 category(u32 c)
                                      : 0x56;
 }
 
+/* What a program has added to the clock: Linux keeps its own. */
+static u64 clock_added;
+
 /* Microseconds since the year 0, as Symbian counts them */
 #define YEAR_1970 0x00dcddb30f2f8000ull
 static u64 utc(void)
@@ -1054,7 +1057,7 @@ static u64 utc(void)
     struct timeval t;
     gettimeofday(&t, 0);
     /* It goes on with each tick only. */
-    return YEAR_1970 + (u64)t.tv_sec * 1000000 + (u32)t.tv_usec / 15625 * 15625;
+    return clock_added + YEAR_1970 + (u64)t.tv_sec * 1000000 + (u32)t.tv_usec / 15625 * 15625;
 }
 
 static void panic(const char *what, int reason)
@@ -1082,6 +1085,52 @@ static u32 *request_status; /* where the answer to the request goes */
 #include "locale.h"
 
 #include "phone.h"
+
+/* TExcType and the bits of KException.. for each: whether the thread wants to
+ * know of it by itself */
+static int is_handled(const struct object *t, u32 type)
+{
+    static const u8 kinds[] = { 0x10, 0x20, 0x40, 0x40, 0x20, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+                                0x10, 8, 8, 8, 8, 8, 8, 8, 1, 2, 4 };
+    return t->handler && type < sizeof kinds && (t->handles & kinds[type]);
+}
+
+/* Where a thread goes on with its handler, and then where it was: see c000ff */
+extern void raised(void);
+asm(".arm\nraised:\n mov lr,pc\n bx r1\n ldr r12,=0xc000ff\n bl entered\n.ltorg\n");
+
+/* RThread::RaiseException */
+static u32 raise_in(struct object *t, u32 type)
+{
+    struct sigcontext_arm *c = &t->run->context;
+    if (t == current) {
+        return (u32)-2; /* EUSER calls the handler */
+    }
+    if (t->exit != EXIT_PENDING) {
+        return 0;
+    }
+    if (!is_handled(t, type)) {
+        static const u16 what[] = { 'K', 'E', 'R', 'N', '-', 'E', 'X', 'E', 'C' };
+        end_thread(t, EXIT_PANIC, 3, what, 9);
+        return 0;
+    }
+    if (!t->whole) { /* in a call: its registers are on its stack, see go_on */
+        const u32 *kept = (const u32 *)t->sp;
+        memcpy(c->r, kept, 13 * 4);
+        c->r[13] = t->sp + 14 * 4;
+        c->r[14] = c->r[15] = kept[13];
+        c->cpsr = kept[13] & 1 ? 0x30 : 0x10;
+        c->r[15] &= ~1u;
+        t->whole = 1;
+    }
+    t->run->before = *c;
+    c->r[0] = type;
+    c->r[1] = t->handler;
+    c->r[13] = (c->r[13] - 64) & ~7u;
+    c->r[15] = (u32)raised;
+    c->cpsr = 0x10;
+    return 0;
+}
 
 static int thread_request(u32 number, struct object *t, u32 *a);
 static int keep(u32 owner, u32 size);
@@ -1481,6 +1530,15 @@ static u32 call(u32 *r, u32 swi)
     case 0x8000cb: /* when to warn of too little memory */
     case 0x25:     /* none of the special kinds */
     case 0x3a:
+    case 0x71: /* the time until the phone locks its keys */
+    case 0x8b: /* no debugger */
+    case 0x8c:
+    case 0x93:
+    case 0xbd:
+    case 0xc00069: /* the country's ways stay as the phone has them */
+    case 0xc0006a:
+    case 0xc00089: /* a beep */
+    case 0x8000ae:
     case 0xc00039:
     case 0xc0003b:
     case 0xc00024:
@@ -1542,6 +1600,12 @@ static u32 call(u32 *r, u32 swi)
         return 0;
     case 0xc00047:
         stop_timer(&o->timer, E_CANCEL);
+        return 0;
+    case 0xc000c1: /* when nobody has pressed a key for some time: never, as c2 says */
+        o = object(r[2], TIMER);
+        if (o) {
+            start_timer(&o->timer, now() + 86400000000ull, (u32 *)r[0]);
+        }
         return 0;
     case 0xc00048:
     case 0xc00049:
@@ -1648,6 +1712,13 @@ static u32 call(u32 *r, u32 swi)
         u64 t, is = utc();
         memcpy(&t, (void *)r[0], 8);
         start_timer(&current->timer, after(t > is ? (t - is > 0x7fffffff ? 0x7fffffff : (u32)(t - is)) : 0), (u32 *)r[1]);
+        return 0;
+    }
+    case 0xc0006f: /* User::SetHomeTime */
+    {
+        u64 t;
+        memcpy(&t, (void *)r[0], 8);
+        clock_added += t - utc();
         return 0;
     }
     case 0xbe: /* Math::Random */
@@ -1966,6 +2037,20 @@ static u32 call(u32 *r, u32 swi)
         }
         o->handler = r[0];
         o->handles = r[1];
+        return 0;
+    case 0xc000a1:
+    case 0x8000a2: /* RThread::IsExceptionHandled */
+        o = object(r[1], THREAD);
+        if (!o) {
+            return swi == 0xc000a1 ? (u32)E_BAD_HANDLE : 0;
+        }
+        return swi == 0xc000a1 ? raise_in(o, r[0]) : (u32)is_handled(o, r[0]);
+    case 0x80009e: /* RThread::ExceptionHandler */
+        o = object(r[0], THREAD);
+        return o ? o->handler : 0;
+    case 0xc000ff: /* not Symbian's: the handler of raise_in() has returned */
+        current->run->context = current->run->before;
+        current->whole = 1;
         return 0;
     case 0xc000a0:
         o = object(r[2], THREAD);

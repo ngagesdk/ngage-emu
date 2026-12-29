@@ -531,7 +531,7 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 Can Linux run them? Yes: programs with threads, files, pictures, text and keys
 do, among them games made with SDL, with their sound, in the emulator only
-[DEV]. So do three of the four commercial games tried, which use Symbian's user
+[DEV]. So do most of the commercial games tried, which use Symbian's user
 interface; see "Commercial games" below.
 
 A program consists of its own code and calls into Symbian's libraries, which are
@@ -621,6 +621,7 @@ in the version with the telephone and sound as well:
 | Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
 | Tony Hawk's Pro Skater | menus and a level |
 | Glimmerati | menus and the race of its demo |
+| Habbo Islands | menus, saves its profile, its first mission starts |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
 Skater seemed to stand still with its loading bar full (it needs one to three
@@ -680,6 +681,12 @@ What games count on [EMU, unless noted]:
 - **A card that is read-only.** On Symbian an ECP game's card cannot be written:
   opening for write, creating, deleting and renaming give -21, removing what is
   not there gives -1. For a folder with such a game `files.h` answers the same.
+- **Calls that nobody had made before.** `User::SetHomeTime` ended Habbo Islands at
+  its start, `RThread::RaiseException` a little later. The time that a game sets
+  is its own now, Linux keeps its clock. For an exception in the thread itself
+  the kernel only says -2, and EUSER calls the handler [ROM]; in another thread
+  `raise_in()` calls it and lets the thread go on where it was. Still missing are
+  calls for drivers, for debuggers and about how much memory a thread has.
 - **Internet connections.** Glimmerati looks for them at its start. The first
   attempt to connect to SocketServer has to fail with -1, then the game starts
   `c32exe.exe`. That reads the access points from `Cdbv2.dat`, which `commdb.dll`
