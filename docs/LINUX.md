@@ -730,6 +730,15 @@ the first change, so some of a game's were shown twice and others never. The
 status bar that Symbian's framework draws before a game does anything stays
 hidden until something is drawn below it.
 
+The display's DMA reads the screen's memory itself, as on Symbian. Before, `lcd.c`
+sent a copy, and the framebuffer's code locked the 18 pages again after each picture,
+which gave 18 faults for the next one: 9% of the time in all. A program that says when
+its pictures are ready now gets the memory at offset 0x100000 of `/dev/fb0`, which is
+never locked; when it has said nothing for 0.3 s it gets the other one back. One
+signal waits in `epoc` for ever, because this kernel (SLUB_TINY) else takes and frees
+a page for each of the 100 a second. Tony Hawk's level has 10 to 13 pictures per
+second with this, before 9 to 10, its menu 18 instead of 14 to 15 [EMU].
+
 Linux is still slower than Symbian: Glimmerati's intro has 9 pictures per second
 and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. FIFA 2005's
 clock is right: a half of 2 minutes takes about that long [EMU]. It goes by the time
@@ -738,7 +747,7 @@ MHz, 23.4 with 16 pictures at 156, where 22.5 are due.
 
 The menu can run games at 130 or 156 MHz (`speed.c`), with the bus still at 26 MHz so
 that nothing else has to know (PULSE.md, presets 10 and 15). Tony Hawk's level
-then has 12 pictures per second at 130 MHz and 9 at 104 [EMU]. Not tried on a
+then has 19 pictures per second at 156 MHz [EMU]. Not tried on a
 phone with a game or with the memory card in use.
 
 Seen on Symbian on the way [DEV]: a mutex is not recursive, a second `Wait` by

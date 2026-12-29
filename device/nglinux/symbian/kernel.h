@@ -2004,6 +2004,7 @@ static void next(void)
         settle();
         time = now();
         if (at > time) {
+            still_ready();
             switch_to(current);
             wait_for_keys(at - time > 1000000 ? 1000000 : (u32)(at - time));
             since = (u32)now(); /* nobody's time */
@@ -2019,7 +2020,7 @@ static void next(void)
  * same of the thread that goes on. */
 u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
 {
-    static u32 calls_made;
+    static u32 calls_made, plain_calls;
     static u64 keys_read, link_looked;
     struct object *t = current;
     u32 r0;
@@ -2040,6 +2041,9 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     if (link_waits() && now() - link_looked > LINK_TIME) {
         link_looked = now();
         link_look();
+    }
+    if (display.plain && !(++plain_calls & 63)) {
+        still_ready();
     }
     if (display.hidden && display.at && now() - display.looked > 100000) {
         look_at_screen(); /* some draw without a word */
@@ -2164,6 +2168,7 @@ static void on_signal(int n, void *info, struct context_arm *u)
 static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_max)
 {
     static u32 signal_stack[4096] __attribute__((aligned(8)));
+    static const u32 blocked[2] = { 0, 1u << (40 - 33) };
     static const int signals[] = { SIGPROF, SIGALRM, SIGCONT, SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE };
     struct
     {
@@ -2212,6 +2217,10 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
     for (i = 0; i < sizeof signals / sizeof signals[0]; i++) {
         my_syscall4(__NR_rt_sigaction, signals[i], &action, 0, 8);
     }
+    /* This kernel, made for little memory, takes and frees a page for each signal,
+     * unless one waits already. So one does: nobody ever lets it in. */
+    my_syscall4(__NR_rt_sigprocmask, 0, blocked, 0, 8);
+    my_syscall2(__NR_kill, getpid(), 40);
     my_syscall3(__NR_setitimer, 2, &tick, 0); /* ITIMER_PROF */
     my_syscall2(__NR_kill, getpid(), SIGUSR1);
 }

@@ -244,12 +244,23 @@ static struct
     u32 at;
     int device, hidden;
     int counts; /* pictures a second are to be shown */
-    u64 looked;
+    int plain;  /* the memory is mapped as it is: lcd.c sees only pictures it is told of */
+    u64 looked, ready;
 } display;
 
-static void show_screen(void)
+static void show_screen(int plain)
 {
-    map(display.at, SCREEN_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, display.device, 0);
+    display.plain = plain;
+    map(display.at, SCREEN_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, display.device, plain ? 0x100000 : 0);
+}
+
+/* A program that has stopped saying when a picture is ready may draw on */
+static void still_ready(void)
+{
+    if (display.plain && now() - display.ready > 300000) {
+        show_screen(0);
+        ioctl(display.device, _IO('N', 1), 0);
+    }
 }
 
 /* An .app is given a screen with a status bar by Symbian's application framework,
@@ -270,7 +281,7 @@ static void look_at_screen(void)
             memcpy(line, (u16 *)display.at + y * WIDTH, sizeof line);
             write(display.device, line, sizeof line);
         }
-        show_screen();
+        show_screen(0);
     }
 }
 
@@ -298,7 +309,7 @@ static u32 screen(void)
         display.counts = counts_pictures();
         display.hidden = with_interface;
         if (!display.hidden) {
-            show_screen();
+            show_screen(0);
         }
     }
     return display.at - 32;
@@ -339,6 +350,10 @@ static void picture_ready(void)
         if (display.counts) {
             count_picture();
         }
+        if (!display.plain && now() - display.ready < 200000) { /* one after the other */
+            show_screen(1);
+        }
+        display.ready = now();
         ioctl(display.device, _IO('N', 1), 0); /* FBIO_NGAGE_READY of lcd.c */
     }
 }

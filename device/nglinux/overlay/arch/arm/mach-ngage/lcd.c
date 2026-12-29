@@ -2,8 +2,8 @@
 /*
  * The NEM-4's display, 176 x 208 with 4 bits a color, as the phone's own
  * software left it: switched on. The panel has its own memory; what changed
- * in the frame buffer is sent as whole pictures, at most 30 a second, from a
- * copy, by DMA channel 1 as on Symbian.
+ * in the frame buffer is sent as whole pictures, at most 30 a second, by DMA
+ * channel 1 as on Symbian.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -12,7 +12,7 @@
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
-#include <linux/vmalloc.h>
+#include <linux/mm.h>
 #include <asm/cacheflush.h>
 
 #include "notes.h"
@@ -54,8 +54,8 @@ static void __iomem *lcd;
 static u32 pictures, timeouts;
 static void __iomem *dma, *dma_config;
 static phys_addr_t port;
-static u32 *copy;
-static dma_addr_t copy_dma;
+static u32 *picture;
+static dma_addr_t picture_dma;
 static bool no_dma;
 
 static void lcd_put(u32 v)
@@ -112,7 +112,7 @@ static bool lcd_dma(void)
 	writel(DMA_REQUEST << 4 * DMA_CHANNEL, dma_config + DMA_SET);
 	writel(1, dma + 0x04);
 	writel(0, dma + 0x08);
-	writel(copy_dma, dma + 0x14);
+	writel(picture_dma, dma + 0x14);
 	writel(4, dma + 0x18);
 	writel(0x20, dma + 0x1c);
 	writel(port + DATA, dma + 0x20);
@@ -137,11 +137,10 @@ static void lcd_update(struct fb_info *info)
 {
 	int i;
 
-	memcpy(copy, info->screen_buffer, BYTES);
-	/* A program has the picture at another address: what the cache keeps
-	 * under this one would hide its next drawing. */
-	__cpuc_flush_dcache_area(info->screen_buffer, BYTES);
-	dma_sync_single_for_device(info->device, copy_dma, BYTES, DMA_TO_DEVICE);
+	/* All of the 8 KB: a program has the picture at another address, whose
+	 * lines have to get to the memory, and what the cache keeps under this
+	 * one would hide its next drawing. */
+	flush_cache_all();
 
 	lcd_range(COLUMNS, 0x0b100002);
 	lcd_range(PAGES, HEIGHT << 20);
@@ -149,7 +148,7 @@ static void lcd_update(struct fb_info *info)
 	writel(PICTURE, lcd + CONFIG);
 	if (no_dma) {
 		for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
-			lcd_put(copy[i]);
+			lcd_put(picture[i]);
 	} else if (!lcd_dma()) {
 		dev_warn(info->device, "no DMA to the display\n");
 		timeouts++;
@@ -195,6 +194,21 @@ static int lcd_ioctl(struct fb_info *info, unsigned int request, unsigned long v
 	return 0;
 }
 
+/* A program that says so gets the memory as it is, at this offset: without a
+ * fault for each page of each picture. */
+#define PLAIN		(0x100000 >> PAGE_SHIFT)
+
+static int lcd_mmap(struct fb_info *info, struct vm_area_struct *vma)
+{
+	unsigned long size = vma->vm_end - vma->vm_start;
+
+	if (vma->vm_pgoff != PLAIN)
+		return fb_deferred_io_mmap(info, vma);
+	if (size > PAGE_ALIGN(BYTES))
+		return -EINVAL;
+	return remap_pfn_range(vma, vma->vm_start, __phys_to_pfn(__pa(picture)), size, vma->vm_page_prot);
+}
+
 static struct fb_deferred_io lcd_defio = {
 	.delay		= HZ / 30,
 	.deferred_io	= lcd_deferred,
@@ -223,7 +237,9 @@ static int lcd_setcolreg(unsigned int n, unsigned int r, unsigned int g, unsigne
 
 static const struct fb_ops lcd_ops = {
 	.owner		= THIS_MODULE,
-	FB_DEFAULT_DEFERRED_OPS(lcd),
+	__FB_DEFAULT_DEFERRED_OPS_RDWR(lcd),
+	__FB_DEFAULT_DEFERRED_OPS_DRAW(lcd),
+	.fb_mmap	= lcd_mmap,
 	.fb_setcolreg	= lcd_setcolreg,
 	.fb_ioctl	= lcd_ioctl,
 };
@@ -247,12 +263,12 @@ static int lcd_probe(struct platform_device *pdev)
 	dma_config = res ? devm_ioremap(&pdev->dev, res->start, resource_size(res)) : NULL;
 	if (!dma_config)
 		return -ENOMEM;
-	copy = alloc_pages_exact(BYTES, GFP_KERNEL);
-	if (!copy)
+	picture = alloc_pages_exact(PAGE_ALIGN(BYTES), GFP_KERNEL | __GFP_ZERO);
+	if (!picture)
 		return -ENOMEM;
-	copy_dma = dma_map_single(&pdev->dev, copy, BYTES, DMA_TO_DEVICE);
-	if (dma_mapping_error(&pdev->dev, copy_dma)) {
-		free_pages_exact(copy, BYTES);
+	picture_dma = dma_map_single(&pdev->dev, picture, BYTES, DMA_TO_DEVICE);
+	if (dma_mapping_error(&pdev->dev, picture_dma)) {
+		free_pages_exact(picture, PAGE_ALIGN(BYTES));
 		return -ENOMEM;
 	}
 	pins = devm_platform_ioremap_resource(pdev, 1);
@@ -265,16 +281,13 @@ static int lcd_probe(struct platform_device *pdev)
 	if (!info)
 		return -ENOMEM;
 	info->pseudo_palette = info->par;
-	info->screen_buffer = vzalloc(PAGE_ALIGN(BYTES));
-	if (!info->screen_buffer) {
-		framebuffer_release(info);
-		return -ENOMEM;
-	}
+	info->screen_buffer = (char *)picture;
 	info->screen_size = BYTES;
 	info->flags = FBINFO_VIRTFB;
 	info->fbops = &lcd_ops;
 	info->fbdefio = &lcd_defio;
 	strscpy(info->fix.id, "ngage", sizeof(info->fix.id));
+	info->fix.smem_start = __pa(picture);
 	info->fix.smem_len = PAGE_ALIGN(BYTES);
 	info->fix.type = FB_TYPE_PACKED_PIXELS;
 	info->fix.visual = FB_VISUAL_TRUECOLOR;
@@ -294,7 +307,6 @@ static int lcd_probe(struct platform_device *pdev)
 	r = register_framebuffer(info);
 	if (r) {
 		fb_deferred_io_cleanup(info);
-		vfree(info->screen_buffer);
 		framebuffer_release(info);
 	}
 	return r;
