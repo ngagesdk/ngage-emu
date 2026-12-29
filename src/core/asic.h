@@ -302,6 +302,8 @@ void ng_asic_reset(NgAsic *a);
 /* What the phone's boot code does that a system started after it counts on:
  * the processor's clock is at 104 MHz, and the UEM's watchdog can be set. */
 void ng_asic_boot_state(NgAsic *a);
+/* Switches the memory card's supply as the pin for it is now. */
+void ng_asic_card_supply(NgAsic *a);
 /* The keys held (NG_KEY_BIT mask), as the host reports them. */
 void ng_asic_set_keys(NgAsic *a, u32 keys);
 

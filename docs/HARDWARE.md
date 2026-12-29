@@ -761,6 +761,13 @@ A DMA read of the on-chip RAM at 0x0C004000 froze the phone [DEV]. It stayed
 frozen for more than five minutes and the UEM's watchdog did not switch it
 off, though interrupts were off all that time. [OPEN] Why.
 
+### Memory card's supply
+
+GENIO 12 (output latch 0x0C150202 set, 0x0C150204 clear) switches it on a NEM-4
+[DEV]: with the pin low the card answers nothing, with it high again it can be
+started as usual. Symbian sets it; ENOS clears it when it starts, before Symbian's
+driver is there. The QD's pin is not known.
+
 ### Memory card (ngbench)
 
 `device/ngbench/tests/mmcbench.c` (built by `mkmmc.py`) drives the MMC

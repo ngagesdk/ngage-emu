@@ -275,11 +275,18 @@ static const struct mmc_host_ops card_ops = {
 	.set_ios	= card_set_ios,
 };
 
+/* The card's supply, GENIO 12 */
+#define PINS		0x0c150200
+#define PINS_SET	0x02	/* write ones */
+#define PINS_OUTPUT	0x0e
+#define CARD_SUPPLY	BIT(12)
+
 static int card_probe(struct platform_device *pdev)
 {
 	struct mmc_host *mmc;
 	struct resource *res;
 	struct card *c;
+	void __iomem *pins;
 
 	mmc = devm_mmc_alloc_host(&pdev->dev, sizeof(*c));
 	if (!mmc)
@@ -304,6 +311,15 @@ static int card_probe(struct platform_device *pdev)
 	if (!c->buffer)
 		return -ENOMEM;
 	INIT_WORK(&c->work, card_work);
+
+	/* Symbian leaves it on, but a start without Symbian does not */
+	pins = ioremap(PINS, 0x10);
+	if (!pins)
+		return -ENOMEM;
+	writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY, pins + PINS_OUTPUT);
+	writew(CARD_SUPPLY, pins + PINS_SET);
+	iounmap(pins);
+	usleep_range(10000, 20000);
 
 	mmc->ops = &card_ops;
 	mmc->f_min = 26000000 / 144;

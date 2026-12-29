@@ -929,8 +929,27 @@ static void test_timer_far(void)
     CHECK_EQ("timer: the longest count is not due", ng_asic_next_event(&a_asic) > a_asic.now + 100u, 1);
 }
 
+/* GENIO 12 as an output is the memory card's supply */
+static void test_card_supply(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    ng_asic_reset(&a_asic);
+    ng_asic_card_supply(&a_asic);
+    CHECK_EQ("card supply: off after a reset", a_asic.mmc.off, 1);
+    ng_bus_write(&a_bus, 0x0C150202u, 0x1000u, 2, NULL);
+    CHECK_EQ("card supply: not from an input", a_asic.mmc.off, 1);
+    ng_bus_write(&a_bus, 0x0C15020Eu, 0x1000u, 2, NULL);
+    CHECK_EQ("card supply: on", a_asic.mmc.off, 0);
+    ng_bus_write(&a_bus, 0x0C150204u, 0x0800u, 2, NULL);
+    CHECK_EQ("card supply: other pins do not matter", a_asic.mmc.off, 0);
+    ng_bus_write(&a_bus, 0x0C150204u, 0x1000u, 2, NULL);
+    CHECK_EQ("card supply: off", a_asic.mmc.off, 1);
+}
+
 void test_asic(void)
 {
+    test_card_supply();
     test_run_cut();
     test_dma();
     test_uem_adc();

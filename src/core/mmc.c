@@ -354,6 +354,16 @@ void ng_mmc_contact(NgMmc *m, int closed)
     m->ext_read = 0;
 }
 
+void ng_mmc_supply(NgMmc *m, int on)
+{
+    if (m->off == !on) {
+        return;
+    }
+    m->off = !on;
+    m->state = ST_IDLE;
+    m->ext_read = 0;
+}
+
 /* The next block of an open multiple-block transfer. */
 static void next_block(NgMmc *m, u64 now)
 {
@@ -446,7 +456,7 @@ static void put_word(NgMmc *m, u32 w)
 /* The card's answer to command idx; 0 if it does not answer. */
 static int card_command(NgMmc *m, unsigned idx, u32 arg, u64 now)
 {
-    if (!m->present || m->open) {
+    if (!m->present || m->open || m->off) {
         return 0;
     }
     switch (idx) {
@@ -732,7 +742,7 @@ int ng_mmc_data_ready(const NgMmc *m, int dir)
     /* not while it answers a command or programs the last block */
     /* [HYP] With the contacts open no start bit or CRC status comes: the
      * transfer hangs. Which bit of +18 says so on a phone is not known. */
-    return !m->open && m->data_dir == dir && m->data_left && !(m->status & ST_CMD_BUSY) && !m->prog_at && !m->data_at;
+    return !m->open && !m->off && m->data_dir == dir && m->data_left && !(m->status & ST_CMD_BUSY) && !m->prog_at && !m->data_at;
 }
 
 int ng_mmc_line(const NgMmc *m, int id)

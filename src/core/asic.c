@@ -829,6 +829,20 @@ int ng_asic_genio(const NgAsic *a, int pin)
     return (((a->genio_latch[port] & out) | (genio_input(a, port) & ~out)) >> (pin & 15)) & 1;
 }
 
+/* [DEV] GENIO 12 switches the memory card's supply on a NEM-4: a phone's card
+ * did not answer any more once ENOS had cleared it, and did again after it was
+ * set (docs/LINUX.md, "Calls"). Symbian's driver sets it before it looks for a
+ * card. [HYP] A pin that is an input supplies nothing. The RH-29's pin is not
+ * known, so its card always has power. */
+#define CARD_SUPPLY 0x1000u
+
+void ng_asic_card_supply(NgAsic *a)
+{
+    if (a->model->id != NG_MODEL_RH29) {
+        ng_mmc_supply(&a->mmc, (a->genio_latch[0] & a->genio_dir[0] & CARD_SUPPLY) != 0);
+    }
+}
+
 int ng_asic_key_row(const NgAsic *a, int n) { return (kp_port_levels(a, 1) >> n) & 1; }
 
 /* [SCH] Column 5 is UPP pin GPIO30. [ROM] ekeyb.dll has it at bit 19 of the
@@ -4560,18 +4574,21 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         switch (off - GENIO) {
         case 0x02:
             a->genio_latch[0] |= (u16)v;
+            ng_asic_card_supply(a);
             return;
         case 0x06:
             a->genio_latch[1] |= (u16)v;
             return;
         case 0x04:
             a->genio_latch[0] = (u16)(a->genio_latch[0] & ~v);
+            ng_asic_card_supply(a);
             return;
         case 0x08:
             a->genio_latch[1] = (u16)(a->genio_latch[1] & ~v);
             return;
         case 0x0E:
             a->genio_dir[0] = (u16)v;
+            ng_asic_card_supply(a);
             return;
         case 0x10:
             a->genio_dir[1] = (u16)v;

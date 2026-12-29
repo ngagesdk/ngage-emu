@@ -366,6 +366,7 @@ void ng_machine_reset(NgMachine *m)
         m->cpu.next_pc = NG_BOOT_PA;
         ng_asic_boot_state(&m->asic);
     }
+    ng_asic_card_supply(&m->asic);
     ng_fault_apply(m);
 }
 
