@@ -43,13 +43,21 @@ the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
 Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
-each game with what the game's own card had; commercial games do not run yet.
+each game with what the game's own card had. Some commercial games run.
 Apps has Calc, the programs in `/apps` and those in `nglinux/apps` on the memory
-card. System's left softkey has Tasks and Log.
+card. System's left softkey has Processes and Log.
+
+The sign beside the clock is the battery, with seven bars as under Symbian, and
+red for the last one; System has the voltage, too. With a telephone Nokia's phone
+software counts the bars. Without it Linux measures the voltage, with that
+software's default factors, so up to about 0.1 V beside the phone's own [DEV:
+one phone's].
 
 Two keys work from anywhere: the power key opens Power (switch off, restart, and
-Symbian with the autostart on the card), and the menu key, held, opens Tasks. The
-End key ends a running program.
+Symbian with the autostart on the card), and the menu key, held, opens Tasks: the
+programs that run, and the menu. The one chosen goes on where it was, the others
+stand still in the meantime and keep their memory; C ends one. The End key ends
+the program in front.
 
 The calculator counts from left to right, 2 + 3 x 4 is 20. The digits type, star
 is the point, hash is =, C deletes a digit, and the rocker chooses the rest. The
@@ -144,10 +152,9 @@ and a file of a program's own goes to `/card`, as in `ui/store.h`.
 ## Symbian's programs
 
 `symbian/epoc.c` starts a Symbian program with the libraries in the phone's
-flash. It is a proof of concept: threads, timers, files, and the screen and keys
-of programs that draw on the whole screen themselves, like SDL games, work in the
-emulator. Sound needs the version with a telephone, and programs with Symbian's
-user interface do not run.
+flash. Programs that draw on the whole screen themselves, like SDL games, work in
+the emulator, and so do some commercial games, which use Symbian's user interface.
+Sound needs the version with a telephone.
 [docs/LINUX.md](../../docs/LINUX.md#symbians-programs) has what is missing. With
 the N-Gage toolchain, in `device/nglinux/symbian`:
 
@@ -170,7 +177,7 @@ folder `nglinux/c` on it.
 | --- | --- |
 | `nglinux.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
 | `examples/` | a program to start from |
-| `symbian/` | starts a Symbian program: a proof of concept |
+| `symbian/` | starts a Symbian program, among them some commercial games |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |

@@ -42,6 +42,10 @@ static void say(const char *f, ...)
     va_start(a, f);
     at += vsnprintf(line + at, sizeof line - at, f, a);
     va_end(a);
+    if (at >= (int)sizeof line) { /* it was too long */
+        at = sizeof line - 1;
+        line[at - 1] = '\n';
+    }
     if (at && line[at - 1] == '\n') {
         fd = open("/dev/kmsg", O_WRONLY);
         write(fd, line, at);
@@ -119,21 +123,6 @@ static void libraries(void)
     flush(STUBS, STUBS + 0x2000);
 }
 
-/* A library in the flash, by the number in an import's name: "WS32[10003b21].DLL" */
-static u32 find_library(const char *name)
-{
-    const char *number = strchr(name, '[');
-    u32 uid = number ? (u32)strtoul(number + 1, 0, 16) : 0, a;
-
-    for (a = ROM; uid && a < ROM_END; a += 16) { /* its header is right before its code */
-        u32 *h = (u32 *)a;
-        if (h[0] == 0x10000079 && h[2] == uid && h[5] == a + 100) {
-            return a;
-        }
-    }
-    return 0;
-}
-
 /* The first file in the folder with one of the endings, or the first folder */
 static int first_in(const char *folder, const char *ending, char *name, int size)
 {
@@ -198,71 +187,75 @@ static void own_card(const char *path)
     }
 }
 
+/* An .app with an .exe beside it */
+static int is_starter(const char *path)
+{
+    char folder[300];
+    struct dirent entry, *e;
+    int found = 0, n;
+    char *p;
+    DIR *d;
+
+    strlcpy(folder, path, sizeof folder);
+    *strrchr(folder, '/') = 0;
+    d = opendir(folder);
+    while (d && !found && !readdir_r(d, &entry, &e) && e) {
+        n = (int)strlen(e->d_name);
+        p = e->d_name + n - 4;
+        found = n > 4 && p[0] == '.' && upper((u8)p[1]) == 'E' && upper((u8)p[2]) == 'X' && upper((u8)p[3]) == 'E';
+    }
+    if (d) {
+        closedir(d);
+    }
+    return found;
+}
+
 int main(int argc, char **argv)
 {
-    static u8 file[1024 * 1024];
-    static char path[300], where[300], name[80];
-    u32 h[31], code, data, size, i, n, *p, end, slot;
-    int fd, got = 0, k;
+    static char name[80];
+    struct program *g = programs;
+    u32 at, *h;
+    int error, n;
 
     if (argc > 1) {
-        strlcpy(path, argv[1], sizeof path);
+        strlcpy(program_path, argv[1], sizeof program_path);
     } else {
-        find(path, sizeof path);
+        find(program_path, sizeof program_path);
     }
-    own_card(path);
-    read_card_number(card_folder, path);
-    fd = open(path, O_RDONLY);
-    while (fd >= 0 && (k = read(fd, file + got, sizeof file - got)) > 0) {
-        got += k;
-    }
-    memcpy(h, file, sizeof h);
-    if (got < 124 || h[4] != 0x434f5045) {
+    own_card(program_path);
+    n = (int)strlen(program_path);
+    if (n < 5 || !strrchr(program_path, '/')) {
         say("no Symbian program in " PROGRAMS "\n");
         return 1;
     }
-    if (h[0] != 0x1000007a) { /* an .app is a library that Symbian's user interface starts */
-        say("%s is not a program of its own\n", path);
-        return 3;
-    }
+    read_card_number(card_folder, program_path);
     libraries();
-    code = h[19];
-    data = h[20];
-    size = (data - code + h[13] + h[17] + 0xfff) & ~0xfffu;
-    map(code, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    memcpy((void *)code, file + h[25], h[12]);
-    if (h[26]) {
-        memcpy((void *)data, file + h[26], h[13]);
+    if (upper((u8)program_path[n - 1]) == 'P') {
+        /* An .app is a library. Symbian's own program for that starts it */
+        with_interface = 1;
+        only_starts = is_starter(program_path);
+        at = rom_path("system/programs/AppRun.exe");
+        g->length = symbian_name(g->file, "Z:/System/Programs/AppRun.exe");
+        g->command_length = symbian_name(g->command, program_path);
+        g->command[g->command_length++] = ' ';
+        g->command[g->command_length++] = 'R';
+        memmove(g->file, g->file + 2, (u32)(g->length -= 2) * 2);
+    } else {
+        at = load_module(program_path, &error);
+        g->length = symbian_name(g->file, program_path);
     }
-    /* Loaded where it was linked for, so there is nothing to relocate */
-    slot = code + h[24];
-    for (p = (u32 *)(file + h[27] + 4), i = 0; i < h[21]; i++, p += 2 + n) {
-        const char *library = (const char *)file + h[27] + p[0];
-        u32 lib = find_library(library);
-        n = p[1];
-        for (end = 0; end < n; end++, slot += 4) {
-            if (strstr(library, "10003996")) {
-                *(u32 *)slot = (u32)stream_new;
-                continue;
-            }
-            *(u32 *)slot = lib ? export(lib, p[2 + end]) : 0xdead0000 + p[2 + end];
-        }
-        say("%s: %u imports%s\n", library, n, lib ? "" : ", not there yet");
+    if (!at) {
+        say("%s cannot be loaded\n", program_path);
+        return 1;
     }
-    flush(code, code + size);
-    say("starting at %x\n", code + h[18]);
     /* The process is called as on Symbian: file name, UID and a number */
-    p = (u32 *)strrchr(path, '/');
-    n = (u32)snprintf(name, sizeof name, "%s", p ? (char *)p + 1 : path);
+    h = (u32 *)at;
+    memcpy(g->uids, h, 12);
+    n = (int)snprintf(name, sizeof name, "%s", strrchr(program_path, '/') + 1);
     if (n > 4 && n < 60) {
         snprintf(name + n - 4, 20, "[%08x]0001", h[2]);
     }
-    k = (int)strlen(card_folder);
-    snprintf(where, sizeof where, "E:%s", strncmp(path, card_folder, k) || path[k] != '/' ? path : path + k);
-    for (k = 0; where[k] && k < 256; k++) {
-        program[k] = where[k] == '/' ? '\\' : (u8)where[k];
-    }
-    program_length = k;
-    run(name, code + h[18], h[16], h[14], h[15]);
+    say("starting at %x\n", h[ROM_ENTRY]);
+    run(name, h[ROM_ENTRY], h[ROM_STACK], h[ROM_HEAP_MIN], h[ROM_HEAP_MAX]);
     return 0;
 }

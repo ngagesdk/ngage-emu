@@ -26,6 +26,7 @@
 
 #define ITEMS    201 /* 200 messages or contacts, and one to add another */
 #define NAME     40
+#define GAME     200 /* of a game's folder */
 #define TEXT_MAX 32768
 
 /* --- small helpers --- */
@@ -105,7 +106,66 @@ static void tasks(void);
 static void power(void);
 static int no_tasks; /* they are on the screen, or the keys are locked */
 static int no_power;
-static int program; /* the one that runs */
+static int program; /* the one that runs in front */
+
+/* Programs that have been started. All but the one in front stand still, until
+ * they are chosen in the list that the menu key opens. */
+typedef struct Program
+{
+    int pid;                         /* 0: free */
+    char name[NAME];                 /* for the list */
+    char what[GAME + 2 * NAME + 50]; /* its file */
+    unsigned short *picture;         /* what it had on the screen */
+} Program;
+
+static Program programs[8];
+static Program *chosen;     /* the one to go to */
+#define MENU (programs + 8) /* none, but the menu */
+
+static int follow(Program *p);
+
+/* It has ended. */
+static void gone(Program *p)
+{
+    p->pid = 0;
+    free(p->picture);
+    p->picture = NULL;
+}
+
+/* A program stands still, its picture is kept and it gets no keys; and back again. */
+static void put_away(Program *p)
+{
+    kill(p->pid, SIGSTOP);
+    ioctl(ng_keys, EVIOCGRAB, 1);
+    if (!p->picture) {
+        p->picture = malloc(NG_W * NG_H_PX * 2);
+    }
+    if (p->picture) {
+        lseek(ng_fb, 0, SEEK_SET);
+        read(ng_fb, p->picture, NG_W * NG_H_PX * 2);
+    }
+}
+
+static void bring_back(Program *p)
+{
+    if (p->picture) {
+        lseek(ng_fb, 0, SEEK_SET);
+        write(ng_fb, p->picture, NG_W * NG_H_PX * 2);
+        free(p->picture);
+        p->picture = NULL;
+    }
+    ioctl(ng_keys, EVIOCGRAB, 0);
+    kill(p->pid, SIGCONT);
+}
+
+static Program *in_front(void)
+{
+    int i;
+
+    for (i = 0; i < 8 && programs[i].pid != program; i++) {
+    }
+    return program && i < 8 ? &programs[i] : NULL;
+}
 
 /* As ng_key. */
 static int wait_key(int ms)
@@ -150,22 +210,33 @@ static int wait_key(int ms)
 
 /* The same, and two keys work anywhere: the menu key held opens the tasks, as in
  * Nokia's software, and the power key its menu. A program stands still for that
- * time. */
+ * time, or until it is chosen again. */
 static int ui_key(int ms)
 {
-    int key = wait_key(ms), pid = program;
+    int key = wait_key(ms);
     void (*page)(void) = key == NG_TASKS ? tasks : power;
+    Program *p = in_front();
 
     if (key != NG_TASKS && key != KEY_POWER) {
         return key;
     }
     if (key == NG_TASKS ? !no_tasks : !no_power) {
-        if (pid) {
-            kill(pid, SIGSTOP);
+        if (p) {
+            put_away(p);
         }
+        program = 0; /* else a call would let it go on */
         page();
-        if (pid) {
-            kill(pid, SIGCONT);
+        if (p) {
+            program = p->pid;
+            if (!program && !chosen) {
+                chosen = MENU; /* it was ended there */
+            }
+            if (!chosen || chosen == p) {
+                chosen = NULL;
+                bring_back(p);
+            } /* else follow() goes to the other one */
+        } else if (chosen) {
+            follow(chosen);
         }
     }
     return UI_REDRAW;
@@ -188,6 +259,41 @@ static void signal_bars(int x, int y)
 
         ng_rect(x + i * 3, y + 6 - i * 2, 2, 4 + i * 2, on ? NG_ACCENT : 0x666);
     }
+}
+
+/* Bars, 0 to 7, and mV or 0; looked at every 10 s. */
+static int battery(int *mv)
+{
+    static int bars = -1, volts;
+    static time_t next;
+    char b[16];
+    time_t now = time(NULL);
+
+    if (now >= next || next > now + 10) {
+        next = now + 10;
+        b[0] = 0;
+        read_file("/sys/module/uem/parameters/battery", b, sizeof b);
+        bars = b[0] >= '0' && b[0] <= '7' ? b[0] - '0' : -1;
+        volts = b[0] && b[1] ? atoi(b + 2) : 0;
+    }
+    if (mv) {
+        *mv = volts;
+    }
+    return bars;
+}
+
+/* A battery on its side, red when it is nearly empty. */
+static void battery_sign(int x, int y)
+{
+    int bars = battery(NULL);
+
+    if (bars < 0) {
+        return;
+    }
+    ng_rect(x, y, 11, 8, NG_DIM);
+    ng_rect(x + 1, y + 1, 9, 6, NG_PANEL);
+    ng_rect(x + 11, y + 2, 1, 4, NG_DIM);
+    ng_rect(x + 2, y + 2, bars, 4, bars > 1 ? NG_ACCENT : NG_RED);
 }
 
 static void frame(const char *title, const char *left, const char *right)
@@ -213,6 +319,7 @@ static void frame(const char *title, const char *left, const char *right)
         }
         ng_rect(NG_W - 61, 9, 1, 1, NG_PANEL);
     }
+    battery_sign(NG_W - 49, 4);
     known = clock_now(&d);
     date_text(&d, t);
     memmove(t, known ? t + 11 : "", known ? 6 : 1);
@@ -246,6 +353,8 @@ static void list_add(List *l, const char *s)
         strlcpy(l->name[l->n++], s, NAME);
     }
 }
+
+static int clear_ends; /* C does not leave the list, which gives -3 */
 
 /* With ms the list comes back with -2 after that time, to be filled anew. */
 static int list_run(const char *title, const List *l, int *at, const char *ok, int ms)
@@ -281,6 +390,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             *at = *at ? *at - 1 : l->n - 1;
         } else if (key == KEY_DOWN) {
             *at = *at + 1 < l->n ? *at + 1 : 0;
+        } else if (key == NG_CLEAR && clear_ends) {
+            return -3;
         } else if (is_back(key)) {
             return -1;
         } else if (is_ok(key) && l->n) {
@@ -394,14 +505,28 @@ static void message(const char *title, const char *s)
  * if that is NOT_YET, which the caller explains, and 0 after any other end. */
 #define NOT_YET 3
 
-static int run_with(const char *path, const char *arg)
+static int run_with(const char *name, const char *path, const char *arg)
 {
-    char *argv[3], *envp[1] = { NULL }, b[64];
-    int status = 0, pid;
+    char *argv[3], *envp[1] = { NULL };
+    Program *p, *place = NULL;
+    int pid;
+
+    for (p = programs; p < programs + 8; p++) {
+        if (p->pid && !strcmp(p->what, arg ? arg : path)) {
+            chosen = p; /* it runs already */
+            return follow(p);
+        }
+        place = p->pid ? place : p;
+    }
+    if (!place) {
+        message("Error", "Too many programs. End one of them first: hold the menu key.");
+        return 0;
+    }
 
     argv[0] = (char *)path;
     argv[1] = (char *)arg;
     argv[2] = NULL;
+    ioctl(ng_keys, EVIOCGRAB, 0);
     pid = fork();
     if (!pid) {
         close(ng_fb);
@@ -413,16 +538,48 @@ static int run_with(const char *path, const char *arg)
         message("Error", "Not enough memory for another program.");
         return 0;
     }
+    place->pid = pid;
+    strlcpy(place->name, name, sizeof place->name);
+    strlcpy(place->what, arg ? arg : path, sizeof place->what);
     program = pid;
-    while (waitpid(pid, &status, WNOHANG) != pid) {
+    return follow(place);
+}
+
+/* Until the program ends, or the menu is wanted instead. With another one chosen
+ * goes on with that. */
+static int follow(Program *p)
+{
+    char b[64];
+    int status = 0;
+
+    if (p == chosen) {
+        chosen = NULL;
+        bring_back(p);
+    }
+    program = p->pid;
+    while (waitpid(p->pid, &status, WNOHANG) != p->pid) {
         if (ui_key(200) == KEY_END) {
-            kill(pid, SIGKILL);
+            kill(p->pid, SIGKILL);
+        }
+        if (chosen) { /* and this one stands still already */
+            Program *next = chosen;
+
+            program = 0;
+            chosen = NULL;
+            if (next == MENU) { /* still without keys for those that stand still */
+                return 0;
+            }
+            p = next;
+            bring_back(p);
+            program = p->pid;
         }
     }
     program = 0;
+    gone(p);
+    ioctl(ng_keys, EVIOCGRAB, 1);
     while (ui_key(0)) { /* keys that were the program's */
     }
-    if (arg && WIFEXITED(status) && WEXITSTATUS(status) == NOT_YET) {
+    if (WIFEXITED(status) && WEXITSTATUS(status) == NOT_YET && strstr(p->what, "/system/")) {
         return NOT_YET;
     }
     if (WIFEXITED(status) && WEXITSTATUS(status)) {
@@ -487,20 +644,18 @@ static void call_screen(void)
  * the keys, and gets its picture back. */
 static void take_call(void)
 {
-    static unsigned short was[NG_W * NG_H_PX];
+    Program *p = in_front();
 
-    if (program) {
-        kill(program, SIGSTOP);
-        ioctl(ng_keys, EVIOCGRAB, 1);
-        lseek(ng_fb, 0, SEEK_SET);
-        read(ng_fb, was, sizeof was);
+    program = 0;
+    if (p) {
+        put_away(p);
     }
+    no_tasks++;
     call_screen();
-    if (program) {
-        lseek(ng_fb, 0, SEEK_SET);
-        write(ng_fb, was, sizeof was);
-        ioctl(ng_keys, EVIOCGRAB, 0);
-        kill(program, SIGCONT);
+    no_tasks--;
+    if (p) {
+        bring_back(p);
+        program = p->pid;
     }
 }
 
@@ -1083,7 +1238,7 @@ static void files(void)
             continue;
         }
         if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_mode & 0111) {
-            run_with(path, NULL);
+            run_with(l.name[i], path, NULL);
         } else if (S_ISREG(st.st_mode)) {
             if (read_file(path, text, sizeof text) < 0) {
                 strlcpy(text, "This file cannot be read.", sizeof text);
@@ -1141,19 +1296,21 @@ static void row(int y, const char *name, const char *value)
 
 static void kernel_log(void);
 
+static void processes(void);
+
 static void system_more(void)
 {
     static List l;
     int at = 0, i;
 
     l.n = 0;
-    list_add(&l, "Tasks");
+    list_add(&l, "Processes");
     list_add(&l, "Log");
     while ((i = list_run("System", &l, &at, "Open", 0)) >= 0) {
         if (i) {
             kernel_log();
         } else {
-            tasks();
+            processes();
         }
     }
 }
@@ -1192,13 +1349,54 @@ static void system_info(void)
         row(122, "Version", u.release);
         row(136, "Machine", u.machine);
         row(150, "Chip", "ARM915T, 104 MHz");
+        x = battery(&total);
+        if (x >= 0) {
+            snprintf(b, sizeof b, total ? "%d of 7, %d.%d%d V" : "%d of 7", x, total / 1000, total / 100 % 10, total / 10 % 10);
+            row(164, "Battery", b);
+        }
         uptime(b, sizeof b);
-        row(164, "Running", b);
+        row(178, "Running", b);
         ng_show();
     }
 }
 
+/* The list that the menu key opens: the programs that run, and the menu. C ends
+ * one. */
 static void tasks(void)
+{
+    static List l;
+    Program *which[8], *p;
+    int at = 0, i, n, status;
+
+    no_tasks++;
+    chosen = NULL;
+    do {
+        l.n = n = 0;
+        for (p = programs; p < programs + 8; p++) {
+            if (p->pid && waitpid(p->pid, &status, WNOHANG) == p->pid) { /* there was no memory left */
+                gone(p);
+            }
+            if (p->pid) {
+                which[n++] = p;
+                list_add(&l, p->name);
+            }
+        }
+        list_add(&l, "Menu");
+        clear_ends = 1;
+        i = list_run("Tasks", &l, &at, "Open", 0);
+        clear_ends = 0;
+        if (i == -3 && at < n) {
+            kill(which[at]->pid, SIGKILL);
+            waitpid(which[at]->pid, &status, 0);
+            gone(which[at]);
+        } else if (i >= 0) {
+            chosen = i < n ? which[i] : MENU;
+        }
+    } while (i == -3);
+    no_tasks--;
+}
+
+static void processes(void)
 {
     static List all, l;
     int at = 0, i;
@@ -1229,7 +1427,7 @@ static void tasks(void)
                 list_add(&l, s);
             }
         }
-        i = list_run("Tasks", &l, &at, "End task", 2000);
+        i = list_run("Processes", &l, &at, "End", 2000);
         if (i == -1) {
             no_tasks--;
             return;
@@ -1238,7 +1436,7 @@ static void tasks(void)
             int pid = atoi(l.name[i]);
 
             if (pid == 1 || pid == getpid()) {
-                message("Tasks", "The system needs this one.");
+                message("Processes", "The system needs this one.");
             } else {
                 kill(pid, SIGKILL);
             }
@@ -1849,7 +2047,6 @@ static int tile_move(int key, int at, int n)
 /* --- games for Symbian --- */
 
 #define GAMES STORE "games" /* a folder for each, with what its own card had */
-#define GAME  200
 #define MOST  64
 
 static char game_folder[MOST][GAME]; /* sorted by name, as the list is */
@@ -1887,10 +2084,20 @@ static void game_title(char *to, const char *folder)
     }
 }
 
+/* Whole programs only: one of the games has the first bytes of another beside it */
 static int is_there(const char *folder, const char *name, const char *ending, char *path, int size)
 {
+    unsigned h[34]; /* a Symbian file's start: 4 its mark, 12 and 25 its code's size and place */
+    int fd, ok;
+
     snprintf(path, (size_t)size, "%s/%s/%s%s", folder, name, name, ending);
-    return !access(path, R_OK);
+    fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return 0;
+    }
+    ok = read(fd, h, sizeof h) == (int)sizeof h && h[4] == 0x434f5045 && h[12] + h[25] <= (unsigned)lseek(fd, 0, SEEK_END);
+    close(fd);
+    return ok;
 }
 
 /* Its programs are in system/apps/NAME/NAME.app, or .exe. Most have one. */
@@ -1919,7 +2126,7 @@ static void game_start(const char *title, const char *folder)
     if (!is_there(apps_folder, l.name[i], ".app", path, sizeof path)) {
         is_there(apps_folder, l.name[i], ".exe", path, sizeof path);
     }
-    if (run_with("/bin/epoc", path) == NOT_YET) {
+    if (run_with(title, "/bin/epoc", path) == NOT_YET) {
         message(title, "This game does not run on Linux yet.");
     }
 }
@@ -2004,7 +2211,7 @@ static void apps(void)
             char path[sizeof CARD_APPS + NAME];
 
             snprintf(path, sizeof path, "%s/%s", at - 1 < own ? "/apps" : CARD_APPS, l.name[at - 1]);
-            run_with(path, NULL);
+            run_with(l.name[at - 1], path, NULL);
         }
     }
 }

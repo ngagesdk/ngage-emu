@@ -59,6 +59,51 @@ static struct
     u64 repeat;     /* when; 0: there is none */
 } input;
 
+/* For the phone's window server, which wants the keys as they are: TRawEvent */
+static struct
+{
+    struct object *thread;
+    u32 *status, *buffer;
+    struct
+    {
+        u32 type, ticks, data[2];
+    } event[32];
+    u32 first, last;
+} raw;
+enum
+{
+    RAW_KEY_DOWN = 3,
+    RAW_KEY_UP = 4
+};
+
+static void give_raw_event(void)
+{
+    u32 *status = raw.status;
+    if (status && raw.first != raw.last) {
+        memcpy(text_of(raw.buffer), &raw.event[raw.first++ % 32], 16);
+        set_length(raw.buffer, 16);
+        raw.status = 0;
+        done(raw.thread, status, 0);
+    }
+}
+
+static void put_raw_event(u32 type, u32 data)
+{
+    if (raw.last - raw.first < 32) {
+        raw.event[raw.last % 32].type = type;
+        raw.event[raw.last % 32].ticks = ticks();
+        raw.event[raw.last++ % 32].data[0] = data;
+    }
+    give_raw_event();
+}
+
+static void open_keys(void)
+{
+    if (!input.keys) {
+        input.keys = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+    }
+}
+
 static struct object *nobody; /* the window server's thread, as programs see it */
 static u32 nothing;
 
@@ -138,7 +183,7 @@ static void read_keys(void)
     u32 i, scan, code;
 
     while (input.keys > 0 && read(input.keys, &e, sizeof e) == sizeof e) {
-        if (e.type != EV_KEY || e.value > 1) {
+        if (e.type != EV_KEY || e.value > (forget_keys ? 0 : 1)) {
             continue;
         }
         if (e.code == KEY_END && e.value) {
@@ -154,7 +199,9 @@ static void read_keys(void)
                 code = keys[i].code;
             }
         }
-        if (scan) {
+        if (scan && with_interface) {
+            put_raw_event(e.value ? RAW_KEY_DOWN : RAW_KEY_UP, scan);
+        } else if (scan) {
             if (e.code == KEY_LEFTSHIFT) {
                 input.modifiers = e.value ? 0x500 : 0;
             }
@@ -168,6 +215,7 @@ static void read_keys(void)
             }
         }
     }
+    forget_keys = 0;
     if (input.repeat && now() >= input.repeat) {
         if (input.first == input.last) { /* not faster than the program takes them */
             put_event(KEY, input.held, input.scan, 1);
@@ -196,7 +244,7 @@ static u32 screen(void)
     const int size = (WIDTH * HEIGHT * 2 + 0xfff) & ~0xfff;
     if (!at) {
         int fd = open("/dev/fb0", O_RDWR);
-        at = (u32)map(0, (u32)size + 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) + 0x1000;
+        at = (u32)map(0, (u32)size + 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) + 0x1000;
         map(at, (u32)size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
         close(fd);
     }
@@ -262,9 +310,7 @@ static int session_command(struct object *session, int number, u32 *a, u32 *repl
         i = new_window(session, WINDOW_GROUP, 0);
         if (i > 0) {
             windows[i - 1].client = a[0];
-            if (!input.keys) {
-                input.keys = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
-            }
+            open_keys();
             put_event(FOCUS_GAINED, 0, 0, 0);
         }
         return i;

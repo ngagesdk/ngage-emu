@@ -208,7 +208,7 @@ static void stream_write(struct stream *s, u32 *data)
 }
 static u32 *stream_position(struct stream *s) { return s->position; }
 
-static struct stream *stream_new(u32 *callback)
+static u32 stream_new_for_games(u32 *callback)
 {
     static const void *const active_table[] = { 0, 0, (void *)stream_delete_active, (void *)stream_cancel, (void *)stream_run, (void *)stream_error };
     static const void *const table[] = { 0, 0, (void *)stream_delete, (void *)stream_properties, (void *)stream_open, (void *)stream_max_volume, (void *)stream_volume, (void *)stream_set_volume, (void *)stream_priority, (void *)stream_write, (void *)stream_stop, (void *)stream_position };
@@ -230,5 +230,5 @@ static struct stream *stream_new(u32 *callback)
     s->active.table = active_table;
     s->active.stream = s;
     ((void (*)(struct active *)) export(EUSER, 13))(&s->active); /* CActiveScheduler::Add */
-    return s;
+    return (u32)s;
 }

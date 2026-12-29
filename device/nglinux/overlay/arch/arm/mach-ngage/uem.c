@@ -7,7 +7,7 @@
  *
  * The UEM also has the light: a key turns it on, or a write to
  * /sys/module/uem/parameters/light, which takes the seconds it stays on. And it
- * has a clock.
+ * has a clock, and it measures the battery.
  *
  * The on-chip RAM outlives a restart, so how long the system has run and how
  * it ended is noted there, to be read from Symbian (device/ngpeek).
@@ -18,6 +18,7 @@
 #include <linux/kallsyms.h>
 #include <linux/kdebug.h>
 #include <linux/moduleparam.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/panic_notifier.h>
@@ -26,6 +27,7 @@
 #include <linux/sched/task_stack.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
+#include <linux/sysfs.h>
 #include <linux/timekeeping.h>
 #include <linux/timer.h>
 
@@ -217,6 +219,56 @@ module_param_cb(light, &light_ops, &light_seconds, 0644);
 
 static u32 clock_start;	/* when Linux started; 0: not known */
 module_param_named(start, clock_start, uint, 0444);
+
+/*
+ * The battery, read from /sys/module/uem/parameters/battery: the bars of a
+ * meter, 0 to 7, and the voltage in mV, or 0. Nokia's phone software measures
+ * it itself and counts bars, so with it these are the ones. Else the voltage
+ * comes from the UEM's converter, whose channel 12 has it only after the two
+ * writes before. The factors are the phone software's defaults; it has better
+ * ones for each phone. So has the limit of each bar, seen under Symbian: at
+ * 3847 mV all 7, at 3735 3, at 3696 2, at 3629 1.
+ */
+#define UEM_LOADS	0x29	/* what else hangs on the converter's inputs */
+#define LOADS_ON	8
+#define UEM_ADC		0x39
+#define ADC_BATTERY	0xcda4
+#define ADC_BEFORE	0xc5a4
+#define ADC_AFTER	0x0da4
+#define UEM_ADC_RESULT	0x3a
+#define ENOS_BARS	((const u8 *)0x80022a0e)
+
+static int battery_get(char *text, const struct kernel_param *kp)
+{
+	static const u16 limits[] = { 3450, 3670, 3720, 3750, 3780, 3810, 3840 };
+	static DEFINE_MUTEX(one);
+	unsigned int bars = 0, mv, raw = 0, i;
+
+	if (IS_ENABLED(CONFIG_NGAGE_ENOS))
+		return sysfs_emit(text, "%u 0\n", min(READ_ONCE(*ENOS_BARS), 7));
+	if (!bus)
+		return -ENODEV;
+	mutex_lock(&one);
+	ngage_bus_write(UEM_LOADS, 0);
+	ngage_bus_write(UEM_ADC, ADC_BEFORE);
+	for (i = 0; i < 9; i++) {
+		ngage_bus_write(UEM_ADC, ADC_BATTERY);
+		udelay(200);
+		if (i)		/* the first can be low */
+			raw += ngage_bus_read(UEM_ADC_RESULT) & 0x3ff;
+	}
+	ngage_bus_write(UEM_LOADS, LOADS_ON);
+	ngage_bus_write(UEM_ADC, ADC_AFTER);
+	mutex_unlock(&one);
+	mv = 2562 + raw * 26278 / 80000;
+	while (bars < ARRAY_SIZE(limits) && mv >= limits[bars])
+		bars++;
+	return sysfs_emit(text, "%u %u\n", bars, mv);
+}
+static const struct kernel_param_ops battery_ops = {
+	.get = battery_get,
+};
+module_param_cb(battery, &battery_ops, NULL, 0444);
 
 static u8 uem_read8(u8 address)
 {

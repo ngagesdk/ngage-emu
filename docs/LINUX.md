@@ -367,7 +367,7 @@ them]:
 
 Open:
 
-- what a phone needs on top: volume keys and vibration, and the battery level;
+- what a phone needs on top: volume keys and vibration;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
@@ -446,7 +446,7 @@ of time.
    does not last.
 3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
 
-N-Gage games do not run on it. The next section has what they would need.
+Some N-Gage games run on it, too: see the next section.
 
 Changed in Linux' own code (device/nglinux/tools/edit.py):
 
@@ -474,8 +474,8 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 
 Can Linux run them? Yes: programs with threads, files, pictures, text and keys
 do, among them games made with SDL, with their sound, in the emulator only
-[DEV]. Programs with Symbian's user interface, like most commercial games, do
-not yet.
+[DEV]. So do three of the four commercial games tried, which use Symbian's user
+interface; see "Commercial games" below.
 
 A program consists of its own code and calls into Symbian's libraries, which are
 in the phone's flash at fixed addresses, ready to run. All of them reach the
@@ -507,7 +507,7 @@ A program's file calls are in `efsrv.dll`, which stays in the flash as well. It
 turns each into a message to the server FileServer: a number and up to four
 values [ROM]. `files.h` answers these. For a program, E: is the memory card, C:
 the card's folder `nglinux/c`, D: a folder in memory, and Z: the ROM, whose files
-are copied to memory when a program asks for them. The phone's own C: is not touched. Linux keeps the card read-only and makes it writable only
+are read where they are. The phone's own C: is not touched. Linux keeps the card read-only and makes it writable only
 from a program's first change until it waits with no file open for writing.
 Not there: locks on parts of a file, formatting, volume names,
 messages about changes by others (a request for them waits for ever), and names
@@ -519,8 +519,7 @@ program's E:, and its C: is `nglinux/c` in there, so games cannot get at each
 other's files or saved games. `files.cpp` prints the same lines from such a folder
 [DEV]. Games in the menu lists these folders, by name without what is in brackets,
 and starts the chosen one's `system/apps/X/X.app` or `X.exe`; with more than one
-it asks which. The runner is in the image, as `/bin/epoc`. It says so when it
-cannot run a game yet, which is so for every `.app`.
+it asks which. The runner is in the image, as `/bin/epoc`.
 
 Games ask Symbian's driver `MmcIf` for the number of their card (CID).
 `card.h` answers it as Symbian's own does [ROM; see KNOWN-ISSUES.md, "An ECP
@@ -546,6 +545,55 @@ screen works [ROM, DEV]:
   game in full screen needs. `screen.h` answers for it: windows are remembered
   but nobody draws them, only `CDirectScreenAccess` is there. The red key ends
   the program.
+
+### Commercial games
+
+Tried with V4.03, in the version of Linux without the telephone, in the emulator
+only [EMU]:
+
+| Game | On Linux |
+|---|---|
+| FIFA 2005 | menus and a match |
+| Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
+| Tony Hawk's Pro Skater | menus and a level |
+| Glimmerati | decrypts itself, then crashes in its protection code; the cause is not known |
+
+An `.app` is a library. As on Symbian, `AppRun.exe` from the ROM starts it, and
+the servers it wants start with it, also from the ROM: the window server
+(`ewsrv.exe`), the one for fonts and pictures (`fbserv.exe`), the application
+framework's (`eiksrvs.exe`), the application list, and for some games those for
+communication (`c32exe.exe`). `modules.h` loads the game's own files and
+libraries, `locale.h` has the language, and `phone.h` tells programs that ask
+the telephone server (`EtelServer`) that there is no call. All of them are
+threads of one Linux process, and Symbian's processes exist by name only.
+
+What games count on [EMU, unless noted]:
+
+- **Places in memory.** Symbian gives each program its variables at 0x400000, its
+  stack and heap at 0x500000, and each further chunk the next free 1 MB from
+  there on. Tony Hawk's Pro Skater keeps such addresses in 24 bits. `place()`
+  does the same for the game; the servers, which on Symbian have an address space
+  of their own, come after 0x04000000.
+- **Free memory.** FIFA 2005 ends if there are less than about 5.5 MB, Pathway to
+  Glory with less than about 6.5 MB. Linux has 7 MB at that point. The files of the
+  ROM therefore take no memory, and a game's file is dropped from the cache once
+  it is loaded.
+- **The memory before a picture.** FIFA 2005 sometimes draws one line above its
+  picture. On Symbian other programs' pictures are there.
+- **`MOVS PC` in user mode**, where there is no saved status to restore: Tony
+  Hawk's Pro Skater uses it as a plain jump. `qemu-arm` stops there.
+- **Writing its own code** with `RDebug`, as Glimmerati does to decrypt it.
+
+A game without a number for its card (above) gets the answers that let it start,
+as in <https://mupf.dev/ngage-copy-protection-analysis.html>: `NOKIAFC.DLL`'s
+check says yes. With a number the check is the game's own.
+
+In the version with the telephone the window server's place for its variables,
+0x80200000, belongs to the kernel. There `/dev/symbian-vars`
+(mach-ngage/enos-vars.c) puts six pages at that address, for the program that maps
+it only. FIFA 2005 starts there [EMU].
+
+### Other notes
 
 Celeste, an SDL game, starts and shows the same picture on both. The build tried
 here has a pink field where the game should be, on Symbian too, so it was not
@@ -604,16 +652,15 @@ commercial ones were not measured.
 The steps from here [HYP], each of use by itself:
 
 1. **Threads, semaphores, mutexes, chunks, timers** and handles for them: done,
-   see above. Not there: chunks that grow at both ends, a thread's exception
-   handler, reading another thread's memory, other processes.
+   see above. Not there: chunks that grow at both ends, and memory of its own for
+   each process.
 2. **Files**, with the memory card as E: (done, see above).
 3. **Screen and keys**, for programs that draw on the whole screen themselves
    (done, see above).
 4. **Sound**: MediaServer, or the audio stream's library, replaced.
 5. **Programs with Symbian's user interface**, which commercial games are too:
-   they need the whole Windowserver, fonts and the application framework. The
-   phone's own servers for these are in the flash and could run on the same
-   calls as the programs, once processes and messages between them work.
+   the phone's own servers for it run (see above). More games have to be tried,
+   and the version with the telephone needs a place for the window server.
 
 Open points: the addresses hold for V4.03 only, but can be found by content on
 the other versions. A Linux with the telephone has the flash's addresses in the

@@ -46,13 +46,15 @@ enum
     SESSION,
     LIBRARY,
     SERVER,
-    CHANNEL
+    CHANNEL,
+    NOTIFIER,
+    UNDERTAKER /* wants to be told of the end of any thread */
 };
 #define OBJECT_HANDLE 0x7e000000u /* and an object's place: a handle for any of them */
 
 #define NAME      80
-#define OBJECTS   256
-#define HANDLES   512
+#define OBJECTS   512
+#define HANDLES   1024
 #define TRAPS     64
 #define TLS       16
 #define NORMAL    700         /* a thread's priority, see absolute() */
@@ -61,8 +63,19 @@ enum
 
 struct object;
 
-static u16 program[256]; /* its file's name, as Symbian would write it */
-static int program_length;
+/* What was started: the program itself, and those of the phone that it needs */
+static struct program
+{
+    u16 file[256]; /* its name, as Symbian would write it */
+    int length;
+    u16 command[256]; /* what comes after it in the command line */
+    int command_length;
+    u32 uids[3];
+} programs[16];
+static char program_path[300]; /* the first one's, for Linux */
+static const u16 main_name[] = { 'M', 'a', 'i', 'n' };
+static int with_interface; /* Symbian's */
+static int only_starts;    /* the first one only starts another, which is the game */
 
 struct timer
 {
@@ -86,7 +99,9 @@ struct object
     u16 name[NAME];
     int length;
     struct object *owner; /* a mutex's holder */
-    int count;            /* a semaphore's or mutex's; below 0: how many wait */
+    struct object *process;
+    struct program *program; /* a process's */
+    int count;               /* a semaphore's or mutex's; below 0: how many wait */
     struct timer timer;
     u32 base, size, max; /* a chunk; a thread's stack */
 
@@ -106,7 +121,8 @@ struct object
     u16 category[16];
     int category_length;
     u32 function, parameter, heap, heap_min, heap_max;
-    int is_card; /* a connection to the card's driver, not to the screen's */
+    u32 handler, handles; /* a function of its own for its crashes, and for which (KException..) */
+    int is_card;          /* a connection to the card's driver, not to the screen's */
     u32 trap[TRAPS], trap_handler, scheduler;
     int traps;
     struct
@@ -121,8 +137,9 @@ static struct
 {
     struct object *object, *thread; /* the thread that owns it, or 0: the process */
     u32 number;
+    struct object *process; /* it ends with this one */
 } handles[HANDLES];
-static struct object *current, *process, *main_thread;
+static struct object *current, *process, *main_thread; /* process: the program's own */
 static u32 turns;
 static int slice, used; /* objects up to here */
 static int changed;     /* which thread is to run may have */
@@ -131,10 +148,41 @@ u32 kernel_stack[4096] __attribute__((aligned(8)));
 
 static int protect(void *at, u32 size, int how) { return my_syscall3(__NR_mprotect, at, size, how); }
 
+static struct timespec stood; /* how long it stood still behind another program */
+static volatile int goes_on, forget_keys;
+
+/* The time without that, so that a game does not notice */
+static void clock_time(struct timespec *t)
+{
+    static struct timespec last;
+    struct timespec is;
+
+    clock_gettime(CLOCK_MONOTONIC, &is);
+    if (goes_on) {
+        goes_on = 0;
+        stood.tv_sec += is.tv_sec - last.tv_sec;
+        stood.tv_nsec += is.tv_nsec - last.tv_nsec;
+        if (stood.tv_nsec < 0) {
+            stood.tv_nsec += 1000000000;
+            stood.tv_sec--;
+        } else if (stood.tv_nsec >= 1000000000) {
+            stood.tv_nsec -= 1000000000;
+            stood.tv_sec++;
+        }
+    }
+    last = is;
+    t->tv_sec = is.tv_sec - stood.tv_sec;
+    t->tv_nsec = is.tv_nsec - stood.tv_nsec;
+    if (t->tv_nsec < 0) {
+        t->tv_nsec += 1000000000;
+        t->tv_sec--;
+    }
+}
+
 static u64 now(void)
 {
     struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    clock_time(&t);
     return (u64)t.tv_sec * 1000000 + (u32)t.tv_nsec / 1000;
 }
 
@@ -142,7 +190,7 @@ static u64 now(void)
 static u32 ticks(void)
 {
     struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    clock_time(&t);
     return (u32)t.tv_sec * 64 + (u32)t.tv_nsec / 15625000;
 }
 
@@ -215,6 +263,7 @@ static struct object *new_object(int type, u32 *name)
                 used = i + 1;
             }
             o->type = type;
+            o->process = current ? current->process : 0;
             set_name(o, name);
             return o;
         }
@@ -239,9 +288,10 @@ static int name_of(struct object *o, int full, u16 *to)
 {
     char local[20];
     int i, n = 0;
-    if (full && o != process && (o->type == THREAD || !o->length)) {
-        memcpy(to, process->name, (u32)process->length * 2);
-        n = process->length;
+    if (full && o->type != PROCESS && (o->type == THREAD || !o->length)) {
+        struct object *p = o->process ? o->process : process;
+        memcpy(to, p->name, (u32)p->length * 2);
+        n = p->length;
         to[n++] = ':';
         to[n++] = ':';
     }
@@ -263,7 +313,7 @@ static struct object *object(u32 handle, int type)
     if ((handle | 0x8000) == 0xffff8001u) {
         o = current;
     } else if ((handle | 0x8000) == 0xffff8000u) {
-        o = process;
+        o = current->process;
     } else if ((handle & 0xff000000u) == OBJECT_HANDLE && (handle & 0xffffffu) < OBJECTS) {
         o = &objects[handle & 0xffffffu];
     } else if (i < HANDLES && handles[i].number == (handle & ~0x8000u)) {
@@ -285,6 +335,7 @@ static int give(struct object *o, u32 *to, u32 request)
             again = (again + 1) & 0x3fff;
             handles[i].object = o;
             handles[i].thread = request & ON_THREAD ? current : 0;
+            handles[i].process = current ? current->process : 0;
             handles[i].number = (again << 16) | (i + 1);
             o->refs++;
             memcpy(text_of(to), &handles[i].number, 4);
@@ -433,7 +484,7 @@ static u64 after(u32 time)
 {
     struct timespec t;
     catch_up();
-    clock_gettime(CLOCK_MONOTONIC, &t);
+    clock_time(&t);
     return (u64)t.tv_sec * 1000000 + (u64)((u32)t.tv_nsec / 15625000 + time / 15625 + 1) * 15625;
 }
 
@@ -516,7 +567,7 @@ static void let_go(struct object *o)
 static int close_handle(u32 handle)
 {
     struct object *o = object(handle, 0);
-    if (!o || o == process || handle >> 16 == 0xffff) {
+    if (!o || handle >> 16 == 0xffff) {
         return 0;
     }
     handles[(handle & 0x7fff) - 1].object = 0;
@@ -527,13 +578,13 @@ static int close_handle(u32 handle)
 static void ended(int why)
 {
     int i, n = 0;
-    for (i = 0; i < 0x100; i++) {
-        n += calls[i] != 0;
-    }
-    say("the program ended with %d; it used %d different kernel calls:", why, n);
+    say("the program ended with %d; the kernel calls it used:", why);
     for (i = 0; i < 0x100; i++) {
         if (calls[i]) {
             say(" %x(%u)", i, calls[i]);
+            if (!(++n & 31)) {
+                say("\n");
+            }
         }
     }
     say("\n");
@@ -582,13 +633,26 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
             signal_mutex(o);
         }
         for (k = 0; k < 8; k++) {
-            if (o->type == THREAD && o->logon[k].thread == t) {
+            if ((o->type == THREAD || o->type == UNDERTAKER) && o->logon[k].thread == t) {
                 o->logon[k].status = 0;
             }
         }
     }
     t->exit = type;
     changed = 1;
+    for (i = 0; i < used; i++) {
+        struct object *o = &objects[i], *was = current;
+        if (o->type == UNDERTAKER && o->logon[0].status) {
+            u32 d[2] = { 0, 0 };
+            u32 *status = o->logon[0].status;
+            current = o->logon[0].thread; /* its process gets the handle */
+            give(t, d, 0);
+            current = was;
+            *(u32 *)o->base = d[1];
+            o->logon[0].status = 0;
+            done(o->logon[0].thread, status, 0);
+        }
+    }
     for (i = 0; i < 8; i++) {
         if (t->logon[i].status) {
             done(t->logon[i].thread, t->logon[i].status, (u32)reason);
@@ -605,6 +669,19 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
         }
     }
     munmap((void *)t->base, t->size);
+    if (t->process && t->process->owner == t) { /* the first thread's end is the process's */
+        struct object *p = t->process;
+        for (i = 0; i < used; i++) {
+            if (objects[i].type == THREAD && objects[i].process == p) {
+                end_thread(&objects[i], type, reason, category, length);
+            }
+        }
+        for (i = 0; i < HANDLES; i++) {
+            if (handles[i].object && handles[i].process == p) {
+                close_handle(handles[i].number);
+            }
+        }
+    }
     let_go(t);
 }
 
@@ -626,6 +703,52 @@ static void __attribute__((used)) begin(struct object *t)
         r = ((int (*)(u32))t->function)(t->parameter);
     }
     ((void (*)(int)) export(EUSER, 397))(r); /* User::Exit */
+}
+
+static int same(const u16 *a, const u16 *b, int n);
+static u32 upper(u32 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+/* Memory where Symbian would have it. There each program has the lowest addresses
+ * for itself: its variables at 400000, its stack and heap at 500000, more of it
+ * from there on in steps of 1 MB (measured on V4.03). Games count on it: Tony Hawk's
+ * Pro Skater keeps addresses in 24 bits. All programs share one space here, so only
+ * the game gets these, and those of the phone what is above. Returns 0 if there is
+ * none left. */
+enum
+{
+    GAME,
+    PHONE,
+    CODE
+};
+static u32 place(int area, u32 size, int how)
+{
+    static const u32 first[] = { 0x500000, 0x04000000, 0x20000000 }, end[] = { 0x04000000, 0x20000000, 0x30000000 };
+    static u32 next[] = { 0, 0x04000000, 0x20000000 };
+    const int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | 0x100000 /* MAP_FIXED_NOREPLACE */;
+    const u32 step = area == GAME ? 0x100000 : 0x1000;
+    u32 at, p;
+    int again;
+
+    size = (size + 0xfff) & ~0xfffu;
+    for (again = 0; again < 2; again++) {
+        for (at = area == GAME || again ? first[area] : next[area]; size <= end[area] - at; at += step) {
+            p = (u32)mmap((void *)at, size, how, flags, -1, 0);
+            if (p == at) {
+                next[area] = at + size;
+                return at;
+            }
+            if (p < 0xfffff000) {
+                munmap((void *)p, size);
+            }
+        }
+    }
+    say("no place for %x bytes in area %d\n", size, area);
+    return 0;
+}
+
+static int area_of(const struct object *process)
+{
+    return (process->program == programs && !only_starts) || upper(process->program->file[0]) == 'E' ? GAME : PHONE;
 }
 
 static void begin_at(struct object *t)
@@ -651,8 +774,8 @@ static int new_thread(u32 *a, u32 request)
         return E_NO_MEMORY;
     }
     t->size = (d[1] + 0x1fff) & ~0xfffu; /* with a page that nothing may touch */
-    t->base = (u32)mmap(0, t->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (t->base == (u32)MAP_FAILED) {
+    t->base = place(area_of(current->process), t->size, PROT_READ | PROT_WRITE);
+    if (!t->base) {
         t->type = FREE;
         return E_NO_MEMORY;
     }
@@ -709,6 +832,10 @@ static int new_chunk(u32 *a, u32 *name, u32 request)
 {
     u32 *d = text_of((u32 *)a[2]); /* size, maximum */
     struct object *c;
+    /* FIFA 2005 sometimes draws one line above its picture. On Symbian the pictures
+     * of other programs are there, here it can be the first one. */
+    static const u16 pictures[] = { 'F', 'b', 's', 'L', 'a', 'r', 'g', 'e', 'C', 'h', 'u', 'n', 'k' };
+    const u32 before = name && length_of(name) == 13 && same(text_of(name), pictures, 13) ? 0x2000 : 0;
     int r;
 
     if (name && named(CHUNK, name)) {
@@ -719,25 +846,27 @@ static int new_chunk(u32 *a, u32 *name, u32 request)
         return E_NO_MEMORY;
     }
     c->max = (d[1] + 0xfffff) & ~0xfffffu;
-    c->base = (u32)mmap(0, c->max, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (c->base == (u32)MAP_FAILED) {
+    c->base = place(area_of(current->process), c->max + before, PROT_NONE);
+    if (!c->base) {
         c->type = FREE;
         return E_NO_MEMORY;
+    }
+    if (before) {
+        protect((void *)c->base, before, PROT_READ | PROT_WRITE);
+        c->base += before;
     }
     r = adjust(c, d[0]);
     if (!r) {
         r = give(c, (u32 *)a[0], request);
     }
     if (r) {
-        munmap((void *)c->base, c->max);
+        munmap((void *)(c->base - before), c->max + before);
         c->type = FREE;
     }
     return r;
 }
 
 /* --- The calls --- */
-
-static u32 upper(u32 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
 /* TChar::TCategory, for ASCII only */
 static u32 category(u32 c)
@@ -777,9 +906,19 @@ static void panic(const char *what, int reason)
 
 #include "files.h"
 #include "screen.h"
-#include "servers.h"
 
 #include "card.h"
+
+#include "modules.h"
+
+#include "servers.h"
+
+#include "locale.h"
+
+#include "phone.h"
+
+static int thread_request(u32 number, struct object *t, u32 *a);
+static int keep(u32 owner, u32 size);
 
 /* The requests to Symbian's kernel server; a: their arguments */
 static int request(u32 number, u32 *a)
@@ -799,11 +938,11 @@ static int request(u32 number, u32 *a)
                                                                       : SEMAPHORE;
         o = named(i, (u32 *)a[1]);
         return o ? give(o, (u32 *)a[0], number) : E_NOT_FOUND;
-    case 0x29: /* a thread, by its full name */
+    case 0x29: /* a thread, by its full name, or by its own for one of the same program */
         for (o = objects; o < objects + used; o++) {
-            if (o->type == THREAD) {
+            for (i = o->type == THREAD ? 1 : -1; i >= (o->process != current->process); i--) {
                 u16 full[2 * NAME];
-                int n = name_of(o, 1, full);
+                int n = name_of(o, i, full);
                 if (n == length_of((u32 *)a[1]) && !memcmp(full, text_of((u32 *)a[1]), (u32)n * 2)) {
                     return give(o, (u32 *)a[0], number);
                 }
@@ -813,12 +952,46 @@ static int request(u32 number, u32 *a)
     case 0x03:
         o = object(a[0], CHUNK);
         return o ? adjust(o, a[1]) : E_BAD_HANDLE;
+    case 0x37:
+        return keep(a[0], a[1]);
+    case 0x4a: /* another language: only the one of locale.h is there */
+        return 0;
+    case 0x36: /* tells of changes in the system, which never happen here */
+        o = new_object(NOTIFIER, 0);
+        return o ? give(o, (u32 *)a[0], number) : E_NO_MEMORY;
+    case 0x44:
+        o = new_object(UNDERTAKER, 0);
+        return o ? give(o, (u32 *)a[0], number) : E_NO_MEMORY;
+    case 0x45: /* it gets a handle for the thread, too */
+    case 0x46:
+        o = object(a[0], UNDERTAKER);
+        if (!o) {
+            return E_BAD_HANDLE;
+        }
+        if ((number & 0xff) == 0x46) {
+            if (o->logon[0].status) {
+                u32 *status = o->logon[0].status;
+                o->logon[0].status = 0;
+                done(o->logon[0].thread, status, (u32)E_CANCEL);
+            }
+            return 0;
+        }
+        o->logon[0].status = (u32 *)a[1];
+        o->logon[0].thread = current;
+        o->base = a[2];
+        return 0;
+    case 0x0e: /* what one of the TFind... found */
+        i = (int)(a[1] & 0xffff) - 1;
+        return i >= 0 && i < used && objects[i].type != FREE ? give(&objects[i], (u32 *)a[0], number) : E_NOT_FOUND;
     case 0x0f: /* duplicate; another process's thread is not there */
         o = object(a[2], 0);
         return o ? give(o, (u32 *)a[0], number) : E_BAD_HANDLE;
     case 0x10:
         return close_handle(a[0]);
-    case 0x05: /* load a driver: what it does is in here */
+    case 0x04: /* User::CompressAllHeaps: they give back what they do not use anyway */
+    case 0x05: /* load a driver, or free it: what it does is in here */
+    case 0x06:
+    case 0x08:
         return 0;
     case 0x0a: /* a connection to one: the screen's or the card's */
         i = is_name((u32 *)a[1], "MMCIF");
@@ -840,8 +1013,25 @@ static int request(u32 number, u32 *a)
         i = give(o, (u32 *)a[0], number);
         server_is_there();
         return i;
-    case 0x21: /* the end of another process: there is none */
-        return 0;
+    case 0x1f: /* a process, by its number */
+        o = a[1] && a[1] <= OBJECTS ? &objects[a[1] - 1] : 0;
+        return o && o->type == PROCESS ? give(o, (u32 *)a[0], number) : E_NOT_FOUND;
+    case 0x1e: /* or its name */
+        o = named(PROCESS, (u32 *)a[1]);
+        return o ? give(o, (u32 *)a[0], number) : E_NOT_FOUND;
+    case 0x20:
+        o = object(a[0], PROCESS);
+        if (o) {
+            set_name(o, (u32 *)a[1]);
+        }
+        return o ? 0 : E_BAD_HANDLE;
+    case 0x21:
+    case 0x22:
+    case 0x23:
+    case 0x25:
+    case 0x26: /* these are the same as for its first thread */
+        o = object(a[0], PROCESS);
+        return o ? thread_request((number & 0xff) + (number < 0x24 ? 0xc : 0xb), o->owner, a) : E_BAD_HANDLE;
     case 0x16:
         return connect(a, number);
     case 0x53: /* all threads may use a session here */
@@ -876,7 +1066,17 @@ static int request(u32 number, u32 *a)
         }
         return E_NOT_FOUND;
     case 0x2b:
-        return object(a[1], THREAD) ? give(process, (u32 *)a[0], number) : E_BAD_HANDLE;
+        t = object(a[1], THREAD);
+        return t ? give(t->process, (u32 *)a[0], number) : E_BAD_HANDLE;
+    case 0x3f: /* RDebug::Open */
+        return 0;
+    case 0x32: /* RThread::Heap */
+        t = object(a[0], THREAD);
+        if (!t) {
+            return E_BAD_HANDLE;
+        }
+        *(u32 *)a[1] = t->heap;
+        return 0;
     case 0x34:
     case 0x35:
         for (i = 0; i < TLS && current->tls[i].library != a[0]; i++) {
@@ -899,9 +1099,13 @@ static int request(u32 number, u32 *a)
 
     /* The rest is for a thread */
     t = object(a[0], THREAD);
-    if (!t) {
-        return E_BAD_HANDLE;
-    }
+    return t ? thread_request(number, t, a) : E_BAD_HANDLE;
+}
+
+static int thread_request(u32 number, struct object *t, u32 *a)
+{
+    int i;
+
     switch (number) {
     case 0x28:
         t->parameter = a[1];
@@ -944,11 +1148,99 @@ static int request(u32 number, u32 *a)
     return E_NOT_SUPPORTED;
 }
 
+/* What a library keeps in the kernel, under a number of its own: HAL the settings
+ * of the light and the like */
+static struct
+{
+    u32 owner, size;
+    u8 data[256];
+} kept[4];
+
+static int keep(u32 owner, u32 size)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        if (!kept[i].owner && size <= sizeof kept[i].data) {
+            kept[i].owner = owner;
+            kept[i].size = size;
+            return 0;
+        }
+    }
+    return E_NO_MEMORY;
+}
+
+static u32 what_is_kept(u32 *r, u32 swi)
+{
+    u32 *d = (u32 *)r[swi == 0x80007e ? 3 : 2], n;
+    int i;
+
+    for (i = 0; i < 4 && kept[i].owner != r[0]; i++) {
+    }
+    if (swi == 0x80007d) {
+        return i < 4 ? kept[i].size : 0;
+    }
+    n = swi == 0x80007e ? r[2] : (u32)length_of(d);
+    if (i == 4 || r[1] > kept[i].size || n > kept[i].size - r[1]) {
+        return (u32)E_ARGUMENT;
+    }
+    if (swi == 0x80007e) {
+        memcpy(text_of(d), kept[i].data + r[1], n);
+        set_length(d, (int)n);
+    } else {
+        memcpy(kept[i].data + r[1], text_of(d), n);
+    }
+    return 0;
+}
+
+/* Where a text or, for LocateF, a character is in another one, capitals or not */
+static u32 find_folded(u32 *in, const void *what, int n, int wide)
+{
+    const u8 *s = text_of(in), *w = what;
+    int i, k, length = length_of(in);
+
+    for (i = 0; i + n <= length; i++) {
+        for (k = 0; k < n; k++) {
+            u32 a = wide ? ((const u16 *)s)[i + k] : s[i + k], b = wide ? ((const u16 *)w)[k] : w[k];
+            if (upper(a) != upper(b)) {
+                break;
+            }
+        }
+        if (k == n) {
+            return (u32)i;
+        }
+    }
+    return (u32)E_NOT_FOUND;
+}
+
+#define KERNEL_KEEPS 256 /* KB */
+/* The memory that programs can still get, in bytes: what is free, and what only
+ * holds files for the next time they are read. Linux' own estimate leaves half of
+ * these files out. Some stays with the kernel. */
+static u32 memory_free(u32 most)
+{
+    static const char *const what[] = { "MemFree:", "Active(file):", "Inactive(file):" };
+    char text[768], *p;
+    u32 n = 0, i;
+    int fd = open("/proc/meminfo", O_RDONLY), length = 0;
+
+    if (fd >= 0) {
+        length = (int)read(fd, text, sizeof text - 1);
+        close(fd);
+    }
+    text[length > 0 ? length : 0] = 0;
+    for (i = 0; i < 3; i++) {
+        p = strstr(text, what[i]);
+        n += p ? (u32)strtoul(p + strlen(what[i]), 0, 10) : 0;
+    }
+    n = n > KERNEL_KEEPS ? n - KERNEL_KEEPS : 0;
+    return n < most >> 10 ? n << 10 : most;
+}
+
 /* What the kernel does for a call. Returns the new r0. */
 static u32 call(u32 *r, u32 swi)
 {
     static const u8 types[0x100] = {
-        [0x01] = CHUNK, [0x02] = CHUNK, [0x03] = CHUNK, [0xb0] = CHUNK, [0xb1] = CHUNK, [0x18] = MUTEX, [0x19] = MUTEX, [0x1a] = MUTEX, [0x29] = SEMAPHORE, [0x2a] = SEMAPHORE, [0x2b] = SEMAPHORE, [0x32] = THREAD, [0x34] = THREAD, [0x35] = THREAD, [0x36] = THREAD, [0x3c] = THREAD, [0x3d] = THREAD, [0x3e] = THREAD, [0x47] = TIMER
+        [0x01] = CHUNK, [0x02] = CHUNK, [0x03] = CHUNK, [0xb0] = CHUNK, [0xb1] = CHUNK, [0x1b] = PROCESS, [0x20] = PROCESS, [0x21] = PROCESS, [0x23] = PROCESS, [0x25] = PROCESS, [0x18] = MUTEX, [0x19] = MUTEX, [0x1a] = MUTEX, [0x29] = SEMAPHORE, [0x2a] = SEMAPHORE, [0x2b] = SEMAPHORE, [0x32] = THREAD, [0x34] = THREAD, [0x35] = THREAD, [0x36] = THREAD, [0x3c] = THREAD, [0x3d] = THREAD, [0x3e] = THREAD, [0x47] = TIMER
     };
     u32 old, n = swi & 0xff;
     struct object *o = 0;
@@ -997,9 +1289,51 @@ static u32 call(u32 *r, u32 swi)
         signal_semaphore(o, (int)r[0]);
         return 0;
     case 0x1b:
-        return 1;
     case 0x32:
         return (u32)(o - objects) + 1;
+    case 0x20:
+        return (u32)o->owner->exit;
+    case 0x21:
+        return (u32)o->owner->reason;
+    case 0xc00022:
+        o = object(r[1], PROCESS);
+        if (o) {
+            write16((u32 *)r[0], o->owner->category, o->owner->category_length);
+        }
+        return 0;
+    case 0x23:
+        return 350; /* foreground */
+    case 0x38:
+        return 350; /* the same for a thread's */
+    case 0x80004b:
+        *(u32 *)r[0] = PENDING;
+        return 0;
+    case 0x80004c:
+    case 0x800013:
+    case 0x800014:
+    case 0x8000c2: /* how long nobody has pressed a key */
+    case 0x8000cb: /* when to warn of too little memory */
+    case 0x25:     /* none of the special kinds */
+    case 0x3a:
+    case 0xc00039:
+    case 0xc0003b:
+    case 0xc00024:
+    case 0xc00026:
+    case 0xc00027:
+        return 0;
+    case 0xc0001d:
+        o = object(r[0], PROCESS);
+        if (!o) {
+            panic("KERN-EXEC", 0);
+            return 0;
+        }
+        o = o->owner;
+        if (o->suspended == 1) {
+            o->suspended = 0;
+            o->turn = ++turns;
+            changed = 1;
+        }
+        return 0;
     case 0xc00034:
         if (o->suspended && !--o->suspended) {
             o->turn = ++turns;
@@ -1045,6 +1379,7 @@ static u32 call(u32 *r, u32 swi)
         return 0;
     case 0xc00048:
     case 0xc00049:
+    case 0xc0004a:
         o = object(r[2], TIMER);
         if (!o) {
             panic("KERN-EXEC", 0);
@@ -1052,6 +1387,12 @@ static u32 call(u32 *r, u32 swi)
         }
         if (swi == 0xc00048) {
             start_timer(&o->timer, after(r[1]), (u32 *)r[0]);
+        } else if (swi == 0xc0004a) { /* at a twelfth of each second */
+            struct timeval time;
+            u32 part, wanted = r[1] % 12 * 83333;
+            gettimeofday(&time, 0);
+            part = (u32)time.tv_usec;
+            start_timer(&o->timer, now() + (wanted > part ? 0 : 1000000) + wanted - part, (u32 *)r[0]);
         } else {
             u64 at, time = utc();
             memcpy(&at, (void *)r[1], 8);
@@ -1079,6 +1420,12 @@ static u32 call(u32 *r, u32 swi)
         return upper(r[0]);
     case 0x53:
         return category(r[0]);
+    case 0x800056:
+    case 0x800057:
+        return find_folded((u32 *)r[0], (void *)r[1], (int)r[2], swi == 0x800057);
+    case 0x800058:
+    case 0x800059:
+        return find_folded((u32 *)r[0], &r[1], 1, swi == 0x800059);
     case 0x800055:
     { /* does the text match, with * and ?; from where */
         const u16 *w = text_of((u32 *)r[1]), *s = text_of((u32 *)r[0]);
@@ -1114,6 +1461,23 @@ static u32 call(u32 *r, u32 swi)
         old = current->heap;
         current->heap = r[0];
         return old;
+    case 0xc0005f:
+    { /* until a time */
+        u64 t, is = utc();
+        memcpy(&t, (void *)r[0], 8);
+        start_timer(&current->timer, after(t > is ? (t - is > 0x7fffffff ? 0x7fffffff : (u32)(t - is)) : 0), (u32 *)r[1]);
+        return 0;
+    }
+    case 0xbe: /* Math::Random */
+        my_syscall3(__NR_getrandom, &old, 4, 4 /* GRND_INSECURE: never wait */);
+        return old;
+    case 0x8000cc: /* the program wrote code there */
+        my_syscall3(__ARM_NR_cacheflush, r[0], r[1], 0);
+        return 0;
+    case 0x80007d:
+    case 0x80007e:
+    case 0x80007f:
+        return what_is_kept(r, swi);
     case 0x80006e: /* the time, and how far the zone is from UTC, which the clock has already */
         old = r[1];
         {
@@ -1176,7 +1540,8 @@ static u32 call(u32 *r, u32 swi)
             memcpy(text_of((u32 *)r[1]), machine, sizeof machine);
             set_length((u32 *)r[1], sizeof machine);
         } else if (r[0] == 1) { /* memory: RAM, ROM, free */
-            static const u32 memory[] = { 0x1000000, 0x11c0000, 0x400000, 0x400000, 0, 1 };
+            u32 memory[] = { 0x1000000, 0x11c0000, 0, 0, 0, 1 };
+            memory[2] = memory[3] = memory_free(memory[0]);
             memcpy(text_of((u32 *)r[1]), memory, sizeof memory);
             set_length((u32 *)r[1], sizeof memory);
         } else if (r[0] == 8 || r[0] == 10) { /* the size of a page, the length of a tick */
@@ -1189,17 +1554,47 @@ static u32 call(u32 *r, u32 swi)
     case 0x800010: /* a library's function */
         o = object(r[1], LIBRARY);
         i = (int)r[0];
-        return o && i > 0 && i <= (int)((u32 *)o->base)[15] ? ((u32 *)((u32 *)o->base)[16])[i - 1] : 0;
+        return o && i > 0 && i <= (int)((u32 *)o->base)[15] ? imported(o->base, (u32)i) : 0;
+    case 0x800011:
+        o = object(r[0], LIBRARY);
+        return o ? ((u32 *)o->base)[4] : 0;
+    case 0x800016: /* the file's name */
+        o = object(r[1], LIBRARY);
+        if (o && name_of_library(((u32 *)o->base)[5], (u32 *)r[0]) == 0 && length_of((u32 *)r[0]) > 2) {
+            return 0;
+        }
+        if (o) {
+            write16((u32 *)r[0], o->name, o->length);
+        }
+        return 0;
+    case 0x99: /* a profiler, which phones do not have */
+    case 0x9a:
+        return 0;
+    case 0x80009b: /* whether a password is asked for when it is switched on */
+        return 0;
+    case 0x8000aa: /* a process's UIDs */
+    case 0x8000af:
+        o = object(r[1], PROCESS);
+        if (o && swi == 0x8000aa) {
+            memcpy((void *)r[0], o->program->uids, 12);
+        } else if (o) {
+            memcpy(o->program->uids, (void *)r[0], 12);
+        }
+        return 0;
     case 0x8000a9: /* its UIDs */
         o = object(r[1], LIBRARY);
         if (o) {
             memcpy((void *)r[0], (void *)o->base, 12);
         }
         return 0;
-    case 0x8000c0: /* the command line: empty */
-        return 0;
+    case 0x8000c0: /* the command line */
+        o = object(r[0], PROCESS);
+        return o ? (u32)o->program->command_length : 0;
     case 0x80001f:
-        set_length((u32 *)r[0], 0);
+        o = object(r[1], PROCESS);
+        if (o) {
+            write16((u32 *)r[0], o->program->command, o->program->command_length);
+        }
         return 0;
     case 0xc000fe:                                        /* not Symbian's: for sound.h */
         o = r[0] ? &objects[r[1]] : new_object(TIMER, 0); /* r[1] is 0 if it is not used */
@@ -1225,19 +1620,43 @@ static u32 call(u32 *r, u32 swi)
         ((u32 *)r[0])[0] = ((u32 *)r[0])[1] = 2;
         ((u32 *)r[0])[2] = ((u32 *)r[0])[3] = 1;
         return 0;
+    case 0x8000bb: /* the file of the library with this address in it */
+        return (u32)name_of_library(r[0], (u32 *)r[1]);
     case 0x80001e: /* the program's file */
-        write16((u32 *)r[0], program, program_length);
+        o = object(r[1], PROCESS);
+        if (o) {
+            write16((u32 *)r[0], o->program->file, o->program->length);
+        }
         return 0;
+    case 0x800000: /* TFindChunk and its like: the next one whose name matches */
+    case 0x80000f:
+    case 0x800017:
+    case 0x80001c:
+    case 0x800028:
     case 0x80002d:
-    { /* TFindServer: the next one whose name matches */
+    case 0x800033:
+    {
         u32 *place = (u32 *)r[1], *wild = (u32 *)r[2];
+        int type = swi == 0x800000 ? CHUNK : swi == 0x80000f ? LIBRARY
+                                         : swi == 0x800017   ? MUTEX
+                                         : swi == 0x80001c   ? PROCESS
+                                         : swi == 0x800028   ? SEMAPHORE
+                                         : swi == 0x80002d   ? SERVER
+                                                             : THREAD;
         for (i = (int)*place & 0xffff; i < used; i++) {
+            u16 name[2 * NAME];
             o = &objects[i];
-            if (o->type == SERVER && match(text_of(wild), length_of(wild), o->name, o->length, 1)) {
-                *place = (u32)i + 1;
-                write16((u32 *)r[0], o->name, o->length);
-                return 0;
+            if (o->type == type) {
+                int length = name_of(o, type != SERVER, name);
+                if (match(text_of(wild), length_of(wild), name, length, 1)) {
+                    *place = (u32)i + 1;
+                    write16((u32 *)r[0], name, length);
+                    return 0;
+                }
             }
+        }
+        if (type != SERVER) {
+            return (u32)E_NOT_FOUND;
         }
         /* The server for serial ports is not there, but a program that does not
          * find it starts it, and the C library ends if that fails */
@@ -1299,7 +1718,43 @@ static u32 call(u32 *r, u32 swi)
         return old;
     case 0xbc:             /* is it in the ROM? */
         return ROM_HEADER; /* its size is at +0x90 */
-    case 0xc000bf:         /* a message to a server */
+    case 0xc00077:         /* the window server gets the keys, and is told when the screen goes on */
+        open_keys();
+        return 0;
+    case 0xc00078:
+    case 0xc00087:
+    case 0xc000ad:
+    case 0x86:
+        return 0;
+    case 0xc00079: /* its next key */
+        raw.thread = current;
+        raw.buffer = (u32 *)r[0];
+        raw.status = (u32 *)r[1];
+        *raw.status = PENDING;
+        read_keys();
+        give_raw_event();
+        return 0;
+    case 0xc0007a:
+        if (raw.status) {
+            u32 *status = raw.status;
+            raw.status = 0;
+            done(raw.thread, status, (u32)E_CANCEL);
+        }
+        return 0;
+    case 0x800060:
+    case 0x800061:
+    case 0x800062:
+    case 0x800063:
+    case 0x800064:
+    case 0x800065:
+    case 0x800066:
+    case 0x800067:
+    case 0x800068:
+    case 0x8000c5:
+    case 0x8000c6:
+    case 0x8000c7:
+        return locale_call(swi, r);
+    case 0xc000bf: /* a message to a server */
     case 0xc00031:
         o = object(r[0], SESSION);
         if (!o) {
@@ -1310,20 +1765,39 @@ static u32 call(u32 *r, u32 swi)
         }
         i = o->count == 0   ? file_server(o, r[1], (u32 *)r[2])
             : o->count == 1 ? window_server(o, r[1], (u32 *)r[2])
-                            : loader(r[1], (u32 *)r[2]);
-        if (i == (int)PENDING) {
-            struct session *s = session_of(o);
-            s->status = (u32 *)r[3];
-            s->thread = current;
-        } else {
-            done(current, (u32 *)r[3], (u32)i);
+            : o->count == 2 ? loader(r[1], (u32 *)r[2])
+                            : phone_server(r[1], (u32 *)r[2]);
+        done(current, (u32 *)r[3], (u32)i);
+        return 0;
+    case 0xc0009f: /* RThread::SetExceptionHandler */
+        o = object(r[2], THREAD);
+        if (!o) {
+            return (u32)E_BAD_HANDLE;
+        }
+        o->handler = r[0];
+        o->handles = r[1];
+        return 0;
+    case 0xc000a0:
+        o = object(r[2], THREAD);
+        if (o) {
+            o->handles = (o->handles & ~r[0]) | r[1];
         }
         return 0;
-    case 0xc00097:
-        if (*(u32 *)r[0] == 14) {
+    case 0xc00097: /* RDebug: which of its functions, and a thread's number */
+        switch (*(u32 *)r[0]) {
+        case 8: /* read memory: address, to, length */
+            set_length((u32 *)r[2], (int)r[3]);
+            memcpy(text_of((u32 *)r[2]), (void *)r[1], r[3]);
+            break;
+        case 9: /* Write memory: address, from, length. Games write the parts of
+                 * their code with it that they have decrypted. */
+            memcpy((void *)r[1], text_of((u32 *)r[2]), r[3]);
+            my_syscall3(__ARM_NR_cacheflush, r[1], r[1] + r[3], 0);
+            break;
+        case 14: /* print */
             text16(text_of((u32 *)r[1]), length_of((u32 *)r[1]));
         }
-        return 0; /* RDebug::Print */
+        return 0;
     case 0xc00076:
         old = r[2]; /* the thread may end, and its stack with it */
         i = request(r[0], (u32 *)r[1]);
@@ -1362,7 +1836,7 @@ static void next(void)
         if (best()) {
             continue;
         }
-        if (input.status && input.keys > 0 && (!at || (input.repeat && input.repeat < at))) {
+        if ((input.status || raw.status) && input.keys > 0 && (!at || (input.repeat && input.repeat < at))) {
             at = input.repeat ? input.repeat : now() + 1000000;
         }
         if (!at) {
@@ -1400,7 +1874,7 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     if (t->exit == EXIT_PENDING) {
         regs[0] = r0;
     }
-    if (input.status && !(++calls_made & 15)) {
+    if ((input.status || raw.status) && !(++calls_made & 15)) {
         read_keys(); /* some games never wait */
     }
     if (written && now() - written > 2000000) {
@@ -1446,9 +1920,15 @@ static void hurry(void)
     }
 }
 
+#define CRASHES 0x10 /* KExceptionFault */
 static void on_signal(int n, void *info, struct context_arm *u)
 {
+    int i;
     (void)info;
+    if (n == SIGCONT) {
+        goes_on = forget_keys = 1; /* the other program's keys came here as well */
+        return;
+    }
     if (n == SIGALRM) {
         alarm_at = 0;
         alarm_late = in_kernel;
@@ -1476,6 +1956,27 @@ static void on_signal(int n, void *info, struct context_arm *u)
         slice = SLICE;
     } else if (n != SIGUSR1) {
         say("signal %d at %x, address %x, r0 %x lr %x\n", n, u->c.r[15], u->c.fault, u->c.r[0], u->c.r[14]);
+        for (i = 0; i < used; i++) {
+            const struct object *c = &objects[i];
+            if (c->type == CHUNK && u->c.fault - c->base < c->max) {
+                say("that is at %x of a chunk with %x of %x bytes: ", u->c.fault - c->base, c->size, c->max);
+                text16(c->name, c->length);
+            }
+        }
+        if (n == 4) {
+            u32 *at = (u32 *)(u->c.r[15] & ~3u);
+            say("the instruction is %x, after %x %x\n", at[0], at[-2], at[-1]);
+        }
+        if (current->handler && (current->handles & CRASHES) && !in_kernel) {
+            /* It gets what happened (TExcType). If it returns, the thread goes on
+             * where it was, and ends if that crashes again. */
+            u->c.r[0] = n == 4 ? 6 : 9;
+            u->c.r[14] = u->c.r[15] | (u->c.cpsr >> 5 & 1);
+            u->c.r[15] = current->handler & ~1u;
+            u->c.cpsr = (u->c.cpsr & ~0x20u) | (current->handler & 1) << 5;
+            current->handler = 0;
+            return;
+        }
         panic("KERN-EXEC", 3);
         in_kernel = 1;
         next();
@@ -1496,8 +1997,7 @@ static void on_signal(int n, void *info, struct context_arm *u)
 static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_max)
 {
     static u32 signal_stack[4096] __attribute__((aligned(8)));
-    static const u16 main_name[] = { 'M', 'a', 'i', 'n' };
-    static const int signals[] = { SIGPROF, SIGALRM, SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE };
+    static const int signals[] = { SIGPROF, SIGALRM, SIGCONT, SIGUSR1, SIGSEGV, SIGBUS, SIGILL, SIGFPE };
     struct
     {
         void *at;
@@ -1510,7 +2010,7 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
         u32 flags;
         void *restorer;
         u32 mask[2];
-    } action = { on_signal, 0x08000000 | 0x10000000 | 4, 0, { ~0u, ~0u } }; /* SA_ONSTACK, SA_RESTART, SA_SIGINFO */
+    } action = { on_signal, 0x08000000 | 0x40000000 | 0x10000000 | 4, 0, { ~0x4c8u, ~0u } }; /* SA_ONSTACK, SA_NODEFER, SA_RESTART, SA_SIGINFO; the mask is all but for this file's own faults */
     struct
     {
         long every[2], first[2];
@@ -1519,11 +2019,14 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
 
     process = new_object(PROCESS, 0);
     process->refs = 1;
+    process->program = programs;
     for (i = 0; name[i] && i < NAME; i++) {
         process->name[i] = (u8)name[i];
     }
     process->length = (int)i;
     current = main_thread = new_object(THREAD, 0);
+    current->process = process;
+    process->owner = current;
     memcpy(current->name, main_name, sizeof main_name);
     current->length = 4;
     current->refs = 1;
@@ -1531,7 +2034,7 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
     current->exit = EXIT_PENDING;
     current->priority = NORMAL;
     current->size = (stack + 0x1fff) & ~0xfffu;
-    current->base = (u32)map(0, current->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    current->base = place(area_of(process), current->size, PROT_READ | PROT_WRITE);
     protect((void *)current->base, 0x1000, PROT_NONE);
     current->function = entry;
     current->heap_min = heap_min;

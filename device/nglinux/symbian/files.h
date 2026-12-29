@@ -60,16 +60,23 @@ struct session
     struct object *object;
     u16 path[MAX_NAME];
     int length;
-    u32 *status; /* of a request to be told of changes */
-    struct object *thread;
 };
-static struct session sessions[8];
+static struct session sessions[48];
+
+/* Who wants to be told of changes */
+#define WATCHES 32
+static struct
+{
+    struct object *session, *thread;
+    u32 *status;
+} watches[WATCHES];
 
 static struct open
 {
     int kind; /* 0: free */
     struct object *session;
     int fd, writes, share, position;
+    u32 rom; /* where it is there */
     dev_t dev;
     ino_t ino;
     u16 name[MAX_NAME]; /* the whole one; of a folder with what to look for */
@@ -240,7 +247,8 @@ static int is_name(u32 *d, const char *name) /* which is in capitals */
     return i == n && !name[i];
 }
 
-/* --- The ROM's files, which Linux gets as files of its own when they are asked for --- */
+/* --- The ROM's files. When they are asked for Linux gets files with their names and
+ * sizes, for all but reading them --- */
 
 /* The ROM's file system: a table of root folders (one here); a folder is its size
  * in bytes and entries: size, address, attributes, length of the name, the name.
@@ -261,7 +269,7 @@ static u32 rom_file(u32 folder, const u16 *name, int length)
 static u32 rom_path(const char *path) /* "system/libs" */
 {
     u32 at = ((u32 *)0x50317000)[2]; /* the first root folder */
-    u16 name[32];
+    u16 name[80];
     int n;
     while (at && *path) {
         for (n = 0; *path && *path != '/'; path++) {
@@ -309,22 +317,18 @@ static int put(int fd, const void *from, u32 size)
     return (int)done;
 }
 
-/* With nothing to copy it only gets its size, and is executable as a sign of that */
-static void rom_copy(const char *path, const void *from, u32 size)
+/* It only gets its size: what is in it is read from the ROM itself, which is
+ * memory already. */
+static void rom_stub(const char *path, u32 size)
 {
     struct stat t;
     int fd;
-    if (!stat(path, &t) && (!from || !(t.st_mode & 0100))) {
-        return;
-    }
-    fd = open(path, O_CREAT | O_WRONLY, 0755);
-    if (from) {
-        put(fd, from, size);
-        chmod(path, 0444);
-    } else {
+    if (stat(path, &t)) {
+        fd = open(path, O_CREAT | O_WRONLY, 0644);
         my_syscall2(__NR_ftruncate, fd, size);
+        close(fd);
+        chmod(path, 0444);
     }
-    close(fd);
 }
 
 /* Appends the name of something in the ROM to Linux' path, and makes the file or
@@ -364,7 +368,7 @@ static void from_rom(char *to, const u16 *s, int n)
         if (folder) {
             mkdir(to, 0755);
         } else {
-            rom_copy(to, (void *)file, *(u32 *)at);
+            rom_stub(to, *(u32 *)at);
         }
     }
     if (all && folder) {
@@ -378,7 +382,7 @@ static void from_rom(char *to, const u16 *s, int n)
             if (e[8] & FOLDER) {
                 mkdir(to, 0755);
             } else {
-                rom_copy(to, 0, *(u32 *)at);
+                rom_stub(to, *(u32 *)at);
             }
         }
         *p = 0;
@@ -579,8 +583,16 @@ static int entry(u32 *e, const char *path, int types)
     time = YEAR_1970 + (u64)t.st_mtime * 1000000;
     memcpy(e + 2, &time, 8);
     memset(e + 4, 0, 12);
-    if (types && !(e[0] & FOLDER) && (read(fd, e + 4, 12) != 12 || e[4] >> 8 != 0x100000)) {
-        memset(e + 4, 0, 12);
+    if (types && !(e[0] & FOLDER) && e[1] >= 12) {
+        if (!strncmp(path, "/tmp/rom/", 9)) { /* reading the file itself takes memory, and it is empty */
+            u32 at = rom_path(path + 9);
+            memcpy(e + 4, at ? (void *)at : e + 4, 12);
+        } else if (read(fd, e + 4, 12) != 12) {
+            e[4] = 0;
+        }
+        if (e[4] >> 8 != 0x100000) {
+            memset(e + 4, 0, 12);
+        }
     }
     close(fd);
     return 0;
@@ -734,6 +746,7 @@ static int open_file(struct object *session, int how, struct parse *p, const cha
     o->ino = t.st_ino;
     o->writes = writes;
     o->share = share;
+    o->rom = in_rom(p->name, p->length);
     memcpy(o->name, p->name, sizeof o->name);
     o->length = p->length;
     return subsession(o, A_FILE, session, to);
@@ -745,10 +758,18 @@ static int size_of(struct open *o)
     return n < 0 ? 0 : n;
 }
 
-/* From or to a descriptor, at a position. Bytes, or an error. */
-static int transfer(int fd, int write_it, u8 *at, int n, int position)
+/* From or to a descriptor, at a position; from the ROM if the file is there. Bytes,
+ * or an error. */
+static int transfer(int fd, u32 rom, int write_it, u8 *at, int n, int position)
 {
     int got = 0, k;
+    if (rom) {
+        k = (int)lseek(fd, 0, SEEK_END) - position;
+        n = n < k ? n : k < 0 ? 0
+                              : k;
+        memcpy(at, (void *)(rom + (u32)position), (u32)n);
+        return n;
+    }
     if (lseek(fd, position, SEEK_SET) < 0) {
         return E_GENERAL;
     }
@@ -778,7 +799,7 @@ static int read_or_write(struct open *o, int write_it, u32 *a)
     if (at > size) {
         at = size;
     }
-    n = transfer(o->fd, write_it, text_of(d), n, at);
+    n = transfer(o->fd, o->rom, write_it, text_of(d), n, at);
     if (!write_it) {
         set_length(d, n < 0 ? 0 : n);
     }
@@ -793,9 +814,8 @@ static int seek(struct open *o, u32 *a)
 {
     int offset = (int)a[0], size = size_of(o), at;
     if (!a[1]) { /* the address in the ROM */
-        u32 rom = in_rom(o->name, o->length);
-        if (rom) {
-            rom += a[0];
+        u32 rom = o->rom + a[0];
+        if (o->rom) {
             memcpy(text_of((u32 *)a[2]), &rom, 4);
             return 0;
         }
@@ -911,6 +931,13 @@ static int next_entry(struct open *o, u32 *e, u16 *name, int *length)
         strlcpy(path + n, o->entry.d_name, sizeof path - (u32)n);
         if (entry(e, path, (o->mask & WITH_TYPES) != 0)) {
             continue;
+        }
+        if ((o->mask & WITH_TYPES) && !(e[0] & FOLDER) && e[1] >= 12 && upper(o->name[0]) == 'Z') {
+            /* A file of the ROM is empty for Linux until it is opened */
+            u32 folder = in_rom(o->name, o->position), rom = folder ? rom_file(folder, name, *length) : 0;
+            if (rom && *(u32 *)rom >> 8 == 0x100000) {
+                memcpy(e + 4, (void *)rom, 12);
+            }
         }
         i = (int)(e[0] & (HIDDEN | SYSTEM | FOLDER));
         if (o->mask & MATCH_ONLY ? !(e[0] & o->mask) : i & ~(int)o->mask) {
@@ -1167,6 +1194,9 @@ static int volume(struct session *s, u32 *d, u32 number)
     if (v->folder && !my_syscall3(__NR_statfs64, v->letter == 'D' ? "/tmp" : CARD, sizeof f, &f)) {
         size = f.blocks * f.block;
         room = f.available * f.block;
+        /* Some games take only the lower half, with its sign. The cards of the time had less than 2 GB */
+        size = size > 0x7fff8000u ? 0x7fff8000u : size;
+        room = room > 0x7fff0000u ? 0x7fff0000u : room;
         memcpy(i + 5, &size, 8);
         memcpy(i + 7, &room, 8);
     }
@@ -1203,7 +1233,6 @@ static int new_session(struct object *o)
         mkdir(drives[0].folder, 0755);
     }
     s->object = o;
-    s->status = 0;
     s->path[0] = 'C';
     s->path[1] = ':';
     s->path[2] = '\\';
@@ -1218,6 +1247,11 @@ static void end_session(struct object *o)
     for (i = 0; i < FILES; i++) {
         if (opened[i].kind && opened[i].session == o) {
             close_open(&opened[i]);
+        }
+    }
+    for (i = 0; i < WATCHES; i++) {
+        if (watches[i].session == o) {
+            watches[i].session = 0;
         }
     }
     if (s) {
@@ -1290,6 +1324,19 @@ static int file_request(struct session *s, struct open *o, u32 number, u32 *a)
         return 0;
     case 0x2d:
         return rename_open(s, o, (u32 *)a[0]);
+    case 0x50:
+    { /* which drive it is on, and what the drive is */
+        const struct drive *d = drive_of(o->name[0]);
+        u32 at = d ? (u32)d->letter - 'A' : 0, info[4] = { 0 };
+        if (d) {
+            info[0] = d->type;
+            info[2] = d->attributes;
+            info[3] = d->media;
+        }
+        answer((u32 *)a[0], &at, 4);
+        answer((u32 *)a[1], info, 16);
+        return 0;
+    }
     }
     return E_NOT_SUPPORTED;
 }
@@ -1317,14 +1364,26 @@ static int file_server(struct object *object, u32 number, u32 *a)
         return o ? file_request(s, o, number, a) : E_BAD_HANDLE;
     }
     switch (number) {
-    case 0x03:
-    case 0x45: /* to be told of changes: that never happens here */
-        return (int)PENDING;
+    case 0x03: /* to be told of changes: that never happens here */
+    case 0x45:
+    case 0x4e: /* or when the card is nearly full */
+        for (i = 0; i < WATCHES && watches[i].session; i++) {
+        }
+        if (i == WATCHES) {
+            return E_NO_MEMORY;
+        }
+        watches[i].session = object;
+        watches[i].thread = current;
+        watches[i].status = (u32 *)a[number == 0x03 ? 1 : 2];
+        return 0;
     case 0x04:
     case 0x46:
-        if (s->status) {
-            done(s->thread, s->status, (u32)E_CANCEL);
-            s->status = 0;
+    case 0x4f:
+        for (i = 0; i < WATCHES; i++) {
+            if (watches[i].session == object && (number == 0x04 || watches[i].status == (u32 *)a[0])) {
+                watches[i].session = 0;
+                done(watches[i].thread, watches[i].status, (u32)E_CANCEL);
+            }
         }
         return 0;
     case 0x05:
@@ -1473,7 +1532,7 @@ static int file_server(struct object *object, u32 number, u32 *a)
         if (fd < 0) {
             return error(path);
         }
-        r = transfer(fd, 0, text_of((u32 *)a[3]), (int)a[2], (int)a[1]);
+        r = transfer(fd, in_rom(p.name, p.length), 0, text_of((u32 *)a[3]), (int)a[2], (int)a[1]);
         close(fd);
         set_length((u32 *)a[3], r < 0 ? 0 : r);
         return r < 0 ? r : 0;
