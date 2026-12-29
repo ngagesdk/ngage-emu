@@ -51,6 +51,14 @@ Start the bridge, then choose it once in Apps, Link. The game's files need no
 change. PhantomLink's documentation says which games work. Tried in the emulator
 only, with Tony Hawk's Pro Skater.
 
+**A Symbian that stops at a white screen** can be repaired: Apps, Repair. That
+empties the phone's drive C:, with Symbian's contacts, messages, settings and
+programs, and Symbian starts as on its first day. Before that, everything on C:
+is copied to `\ngreset` on the card: the files, as far as Symbian can still read
+them, to `C`, and the memory itself to `C.bin`. If that fails, nothing is
+emptied. "Only save C:" makes the copies alone. It needs 9 MB on the card. Tried
+in the emulator only.
+
 If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.
 

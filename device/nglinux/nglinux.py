@@ -146,16 +146,16 @@ def build_in_wsl(a, image):
 
 def ngboot():
     out = os.path.join(NGBOOT, "out", "build", "ngage-release")
-    exe, start = os.path.join(out, "ngboot.exe"), os.path.join(out, "SharedDataServer.exe")
+    files = [os.path.join(out, n) for n in ("ngboot.exe", "SharedDataServer.exe", "repair.exe")]
     if os.environ.get("NGAGESDK") and shutil.which("cmake"):
         for args in (["--preset", "ngage-release"], ["--build", "--preset", "ngage-release"]):
             r = subprocess.run(["cmake"] + args, cwd=NGBOOT, capture_output=True, text=True)
             if r.returncode:
                 sys.exit("ngboot does not build:\n" + r.stdout + r.stderr)
-    if not os.path.exists(exe) or not os.path.exists(start):
+    if not all(os.path.exists(f) for f in files):
         sys.exit("ngboot.exe is not built, and the N-Gage toolchain (NGAGESDK) is not set up;\n"
                  "see device/ngboot/README.md.")
-    return exe, start
+    return files
 
 
 def put(src, dst, old=None):
@@ -255,12 +255,13 @@ def main():
         sys.exit("The system has %d bytes, ngboot takes %d at most." % (size, MAX_IMAGE))
     if a.build:
         return
-    exe, start = ngboot()
+    exe, start, repair = ngboot()
     say("The system has %d KB of %d KB. To the card:" % (size // 1024, MAX_IMAGE // 1024))
     put(image, os.path.join(a.card, "ngboot", "image.bin"), os.path.join(a.card, "ngboot", "image.old"))
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
     if a.autostart:
         put(start, os.path.join(a.card, "System", "Programs", "SharedDataServer.exe"))
+        put(repair, os.path.join(a.card, "ngboot", "repair.exe"))
         say("Done. The phone starts Linux by itself with this card. Hold C while it starts, or\n"
             "take out the card, to get Symbian.")
         return

@@ -34,6 +34,9 @@ _LIT(KChunk, "NGBOOTIMAGE");
 
 #ifdef NGBOOT_AUTOSTART
 _LIT(KSymbianOnce, "E:\\ngboot\\symbian.txt");
+_LIT(KRepair, "E:\\ngboot\\repair.exe");
+_LIT(KRepairAsked, "E:\\ngreset\\armed.txt");
+_LIT(KRepairBegun, "E:\\ngreset\\begun.txt");
 _LIT(KRomServer, "Z:\\System\\Programs\\SharedDataServer.exe");
 static const TUint32 KFlags = NGBOOT_NOT_IF_KEY;
 #else
@@ -221,6 +224,22 @@ static TInt Wanted()
 }
 
 #ifdef NGBOOT_AUTOSTART
+// Saves and wipes C: if the card asks for it; the phone restarts then.
+static void Repair()
+{
+    TEntry entry;
+    RProcess process;
+    TRequestStatus ended;
+    if ((gFs.Entry(KRepairAsked, entry) != KErrNone && gFs.Entry(KRepairBegun, entry) != KErrNone) ||
+        process.Create(KRepair, KNullDesC) != KErrNone) {
+        return;
+    }
+    process.Logon(ended);
+    process.Resume();
+    User::WaitForRequest(ended);
+    process.Close();
+}
+
 static void StartRomServer()
 {
     TBuf<256> command;
@@ -238,6 +257,9 @@ GLDEF_C TInt E32Main()
 {
     TInt r = gFs.Connect();
     if (r == KErrNone) {
+#ifdef NGBOOT_AUTOSTART
+        Repair();
+#endif
         r = Wanted();
         if (r == KErrNone) {
             r = Run();

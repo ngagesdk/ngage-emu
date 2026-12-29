@@ -708,6 +708,10 @@ static void call_screen(void)
                     sizeof t);
         }
         ng_text_mid(&ng_small, 0, 96, NG_W, NG_ACCENT, t);
+        if (voice == 2) {
+            snprintf(t, sizeof t, "%s, volume %d", loud ? "Loudspeaker" : "Handset", volume[loud] + 1);
+            ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, t);
+        }
         ng_show();
         if (in) {
             ring_start();
@@ -2686,11 +2690,167 @@ static void games(void)
     }
 }
 
+/* --- repair --- */
+
+#define REPAIR "/card/ngboot/repair.exe"
+#define SAVED  "/card/ngreset"
+
+/* An earlier copy of C: keeps its place under another name. */
+static int repair_keep(void)
+{
+    char from[] = SAVED "/C.bin", to[sizeof from + 4];
+    int i;
+
+    if (access(SAVED "/C", F_OK) && access(from, F_OK)) {
+        return 0;
+    }
+    for (i = 1; i < 100; i++) {
+        snprintf(to, sizeof to, SAVED "/C-%d", i);
+        if (access(to, F_OK) && (strlcat(to, ".bin", sizeof to), access(to, F_OK))) {
+            if (!access(from, F_OK) && fl_rename(from, to)) {
+                return -1;
+            }
+            to[strlen(to) - 4] = 0;
+            return access(SAVED "/C", F_OK) ? 0 : fl_rename(SAVED "/C", to);
+        }
+    }
+    return -1;
+}
+
+static int repair_write(const char *path, const char *s)
+{
+    int n = (int)strlen(s), fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644), r = fd < 0;
+
+    if (!r) {
+        r = write(fd, s, n) != n;
+        r |= close(fd) != 0;
+    }
+    return r;
+}
+
+#define FLASH_C      0x02400000 /* the upper half of the second chip */
+#define FLASH_C_SIZE 0x400000
+
+/* C.bin, and as much for the files. repair.exe looks again. */
+static int repair_room(void)
+{
+    unsigned int s[32] = { 0 }; /* struct statfs64: type, block size, then blocks, free, available with 64 bits */
+
+    return !syscall(__NR_statfs64, "/card", 88, s) && ((unsigned long long)s[7] << 32 | s[6]) * s[1] >= 9u << 20;
+}
+
+/* The flash of C: as it is, for a C: that Symbian cannot open any more. */
+static int repair_flash(void)
+{
+    const int step = 0x10000;
+    int from = open("/dev/mem", O_RDONLY | O_SYNC), to = -1, at, r = from < 0;
+
+    if (!r) {
+        to = open(SAVED "/C.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        r = to < 0;
+    }
+    for (at = 0; !r && at < FLASH_C_SIZE; at += step) {
+        void *p = mmap(NULL, step, PROT_READ, MAP_SHARED, from, FLASH_C + at);
+
+        frame("Repair", "", "");
+        ng_text_mid(&ng_small, 0, 80, NG_W, NG_TEXT, "Saving...");
+        ng_rect(20, 104, NG_W - 40, 6, NG_SELECT);
+        ng_rect(20, 104, (NG_W - 40) * (at / step) / (FLASH_C_SIZE / step), 6, NG_ACCENT);
+        ng_show();
+        r = p == MAP_FAILED || write(to, p, step) != step;
+        if (p != MAP_FAILED) {
+            munmap(p, step);
+        }
+    }
+    if (to >= 0) {
+        r |= close(to) != 0;
+    }
+    close(from);
+    return r;
+}
+
+/* Restarts the phone. repair.exe (device/ngreset) runs early in Symbian's start-up
+ * then, saves C: and wipes it, or only saves it. */
+static void repair_start(const char *what, int wipe)
+{
+    int r = store_writable(1);
+
+    if (!r) {
+        mkdir(SAVED, 0755);
+        unlink(SAVED "/begun.txt");
+        r = repair_keep() || repair_flash() || (wipe && repair_write("/card/ngboot/symbian.txt", "")) || repair_write(SAVED "/armed.txt", what);
+        if (r) {
+            unlink(SAVED "/armed.txt");
+            if (wipe) {
+                unlink("/card/ngboot/symbian.txt"); /* or the next start is Symbian's */
+            }
+        }
+    }
+    store_writable(0);
+    if (r) {
+        message("Repair", "C: could not be saved: the memory card is full or cannot be written. Nothing was changed.");
+    } else {
+        reboot(LINUX_REBOOT_CMD_RESTART);
+    }
+}
+
+static int repair_sure(void)
+{
+    int key;
+
+    do {
+        frame("Repair", "Repair", "Back");
+        text_box(TOP + 6, NG_TEXT, "C: is emptied: Symbian's contacts, messages, settings and programs. Copies go to ngreset on the memory card first.\n\nThe phone restarts more than once. Do not switch it off until Symbian asks for the time.");
+        ng_show();
+        key = ui_key(-1);
+    } while (key != NG_LSOFT && !is_back(key));
+    return key == NG_LSOFT;
+}
+
+static void repair(void)
+{
+    static List l;
+    int at = 0, i;
+
+    for (;;) {
+        l.n = 0;
+        list_add(&l, "What is this?");
+        list_add(&l, "Save C: and repair");
+        list_add(&l, "Only save C:");
+        if (!access(SAVED "/log.txt", F_OK)) {
+            list_add(&l, "What was done");
+        }
+        i = list_run("Repair", &l, &at, "Choose", 0);
+        if (i < 0) {
+            return;
+        } else if (!i) {
+            message("Repair", "For a phone whose Symbian stops at a white screen. That comes from its drive C:.\n\nThis copies C: to the memory card, then empties it. Symbian makes it anew and starts as on its first day.");
+        } else if (i == 3) {
+            read_file(SAVED "/log.txt", text, sizeof text);
+            view("Repair");
+        } else if (!store_mounted || access(AUTOSTART, F_OK) || access(REPAIR, F_OK)) {
+            message("Repair", "This needs the files of nglinux.zip on the memory card: System and ngboot.");
+        } else if (!repair_room()) {
+            message("Repair", "The memory card needs 9 MB of free space for the copy of C:. Nothing was changed.");
+        } else if (i == 2) {
+            repair_start("only", 0);
+        } else if (repair_sure()) {
+            repair_start("save", 1);
+        }
+    }
+}
+
 #define CARD_APPS STORE "apps"
+#define OWN_APPS  3 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
 {
+    static const Tile own_apps[OWN_APPS] = {
+        { "Calc", calculator, ng_icon_calculator },
+        { "Link", phantom_link, ng_icon_ghost },
+        { "Repair", repair, ng_icon_mop_sparkles },
+    };
     static List l;
     static int at;
 
@@ -2702,17 +2862,14 @@ static void apps(void)
         list_dir("/apps", &l);
         own = l.n;
         list_more(CARD_APPS, &l);
-        n = 2 + l.n;
+        n = OWN_APPS + l.n;
         at = tile_move(0, at, n);
         if (n > PAGE) {
             snprintf(page, sizeof page, "Page %d of %d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
         }
         frame("Apps", page, "Back");
         for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
-            tile(i, at, i > 1 ? l.name[i - 2] : i ? "Link"
-                                                  : "Calc",
-                 i > 1 ? NULL : i ? ng_icon_ghost
-                                  : ng_icon_calculator);
+            tile(i, at, i < OWN_APPS ? own_apps[i].name : l.name[i - OWN_APPS], i < OWN_APPS ? own_apps[i].icon : NULL);
         }
         ng_show();
         key = ui_key(1000);
@@ -2720,15 +2877,13 @@ static void apps(void)
             return;
         }
         at = tile_move(key, at, n);
-        if (is_ok(key) && !at) {
-            calculator();
-        } else if (is_ok(key) && at == 1) {
-            phantom_link();
+        if (is_ok(key) && at < OWN_APPS) {
+            own_apps[at].open();
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
 
-            snprintf(path, sizeof path, "%s/%s", at - 2 < own ? "/apps" : CARD_APPS, l.name[at - 2]);
-            run_with(l.name[at - 2], path, NULL);
+            snprintf(path, sizeof path, "%s/%s", at - OWN_APPS < own ? "/apps" : CARD_APPS, l.name[at - OWN_APPS]);
+            run_with(l.name[at - OWN_APPS], path, NULL);
         }
     }
 }

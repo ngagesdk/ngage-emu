@@ -57,3 +57,12 @@ ngage_exe(ngboot UID3 0x0E4E5066 STACK 0x4000 HEAP 0x1000 0x10000)
 ngage_exe(ngboot_autostart UID3 0x0E4E5068 STACK 0x4000 HEAP 0x1000 0x10000)
 target_compile_definitions(ngboot_autostart PRIVATE NGBOOT_AUTOSTART)
 set_target_properties(ngboot_autostart PROPERTIES OUTPUT_NAME SharedDataServer)
+
+# Saves and wipes C:, when nglinux's Repair asks for it. The autostart runs it
+# first, as it stands where ngreset would.
+add_executable(repair ../ngreset/src/ngreset.cpp)
+ngage_gcc2_sources(../ngreset/src/ngreset.cpp)
+ngage_exe(repair UID3 0x0E4E5069 STACK 0x4000 HEAP 0x1000 0x20000)
+target_compile_definitions(repair PRIVATE NGRESET_REPAIR)
+target_link_options(repair PRIVATE "--uid2=0")
+target_link_libraries(repair PRIVATE efsrv)

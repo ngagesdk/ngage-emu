@@ -21,6 +21,12 @@
 // file it starts the ROM's SharedDataServer.exe and the phone starts as
 // usual.
 //
+// With NGRESET_REPAIR it is repair.exe of device/ngboot, which nglinux's Repair
+// starts through the card. If armed.txt begins with "save" or "only", it first
+// copies C: to E:\\ngreset\\C, file by file. If a C: that opens cannot be copied,
+// nothing is wiped. "only" ends there. nglinux has put the flash of C: into
+// C.bin by then, for a C: that does not open (medint.pdd lets nobody read it).
+//
 // The request is the "AUX start-up reason" 105. EStart formats a C: that it
 // cannot open for that value only. The modem side keeps it in its permanent
 // memory, which HelperDrv reaches, and the start-up sets it back to 100 once
@@ -40,6 +46,11 @@ _LIT(KBegun, "E:\\ngreset\\begun.txt"); // armed.txt while the wipe runs
 _LIT(KLogFile, "E:\\ngreset\\log.txt");
 _LIT(KRomServer, "Z:\\System\\Programs\\SharedDataServer.exe");
 
+#ifdef NGRESET_REPAIR
+_LIT(KSaved, "E:\\ngreset\\C\\");
+_LIT(KSaving, "SAVING C:");
+const TInt KRoom = 0x100000; // that must stay free on the card
+#endif
 _LIT(KWiping, "WIPING C:");
 _LIT(KFormatting, "FORMAT C:");
 
@@ -78,7 +89,9 @@ static const TGlyph KGlyphs[] = {
     { 'O', { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E } },
     { 'P', { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10 } },
     { 'R', { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11 } },
+    { 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } },
     { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+    { 'V', { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04 } },
     { 'W', { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A } },
     { ':', { 0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00 } },
 };
@@ -174,7 +187,11 @@ TInt RHelper::Reason()
 class TReset
 {
   public:
+#ifdef NGRESET_REPAIR
+    TReset() : iFiles(0), iFailed(0), iError(KErrNone), iLogOpen(EFalse) {}
+#else
     TReset() : iLogOpen(EFalse) {}
+#endif
     void Run();
 
   private:
@@ -183,6 +200,17 @@ class TReset
     TBool Begin();
     TBool RequestFormat();
     TInt Erase();
+#ifdef NGRESET_REPAIR
+    TInt SaveFile(const TDesC &aFrom, const TDesC &aTo);
+    void SaveFolder(TInt aDepth);
+    TBool Save(TBool aOpens);
+    TBool Asked(const TDesC8 &aWord);
+    TBool SavedIfAsked(TBool aOpens);
+
+    TFileName iFrom, iTo; // the folders that SaveFolder is in, with a slash at the end
+    TBuf8<0x4000> iData;
+    TInt iFiles, iFailed, iError;
+#endif
 
     RFs iFs;
     RFile iLog;
@@ -231,6 +259,141 @@ TBool TReset::Begin()
     Log(_L("cannot rename armed.txt (%d), C: left alone. Is the card locked?"), r);
     return EFalse;
 }
+
+#ifdef NGRESET_REPAIR
+// Whether the file that arms the card begins with that.
+TBool TReset::Asked(const TDesC8 &aWord)
+{
+    RFile f;
+    TBuf8<8> b;
+    if (f.Open(iFs, KBegun, EFileRead | EFileShareAny) != KErrNone) {
+        return EFalse;
+    }
+    f.Read(b, aWord.Length());
+    f.Close();
+    return b == aWord;
+}
+
+TInt TReset::SaveFile(const TDesC &aFrom, const TDesC &aTo)
+{
+    RFile from, to;
+    TInt r = from.Open(iFs, aFrom, EFileRead | EFileShareReadersOnly);
+    if (r != KErrNone) { // somebody writes it
+        r = from.Open(iFs, aFrom, EFileRead | EFileShareAny);
+    }
+    if (r != KErrNone) {
+        return r;
+    }
+    r = to.Replace(iFs, aTo, EFileWrite);
+    if (r == KErrNone) {
+        do {
+            r = from.Read(iData);
+            if (r == KErrNone && iData.Length()) {
+                r = to.Write(iData);
+            }
+        } while (r == KErrNone && iData.Length());
+        to.Close();
+    }
+    from.Close();
+    return r;
+}
+
+// Everything in iFrom, to iTo. A file that cannot be read does not stop it; a
+// card that is full does.
+void TReset::SaveFolder(TInt aDepth)
+{
+    RDir dir;
+    TEntry *entry = new TEntry; // too big for the stack at each level
+    if (!entry) {
+        iError = KErrNoMemory;
+        return;
+    }
+    TInt r = iFs.MkDirAll(iTo);
+    if (r == KErrAlreadyExists) {
+        r = KErrNone;
+    }
+    if (r != KErrNone) {
+        iError = r;
+    } else if (dir.Open(iFs, iFrom, KEntryAttMatchMask) == KErrNone) {
+        TInt from = iFrom.Length(), to = iTo.Length();
+        while (iError == KErrNone && dir.Read(*entry) == KErrNone) {
+            if (to + entry->iName.Length() + 1 > KMaxFileName) {
+                iFailed++;
+                continue;
+            }
+            iFrom.Append(entry->iName);
+            iTo.Append(entry->iName);
+            if (entry->IsDir() && aDepth) {
+                iFrom.Append('\\');
+                iTo.Append('\\');
+                SaveFolder(aDepth - 1);
+            } else {
+                r = entry->IsDir() ? KErrTooBig : SaveFile(iFrom, iTo);
+                if (r == KErrDiskFull) {
+                    iError = r;
+                } else if (r != KErrNone) {
+                    iFailed++;
+                    TPtrC name = iFrom.Right(100);
+                    Log(_L("not saved (%d): %S"), r, &name);
+                } else {
+                    iFiles++;
+                }
+            }
+            iFrom.SetLength(from);
+            iTo.SetLength(to);
+        }
+        dir.Close();
+    }
+    delete entry;
+}
+
+// Copies the files of C: to the card. False if C: must not be wiped now.
+TBool TReset::Save(TBool aOpens)
+{
+    TVolumeInfo card;
+    if (!aOpens) {
+        Log(_L("no files to save"));
+        return ETrue;
+    }
+    TInt r = iFs.Volume(card, EDriveE);
+    if (r != KErrNone || card.iFree < TInt64(KBlocks * KBlockSize + KRoom)) {
+        Log(_L("the card has no room for a copy of C: (%d), C: left alone"), r);
+        return EFalse;
+    }
+    ShowProgress(KSaving, 0);
+    iFrom = _L("C:\\");
+    iTo = KSaved;
+    SaveFolder(16);
+    ShowProgress(KSaving, 100);
+    Log(_L("saved %d files, %d not (%d)"), iFiles, iFailed, iError);
+    return iError == KErrNone;
+}
+
+// True if C: may be wiped now.
+TBool TReset::SavedIfAsked(TBool aOpens)
+{
+    TBool only = Asked(_L8("only"));
+    if (!only && !Asked(_L8("save"))) {
+        return ETrue;
+    }
+    if (Save(aOpens) && !only) {
+        // If the power fails from here on, the next start must not put a copy
+        // of an erased C: in place of this one
+        RFile f;
+        TInt r = f.Replace(iFs, KBegun, EFileWrite);
+        if (r == KErrNone) {
+            r = f.Write(_L8("wipe"));
+            f.Close();
+        }
+        if (r == KErrNone) {
+            return ETrue;
+        }
+        Log(_L("cannot write to the card (%d), C: left alone"), r);
+    }
+    iFs.Delete(KBegun);
+    return EFalse;
+}
+#endif
 
 // Stores the request for a format of C: and reads it back. C: must not be
 // erased without it: EStart would leave it unformatted.
@@ -290,14 +453,18 @@ void TReset::Run()
     TInt r = iFs.Drive(info, EDriveC);
     TBool flash = r == KErrNone && info.iType == EMediaFlash;
     if (flash) {
-        Log(_L("started, C: opens, wiping it"));
+        Log(_L("started, C: opens"));
     } else {
-        Log(_L("started, C: does not open, asking for a format"));
+        Log(_L("started, C: does not open"));
     }
     // Power may fail at any point. Until C: is erased the card stays armed
     // and wipes again at the next start; from then on the stored request
     // makes the phone format C: without the card.
-    if (Begin() && RequestFormat()) {
+    TBool go = Begin();
+#ifdef NGRESET_REPAIR
+    go = go && SavedIfAsked(flash);
+#endif
+    if (go && RequestFormat()) {
         r = flash ? Erase() : KErrNone;
         TInt disarmed = iFs.Delete(KBegun);
         Log(_L("erased %d (%d), disarmed (%d), restarting"), flash, r, disarmed);
@@ -315,6 +482,7 @@ void TReset::Run()
     iFs.Close();
 }
 
+#ifndef NGRESET_REPAIR
 // Starts the program this one stands in for. The command line tells it whom
 // to signal when it is ready.
 static void StartRomServer()
@@ -328,11 +496,17 @@ static void StartRomServer()
         process.Close();
     }
 }
+#endif
 
 GLDEF_C TInt E32Main()
 {
-    TReset reset;
-    reset.Run();
+    TReset *reset = new TReset; // too big for the stack
+    if (reset) {
+        reset->Run();
+        delete reset;
+    }
+#ifndef NGRESET_REPAIR
     StartRomServer();
+#endif
     return KErrNone;
 }

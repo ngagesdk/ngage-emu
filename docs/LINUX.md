@@ -97,6 +97,15 @@ What a phone may do otherwise:
 - **Files.** To Symbian it is as if the battery was pulled. ngboot waits 2 s
   after its last write, but another program could be writing to C: just then.
 
+**A phone whose Symbian stops at a white screen** still comes as far as the
+autostart, so nglinux runs on it. Its Repair (Apps) reads the flash of C:, 4 MB at
+0x02400000, into a file on the card, and restarts. The autostart then runs
+`repair.exe`, ngreset with one step more: Symbian's file server copies the files of
+C: to the card before the wipe. Nothing is wiped if the copy fails. With a C:
+that does not open there is only the first copy. In the emulator all 65 files of
+a healthy C: were in the copy, byte by byte, and with every third block
+damaged Symbian came to the time prompt of a first start [EMU].
+
 ## Linux in the emulator
 
 [EMU] NEM-4, V4.03, device/nglinux, an image of 1.6 MB with its programs
