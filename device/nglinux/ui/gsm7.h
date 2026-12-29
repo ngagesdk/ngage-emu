@@ -8,7 +8,7 @@
 
 /* From 0 on, from 0x5B on and from 0x7B on; the others are ASCII's, but for four */
 static const unsigned char gsm_low[32] = { '@', 0x12, '$', 0x16, 0xE8, 0xE9, 0xF9, 0xEC, 0xF2, 0xC7, '\n', 0xD8, 0xF8, ' ', 0xC5, 0xE5,
-                                           '?', '_', '?', '?', '?', '?', '?', '?', '?', '?', '?', GSM_ESCAPE, 0xC6, 0xE6, 0xDF, 0xC9 };
+                                           '?', '_', '?', '?', '?', '?', '?', '?', '?', '?', '?', ' ', 0xC6, 0xE6, 0xDF, 0xC9 };
 static const unsigned char gsm_other[10] = { 0xC4, 0xD6, 0xD1, 0xDC, 0x13, 0xE4, 0xF6, 0xF1, 0xFC, 0xE0 };
 static const unsigned char gsm_escapes[] = { 0x14, '^', 0x28, '{', 0x29, '}', 0x2F, '\\', 0x3C, '[', 0x3D, '~', 0x3E, ']', 0x40, '|', 0x65, 0x14, 0 };
 
@@ -76,7 +76,9 @@ static void gsm_text(GsmText *t, const char *s)
             missing = 1;
             cyrillic |= letter_base(s[i]) == 1;
             two[0] = '?';
-            n = gsm_codes((char)(letter_base(s[i]) > 1 && letter_small(s[i]) != s[i] ? letter_base(s[i]) - 32 : letter_base(s[i])), two);
+            if (letter_base(s[i]) > 1) {
+                n = gsm_codes((char)(letter_base(s[i]) - (letter_small(s[i]) != s[i] ? 32 : 0)), two);
+            }
             n = n ? n : 1;
         }
         for (k = 0; k < n; k++, t->n++) {

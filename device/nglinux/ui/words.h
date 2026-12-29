@@ -5,7 +5,7 @@
  *
  * Text has one byte a character, as the font (letters.h). The file, all numbers with
  * the lowest byte first:
- *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian; 16 bytes with the language's name; 32
+ *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian, 3 for Turkish; 16 bytes with the language's name; 32
  *   with the marks of key 1;
  *   for each word: where it is (24 bits), how frequent (8 bits, a logarithm);
  *   the words, each with a 0 at its end, in the order of their keys. */
@@ -22,7 +22,7 @@
 typedef struct Words
 {
     const unsigned char *d;
-    int n, size, cyrillic /* 1 Russian, 2 Ukrainian */; /* n is 0: there are none */
+    int n, size, letters /* 1 Russian, 2 Ukrainian, 3 Turkish */; /* n is 0: there are none */
 } Words;
 
 /* What the user has written. The oldest first; words by themselves have before[0] '-'. */
@@ -63,7 +63,7 @@ static int words_open(Words *w, const void *d, int size)
         return 0;
     }
     is.n = (int)n;
-    is.cyrillic = words_get(&is, 12) & 3;
+    is.letters = words_get(&is, 12) & 3;
     *w = is;
     return 1;
 }
@@ -203,7 +203,7 @@ static int words_hits(const Words *w, const OwnWords *own, const char *keys, con
             n = hit_add(hits, n, own->w[i].word, 200 + (whole ? 1000 : 0), whole);
         }
     }
-    if (!w->cyrillic) {
+    if (!w->letters) {
         n = words_parts(w, keys, hits, n);
     }
     strcpy(after, keys);
@@ -352,6 +352,7 @@ static void writer_begin(Writer *w, char *s, int max, const Words *words, OwnWor
     w->own = own;
     w->mode = mode == WRITE_WORDS && !words->n ? WRITE_SMALL : mode;
     w->last = -1;
+    letter_dots = words->n && words->letters == 3;
     writer_look(w);
 }
 
@@ -471,6 +472,17 @@ static const char *writer_characters(const Writer *w, int digit)
     static const char *const plain[8] = { "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
     static const char *const latin[8] = { "abc2\xe4\xe0\xe2\xe1\xe3\xe5\xe6\xe7", "def3\xe9\xe8\xea\xeb", "ghi4\xee\xef\xed\xec", "jkl5",
                                           "mno6\xf6\xf4\xf3\xf2\xf5\xf8\xf1", "pqrs7\xdf", "tuv8\xfc\xf9\xfb\xfa", "wxyz9\xff" };
+    static const char *const turkish[8] = { "abc\xe7"
+                                            "2\xe2",
+                                            "def3", "gh\x1ei\x1c"
+                                                    "4\xee",
+                                            "jkl5", "mno\xf6"
+                                                    "6",
+                                            "pqrs\x1d"
+                                            "7",
+                                            "tu\xfc"
+                                            "v8\xfb",
+                                            "wxyz9" };
     static const char *const russian[8] = { "\xa0\xa1\xa2\xa3"
                                             "2abc",
                                             "\xa4\xa5\xf7\xa6\xa7"
@@ -508,9 +520,10 @@ static const char *writer_characters(const Writer *w, int digit)
         return !digit ? " 0\n" : w->plain || !w->words->n ? ".,?!1'@-:/()&%+=*#$_"
                                                           : (const char *)w->words->d + 32;
     }
-    return (w->plain ? plain : w->words->cyrillic == 2 ? ukrainian
-                           : w->words->cyrillic        ? russian
-                                                       : latin)[digit - 2];
+    return (w->plain ? plain : w->words->letters == 3 ? turkish
+                           : w->words->letters == 2   ? ukrainian
+                           : w->words->letters        ? russian
+                                                      : latin)[digit - 2];
 }
 
 /* A key for one character: again and soon, it is the next one of its characters. */
@@ -532,6 +545,14 @@ static void writer_tap(Writer *w, int key)
     }
     writer_put(w, c);
     w->last = w->mode == WRITE_DIGITS ? -1 : key;
+}
+
+/* The text is another one now, or its end is in another place. */
+static void writer_moved(Writer *w)
+{
+    w->last = -1;
+    w->space = 0;
+    writer_look(w);
 }
 
 /* Some time has passed: the same key begins another character. */

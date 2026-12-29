@@ -1,7 +1,7 @@
 /* The characters of the user interface, one byte each: ASCII, the letters of Latin-1 at
  * their places (0xC0 to 0xFF), Cyrillic from 0x80 on (capitals, then small ones; their
  * io is where Latin-1 has the signs for times and divided by), and some marks at 0x10,
- * and at 1 what only Ukrainian has.
+ * and at 1 and 0x19 what only Ukrainian and Turkish have.
  * tools/fonts.py has the same list. Files on the memory card are UTF-8. */
 #ifndef LETTERS_H
 #define LETTERS_H
@@ -12,6 +12,8 @@ static const unsigned short letter_marks[] = { 0xBF, 0xA1, 0xA3, 0xA7, 0x20AC, 0
 #define LETTER_MARKS ((int)(sizeof letter_marks / sizeof letter_marks[0]))
 
 static const unsigned short letter_ukrainian[] = { 0x404, 0x406, 0x407, 0x490, 0x454, 0x456, 0x457, 0x491 }; /* from 1 on */
+static const unsigned short letter_turkish[] = { 0x11E, 0x15E, 0x130, 0x11F, 0x15F, 0x131 };                 /* from 0x19 on */
+static int letter_dots;                                                                                      /* Turkish is written: i and its capital both have the dot, or both not */
 
 /* 0: none of these */
 static int letter_from(unsigned int u)
@@ -37,6 +39,11 @@ static int letter_from(unsigned int u)
             return 1 + i;
         }
     }
+    for (i = 0; i < 6; i++) {
+        if (letter_turkish[i] == u) {
+            return 0x19 + i;
+        }
+    }
     return u == 0x401 ? 0xD7 : u == 0x451                            ? 0xF7
                            : u == 0x2018 || u == 0x2019 || u == 0xB4 ? '\''
                            : u >= 0x201C && u <= 0x201E              ? '"'
@@ -50,6 +57,7 @@ static unsigned int letter_unicode(char ch)
     unsigned int c = (unsigned char)ch;
 
     return c && c <= 8                                           ? letter_ukrainian[c - 1]
+           : c >= 0x19 && c <= 0x1E                              ? letter_turkish[c - 0x19]
            : c >= 0x10 && c < 0x10u + (unsigned int)LETTER_MARKS ? letter_marks[c - 0x10]
            : c >= 0x80 && c < 0xC0                               ? c - 0x80 + 0x410
            : c == 0xD7                                           ? 0x401
@@ -66,6 +74,9 @@ static int letter_base(char ch)
     if (c && c <= 8) {
         return 1;
     }
+    if (c >= 0x19 && c <= 0x1E) {
+        return "gsigsi"[c - 0x19];
+    }
     return c == 0xFF ? 'y' : c >= 0xC0                        ? latin[c & 31]
                          : c >= 0x80                          ? 1
                          : (c | 32) >= 'a' && (c | 32) <= 'z' ? c | 32
@@ -79,6 +90,12 @@ static char letter_small(char ch)
     if (c && c <= 4) {
         return (char)(c + 4);
     }
+    if (c == 0x1B || (c == 'I' && letter_dots)) {
+        return c == 'I' ? 0x1E : 'i';
+    }
+    if (c >= 0x19 && c <= 0x1E) {
+        return (char)(c < 0x1B ? c + 3 : c);
+    }
     return (char)(letter_base(ch) && c > 8 && c != 0xDF && c != 0xFF ? c | 32 : c);
 }
 
@@ -88,6 +105,12 @@ static char letter_capital(char ch)
 
     if (c > 4 && c <= 8) {
         return (char)(c - 4);
+    }
+    if (c == 0x1E || (c == 'i' && letter_dots)) {
+        return c == 'i' ? 0x1B : 'I';
+    }
+    if (c >= 0x19 && c <= 0x1E) {
+        return (char)(c > 0x1B ? c - 3 : c);
     }
     return (char)(letter_base(ch) && c > 8 && c != 0xDF && c != 0xFF ? c & ~32 : c);
 }

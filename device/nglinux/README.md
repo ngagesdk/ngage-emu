@@ -45,7 +45,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it. C alone asks
@@ -72,6 +72,14 @@ once, with AND, OR, XOR, NOT and shifts. Dec takes the number as signed, the
 others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 `ui/calc.h`, checked by `tests/test_calc.c` with the emulator's tests.
 
+Notes has notes and lists of things to do. The pencil key opens it, too, from the home
+screen, Apps and every list. In a list OK ticks off what is done; its left softkey has
+the rest: add, change, move, delete, and remove all that is done. A note opens to be
+read, and OK changes it. Each is a text file in `nglinux/notes` on the card, with the
+title in its first line, so a PC can write them as well; a line that begins with `[ ]`
+or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
+knows the lines, checked by `tests/test_notes.c`.
+
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
 
@@ -88,14 +96,15 @@ it can be, longer ones after those with as many letters:
 | --- | --- |
 | left, right, `*` | choose another suggestion; after the last one is `abc...`, to spell a word that is missing |
 | OK | takes the suggestion, with a space; a word that is not known can be spelled then, each press the next character on the key, and is known from then on |
+| rocker | with no word begun: moves the cursor in the text |
 | `0` | takes as many letters as were typed, and a space |
 | `1` | takes the word and writes `.`, again: `,` and other marks |
 | `#` within a word | a capital instead of a small letter, or back |
 | `#` | words, small letters, capitals, digits |
 
 Before a word is begun the line has those that you wrote after the last one before.
-Messages start with words, names of contacts with letters. Settings chooses the
-language: English, German, French, Spanish, Russian and Ukrainian are in `nglinux.zip`. A file
+Messages and notes start with words, names of contacts with letters. Settings chooses the
+language: English, German, French, Spanish, Russian, Ukrainian and Turkish are in `nglinux.zip`. A file
 of another one can be made with `tools/words.py`; `nglinux/words/en.ngw` is where
 English is. The words stay on the card and are read only while something is written.
 What you wrote is in `words/en.txt` beside them, also parts of messages; delete the
@@ -124,6 +133,7 @@ while the phone is off:
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
 | `words/en.txt` | what was written in that language, for the suggestions: a word, a tab, and the next one; `-` before a tab: only the word is known |
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
+| `notes/1.txt` | a note or a list, see above |
 | `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
@@ -220,7 +230,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -249,7 +259,9 @@ card has a PIN, it is asked for at the start; a blocked card takes its PUK and
 a new PIN.
 
 The Messages tile lists the text messages, reads, answers, writes and deletes
-them. The title has how many characters are left: 160, or 70 with Cyrillic letters. An envelope in the title bar
+them. The title has how many characters are left: 160, or 70 with Cyrillic letters. Up to 70
+characters go out with all accents, too; a longer message without those that text
+messages do not have, such as the Turkish `ğ`, `ı` and `ş`. An envelope in the title bar
 shows that there is an unread one. When there are 200, a new one takes the
 oldest one's place. A longer message comes in its parts, and characters that
 the font does not have show as the nearest letter or `?`.

@@ -10,6 +10,7 @@
 #include "keyboard.h"
 #include "link.h"
 #include "ngversion.h"
+#include "notes.h"
 #include "phone.h"
 #include "ring.h"
 #include "sync.h"
@@ -409,6 +410,8 @@ static int clear_ends;        /* C does not leave the list, which gives -3 */
 static int list_calls;        /* the green key gives -5 */
 static const char *list_left; /* what the left softkey does instead of opening: -4 */
 
+static void notes_key(void);
+
 /* With ms the list comes back with -2 after that time, to be filled anew. */
 static int list_run(const char *title, const List *l, int *at, const char *ok, int ms)
 {
@@ -454,6 +457,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return -3;
         } else if (key == KEY_SEND && list_calls && l->n) {
             return -5;
+        } else if (key == NG_PENCIL) {
+            notes_key();
         } else if (is_back(key)) {
             return -1;
         } else if (key == NG_LSOFT && list_left) {
@@ -529,31 +534,98 @@ static void view(const char *title)
     }
 }
 
-/* Text from y on, broken between words; returns the y after them. */
-static int text_box(int y, int color, const char *s)
+/* A line of a text that is broken between words: where the next one is, and in n how
+ * many characters this one has. */
+static const char *text_line(const char *s, int *n)
+{
+    const char *next = next_line(s);
+
+    if (*next && next[-1] != '\n' && *next != ' ') { /* back to the start of the word, if it fits a line */
+        const char *w = next;
+
+        while (w > s && w[-1] != ' ') {
+            w--;
+        }
+        next = w > s ? w : next;
+    }
+    *n = (int)(next - s) - (next[-1] == '\n');
+    return next + (*n == CHARS && *next == ' '); /* the end of the line is space enough */
+}
+
+static void text_draw(int y, int color, const char *s, int n)
 {
     char line[CHARS + 1];
-    const char *next;
 
-    for (; *s && y + LINE <= NG_H_PX - BOTTOM; s = next, y += LINE) {
+    memcpy(line, s, n);
+    line[n] = 0;
+    ng_text(&ng_small, 2, y, NG_W, color, line);
+}
+
+/* Text from y on; returns the y after it. */
+static int text_box(int y, int color, const char *s)
+{
+    for (; *s && y + LINE <= NG_H_PX - BOTTOM; y += LINE) {
+        const char *next;
         int n;
 
-        next = next_line(s);
-        if (*next && next[-1] != '\n' && *next != ' ') { /* back to the start of the word, if it fits a line */
-            const char *w = next;
-
-            while (w > s && w[-1] != ' ') {
-                w--;
-            }
-            next = w > s ? w : next;
-        }
-        n = (int)(next - s) - (next[-1] == '\n');
-        memcpy(line, s, n);
-        line[n] = 0;
-        next += n == CHARS && *next == ' '; /* the end of the line is space enough */
-        ng_text(&ng_small, 2, y, NG_W, color, line);
+        next = text_line(s, &n);
+        text_draw(y, color, s, n);
+        s = next;
     }
     return y;
+}
+
+/* The line and column of a place in the text */
+static int text_place(const char *s, int at, int *column)
+{
+    const char *p = s, *next;
+    int line = 0, n;
+
+    for (; *p; p = next, line++) {
+        next = text_line(p, &n);
+        if (s + at < next || (!*next && next[-1] != '\n')) {
+            break;
+        }
+    }
+    *column = (int)(s + at - p);
+    *column = *column > CHARS ? CHARS : *column;
+    return line;
+}
+
+/* And back */
+static int text_at(const char *s, int line, int column)
+{
+    const char *p = s, *next = s;
+    int n = 0;
+
+    for (; *p; p = next, line--) {
+        next = text_line(p, &n);
+        if (line <= 0 || !*next) {
+            if (line > 0 && next[-1] == '\n') {
+                return (int)(next - s);
+            }
+            return (int)(p - s) + (column < n ? column : n);
+        }
+    }
+    return 0;
+}
+
+/* Text from y to end with a cursor, which is always to be seen */
+static void text_edit(int y, int end, const char *s, int at, int cursor)
+{
+    int column, line = text_place(s, at, &column), rows = (end - y) / LINE, top = line < rows ? 0 : line - rows + 1, i, n;
+
+    for (i = 0; *s && i < top + rows; i++) {
+        const char *next = text_line(s, &n);
+
+        if (i >= top) {
+            text_draw(y + (i - top) * LINE, NG_TEXT, s, n);
+        }
+        s = next;
+    }
+    if (cursor) {
+        ng_rect(1 + column * 6, y + (line - top) * LINE, 1, LINE, NG_ACCENT);
+    }
 }
 
 static void message(const char *title, const char *s)
@@ -956,7 +1028,14 @@ static void phone(void)
  * takes the next of its characters, until another key or a second. # changes between
  * words, small letters, capitals and digits. At most max characters. Returns 1 for the
  * left softkey, 0 if it was given up. */
-static const char *write_what; /* a line that says what to write: a name or a password for a server */
+enum
+{
+    TEXT_LINES = 1, /* it can have more than one */
+    TEXT_WORDS = 2, /* begins with words, not letters */
+    TEXT_PLAIN = 4, /* a name or a password for a server: no words at all */
+    TEXT_SMS = 8
+};
+static const char *write_what; /* a line that says what to write */
 
 /* The suggestions, so that the chosen one can be seen. */
 static void show_hits(const Writer *w)
@@ -989,10 +1068,10 @@ static void show_hits(const Writer *w)
     }
 }
 
-static int write_text(char *s, const char *ok, int max)
+static int write_text(char *s, const char *ok, int max, int kind)
 {
     static const char *const modes[] = { "Words", "abc", "ABC", "123" };
-    Keyboard *k = kb_open(s, max, write_what != NULL, max == SMS_TEXT);
+    Keyboard *k = kb_open(s, max, kind & TEXT_PLAIN, kind & TEXT_WORDS);
     unsigned int since = 0;
     int result = -1;
     Writer *w;
@@ -1001,15 +1080,17 @@ static int write_text(char *s, const char *ok, int max)
         return 0;
     }
     w = &k->w;
-    w->lines = max == SMS_TEXT;
+    w->lines = kind & TEXT_LINES;
     while (result < 0) {
-        int n = (int)strlen(s), room = max - n, key;
+        int n = (int)strlen(s), all = n + (int)strlen(k->tail), room = max - all, key;
         char t[24], word[WORD_MAX];
 
-        if (max == SMS_TEXT) { /* fewer with Cyrillic letters */
+        if (kind & TEXT_SMS) { /* fewer with Cyrillic letters */
             GsmText gsm;
 
-            gsm_text(&gsm, s);
+            strcpy(text, s);
+            strlcat(text, k->tail, sizeof text);
+            gsm_text(&gsm, text);
             room = gsm.room;
         }
         w->max = n + (room > 0 ? room : 0);
@@ -1018,35 +1099,60 @@ static int write_text(char *s, const char *ok, int max)
         }
         writer_shown(w, word);
         snprintf(t, sizeof t, "%s %d", w->mode == WRITE_SMALL && !w->plain && writer_starts(w) ? "Abc" : modes[w->mode], room - (int)strlen(word));
-        n += w->keys[0] != 0;
-        frame(t, n && room >= 0 ? ok : "", n ? "Clear" : "Back");
-        strlcpy(text, s, sizeof text);
+        all += w->keys[0] != 0;
+        frame(t, all && room >= 0 ? ok : "", all ? "Clear" : "Back");
+        strcpy(text, s);
         strlcat(text, word, sizeof text);
-        strlcat(text, w->last < 0 ? "_" : "", sizeof text);
-        text_box(TOP + 6, NG_TEXT, text);
-        if (write_what) {
-            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, write_what);
-        } else if (w->n || w->keys[0]) {
+        n = (int)strlen(text);
+        strlcat(text, k->tail, sizeof text);
+        text_edit(TOP + 4, NG_H_PX - BOTTOM - 14, text, n, w->last < 0);
+        if (w->n || w->keys[0]) {
             show_hits(w);
+        } else if (write_what) {
+            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, write_what);
         }
         ng_show();
         key = ui_key(w->last < 0 ? -1 : 100);
         if (digit(key)) { /* with * and # */
             writer_key(w, digit(key));
             since = ng_ms();
-        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+        } else if ((key == KEY_LEFT || key == KEY_RIGHT) && w->n && (w->keys[0] || w->chosen || (key == KEY_RIGHT && !k->tail[0]))) {
             writer_key(w, key == KEY_LEFT ? WRITE_LEFT : WRITE_RIGHT);
+        } else if (key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN) {
+            writer_key(w, WRITE_END);
+            if (!w->spelling) {
+                int column, line, at = (int)strlen(s);
+
+                strcpy(text, s);
+                strlcat(text, k->tail, sizeof text);
+                line = text_place(text, at, &column);
+                if (key == KEY_UP) {
+                    at = line ? text_at(text, line - 1, column) : 0;
+                } else {
+                    at = key == KEY_DOWN ? text_at(text, line + 1, column) : at + (key == KEY_RIGHT ? 1 : -1);
+                }
+                kb_cursor(k, at);
+            }
         } else if (key == NG_OK && w->mode == WRITE_WORDS) {
             writer_key(w, WRITE_OK);
-        } else if ((key == NG_LSOFT || key == NG_OK) && n) {
+            n = (int)strlen(s);
+            if (w->space && k->tail[0] == ' ') { /* there is one already */
+                s[n - 1] = 0;
+                kb_cursor(k, n);
+            }
+        } else if ((key == NG_LSOFT || key == NG_OK) && all) {
             writer_key(w, WRITE_END);
             result = w->spelling || room < 0 ? -1 : 1;
-        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+        } else if (all && (key == NG_RSOFT || key == NG_CLEAR)) {
             writer_key(w, WRITE_CLEAR);
+            if (!s[0] && !w->keys[0] && key == NG_RSOFT && !n) { /* at the start, with text after it */
+                kb_cursor(k, all);
+            }
         } else if (is_back(key)) {
             result = 0;
         }
     }
+    kb_cursor(k, max);
     kb_close(k);
     return result;
 }
@@ -1100,7 +1206,7 @@ static void not_kept(void)
 /* Asks for what c does not have yet, and adds it. */
 static void new_contact(Contact *c)
 {
-    while (write_text(c->name, "Next", CONTACT_NAME)) {
+    while (write_text(c->name, "Next", CONTACT_NAME, 0)) {
         if (ask_number(c->number, c->name, "Save", 0) && is_number(c->number)) {
             if (contact_add(c) < 0) {
                 message("Contacts", "There is no room for another one.");
@@ -1123,7 +1229,7 @@ static void new_message(const char *to)
 
     strlcpy(number, to, sizeof number);
     for (;;) {
-        if (!write_text(s, *to ? "Send" : "Next", SMS_TEXT)) {
+        if (!write_text(s, *to ? "Send" : "Next", SMS_TEXT, TEXT_LINES | TEXT_WORDS | TEXT_SMS)) {
             return;
         }
         if (!*to && !ask_number(number, "To", "Send", contacts.n)) {
@@ -1321,7 +1427,7 @@ static void show_contact(int i)
             write_to(c.number);
             break;
         case 2:
-            if (!write_text(c.name, "Save", CONTACT_NAME)) {
+            if (!write_text(c.name, "Save", CONTACT_NAME, 0)) {
                 break;
             }
             contact_delete(i);
@@ -2057,13 +2163,13 @@ static int sync_account(void)
 
     strlcpy(name, sync_.name, sizeof name);
     write_what = "Name of the Arena account";
-    while (write_text(name, "Next", SYNC_NAME)) {
+    while (write_text(name, "Next", SYNC_NAME, TEXT_PLAIN)) {
         if (strchr(name, ':')) {
             message("Link", "A name with a colon does not work here.");
             continue;
         }
         write_what = "Its password";
-        if (write_text(pass, "Save", SYNC_PASS)) {
+        if (write_text(pass, "Save", SYNC_PASS, TEXT_PLAIN)) {
             ok = 1;
             break;
         }
@@ -3166,14 +3272,427 @@ static void repair(void)
     }
 }
 
+/* --- notes and lists: text files in nglinux/notes, their lines as in notes.h --- */
+
+#define NOTES      STORE "notes/"
+#define NOTES_MOST (ITEMS - 2)
+#define NOTE_FILE  60
+
+typedef struct NoteFile
+{
+    char file[NOTE_FILE], title[NAME];
+    time_t time;
+} NoteFile;
+
+typedef struct Notes
+{
+    List l;
+    int n, at;
+    NoteFile f[NOTES_MOST]; /* the last changed first */
+    char b[3 * NOTE_MAX + 2];
+    Store file;
+} Notes;
+
+static const char *note_path(const char *file)
+{
+    static char path[sizeof NOTES + NOTE_FILE];
+
+    snprintf(path, sizeof path, "%s%s", NOTES, file);
+    return path;
+}
+
+/* Into notes->b. 0 if it cannot be read or is too long. */
+static int note_load(Notes *notes, const char *file)
+{
+    int n = read_file(note_path(file), notes->b, sizeof notes->b);
+    char *from, *to;
+
+    if (n < 0 || n == (int)sizeof notes->b - 1) {
+        return 0;
+    }
+    if (!strncmp(notes->b, "\xEF\xBB\xBF", 3)) {
+        memmove(notes->b, notes->b + 3, n - 2);
+    }
+    for (from = to = notes->b; *from; from++) {
+        if (*from != '\r') {
+            *to++ = *from == '\t' ? ' ' : *from;
+        }
+    }
+    *to = 0;
+    text_from_utf8(notes->b);
+    return strlen(notes->b) <= NOTE_MAX;
+}
+
+static void note_save(Notes *notes, const char *file)
+{
+    const char *p;
+    char one[2] = "", utf[4];
+
+    if (store_begin(&notes->file)) {
+        not_kept();
+        return;
+    }
+    mkdir(NOTES, 0755);
+    for (p = notes->b; *p; p++) {
+        if (*p == '\n') {
+            store_char(&notes->file, '\r');
+        }
+        one[0] = *p;
+        text_to_utf8(utf, one);
+        store_text(&notes->file, utf);
+    }
+    if (store_end(&notes->file, note_path(file), NULL)) {
+        not_kept();
+    }
+}
+
+/* A name that no file has: 1.txt and so on */
+static void note_new_file(char *file)
+{
+    int i = 1;
+
+    do {
+        snprintf(file, NOTE_FILE, "%d.txt", i++);
+    } while (!access(note_path(file), F_OK));
+}
+
+static void notes_look(Notes *notes)
+{
+    DIR *d = opendir(NOTES);
+    struct dirent e, *p;
+    int i;
+
+    notes->n = 0;
+    while (d && notes->n < NOTES_MOST && !readdir_r(d, &e, &p) && p) {
+        int n = (int)strlen(e.d_name), done, all;
+        struct stat st;
+        NoteFile f;
+
+        if (n < 5 || n >= NOTE_FILE || (strcmp(e.d_name + n - 4, ".txt") && strcmp(e.d_name + n - 4, ".TXT"))) {
+            continue;
+        }
+        strcpy(f.file, e.d_name);
+        f.time = stat(note_path(f.file), &st) ? 0 : st.st_mtime;
+        note_load(notes, f.file);
+        notes->b[NOTE_MAX] = 0;
+        note_line(f.title, sizeof f.title, notes->b);
+        all = note_count(notes->b, &done);
+        if (!f.title[0]) {
+            strlcpy(f.title, f.file, sizeof f.title);
+        }
+        if (all) { /* how much of it is done, where it can be seen */
+            char b[16];
+
+            f.title[18] = 0;
+            snprintf(b, sizeof b, " %d/%d", done, all);
+            strlcat(f.title, b, sizeof f.title);
+        }
+        for (i = notes->n++; i && notes->f[i - 1].time < f.time; i--) {
+            notes->f[i] = notes->f[i - 1];
+        }
+        notes->f[i] = f;
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+/* 1 if it is gone */
+static int note_delete(const char *file, const char *title)
+{
+    static List l;
+    int at = 0;
+
+    l.n = 0;
+    list_add(&l, "No, keep it");
+    list_add(&l, "Yes, delete it");
+    if (list_run(title, &l, &at, "Choose", 0) != 1 || store_writable(1)) {
+        return 0;
+    }
+    unlink(note_path(file));
+    store_writable(0);
+    return 1;
+}
+
+/* Things to do, one after the other until nothing more is written. */
+static void note_more(Notes *notes)
+{
+    char what[NOTE_ITEM + 1];
+
+    write_what = "One more, or Back";
+    for (what[0] = 0; write_text(what, "Add", NOTE_ITEM, TEXT_WORDS); what[0] = 0) {
+        if (!note_add(notes->b, what)) {
+            message("Notes", "This list is full.");
+            break;
+        }
+    }
+    write_what = NULL;
+}
+
+/* What the left softkey has for a list. 1 if the list is gone. */
+static int list_options(Notes *notes, const char *file, const char *title, int *at)
+{
+    static List l;
+    char what[NOTE_ITEM + 1], *item = note_item(notes->b, *at);
+    int i = 0;
+
+    l.n = 0;
+    list_add(&l, "Add");
+    list_add(&l, "Change the title");
+    list_add(&l, "Delete the list");
+    if (item) {
+        list_add(&l, "Remove what is done");
+        list_add(&l, "Change this one");
+        list_add(&l, "Move it up");
+        list_add(&l, "Move it down");
+        list_add(&l, "Delete this one");
+    }
+    switch (list_run(title, &l, &i, "Choose", 0)) {
+    case 0:
+        note_more(notes);
+        break;
+    case 1:
+        note_line(what, sizeof what, notes->b);
+        if (note_box(notes->b)) { /* it has none so far */
+            what[0] = 0;
+        }
+        if (write_text(what, "Save", NAME - 1, TEXT_WORDS) && !(note_box(notes->b) ? note_insert(notes->b, notes->b, what) : note_change(notes->b, notes->b, what))) {
+            message("Notes", "This list is full.");
+        }
+        break;
+    case 2:
+        return note_delete(file, "Delete the list?");
+    case 3:
+        note_remove_done(notes->b);
+        break;
+    case 4:
+        note_line(what, sizeof what, item);
+        if (write_text(what, "Save", NOTE_ITEM, TEXT_WORDS) && !note_change(notes->b, item, what)) {
+            message("Notes", "This list is full.");
+        }
+        break;
+    case 5:
+        *at = note_move(notes->b, *at, -1);
+        break;
+    case 6:
+        *at = note_move(notes->b, *at, 1);
+        break;
+    case 7:
+        note_remove(item);
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+static void check_box(int x, int y, int on)
+{
+    int i;
+
+    ng_rect(x, y, 9, 9, on ? NG_DIM : NG_ACCENT);
+    ng_rect(x + 1, y + 1, 7, 7, NG_BACK);
+    for (i = 0; i < 5 && on; i++) {
+        ng_rect(x + 2 + i, y + (i < 2 ? 4 + i : 7 - i), 1, 2, NG_ACCENT);
+    }
+}
+
+/* A list of things to do: OK is done, or not yet. */
+static void list_page(Notes *notes, const char *file)
+{
+    int at = 0, was = 1, now = 0;
+
+    for (;;) {
+        char title[NAME], line[NOTE_ITEM + 1];
+        int done, n = note_count(notes->b, &done), i, key, first;
+        static char saved[NOTE_MAX + 1];
+
+        if (was) { /* as it is on the card */
+            strcpy(saved, notes->b);
+            was = 0;
+        }
+        at = at >= n ? n - 1 : at;
+        at = at < 0 ? 0 : at;
+        first = at - at % ROWS;
+        note_line(title, sizeof title, notes->b);
+        frame(note_box(notes->b) ? "List" : title, "Options", "Back");
+        if (!n) {
+            ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Nothing to do");
+        }
+        for (i = first; i < n && i < first + ROWS; i++) {
+            char *item = note_item(notes->b, i);
+            int y = TOP + (i - first) * ROW, on = note_box(item) == 2;
+
+            if (i == at) {
+                ng_rect(0, y, NG_W - 3, ROW, NG_SELECT);
+                ng_rect(0, y, 3, ROW, NG_ACCENT);
+            }
+            check_box(7, y + 2, on);
+            note_line(line, sizeof line, item);
+            ng_text(&ng_small, 21, y + 2, NG_W - 25, on ? NG_DIM : NG_TEXT, line);
+        }
+        if (n > ROWS) {
+            ng_rect(NG_W - 2, TOP + AREA * first / n, 2, AREA * ROWS / n, NG_DIM);
+        }
+        ng_show();
+        now = strcmp(saved, notes->b);
+        key = ui_key(now ? 3000 : -1);
+        if (key == KEY_UP) {
+            at = at ? at - 1 : n - 1;
+        } else if (key == KEY_DOWN) {
+            at = at + 1 < n ? at + 1 : 0;
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            at += key == KEY_LEFT ? -ROWS : ROWS;
+        } else if (key == NG_LSOFT) {
+            if (list_options(notes, file, title, &at)) {
+                return;
+            }
+        } else if (is_ok(key) && n) {
+            note_toggle(note_item(notes->b, at));
+        } else if (is_back(key) || (!key && now)) { /* also when nothing was pressed for some time */
+            if (now) {
+                note_save(notes, file);
+                was = 1;
+            }
+            if (is_back(key)) {
+                return;
+            }
+        }
+    }
+}
+
+/* A note: OK changes it. */
+static void note_page(Notes *notes, const char *file)
+{
+    int top = 0;
+
+    for (;;) {
+        const char *p = notes->b, *start = p;
+        char title[NAME];
+        int lines = 0, n, key, y;
+
+        for (; *p; lines++) {
+            p = text_line(p, &n);
+            start = lines + 1 == top ? p : start;
+        }
+        start = top ? start : notes->b;
+        note_line(title, sizeof title, notes->b);
+        frame(title, "Delete", "Back");
+        for (y = TOP + 2; *start && y + LINE <= NG_H_PX - BOTTOM; y += LINE) {
+            p = text_line(start, &n);
+            text_draw(y, NG_TEXT, start, n);
+            start = p;
+        }
+        ng_show();
+        key = ui_key(-1);
+        if (key == KEY_UP || key == KEY_LEFT) {
+            top -= key == KEY_UP ? 1 : LINES - 1;
+        } else if (key == KEY_DOWN || key == KEY_RIGHT) {
+            top += key == KEY_DOWN ? 1 : LINES - 1;
+        } else if (key == NG_LSOFT) {
+            if (note_delete(file, "Delete the note?")) {
+                return;
+            }
+        } else if (is_ok(key)) {
+            if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS)) {
+                note_save(notes, file);
+            } else {
+                note_load(notes, file); /* as it was */
+            }
+        } else if (is_back(key)) {
+            return;
+        }
+        top = top > lines - LINES + 1 ? lines - LINES + 1 : top;
+        top = top < 0 ? 0 : top;
+    }
+}
+
+static void notes_app(void)
+{
+    Notes *notes = (Notes *)malloc(sizeof *notes);
+    int i;
+
+    if (!notes) {
+        message("Notes", "There is not enough memory. End a program first: hold the menu key.");
+        return;
+    }
+    notes->at = 0;
+    for (;;) {
+        char file[NOTE_FILE];
+        int done;
+
+        notes_look(notes);
+        notes->l.n = 0;
+        list_add(&notes->l, "Write a note");
+        list_add(&notes->l, "Write a list");
+        for (i = 0; i < notes->n; i++) {
+            list_add(&notes->l, notes->f[i].title);
+        }
+        i = list_run("Notes", &notes->l, &notes->at, "Open", 0);
+        if (i < 0) {
+            break;
+        }
+        if (i < 2) {
+            notes->b[0] = 0;
+            write_what = i ? "The title of the list" : NULL;
+            done = write_text(notes->b, i ? "Next" : "Save", i ? NAME - 1 : NOTE_MAX, i ? TEXT_WORDS : TEXT_LINES | TEXT_WORDS);
+            write_what = NULL;
+            if (!done) {
+                continue;
+            }
+            if (i) {
+                note_more(notes);
+                note_count(notes->b, &done);
+            }
+            note_new_file(file);
+            note_save(notes, file);
+        } else {
+            strcpy(file, notes->f[i - 2].file);
+            if (!note_load(notes, file)) {
+                message("Notes", "This file is too long to be a note here. Files can show it.");
+                continue;
+            }
+        }
+        if (i == 1 || note_count(notes->b, &done)) {
+            list_page(notes, file);
+        } else if (i) {
+            note_page(notes, file);
+        }
+        notes->at = 2; /* the last one is the first now */
+    }
+    free(notes);
+}
+
+/* The pencil key: to the notes from the home screen, Apps and every list, and back there */
+static void notes_key(void)
+{
+    const char *left = list_left, *what = write_what;
+    int clear = clear_ends, calls = list_calls;
+    static int here;
+
+    if (here) {
+        return;
+    }
+    here = 1;
+    list_left = write_what = NULL;
+    clear_ends = list_calls = 0;
+    notes_app();
+    list_left = left;
+    write_what = what;
+    clear_ends = clear;
+    list_calls = calls;
+    here = 0;
+}
+
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  3 /* that are part of this program */
+#define OWN_APPS  4 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
 {
     static const Tile own_apps[OWN_APPS] = {
         { "Calc", calculator, ng_icon_calculator },
+        { "Notes", notes_key, ng_icon_notebook_pen },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };
@@ -3203,7 +3722,9 @@ static void apps(void)
             return;
         }
         at = tile_move(key, at, n);
-        if (is_ok(key) && at < OWN_APPS) {
+        if (key == NG_PENCIL) {
+            notes_key();
+        } else if (is_ok(key) && at < OWN_APPS) {
             own_apps[at].open();
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
@@ -3339,6 +3860,8 @@ static void home(void)
             if (star()) {
                 lock();
             }
+        } else if (key == NG_PENCIL) {
+            notes_key();
         } else if (is_ok(key)) {
             t[at].open();
         }

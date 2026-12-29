@@ -24,9 +24,11 @@ LANGUAGES = {
     "fr": ("Fran\u00e7ais", "a\u00e0y"),
     "es": ("Espa\u00f1ol", "aeyou"),
     "ru": ("\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "\u0430\u0432\u0438\u043a\u043e\u0441\u0443\u044f"),
+    "tr": ("T\u00fcrk\u00e7e", "o"),
     "uk": ("\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430", "\u0430\u0431\u0432\u0436\u0437\u0439\u043e\u0443\u044f\u0454\u0456"),
 }
 UKRAINIAN = "\u0404\u0406\u0407\u0490\u0454\u0456\u0457\u0491"  # from 1 on, there too
+TURKISH = "\u011e\u015e\u0130\u011f\u015f\u0131"  # from 0x19 on
 ONLY_RUSSIAN = "\u044b\u044d\u0451\u044a"
 # The list has no word with an apostrophe
 APOSTROPHE = """п'ять ім'я сім'я сім'ї сім'ю пам'ять пам'яті пам'ятаю пам'ятаєш пам'ятає пам'ятаєте пам'ятай запам'ятай
@@ -37,6 +39,7 @@ ACCENTS = {
     "en": "\u00e9",
     "de": "\u00e4\u00f6\u00fc\u00df\u00e9",
     "fr": "\u00e0\u00e2\u00e6\u00e7\u00e9\u00e8\u00ea\u00eb\u00ee\u00ef\u00f4\u00f9\u00fb\u00fc\u00ff",
+    "tr": "\u00e7\u011f\u0131\u00f6\u015f\u00fc\u00e2\u00ee\u00fb",
     "es": "\u00e1\u00e9\u00ed\u00f1\u00f3\u00fa\u00fc",
 }
 ELISIONS = "c' d' j' l' m' n' s' t' qu' jusqu' lorsqu' puisqu' quelqu'".split()  # words_parts() adds the rest
@@ -77,6 +80,8 @@ def code(c):
         return u - 0x410 + 0x80
     if c in UKRAINIAN:
         return 1 + UKRAINIAN.index(c)
+    if c in TURKISH:
+        return 0x19 + TURKISH.index(c)
     if c in MARKS:
         return 0x10 + MARKS.index(c)
     return {0x401: 0xd7, 0x451: 0xf7}.get(u, 0)
@@ -92,7 +97,7 @@ def key(c):
         return "3"
     if c in UKRAINIAN:
         return "34423442"[UKRAINIAN.index(c)]
-    c = {"\u00e6": "a", "\u00f0": "d", "\u00f8": "o", "\u00fe": "t", "\u00df": "s"}.get(c, unicodedata.normalize("NFD", c)[0])
+    c = {"\u00e6": "a", "\u00f0": "d", "\u00f8": "o", "\u00fe": "t", "\u00df": "s", "\u0131": "i"}.get(c, unicodedata.normalize("NFD", c)[0])
     return "22233344455566677778889999"[ord(c) - 97] if "a" <= c <= "z" else ""
 
 
@@ -144,7 +149,7 @@ def words(language, rows):
     counts = dict(rows)
     out = {}
     for i, (word, count) in enumerate(rows):
-        word = word.replace("\u0153", "oe")
+        word = word.replace("\u0153", "oe").replace("\u0130", "i")
         if i >= SHORT.get(len(word), len(rows)) and "'" not in word:
             continue
         if language in ("ru", "uk"):
@@ -210,7 +215,7 @@ def make(language, folder):
         texts.append(data)
         at += len(data)
     index, text = b"".join(parts), b"".join(texts)
-    head = struct.pack("<4sIII16s32s", b"NGW1", len(rows), at, {"ru": 1, "uk": 2}.get(language, 0),
+    head = struct.pack("<4sIII16s32s", b"NGW1", len(rows), at, {"ru": 1, "uk": 2, "tr": 3}.get(language, 0),
                        bytes(code(c) for c in name)[:15], bytes(code(c) for c in marks(fetch(folder, language, "ignored"))))
     return head + index + text, len(rows)
 

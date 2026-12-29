@@ -18,6 +18,7 @@ typedef struct Keyboard
     Writer w;
     char path[sizeof KB_WORDS + 16];
     Store file;
+    char *tail; /* what is after the cursor; the text that is written ends at it */
 } Keyboard;
 
 static const char *kb_path(char *to, int size, const char *language, const char *ending)
@@ -70,13 +71,15 @@ static void kb_own_save(Keyboard *k)
  * if there is no memory. */
 static Keyboard *kb_open(char *text, int max, int plain, int words)
 {
-    Keyboard *k = (Keyboard *)malloc(sizeof *k);
+    Keyboard *k = (Keyboard *)malloc(sizeof *k + (size_t)max + 1);
     int fd;
 
     if (!k) {
         return NULL;
     }
     memset(k, 0, sizeof *k);
+    k->tail = (char *)(k + 1);
+    k->tail[0] = 0;
     fd = !plain && set.words[0] && store_mounted ? open(kb_path(k->path, sizeof k->path, set.words, ".ngw"), O_RDONLY) : -1;
     if (fd >= 0) {
         int size = (int)lseek(fd, 0, SEEK_END);
@@ -96,8 +99,29 @@ static Keyboard *kb_open(char *text, int max, int plain, int words)
     return k;
 }
 
+/* The cursor to another place in the text */
+static void kb_cursor(Keyboard *k, int at)
+{
+    char *s = k->w.s;
+    int n = (int)strlen(s), all = n + (int)strlen(k->tail);
+
+    at = at < 0 ? 0 : at > all ? all
+                               : at;
+    if (at < n) {
+        memmove(k->tail + n - at, k->tail, strlen(k->tail) + 1);
+        memcpy(k->tail, s + at, n - at);
+        s[at] = 0;
+    } else {
+        memcpy(s + n, k->tail, at - n);
+        s[at] = 0;
+        memmove(k->tail, k->tail + at - n, strlen(k->tail + at - n) + 1);
+    }
+    writer_moved(&k->w);
+}
+
 static void kb_close(Keyboard *k)
 {
+    letter_dots = 0;
     if (k->own.changed) {
         kb_own_save(k);
     }

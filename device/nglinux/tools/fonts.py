@@ -6,6 +6,7 @@ import sys
 
 MARKS = "\u00bf\u00a1\u00a3\u00a7\u20ac\u00b0\u00a5\u00ab\u00bb"  # from 0x10 on
 UKRAINIAN = "\u0404\u0406\u0407\u0490\u0454\u0456\u0457\u0491"  # from 1 on
+TURKISH = "\u011e\u015e\u0130\u011f\u015f\u0131"  # from 0x19 on
 SAME = dict(zip("\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0401\u0451\u0406\u0407\u0456\u0457",
                 "ABEKMHOPCTXaeopcyx\u00cb\u00ebI\u00cfi\u00ef"))
 # In 5 columns: from the line of the capitals on, or with _ from that of the small ones
@@ -36,6 +37,7 @@ DRAWN = {
     0x44f: "_.#### #...# .#### .#..# #...#",
     0x404: ".###. #...# #.... ###.. #.... #...# .###.", 0x454: "_.###. #.... ###.. #.... .###.",
     0x490: "....# ##### #.... #.... #.... #.... #....", 0x491: "_....# ##### #.... #.... #....",
+    0x130: "..#.. ..... .###. ..#.. ..#.. ..#.. .###.",
     0xd8: ".##.# #..#. #.#.# #.#.# #.#.# .#..# #.##.", 0xf8: "_.##.# #..#. #.#.# .#..# #.##.",
     0xa7: ".###. #.... .###. #...# .###. ....# .###.", 0x20ac: "..### .#... ####. .#... ####. .#... ..###",
 }
@@ -48,6 +50,8 @@ def character(code):
     """What ui/letters.h has there"""
     if 1 <= code <= 8:
         return UKRAINIAN[code - 1]
+    if 0x19 <= code <= 0x1e:
+        return TURKISH[code - 0x19]
     if 0x10 <= code < 0x10 + len(MARKS):
         return MARKS[code - 0x10]
     if 0x80 <= code < 0xc0:
@@ -80,6 +84,18 @@ def glyph(b, h, c):
         return b[at * h:at * h + h]
 
     c = SAME.get(c, c)
+    if c in TURKISH and ord(c) not in DRAWN:
+        out = list(kernel("i" if c == "\u0131" else unicodedata.normalize("NFD", c)[0]))
+        first, last = (3, 7) if h == 10 else (5, 11)  # lines of small letters
+        if c == "\u0131":
+            out[:first] = [0] * first
+        elif c in "\u015e\u015f":
+            out[last + 1:last + 3] = (0x20, 0x40) if h == 10 else (0x18, 0x30)
+        elif c == "\u011f":
+            out[:first] = (0x50, 0x20, 0) if h == 10 else (0, 0x44, 0x6c, 0x38, 0)
+        else:
+            out[0:1 if h == 10 else 2] = (0x50,) if h == 10 else (0x44, 0x38)
+        return out
     if ord(c) in DRAWN:
         return drawn(DRAWN[ord(c)], h)
     if ord(c) in LIKE:
@@ -111,7 +127,7 @@ def main():
         b = [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", s)]
         if len(b) != 256 * h:
             sys.exit("font %s: %d bytes" % (name, len(b)))
-        out = [v for c in range(256) for v in (glyph(b, h, character(c)) if c >= 0x80 or 1 <= c <= 8 or c - 0x10 in range(len(MARKS)) else b[c * h:c * h + h])]
+        out = [v for c in range(256) for v in (glyph(b, h, character(c)) if c >= 0x80 or 1 <= c <= 8 or 0x19 <= c <= 0x1e or c - 0x10 in range(len(MARKS)) else b[c * h:c * h + h])]
         print("static const unsigned char ng_font_%s[] = { %s };" % (name, ", ".join("0x%02x" % v for v in out)))
 
 

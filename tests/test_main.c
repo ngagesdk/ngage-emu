@@ -68,6 +68,7 @@ int main(void)
     test_fatcheck();
     test_pksave();
     test_words();
+    test_notes();
     test_date();
     test_gdb();
     test_monitor();

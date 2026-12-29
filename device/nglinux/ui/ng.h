@@ -169,12 +169,13 @@ static __attribute__((unused)) void ng_show(void)
 
 /* --- keys: the KEY_ codes of linux/input-event-codes.h --- */
 
-#define NG_LSOFT KEY_F1
-#define NG_RSOFT KEY_F2
-#define NG_OK    KEY_ENTER
-#define NG_CLEAR KEY_BACKSPACE
-#define NG_TASKS 0x300 /* the menu key, held for NG_HOLD ms */
-#define NG_HOLD  600
+#define NG_LSOFT  KEY_F1
+#define NG_RSOFT  KEY_F2
+#define NG_OK     KEY_ENTER
+#define NG_CLEAR  KEY_BACKSPACE
+#define NG_PENCIL KEY_LEFTSHIFT
+#define NG_TASKS  0x300 /* the menu key, held for NG_HOLD ms */
+#define NG_HOLD   600
 
 typedef struct NgEvent
 {

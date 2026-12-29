@@ -111,7 +111,7 @@ static void test_word_file(void)
     Words x;
 
     CHECK(words_open(&words, file, size));
-    CHECK(words.n == WORDS_N && !words.cyrillic);
+    CHECK(words.n == WORDS_N && !words.letters);
     for (i = 0; i < WORDS_N; i++) { /* each is there for all of its keys */
         char keys[WORD_MAX];
         Hit hits[WORDS_HITS];
@@ -249,16 +249,39 @@ static void test_utf8(void)
 
         one[0] = (char)i;
         one[1] = 0;
-        if (i > 8 && i < ' ' && i != '\n' && (i < 0x10 || i >= 0x10 + LETTER_MARKS)) {
+        if (i > 8 && i < ' ' && i != '\n' && (i < 0x10 || i == 0x1F)) {
             continue; /* no character has these */
         }
-        CHECK(letter_small(letter_capital(one[0])) == letter_small(one[0]));
+        CHECK(i == 0x1E || letter_small(letter_capital(one[0])) == letter_small(one[0])); /* but for the i without a dot */
         text_to_utf8(back, one);
         text_from_utf8(back);
         CHECK(!strcmp(back, one));
     }
     CHECK(letter_key('\1') == '3' && letter_key('\6') == '4' && letter_key('\7') == '4' && letter_key('\4') == '2' && letter_small('\2') == '\6');
     CHECK(letter_key('\x80') == '2' && letter_key('\xbf') == '9' && letter_key('\xf7') == '3' && letter_key('\xdf') == '7' && !letter_key('\''));
+}
+
+static void test_turkish(void)
+{
+    static unsigned char d[WORDS_HEAD + 4 + 5] = "NGW1";
+    static const char word[] = "i\xe7in";
+
+    put(d + 4, 1);
+    put(d + 8, sizeof d);
+    put(d + 12, 3);
+    put(d + WORDS_HEAD, 100u << 24 | (WORDS_HEAD + 4));
+    memcpy(d + WORDS_HEAD + 4, word, sizeof word);
+    CHECK(words_open(&words, d, sizeof d) && words.letters == 3);
+    memset(&own, 0, sizeof own);
+    start(60, WRITE_WORDS);
+    CHECK(!strcmp(type("4246="), "\x1b\xe7in ")); /* the capital has its dot */
+    CHECK(!strcmp(type("4246="), "\x1b\xe7in i\xe7in "));
+    text[5] = 0; /* the cursor goes back */
+    writer_moved(&w);
+    CHECK(!w.space && w.n == 1 && !strcmp(type("="), "\x1b\xe7in i\xe7in "));
+    CHECK(letter_small('I') == 0x1e && letter_capital(0x1e) == 'I' && letter_key(0x1c) == '4' && letter_key(0x1a) == '7');
+    letter_dots = 0;
+    CHECK(letter_small('I') == 'i' && letter_capital('i') == 'I' && letter_small(0x1b) == 'i');
 }
 
 static void test_alphabet(void)
@@ -300,5 +323,6 @@ void test_words(void)
     test_own_words();
     test_letters_mode();
     test_utf8();
+    test_turkish();
     test_alphabet();
 }
