@@ -999,6 +999,12 @@ writes may count only after one of: the 0xAAAA, 0, 0xFFFF sequence on UEM
 0xFF, UEM 0x0F = 0xFF, or UEM 0x10 = 0x44. A phone test that replays the
 2.86 s burst before the first 0x12 write would tell which.
 
+[DEV] The SIM card's switch, UEM 0x08 (8-bit frames): with 0x3B (UEM 0x1B) at 0x28
+or 0x68 it reads back what was written. After that burst with 0x3B = 0 and 0x40
+instead it stays at 2. Each step of the burst alone, with Symbian's values, leaves
+the switch working. [HYP] Bits 3 and 5 of UEM 0x1B switch the card's supply or its
+reference on.
+
 [DEV] At the kernel's entry (about 2.6 s after power-on) the FBUS UART at
 0x0C150500 runs at about 0.68 of the rate its divisor is meant for (ENOS's
 115200 entry gives about 78 kbaud, its 230400 entry about 156,800): it is

@@ -70,6 +70,7 @@
 #define ENOS_NEW_PLAIN	0x51471c3c	/* operator new */
 #define ENOS_FREE	0x51471c38	/* operator delete */
 #define ENOS_DELETE	0x51471870	/* CBase's destructor */
+#define ENOS_LOCALE	0x51471aac	/* TLocale's constructor */
 #define ENOS_TRAP	0x514716a8	/* TTrap::Trap */
 #define ENOS_UNTRAP	0x514716e8	/* TTrap::UnTrap */
 
@@ -781,10 +782,12 @@ static u32 bus[0x210 / 4];
 /*
  * Its copies of the UEM's registers that cannot be read, in the on-chip RAM.
  * ngboot's list of pages goes over them when the image is larger than 1.7 MB,
- * and ENOS would write that to the UEM. They start as at power-on.
+ * and ENOS would write that to the UEM. They start as the phone's bootstrap
+ * leaves them. Without bits 3 and 5 of UEM 0x1B the SIM card has no supply.
  */
 #define BUS_COPIES	((void __iomem *)0x58004720)
 #define BUS_COPIES_SIZE	0x28
+#define BUS_COPY(n)	(BUS_COPIES + (n) * 2)
 
 static u32 variant_add(struct enos_object *o, u32 n, void *driver)
 {
@@ -842,6 +845,18 @@ static const u32 *variant_product(void)
 /* The kernel notes a number of ENOS's, for a driver that is not here. */
 static void variant_note(void)
 {
+}
+
+/*
+ * The settings of Symbian's language. ENOS takes the seconds to universal time
+ * from them when it asks for the time (0x514a50f4), and the library's own
+ * constructor makes a kernel call. Linux has no time zone here.
+ */
+static u32 *enos_locale(u32 *settings)
+{
+	settings[0] = 0;	/* the country */
+	settings[1] = 0;	/* the seconds */
+	return settings;
 }
 
 /* Start */
@@ -953,6 +968,7 @@ static int __init enos_start(void)
 	*(void **)ENOS_NEW_PLAIN = enos_alloc;
 	*(void **)ENOS_FREE = enos_free;
 	*(void **)ENOS_DELETE = enos_delete;
+	*(void **)ENOS_LOCALE = enos_locale;
 	*(void **)ENOS_TRAP = enos_trap;
 	*(void **)ENOS_UNTRAP = enos_untrap;
 	rom = ioremap(CALLS_PAGE - 0x50000000, PAGE_SIZE);
@@ -993,6 +1009,9 @@ static int __init enos_start(void)
 	memcpy((void *)ENOS_DATA, (void *)ENOS_DATA_ROM, ENOS_DATA_SIZE);
 	flush_cache_all();
 	memset_io(BUS_COPIES, 0, BUS_COPIES_SIZE);
+	writew(0x0f, BUS_COPY(7));	/* UEM 0x0f */
+	writew(0x04, BUS_COPY(8));	/* UEM 0x10 */
+	writew(0x28, BUS_COPY(16));	/* UEM 0x1b */
 	((void *(*)(void *))BUS_NEW)(bus);
 	variant.driver[0] = bus;
 	((void (*)(void *))BUS_START)(bus);

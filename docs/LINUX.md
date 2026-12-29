@@ -231,13 +231,20 @@ interface works as before; over a minute of phone time without an error.
 - Shows the first page of the flash at address 0. ENOS reads through null
   pointers before it checks them (0x516A6E72), and it maps that page itself, in
   Symbian's page tables, for a call of the chip's boot ROM (0x514BEE50).
-- Clears 0x58004720 to 0x58004747 in the on-chip RAM. Symbian's driver for the bus
+- Sets up 0x58004720 to 0x58004747 in the on-chip RAM. Symbian's driver for the bus
   to the UEM keeps copies there of the registers that cannot be read, and ngboot's
   list of pages goes over them once the image is larger than 1.7 MB. ENOS changes
   single bits of these registers, so it wrote page numbers to the UEM; one bit there
-  connects the line of the rocker's "up" to another pin. From cleared copies ENOS
-  writes nearly the same to the UEM as at a cold start of Symbian [EMU: all writes
-  compared].
+  connects the line of the rocker's "up" to another pin. The copies start with
+  what the phone's bootstrap writes: UEM 0x0F = 0x0F, 0x10 = 0x04, 0x1B = 0x28, the
+  others 0. With all of them 0 the driver switched bits 3 and 5 of UEM 0x1B off, and
+  the SIM card's switch (UEM 0x08) then read 2 whatever was written, so ENOS had no
+  SIM card [DEV]. Now its first writes are those of a cold start of Symbian [EMU:
+  compared], and the card answers [DEV].
+- Answers `TLocale`'s constructor for it. ENOS takes the time zone from there when
+  it asks for the time (0x514A50F4), and the original makes a kernel call. That
+  ended Linux after 222 s, once the SIM card answered [DEV]; it does not happen in the
+  emulator.
 - Puts right what this start does to pins of others. The driver for the bus sets
   0x5815021A to 6, where Symbian has 0x84F6, and ENOS clears GENIO 12, the card's
   supply, and switches the light off. On a NEM-4 [DEV] most presses of the
@@ -247,8 +254,9 @@ interface works as before; over a minute of phone time without an error.
   starts last. With that all three work [DEV].
 - Stops the DSP and gives it its clock, see "The cellular DSP" in HARDWARE.md. On a
   NEM-4 the DSP starts now, ENOS runs on and answers, and Bluetooth works beside it
-  [DEV]. [OPEN] It has no network there: its answers are those it gives in the
-  emulator without a SIM card.
+  [DEV]. It registers with a real network there [DEV]. If Symbian was in its offline
+  mode before, it does not: the SIM card is read, but the signal stays 0, and
+  registration (resource 0x0A) says 8 [DEV]. [OPEN] Where that mode is kept.
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.
@@ -386,7 +394,7 @@ Open:
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only
   write a line to the log yet;
-- on a phone it does not stay on yet. ngboot stops ENOS as it runs, and the DSP,
+- on a phone: ngboot stops ENOS as it runs, and the DSP,
   which starts only once (docs/HARDWARE.md, "Cellular DSP"), slept and stayed
   asleep: ENOS restarted the phone after 6 s. `dsp_hold()` in enos.c now sends
   it back to its start by its interrupt vectors. With that a phone got to the
