@@ -122,9 +122,9 @@ NG_ALWAYS_INLINE void dp_body(ArmCpu *c, u32 i, int op, int s, int imm)
         if (s) {
             if (arm_mode_has_spsr(c->cpsr)) {
                 arm_set_cpsr(c, c->spsr);
-            } else {
-                ng_log(NG_LOG_WARN, "cpu: S-bit PC write in user/system mode at %08X", c->pc);
             }
+            /* In user mode there is none to restore, and it is a plain jump: Tony Hawk's
+             * Pro Skater returns from its inner loops with MOVS PC. */
         }
         arm_write_pc(c, res & ((c->cpsr & PSR_T) ? ~1u : ~3u));
         c->insn_cycles += T_PC_WRITE;
