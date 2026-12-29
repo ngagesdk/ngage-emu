@@ -86,10 +86,11 @@ ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
 or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
 
-For games it has the processor's clock while one runs, 104 MHz as Nokia chose or
-130 or 156, and whether the upper right corner shows how many pictures the last
-second had. A phone ran short tests at these clocks, no games yet: if one stops or
-the phone restarts, go back to 104. They should also use more of the battery.
+For games it has the processor's clock while one runs, 104 MHz as Nokia chose,
+123, 130 or 147, and whether the upper right corner shows how many pictures the last
+second had. 156 MHz ran for short tests, but games were not stable with it on a
+phone. If one stops or the phone restarts, take a lower one. A higher clock should
+also use more of the battery.
 
 The memory card is at `/card`. Contacts and text messages are kept there, in
 the folder `nglinux`, 200 of each at most. A PC can read and change both files
@@ -99,7 +100,8 @@ while the phone is off:
 | --- | --- |
 | `contacts.txt` | name, tab, number |
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 130 or 156 for games, `fps` 1 or 0, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
@@ -194,7 +196,7 @@ folder `nglinux/c` on it.
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
@@ -213,8 +215,7 @@ change and puts it into the packages.
 
 Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
 "Calls"). The user interface then is a telephone as well: signal bars and the
-network's name on top, a Phone tile, and the Send key or a digit on the home
-screen to dial. A call that comes in shows over whatever is on the screen; a
+network's name on top, a Phone tile, and a digit on the home screen to dial. A call that comes in shows over whatever is on the screen; a
 program that runs stands still until it is over. The phone rings with
 the tone from Settings, and programs can play samples through `/dev/sound`. If the SIM
 card has a PIN, it is asked for at the start; a blocked card takes its PUK and
@@ -230,6 +231,11 @@ the font does not have show as the nearest letter or `?`.
 Contacts show with their names in calls and messages, also if one of the two
 numbers has the country's code and the other a 0. Up or down chooses one where
 a number is asked for, and `*` in a message adds its sender.
+
+The Send key calls the chosen contact at once. On the home screen, or on the Phone
+tile while no number is typed, it opens the list of the last calls (`<` came in, `>`
+went out, `!` missed), and calls the chosen one there. `*#06#` shows the IMEI and
+`*#0000#` the versions of nglinux and the kernel.
 
 On a NEM-4 it finds the network, receives messages and takes calls, with speech.
 Calling somebody and sending messages have been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`

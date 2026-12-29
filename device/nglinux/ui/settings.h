@@ -67,7 +67,7 @@ static void set_load(void)
             set.volume = n;
         } else if (!strcmp(name, "light") && n >= 5 && n <= 600) {
             set_light(n);
-        } else if (!strcmp(name, "speed") && (n == 130 || n == 156)) {
+        } else if (!strcmp(name, "speed") && (n == 123 || n == 130 || n == 147)) {
             set.mhz = n;
         } else if (!strcmp(name, "fps")) {
             set.fps = n == 1;

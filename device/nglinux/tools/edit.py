@@ -37,6 +37,8 @@ edit(sys.argv[1] + "/include/uapi/linux/vt.h", [("#define MAX_NR_CONSOLES	63	", 
 edit(sys.argv[1] + "/mm/page_alloc.c", [("static int percpu_pagelist_high_fraction;\n", "static int percpu_pagelist_high_fraction = 128; /* NGAGE */\n"),
       # What programs cannot have: 440 KB otherwise. This is the least that Linux takes.
       ("	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);\n", "	new_min_free_kbytes = 128; /* NGAGE */\n")])
+# The user interface lists warnings as problems, and this is none
+edit(sys.argv[1] + "/init/main.c", [('pr_warn("Kernel memory protection not selected by kernel config.\\n")', 'pr_info("Kernel memory protection not selected by kernel config.\\n")')])
 # What Linux sets aside at its start for many transfers at once: 256 KB of DMA memory
 # for allocations that cannot wait (no driver here makes any), 192 KB for block
 # transfers of file systems that are not here, and 64 requests for the card, 72 KB

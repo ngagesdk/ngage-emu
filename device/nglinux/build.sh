@@ -30,6 +30,11 @@ fi
 mk headers
 python3 "$here/tools/fonts.py" "$tree" > "$out/ngfonts.h"
 python3 "$here/tools/icons.py" "$here/ui/icons" > "$out/ngicons.h"
+# What *#0000# shows: the project's version and the day of the last change, if git knows it
+{
+	echo "#define NGLINUX_VERSION \"$(sed -n 's/^project(ngage-emu VERSION \([0-9.]*\).*/\1/p' "$here/../../CMakeLists.txt")\""
+	echo "#define NGLINUX_DATE \"$(git -c safe.directory='*' -C "$here" log -1 --format=%cs 2> /dev/null || true)\""
+} > "$out/ngversion.h"
 tr -d '\r' < "$here/prog.sh" > "$out/prog.sh"
 prog() { NGLINUX=$here bash "$out/prog.sh" "$tree" "$out" "$1" "$2"; } # source, result
 rm -rf "${out:?}/root"

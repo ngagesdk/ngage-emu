@@ -4,9 +4,11 @@
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
 #include "calc.h"
+#include "calls.h"
 #include "contacts.h"
 #include "files.h"
 #include "link.h"
+#include "ngversion.h"
 #include "phone.h"
 #include "ring.h"
 #include <ctype.h>
@@ -103,6 +105,7 @@ static void card_look(void)
         }
         set_load();
         contacts_load();
+        calls_load();
         sms_load();
         if (came) {
             sms_save();
@@ -252,6 +255,8 @@ static int ui_key(int ms)
                 chosen = NULL;
                 bring_back(p);
             } /* else follow() goes to the other one */
+        } else if (chosen == MENU) {
+            chosen = NULL; /* that is where it is */
         } else if (chosen) {
             follow(chosen);
         }
@@ -399,6 +404,7 @@ static void list_add(List *l, const char *s)
 }
 
 static int clear_ends;        /* C does not leave the list, which gives -3 */
+static int list_calls;        /* the green key gives -5 */
 static const char *list_left; /* what the left softkey does instead of opening: -4 */
 
 /* With ms the list comes back with -2 after that time, to be filled anew. */
@@ -439,6 +445,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             *at = *at + 1 < l->n ? *at + 1 : 0;
         } else if (key == NG_CLEAR && clear_ends) {
             return -3;
+        } else if (key == KEY_SEND && list_calls && l->n) {
+            return -5;
         } else if (is_back(key)) {
             return -1;
         } else if (key == NG_LSOFT && list_left) {
@@ -655,6 +663,7 @@ static int follow(Program *p)
 
 static void call_screen(void)
 {
+    int came = ph.call == PH_INCOMING, taken = !came;
     char t[40];
 
     calling = 1;
@@ -663,6 +672,7 @@ static void call_screen(void)
         unsigned int s = (ng_ms() - ph.since) / 1000;
         const char *name = contact_name(ph.number);
 
+        taken |= ph.call == PH_ACTIVE;
         frame(in ? "Incoming call" : "Call", in ? "Answer" : "", in ? "Reject" : "End");
         ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, name ? name : ph.number[0] ? ph.number
                                                                                 : "No number");
@@ -687,10 +697,12 @@ static void call_screen(void)
         if (in && (key == KEY_SEND || is_ok(key))) {
             ph_answer();
         } else if (key == KEY_END || key == NG_RSOFT) {
+            taken = 1; /* not missed */
             ph_hang_up();
         }
     }
     ring_stop();
+    call_add(came ? taken ? CALL_IN : CALL_MISSED : CALL_OUT, ph.number);
     frame("Call", "", "");
     ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, contact_name(ph.number) ? contact_name(ph.number) : ph.number);
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Call ended");
@@ -752,6 +764,28 @@ static const Contact *pick_contact(void)
     return i < 0 ? NULL : &contacts.c[i];
 }
 
+static void call_list(void);
+
+/* What Nokia's phones show for these numbers, too. 1 if it was one. */
+static int phone_code(const char *number)
+{
+    struct utsname u;
+    char b[80];
+
+    if (!strcmp(number, "*#06#")) {
+        read_file("/sys/module/uem/parameters/imei", b, sizeof b);
+        b[strlen(b) - (b[0] && b[strlen(b) - 1] == '\n')] = 0;
+        message("Serial number", b[0] ? b : "It cannot be read.");
+    } else if (!strcmp(number, "*#0000#")) {
+        uname(&u);
+        snprintf(b, sizeof b, "nglinux %s\n%s\n%s %s", NGLINUX_VERSION, NGLINUX_DATE, u.sysname, u.release);
+        message("Version", b);
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
 static void dial(char first)
 {
     char number[PH_DIGITS + 2] = { first, 0 }, t[40];
@@ -759,7 +793,7 @@ static void dial(char first)
     for (;;) {
         int n = (int)strlen(number), key;
 
-        frame("Phone", n ? "Call" : "", "Back");
+        frame("Phone", n ? "Call" : "Calls", "Back");
         ng_text_mid(&ng_small, 0, 28, NG_W, NG_DIM, registered() ? (ph.network[0] ? ph.network : "Network") : "No network yet");
         if (registered() && ph.signal >= 0) {
             snprintf(t, sizeof t, "Signal %d %% (%d dBm)", ph.signal, ph.dbm);
@@ -778,6 +812,11 @@ static void dial(char first)
         } else if (digit(key) && n < PH_DIGITS) {
             number[n] = digit(key);
             number[n + 1] = 0;
+            if (phone_code(number)) {
+                number[0] = 0;
+            }
+        } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && !n) {
+            call_list();
         } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && n) {
             if (place_call(number)) {
                 number[0] = 0;
@@ -1152,10 +1191,35 @@ static void messages(void)
 
 /* --- contacts --- */
 
+/* From a list, where there may be no telephone. */
+static void call_number(const char *number)
+{
+    if (ph.fd < 0) {
+        message("Phone", "There is no telephone here: the phone's own software does not run.");
+        return;
+    }
+    sim_code();
+    if (ph.code == PH_NO_CODE) {
+        place_call(number);
+    }
+}
+
+static void write_to(const char *number)
+{
+    if (ph.fd < 0) {
+        message("Messages", "There is no telephone here: the phone's own software does not run.");
+        return;
+    }
+    sim_code();
+    if (ph.code == PH_NO_CODE) {
+        new_message(number);
+    }
+}
+
 static void show_contact(int i)
 {
     static List l;
-    int at = 0;
+    int at = 0, k;
 
     for (;;) {
         Contact c = contacts.c[i];
@@ -1168,19 +1232,16 @@ static void show_contact(int i)
         list_add(&l, "Change the name");
         list_add(&l, "Change the number");
         list_add(&l, "Delete");
-        switch (list_run(c.name, &l, &at, "Choose", 0)) {
+        list_calls = 1;
+        k = list_run(c.name, &l, &at, "Choose", 0);
+        list_calls = 0;
+        switch (k) {
+        case -5:
         case 0:
+            call_number(c.number);
+            break;
         case 1:
-            if (ph.fd < 0) {
-                message("Contacts", "There is no telephone here: the phone's own software does not run.");
-                break;
-            }
-            sim_code();
-            if (ph.code == PH_NO_CODE && at) {
-                new_message(c.number);
-            } else if (ph.code == PH_NO_CODE) {
-                place_call(c.number);
-            }
+            write_to(c.number);
             break;
         case 2:
             if (!write_text(c.name, "Save", CONTACT_NAME)) {
@@ -1232,8 +1293,14 @@ static void contact_list(void)
         for (i = 0; i < contacts.n; i++) {
             list_add(&l, contacts.c[i].name);
         }
+        list_calls = 1;
         i = list_run("Contacts", &l, &at, "Open", 0);
-        if (i < 0) {
+        list_calls = 0;
+        if (i == -5) {
+            if (at) {
+                call_number(contacts.c[at - 1].number);
+            }
+        } else if (i < 0) {
             return;
         } else if (i) {
             show_contact(i - 1);
@@ -1241,6 +1308,89 @@ static void contact_list(void)
             Contact c = { "", "" };
 
             new_contact(&c);
+        }
+    }
+}
+
+/* --- the last calls --- */
+
+/* What can be done with the one at i; 1 if the list is empty now. */
+static int show_call(int i)
+{
+    static List l;
+    Call c = calls.c[i];
+    int at = 0, k, known = contact_name(c.number) != NULL, some = c.number[0] != 0;
+    char t[NAME], title[NAME];
+
+    snprintf(title, sizeof title, "%s", c.kind == CALL_IN ? "Came in" : c.kind == CALL_OUT ? "Went out"
+                                                                                           : "Missed");
+    for (;;) {
+        l.n = 0;
+        if (some) {
+            snprintf(t, sizeof t, "Call %s", c.number);
+            list_add(&l, t);
+            list_add(&l, "Write a message");
+        }
+        if (some && !known) {
+            list_add(&l, "Add to contacts");
+        }
+        list_add(&l, "Delete all calls");
+        if (c.time[0]) {
+            snprintf(t, sizeof t, "(%s)", c.time);
+            list_add(&l, t);
+        }
+        list_calls = some;
+        k = list_run(title, &l, &at, "Choose", 0);
+        list_calls = 0;
+        if (k == -1) {
+            return 0;
+        }
+        k += k >= 0 && !some ? 3 : k > 1 && known ? 1
+                                                  : 0;
+        if (k == -5 || !k) {
+            call_number(c.number);
+            return 0; /* it is the first in the list now */
+        } else if (k == 1) {
+            write_to(c.number);
+        } else if (k == 2) {
+            Contact new = { "", "" };
+
+            strlcpy(new.number, c.number, sizeof new.number);
+            new_contact(&new);
+            known = contact_name(c.number) != NULL;
+            at = 0;
+        } else if (k == 3) {
+            calls.n = 0;
+            calls_save();
+            return 1;
+        }
+    }
+}
+
+static void call_list(void)
+{
+    static List l;
+    int at = 0, i;
+
+    for (;;) {
+        int n = calls.n;
+        char t[NAME];
+
+        l.n = 0;
+        for (i = 0; i < calls.n; i++) {
+            call_line(&calls.c[i], t, sizeof t);
+            list_add(&l, t);
+        }
+        list_calls = 1;
+        i = list_run("Calls", &l, &at, "Open", 1000);
+        list_calls = 0;
+        if (i == -1 || (i >= 0 && show_call(i))) {
+            return;
+        } else if (i == -5 && calls.c[at].number[0]) {
+            call_number(calls.c[at].number);
+            at = 0;
+        } else if (calls.n > n) {
+            at = 0;
         }
     }
 }
@@ -2211,13 +2361,13 @@ static void date_time(void)
 
 static void game_speed(void)
 {
-    static const int mhz[] = { 104, 130, 156 };
+    static const int mhz[] = { 104, 123, 130, 147 };
     static List l;
     int at = 0, i;
     char b[24];
 
     l.n = 0;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 4; i++) {
         snprintf(b, sizeof b, i ? "%d MHz" : "%d MHz (normal)", mhz[i]);
         list_add(&l, b);
         if (mhz[i] == set.mhz) {
@@ -2596,11 +2746,25 @@ static void lock_page(const char *softkey, const char *text)
     ng_show();
 }
 
+/* The only key that turns the light on; 0: any does. */
+static void light_key(int key)
+{
+    char b[8];
+    int fd = open("/sys/module/keypad/parameters/light_key", O_WRONLY);
+
+    if (fd >= 0) {
+        snprintf(b, sizeof b, "%d", key);
+        write(fd, b, strlen(b));
+        close(fd);
+    }
+}
+
 static void lock(void)
 {
     int asked = 0;
 
     light_for(LOCK_LIGHT);
+    light_key(NG_LSOFT);
     no_tasks++;
     no_power++;
     for (;;) {
@@ -2611,6 +2775,7 @@ static void lock(void)
             if (star()) {
                 no_tasks--;
                 no_power--;
+                light_key(0);
                 light_for(set.light);
                 return;
             }
@@ -2651,7 +2816,9 @@ static void home(void)
         key = ui_key(1000); /* the time in the corner moves */
         at = tile_move(key, at, n);
         if (tel && (digit(key) || key == KEY_SEND)) {
-            if (ph.code == PH_NO_CODE) {
+            if (key == KEY_SEND && ph.code == PH_NO_CODE) {
+                call_list();
+            } else if (ph.code == PH_NO_CODE) {
                 dial(digit(key));
             } else {
                 sim_code();
@@ -2679,6 +2846,7 @@ int main(void)
         ioctl(tty, KDSETMODE, KD_GRAPHICS);
         ioctl(tty, KDSKBMODE, K_OFF);
     }
+    light_key(0); /* it was started again while the keys were locked */
     ph_open();
     home();
     return 0;

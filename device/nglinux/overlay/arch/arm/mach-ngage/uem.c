@@ -302,6 +302,38 @@ static const struct kernel_param_ops charger_ops = {
 };
 module_param_cb(charger, &charger_ops, NULL, 0444);
 
+/*
+ * The IMEI: 14 digits in 8 bytes, the low half of the first and the high half of
+ * the last are none (docs/ACCURACY.md); the 15th follows from the others.
+ */
+#define UEM_IMEI	0x3b
+
+static int imei_get(char *text, const struct kernel_param *kp)
+{
+	unsigned int i, digit, sum = 0;
+	u16 v = 0;
+
+	if (!bus)
+		return -ENODEV;
+	for (i = 0; i < 14; i++) {
+		unsigned int half = i + 1, byte = half / 2;
+
+		if (!i || (half % 4 == 0))
+			v = ngage_bus_read(UEM_IMEI + byte / 2);
+		digit = v >> (byte % 2 ? 0 : 8) >> (half % 2 ? 4 : 0) & 15;
+		if (digit > 9)
+			return sysfs_emit(text, "\n");
+		text[i] = '0' + digit;
+		digit *= i % 2 ? 2 : 1;
+		sum += digit / 10 + digit % 10;
+	}
+	return i + sysfs_emit_at(text, i, "%u\n", (10 - sum % 10) % 10);
+}
+static const struct kernel_param_ops imei_ops = {
+	.get = imei_get,
+};
+module_param_cb(imei, &imei_ops, NULL, 0400);
+
 static u8 uem_read8(u8 address)
 {
 	return transfer(address | BUS_READ, 8, 0);

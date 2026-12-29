@@ -70,6 +70,10 @@ static const u16 codes[KEYS] = {
 };
 static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13 };
 
+/* The key that turns the light on, alone; 0: any of them. For the keypad lock. */
+static unsigned int light_key;
+module_param(light_key, uint, 0644);
+
 struct keypad {
 	void __iomem *ports, *genio, *gpio, *enables, *pending;
 	struct input_dev *input;
@@ -130,15 +134,19 @@ static void keypad_poll(struct work_struct *work)
 {
 	struct keypad *k = container_of(work, struct keypad, work.work);
 	u64 keys = keypad_scan(k), changed = keys ^ k->reported;
+	bool light = !light_key;
 	int i;
 
 	if (keys == k->last && changed) {	/* the same twice: no bouncing */
 		for (i = 0; i < KEYS; i++)
-			if (codes[i] && changed >> i & 1)
+			if (codes[i] && changed >> i & 1) {
 				input_report_key(k->input, codes[i], keys >> i & 1);
+				light |= codes[i] == light_key;
+			}
 		input_sync(k->input);
 		k->reported = keys;
-		ngage_light();
+		if (light)
+			ngage_light();
 	}
 	k->last = keys;
 	if (!keys && !k->reported) {
@@ -208,7 +216,8 @@ bool ngage_power_irq(void)
 	power_quiet(true);
 	ngage_bus_write(UEM_PENDING, UEM_POWER);
 	writew(UEM_EVENT, k->pending + G_PENDING(2));
-	ngage_light();
+	if (!light_key)
+		ngage_light();
 	input_report_key(k->input, KEY_POWER, 1);
 	input_sync(k->input);
 	schedule_delayed_work(&k->power, POLL);

@@ -867,6 +867,16 @@ static void variant_note(void)
 }
 
 /*
+ * Driver 1 is told something once while ENOS starts (0x514a4d64): the number 1
+ * and the addresses of three times 8 bytes. Nothing comes of it here.
+ */
+#define OTHER_TOLD	(0x20 / 4)
+
+static void other_told(void)
+{
+}
+
+/*
  * The settings of Symbian's language. ENOS takes the seconds to universal time
  * from them when it asks for the time (0x514a50f4), and the library's own
  * constructor makes a kernel call. Linux has no time zone here.
@@ -1022,6 +1032,7 @@ static int __init enos_start(void)
 	flash = ioremap(0, 0x10000);
 	vtables[0][VARIANT_FLASH] = (u32)variant_flash;
 	vtables[0][VARIANT_VERSION] = (u32)variant_version;
+	vtables[1][OTHER_TOLD] = (u32)other_told;
 	variant.driver[1] = &other;
 	KERN_VARIANT = &variant;
 
