@@ -228,6 +228,14 @@ void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid)
     c->data_want = -1;
 }
 
+void ng_simcard_set_provider(NgSimCard *c, const char *name)
+{
+    size_t n = strlen(name);
+    u8 *p = contents(c, 0x6F46);
+    memset(p + 1, 0xFF, 16);
+    memcpy(p + 1, name, n < 16u ? n : 16u);
+}
+
 int ng_simcard_reset(NgSimCard *c, u8 *out)
 {
     /* Direct convention (TS 3B), T=0 only, no interface bytes, two

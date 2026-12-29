@@ -33,11 +33,14 @@ static int *g_checks, *g_failures;
 typedef struct FakeModem
 {
     int echo;
-    int deaf;         /* "AT"s to ignore (an auto-bauding modem's first) */
-    const char *urc;  /* sent before the next answer */
-    const char *cgsn; /* AT+CGSN's answer lines; NULL: ERROR */
-    const char *gsn;  /* AT+GSN's; NULL: ERROR */
-    int silent;       /* answer nothing at all */
+    int deaf;                /* "AT"s to ignore (an auto-bauding modem's first) */
+    const char *urc;         /* sent before the next answer */
+    const char *cgsn;        /* AT+CGSN's answer lines; NULL: ERROR */
+    const char *gsn;         /* AT+GSN's; NULL: ERROR */
+    int silent;              /* answer nothing at all */
+    const char *cops, *cspn; /* NULL: ERROR */
+    const char *code;        /* AT+COPS?'s answer after AT+COPS=3,2; NULL: not known */
+    int numeric;
     char cmd[64];
     int cmd_n;
     char out[1024];
@@ -93,6 +96,13 @@ static void answer(FakeModem *f, const char *cmd)
         } else {
             say(f, "\r\nERROR\r\n");
         }
+    } else if (!strncmp(cmd, "AT+COPS=3,", 10) && f->code) {
+        f->numeric = cmd[10] == '2';
+        say(f, "\r\nOK\r\n");
+    } else if ((!strcmp(cmd, "AT+COPS?") && f->cops) || (!strcmp(cmd, "AT+CSPN?") && f->cspn)) {
+        say(f, cmd[4] != 'O' ? f->cspn : f->numeric ? f->code
+                                                    : f->cops);
+        say(f, "\r\n\r\nOK\r\n");
     } else {
         say(f, "\r\n+CME ERROR: 3\r\n");
     }
@@ -262,6 +272,35 @@ static void test_identify(void)
     CHECK("bad imei reason", strstr(err, "no valid IMEI") != NULL, 1);
 }
 
+static void test_names(void)
+{
+    FakeModem f;
+    NgAtLink l = fake_link(&f);
+    NgModemInfo info;
+    memset(&f, 0, sizeof f);
+    ng_at_names(&l, &info);
+    CHECK("names: none", info.network[0] || info.provider[0], 0);
+    f.cops = "\r\n+COPS: 0";
+    f.cspn = "\r\n+CSPN: \"Prepaid\",0";
+    ng_at_names(&l, &info);
+    CHECK_STR("names: no network", info.network, "");
+    CHECK_STR("names: provider", info.provider, "Prepaid");
+    f.urc = "\r\nCall Ready\r\n";
+    f.cops = "\r\n+COPS: 0,0,\"E-Plus\"";
+    ng_at_names(&l, &info);
+    CHECK_STR("names: network", info.network, "E-Plus");
+    CHECK_STR("names: no code", info.code, "");
+    f.code = "\r\n+COPS: 0,2,\"26203\"";
+    ng_at_names(&l, &info);
+    CHECK_STR("names: code", info.code, "26203");
+    CHECK_STR("names: network again", info.network, "E-Plus");
+    CHECK("names: as it was", f.numeric, 0);
+    f.code = NULL;
+    f.cops = "\r\n+COPS: 0,0,\"  A_very@long name of one \"";
+    ng_at_names(&l, &info);
+    CHECK_STR("names: cut", info.network, "Averylong name o");
+}
+
 static char traced[1024];
 
 static void keep_trace(void *ctx, int sent, const char *line)
@@ -344,6 +383,7 @@ void test_modem(int *checks, int *failures)
     test_babble();
     test_imei_parse();
     test_identify();
+    test_names();
     test_console();
     test_candidates();
 }

@@ -52,6 +52,9 @@ int ng_modem_probe(const char *port, NgModemInfo *info, int *baud, char *err, in
             continue;
         }
         ok = ng_at_identify(&link, info, err, errlen);
+        if (ok) {
+            ng_at_names(&link, info);
+        }
         ng_serial_close(s);
         if (ok) {
             *baud = rates[i];

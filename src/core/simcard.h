@@ -52,6 +52,9 @@ typedef struct NgSimCard
 /* Sets up a card with the given IMSI and ICCID (digits; NULL: defaults). */
 void ng_simcard_init(NgSimCard *c, const char *imsi, const char *iccid);
 
+/* The name of the card's provider instead of "EmuTel", up to 16 characters. */
+void ng_simcard_set_provider(NgSimCard *c, const char *name);
+
 /* Gives the card this PIN (4 to 8 digits) and has it ask for it. Returns 0,
  * or -1 if that is no PIN. */
 int ng_simcard_set_pin(NgSimCard *c, const char *pin);

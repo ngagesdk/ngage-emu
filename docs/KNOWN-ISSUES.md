@@ -273,8 +273,7 @@ Fixed as well.)
   IMEI (`src/frontend/modem.c`, `docs/USAGE.md`), and calls and text messages go
   through it, both ways (`src/frontend/modemnet.c`). Still to do: a call's
   speech, which a SIM800C has at analogue pins only, so it needs a cable to a
-  sound card and speech in the simulated cell; delivery reports; and the
-  network's name.
+  sound card and speech in the simulated cell; and delivery reports.
 
 Also open for the real firmware: when it reads the memory card itself
 (which it does to serve the card over USB, so only with a cable

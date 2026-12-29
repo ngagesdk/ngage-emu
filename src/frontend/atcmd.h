@@ -85,6 +85,9 @@ typedef struct NgModemInfo
     char model[NG_AT_ID_LEN];        /* AT+CGMM */
     char revision[NG_AT_ID_LEN];     /* AT+CGMR, without "Revision:" */
     char imei[NG_IMEI_DIGITS + 1];   /* AT+CGSN, or AT+GSN */
+    char network[17];                /* the name of the network it is on, AT+COPS?; empty: none */
+    char code[7];                    /* and its country's and own code, 5 or 6 digits */
+    char provider[17];               /* its SIM card's, AT+CSPN? */
 } NgModemInfo;
 
 /* Asks a modem that answers AT (see ng_at_sync) who it is: turns echo
@@ -92,5 +95,9 @@ typedef struct NgModemInfo
  * revision and IMEI. Returns 1 if it gave a valid IMEI; else 0 with the
  * reason in err. */
 int ng_at_identify(const NgAtLink *l, NgModemInfo *info, char *err, int errlen);
+
+/* Then reads the name and code of its network and the name of its
+ * SIM card's provider. */
+void ng_at_names(const NgAtLink *l, NgModemInfo *info);
 
 #endif

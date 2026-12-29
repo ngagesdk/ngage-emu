@@ -21,6 +21,7 @@
 #define NG_CELL_DLQ       4u       /* downlink frames that can wait */
 #define NG_CELL_L3Q       4u       /* messages that wait for the phone's acknowledgement */
 #define NG_CELL_DIGITS    20u      /* the longest telephone number */
+#define NG_CELL_NAME      16       /* its message then fits one frame */
 #define NG_CELL_CENTRE    12u      /* a message centre's address with its length */
 
 /* The one voice call there can be. */
@@ -98,7 +99,8 @@ typedef struct NgCell
     u8 pdch_was_dl;         /* its last flow was a downlink one */
     u16 pdch_left;          /* on the air: blocks until the cell takes it back */
     u32 pdch_fn;            /* and the frame its next block starts in */
-    NgGprs gprs;            /* the network on it */
+    NgGprs gprs;            /* the network on it; its plmn is the cell's too */
+    char name[NG_CELL_NAME + 1];
 } NgCell;
 
 /* A cell from the beginning, as when the DSP starts; the level and where
@@ -107,6 +109,16 @@ void ng_cell_start(NgCell *c);
 
 /* The received level, dBm. */
 int ng_cell_level(const NgCell *c);
+
+/* The network's code: 3 digits of the country's, then 2 or 3. Stays through
+ * ng_cell_start; without it the test network's, 00101. ENOS knows many
+ * networks' names by it. */
+void ng_cell_set_network(NgCell *c, const char *digits);
+
+/* The network's name, which the phone hears when it registers: up to
+ * NG_CELL_NAME characters that ASCII and GSM's alphabet share. Stays through
+ * ng_cell_start; empty, as at the beginning: the phone shows 001 01. */
+void ng_cell_set_name(NgCell *c, const char *name);
 
 /* Calls the phone from this number (digits, * and #, a + before them or not; may be empty). 0 if the
  * number is no good, a call is on already or the phone is not registered. */

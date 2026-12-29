@@ -5,7 +5,8 @@
  * cellular DSP, which runs its real program. The messages that ENOS's layer
  * 1 and the DSP exchange are in docs/HARDWARE.md, "Cellular DSP".
  *
- * The cell broadcasts SI1-SI4 and SI13 of a test network (MCC 001, MNC 01, LAC 1,
+ * The cell broadcasts SI1-SI4 and SI13 of a test network (MCC 001, MNC 01, or
+ * another by ng_cell_set_network; LAC 1,
  * cell 1) on ARFCN 0 with no neighbours, and empty paging blocks. With
  * them ENOS camps, finishes cell selection and starts a location update.
  * The cell answers its access with an SDCCH/8 (subchannel 0 on timeslot
@@ -31,7 +32,8 @@
 #define FILL        0x2Bu
 #define ACCESS_WAIT 217u /* frames (1 s) an assigned uplink flow may take to start */
 
-/* System information, 44.018 9.1.31-9.1.36, as broadcast. */
+/* System information, 44.018 9.1.31-9.1.36, as broadcast but for the
+ * network's code. */
 static const u8 si1[BLOCK] = {
     0x55, 0x06, 0x19,                                  /* pseudo-length 21, RR, SI1 */
     0x84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* cell channels: range 1024, F0 (ARFCN 0) */
@@ -620,11 +622,28 @@ int ng_cell_end(NgCell *c, u8 cause)
     return 1;
 }
 
+/* MM information (24.008 9.2.15a) with the network's full name (10.5.3.5a):
+ * the 7-bit alphabet, and how many bits of the last octet are spare. */
+static void mm_information(NgCell *c)
+{
+    u8 m[5 + (NG_CELL_NAME * 7 + 7) / 8] = { 0x05, 0x32, 0x43 };
+    u32 n = (u32)strlen(c->name), octets = (n * 7u + 7u) / 8u, i;
+    if (!n) {
+        return;
+    }
+    m[3] = (u8)(1u + octets);
+    m[4] = (u8)(0x80u | (octets * 8u - n * 7u));
+    for (i = 0; i < n * 7u; i++) {
+        m[5u + i / 8u] |= (u8)((((u8)c->name[i / 7u] >> (i % 7u)) & 1u) << (i % 8u));
+    }
+    l3_send(c, m, 5u + octets);
+}
+
 /* A layer-3 message from the phone. */
 static void l3_uplink(NgCell *c, const u8 *m, u32 n)
 {
     /* Location updating accept (24.008 9.2.13): the cell's LAI. */
-    static const u8 lu_accept[7] = { 0x05, 0x02, 0x00, 0xF1, 0x10, 0x00, 0x01 };
+    u8 lu_accept[7] = { 0x05, 0x02, 0, 0, 0, 0x00, 0x01 };
     static const u8 cm_accept[2] = { 0x05, 0x21 };
     static const u8 cm_reject[3] = { 0x05, 0x22, 0x20 }; /* service option not supported */
     u32 pd, type;
@@ -639,7 +658,9 @@ static void l3_uplink(NgCell *c, const u8 *m, u32 n)
             c->imsi_n = m[9];
             memcpy(c->imsi, m + 10, m[9]);
         }
+        memcpy(lu_accept + 2, c->gprs.plmn, 3);
         l3_send(c, lu_accept, sizeof lu_accept);
+        mm_information(c);
         channel_release(c);
     } else if (pd == 0x05u && type == 0x24u && n >= 3) {    /* CM service request */
         if ((m[2] & 0x0Fu) == 1u || (m[2] & 0x0Fu) == 2u) { /* a call, an emergency call */
@@ -806,7 +827,7 @@ static void paging_block(NgCell *c, u32 fn, u8 blk[BLOCK])
 /* The slow associated channel's block (44.018 9.1.37 and 9.1.40): the
  * ordered power level and timing advance, then system information 5 or 6 in
  * a LAPDm UI frame. */
-static void sacch_block(u32 fn, u8 blk[BLOCK])
+static void sacch_block(const NgCell *c, u32 fn, u8 blk[BLOCK])
 {
     static const u8 si5[21] = { 0x03, 0x03, 18u << 2 | 1u, 0x06, 0x1D }; /* no neighbours, as SI 2 */
     static const u8 si6[14] = {
@@ -819,6 +840,9 @@ static void sacch_block(u32 fn, u8 blk[BLOCK])
     blk[0] = SACCH_POWER;
     blk[1] = 0;
     memcpy(blk + 2, six ? si6 : si5, six ? sizeof si6 : sizeof si5);
+    if (six) {
+        memcpy(blk + 9, c->gprs.plmn, 3);
+    }
 }
 
 /* The packet channel's block from frame fn on; 0 once the cell has taken the
@@ -875,6 +899,9 @@ int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
     pdch_unheard(c, fn);
     if (tn == 0 && t51 == 2u) {
         memcpy(blk, bcch_block(fn), BLOCK);
+        if (blk[2] == 0x1Bu || blk[2] == 0x1Cu) { /* the location area in SI3 and SI4 */
+            memcpy(blk + (blk[2] == 0x1Bu ? 5 : 3), c->gprs.plmn, 3);
+        }
         return 1;
     }
     if (tn == 0 && t51 >= 6u && t51 < 50u && (t51 % 10u == 2u || t51 % 10u == 6u)) {
@@ -899,11 +926,11 @@ int ng_cell_block(NgCell *c, u32 fn, u32 tn, u8 blk[23])
         return 1;
     }
     if (tn == NG_CELL_TCH_TN && c->tch && fn % 104u == 38u) { /* 45.002 table 1: its SACCH */
-        sacch_block(fn, blk);
+        sacch_block(c, fn, blk);
         return 1;
     }
     if (tn == 1 && fn % 102u == 32u) {
-        sacch_block(fn, blk);
+        sacch_block(c, fn, blk);
         return 1;
     }
     return 0;
@@ -967,15 +994,43 @@ void ng_cell_uplink(NgCell *c, u32 tn, const u8 blk[23])
 
 int ng_cell_level(const NgCell *c) { return c->level ? c->level : NG_CELL_LEVEL; }
 
+/* As in a location area, 24.008 10.5.1.3. */
+void ng_cell_set_network(NgCell *c, const char *digits)
+{
+    u8 *p = c->gprs.plmn;
+    p[0] = (u8)((digits[1] - '0') << 4 | (digits[0] - '0'));
+    p[1] = (u8)((digits[5] ? digits[5] - '0' : 0x0F) << 4 | (digits[2] - '0'));
+    p[2] = (u8)((digits[4] - '0') << 4 | (digits[3] - '0'));
+}
+
+void ng_cell_set_name(NgCell *c, const char *name)
+{
+    size_t n = strlen(name);
+    n = n < NG_CELL_NAME ? n : NG_CELL_NAME;
+    memset(c->name, 0, sizeof c->name);
+    memcpy(c->name, name, n);
+}
+
 void ng_cell_start(NgCell *c)
 {
     NgGprsIpSend *ip = c->gprs.ip;
     void *ip_ctx = c->gprs.ip_ctx;
+    static const u8 none[3];
+    u8 plmn[3];
     s8 level = c->level;
     u8 real = c->real;
+    char name[sizeof c->name];
+    memcpy(name, c->name, sizeof name);
+    memcpy(plmn, c->gprs.plmn, sizeof plmn);
     memset(c, 0, sizeof *c);
+    memcpy(c->name, name, sizeof name);
     c->level = level;
     c->real = real;
     c->gprs.ip = ip;
     c->gprs.ip_ctx = ip_ctx;
+    if (memcmp(plmn, none, sizeof plmn)) {
+        memcpy(c->gprs.plmn, plmn, sizeof plmn);
+    } else {
+        ng_cell_set_network(c, "00101");
+    }
 }

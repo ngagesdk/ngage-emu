@@ -374,7 +374,8 @@ void test_cell(void)
 {
     static const u8 sabm[] = { 0x01, 0x3F, 0x49, 0x05, 0x08, 0x70, 0x00, 0xF1, 0x10, 0xFF, 0xFE,
                                0x33, 0x08, 0x09, 0x10, 0x10, 0x10, 0x32, 0x54, 0x76, 0x98 };
-    static const u8 ack1[] = { 0x03, 0x21, 0x01 };
+    static const u8 ack1[] = { 0x03, 0x21, 0x01 }, ack2[] = { 0x03, 0x41, 0x01 };
+    static const u8 info[] = { 0x05, 0x32, 0x43, 0x07, 0x86, 0xC5, 0x16, 0x94, 0x5D, 0x9F, 0x03 };
     static const u8 accept[] = { 0x03, 0x00, 0x1D, 0x05, 0x02, 0x00, 0xF1, 0x10, 0x00, 0x01, 0x2B };
     static const u8 release[] = { 0x03, 0x02, 0x0D, 0x06, 0x0D, 0x00, 0x2B };
     NgCell *c = &g_cell;
@@ -387,6 +388,20 @@ void test_cell(void)
     ng_cell_sch(s, 0x3F, 2715647u - 9u);
     CHECK_EQ("SCH near the hyperframe's end", sch_fn(s), 2715647u - 9u);
 
+    ng_cell_set_network(c, "310260");
+    ng_cell_start(c);
+    g_chan = IDLE;
+    g_fn = 51u * 8u * 100u - 1u;
+    for (i = 0; i < 80u; i++) {
+        if (next_block(m) && m[1] == 0x06 && (m[2] == 0x1B || m[2] == 0x1C)) {
+            const u8 *lai = m + (m[2] == 0x1B ? 5 : 3);
+            CHECK_EQ("another network's code", lai[0] == 0x13 && lai[1] == 0x00 && lai[2] == 0x62 && lai[4] == 1, 1);
+            si[0]++;
+        }
+    }
+    CHECK_EQ("in SI3 and SI4", si[0] >= 4u, 1);
+    si[0] = 0;
+    memset(c, 0, sizeof *c);
     c->level = -90;
     ng_cell_start(c);
     CHECK_EQ("the level stays", ng_cell_level(c), -90);
@@ -438,4 +453,21 @@ void test_cell(void)
     go_idle();
 
     test_calls();
+
+    /* A network with a name tells it once it has accepted the phone. */
+    ng_cell_set_name(c, "E-Plus");
+    ng_cell_set_network(c, "26203");
+    ng_cell_start(c);
+    g_chan = IDLE;
+    ng_cell_access(c, g_fn, 0x0B);
+    CHECK_EQ("name: a channel", next_msg(m) && m[2] == 0x3F, 1);
+    g_chan = SDCCH;
+    uplink(sabm, sizeof sabm);
+    CHECK_EQ("name: UA", next_msg(m) && m[1] == 0x73, 1);
+    CHECK_EQ("name: accepted by 262 03", next_l3(m) == 0x02 && m[5] == 0x62 && m[6] == 0xF2 && m[7] == 0x30, 1);
+    uplink(ack1, sizeof ack1);
+    CHECK_EQ("name: MM information", next_msg(m) && !memcmp(m + 3, info, sizeof info), 1);
+    uplink(ack2, sizeof ack2);
+    CHECK_EQ("name: channel release", next_msg(m) && m[3] == 0x06 && m[4] == 0x0D, 1);
+    ng_cell_set_name(c, "");
 }

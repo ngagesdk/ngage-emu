@@ -153,7 +153,12 @@ static void llc_ui(NgGprs *g, u32 sapi, const u8 *info, u32 n)
 /* ---- GMM and SM --------------------------------------------------------- */
 
 /* The routing area: the cell's location area, RAC 1. */
-static const u8 rai[6] = { 0x00, 0xF1, 0x10, 0x00, 0x01, 0x01 };
+static void put_rai(const NgGprs *g, u8 *r)
+{
+    memcpy(r, g->plmn, 3);
+    r[3] = 0x00;
+    r[4] = r[5] = 0x01;
+}
 
 static u32 put_ptmsi(u8 *r, u32 k)
 {
@@ -182,7 +187,7 @@ static void gmm_uplink(NgGprs *g, const u8 *m, u32 n)
         r[k++] = 0x01; /* GPRS only attached, no forced standby */
         r[k++] = 0x49; /* periodic update: 54 minutes */
         r[k++] = 0x04; /* radio priority for SMS */
-        memcpy(r + k, rai, 6);
+        put_rai(g, r + k);
         k = put_ptmsi(r, k + 6u);
         break;
     case 0x03: /* attach complete */
@@ -207,7 +212,7 @@ static void gmm_uplink(NgGprs *g, const u8 *m, u32 n)
         r[k++] = 0x09;
         r[k++] = 0x00; /* routing area updated */
         r[k++] = 0x49;
-        memcpy(r + k, rai, 6);
+        put_rai(g, r + k);
         k = put_ptmsi(r, k + 6u);
         break;
     default:

@@ -2260,6 +2260,7 @@ static int run_phone(int argc, char **argv)
     NgHostOptions opt;
     const char *app_dir = NULL, *imei_arg = NULL, *cid_arg = NULL, *shot = NULL, *modem_arg = NULL, *sim_pin = NULL;
     char modem_port[64] = "";
+    NgModemInfo modem;
     int modem_baud = 0;
     const char *bt_arg = NULL, *firmware = NULL, *linux_arg = NULL;
     u8 *linux_image = NULL; /* it runs instead of a firmware */
@@ -2532,7 +2533,6 @@ static int run_phone(int argc, char **argv)
     }
     {
         /* A GSM modem's IMEI, when one is attached, before the kept one. */
-        NgModemInfo modem;
         char where[64], desc[256];
         if (modem_arg) {
             SDL_strlcpy(where, modem_arg, sizeof where);
@@ -2546,6 +2546,7 @@ static int run_phone(int argc, char **argv)
                 memcpy(imei, modem.imei, sizeof imei);
             }
         } else {
+            modem.network[0] = 0;
             modem_port[0] = 0;
         }
     }
@@ -2713,6 +2714,14 @@ static int run_phone(int argc, char **argv)
         ng_log(NG_LOG_INFO, "the %s has no audio DSP", m->model->name);
     }
     memcpy(m->imei, imei, sizeof m->imei);
+    if (modem.network[0]) {
+        ng_cell_set_name(&m->asic.cell, modem.network);
+        if (modem.code[0]) {
+            ng_cell_set_network(&m->asic.cell, modem.code);
+        }
+        ng_simcard_set_provider(&m->asic.sim, modem.provider[0] ? modem.provider : modem.network);
+        ng_log(NG_LOG_INFO, "GSM modem: the phone's network has the name of the modem's, %s", modem.network);
+    }
     if (sim_pin) {
         ng_simcard_set_pin(&m->asic.sim, sim_pin); /* it was checked above */
     }

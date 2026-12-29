@@ -275,6 +275,50 @@ int ng_at_identify(const NgAtLink *l, NgModemInfo *info, char *err, int errlen)
     return 0;
 }
 
+/* A name in quotation marks after the answer's prefix, without what ASCII and
+ * GSM's alphabet do not share. */
+static void ask_name(const NgAtLink *l, const char *cmd, const char *prefix, char out[17])
+{
+    char text[256];
+    const char *s;
+    int n = 0;
+    out[0] = 0;
+    if (ng_at_command(l, cmd, text, (int)sizeof text, 5000) != NG_AT_OK) {
+        return;
+    }
+    s = strstr(text, prefix);
+    s = s ? strchr(s, '"') : NULL;
+    for (; s && *++s && *s != '"' && n < 16;) {
+        if ((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '%' && *s <= '9') || (*s == ' ' && n)) {
+            out[n++] = *s;
+        }
+    }
+    while (n && out[n - 1] == ' ') {
+        n--;
+    }
+    out[n] = 0;
+}
+
+void ng_at_names(const NgAtLink *l, NgModemInfo *info)
+{
+    ask_name(l, "AT+COPS?", "+COPS: ", info->network);
+    ask_name(l, "AT+CSPN?", "+CSPN: ", info->provider);
+    info->code[0] = 0;
+    /* AT+COPS=3 only sets how the network is named: here by its code, then
+     * by its name again. */
+    if (info->network[0] && ng_at_command(l, "AT+COPS=3,2", NULL, 0, 5000) == NG_AT_OK) {
+        char code[17];
+        size_t n;
+        ask_name(l, "AT+COPS?", "+COPS: ", code);
+        n = strlen(code);
+        if ((n == 5 || n == 6) && strspn(code, "0123456789") == n) {
+            memcpy(info->code, code, n + 1);
+        }
+        (void)ng_at_command(l, "AT+COPS=3,0", NULL, 0, 5000);
+        ask_name(l, "AT+COPS?", "+COPS: ", info->network);
+    }
+}
+
 /* ---- what is harmless ---- */
 
 int ng_at_harmless(const char *cmd)

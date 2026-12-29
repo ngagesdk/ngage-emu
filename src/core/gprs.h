@@ -31,6 +31,7 @@ typedef struct NgGprs
 {
     NgGprsIpSend *ip; /* where the phone's packets go; NULL for nowhere */
     void *ip_ctx;
+    u8 plmn[3]; /* whose network it is */
 
     /* Mobility and session management. */
     u32 tlli;    /* the phone's address on the radio link, from its last block */

@@ -430,7 +430,10 @@ the simulated cell, but its calls and text messages go through the modem:
 - A text message you send on the phone goes out through the message centre that
   the modem's SIM card names, and the phone says it is sent only once the real
   network has taken it. Delivery reports do not come back.
-- The signal bars follow the modem's signal.
+- The signal bars follow the modem's signal, and the phone shows the name of
+  the network that the modem was on when the emulator started. The simulated
+  cell takes that network's code; the phone keeps its made-up SIM card, so it
+  takes itself to be roaming.
 
 Calls need the modem to be on its own network. The log says when it is not, and
 why: no SIM card, a SIM card that waits for its PIN (enter it with `AT+CPIN=` in
