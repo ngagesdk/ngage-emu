@@ -22,10 +22,11 @@ static int *g_checks, *g_failures;
 
 static struct
 {
-    const char *call;  /* what AT+CLCC lists; NULL: nothing */
-    const char *stat0; /* and once it is answered */
-    const char *cmgr;  /* AT+CMGR's answer */
-    const char *cmgs;  /* to a text */
+    const char *call;        /* what AT+CLCC lists; NULL: nothing */
+    const char *stat0;       /* and once it is answered */
+    const char *cmgr;        /* AT+CMGR's answer */
+    const char *cmgs;        /* to a text */
+    const char *cpin, *creg; /* its SIM card and network; NULL: ready, there */
     int silent, broken;
     char text[128], in[128], sent[2048], out[1024];
     int in_n, out_n;
@@ -63,6 +64,18 @@ static void answer(const char *cmd)
             return;
         }
         g.call = g.stat0;
+    } else if (!strcmp(cmd, "AT+CPIN?")) {
+        if (g.cpin && !g.cpin[0]) {
+            say("\r\n+CME ERROR: SIM not inserted\r\n");
+            return;
+        }
+        say("\r\n+CPIN: ");
+        say(g.cpin ? g.cpin : "READY");
+        say("\r\n");
+    } else if (!strcmp(cmd, "AT+CREG?")) {
+        say("\r\n+CREG: 0,");
+        say(g.creg ? g.creg : "1");
+        say("\r\n");
     } else if (!strcmp(cmd, "AT+CSQ")) {
         say("\r\n+CSQ: 20,0\r\n");
     } else if (!strncmp(cmd, "AT+CMGS=", 8)) {
@@ -158,7 +171,7 @@ static void test_call(void)
 {
     begin();
     run(20000);
-    CHECK("modem: only the signal is asked for", count("AT+CSQ;") >= 2u && strlen(g.sent) == 7u * count("AT+CSQ;"), 1);
+    CHECK("modem: only the signal is asked for", count("AT+CSQ;") >= 2u && strlen(g.sent) == 7u * count("AT+CSQ;") + 9u * count("AT+CREG?;") + 9u * count("AT+CPIN?;"), 1);
     CHECK("modem: and shown", ng_cell_level(&g_cell), -73);
 
     /* Answered; the caller hangs up. */
@@ -385,6 +398,33 @@ static void test_dial(void)
     CHECK("modem dials: pulled out", g_cell.call, NG_CALL_ENDING);
 }
 
+static void test_state(void)
+{
+    begin();
+    run(25000);
+    CHECK("modem state: ready", g_net.sim == 1 && g_net.network == 1, 1);
+    CHECK("modem state: then only the network is asked for", count("AT+CPIN?;") == 0 && count("AT+CREG?;") == 2u, 1);
+    g.creg = "2";
+    run(11000);
+    CHECK("modem state: searching", g_net.network, 2);
+    g.creg = "3";
+    run(11000);
+    CHECK("modem state: refused", g_net.network, 3);
+
+    begin();
+    g_net.sim = g_net.network = 0; /* as at the start */
+    g.cpin = "SIM PIN";
+    g.creg = "0";
+    run(15000);
+    CHECK("modem state: waits for the PIN", g_net.sim == 2 && g_net.network == 4, 1);
+    g.cpin = "";
+    run(11000);
+    CHECK("modem state: no card", g_net.sim, 4);
+    g.cpin = g.creg = NULL;
+    run(11000);
+    CHECK("modem state: ready after all", g_net.sim == 1 && g_net.network == 1, 1);
+}
+
 static void test_send(void)
 {
     static const u8 submit[] = { 0x01, 0x00, 0x07, 0x81, 0x55, 0x05, 0x21, 0xF3, 0x00, 0x00, 0x01, 0x61 };
@@ -417,5 +457,6 @@ void test_modemnet(int *checks, int *failures)
     test_call();
     test_message();
     test_dial();
+    test_state();
     test_send();
 }

@@ -25,7 +25,9 @@ enum
     CMD_DIAL,
     CMD_SEND,
     CMD_KEY,
-    CMD_SIGNAL
+    CMD_SIGNAL,
+    CMD_SIM,
+    CMD_NETWORK
 };
 
 enum
@@ -163,6 +165,46 @@ static void dialled(NgModemNet *n, NgCell *c)
     }
 }
 
+/* Without a SIM card that is ready and a network, no call comes and none goes
+ * out, and the modem says nothing by itself. Each is logged when it changes. */
+static void sim_state(NgModemNet *n)
+{
+    const int state = !strcmp(n->sim_state, "READY") ? 1 : !strcmp(n->sim_state, "SIM PIN") ? 2
+                                                       : n->sim_state[0]                    ? 3
+                                                                                            : 4;
+    if (state == n->sim) {
+        return;
+    }
+    n->sim = state;
+    if (state == 2) {
+        ng_log(NG_LOG_WARN, "GSM modem: its SIM card waits for its PIN, so there are no calls; enter it with AT+CPIN= in "
+                            "\"ngage-emu modem console\", or take the PIN off the card in a phone");
+    } else if (state == 3) {
+        ng_log(NG_LOG_WARN, "GSM modem: its SIM card is not ready, so there are no calls: %s", n->sim_state);
+    } else if (state == 4) {
+        ng_log(NG_LOG_WARN, "GSM modem: it finds no SIM card, so there are no calls");
+    }
+}
+
+static void network_state(NgModemNet *n)
+{
+    const int state = n->registered == 1 || n->registered == 5 ? 1 : n->registered == 2 ? 2
+                                                                 : n->registered == 3   ? 3
+                                                                                        : 4;
+    if (state == n->network) {
+        return;
+    }
+    n->network = state;
+    if (state == 1) {
+        ng_log(NG_LOG_INFO, "GSM modem: it is on the network; calls can come");
+    } else {
+        ng_log(NG_LOG_WARN, "GSM modem: it is not on a network, so there are no calls: %s",
+               state == 2   ? "it is searching"
+               : state == 3 ? "the network refuses its SIM card"
+                            : "it is not searching either");
+    }
+}
+
 /* The command's answer is whole. */
 static void finished(NgModemNet *n, NgCell *c, int ok)
 {
@@ -204,6 +246,10 @@ static void finished(NgModemNet *n, NgCell *c, int ok)
         } else if (n->call == CALL_OVER && n->seen_state != STATE_WAIT) {
             n->hang_up = 1; /* it still has it */
         }
+    } else if (cmd == CMD_SIM) {
+        sim_state(n);
+    } else if (cmd == CMD_NETWORK && n->registered >= 0) {
+        network_state(n);
     } else if (cmd == CMD_ANSWER || cmd == CMD_HANG_UP) {
         n->list_now = 1;
     } else if (cmd == CMD_READ && (!ok || !n->pdu_n)) {
@@ -243,6 +289,11 @@ static void line(NgModemNet *n, NgCell *c, const char *s)
         } else {
             n->list_now = 1; /* unasked, with AT+CLCC=1 */
         }
+    } else if (starts_with(s, "+CPIN: ")) {
+        snprintf(n->sim_state, sizeof n->sim_state, "%s", s + 7);
+    } else if (starts_with(s, "+CREG:") && n->cmd == CMD_NETWORK) { /* n,state */
+        p = strchr(s, ',');
+        n->registered = p ? atoi(p + 1) : -1;
     } else if (starts_with(s, "+CSQ:")) { /* 0 to 31: -113 to -51 dBm */
         int v = atoi(s + 5);
         if (v >= 0 && v <= 31 && v != n->signal) {
@@ -451,7 +502,16 @@ static void next_command(NgModemNet *n, NgCell *c, u64 now)
         send(n, CMD_SEND, text, SEND_MS, now);
     } else if (now - n->signal_at >= SIGNAL_MS || !n->signal_at) {
         n->signal_at = now;
+        n->look = n->sim == 1 && n->network == 1 ? 2 : 1;
         send(n, CMD_SIGNAL, "AT+CSQ", ANSWER_MS, now);
+    } else if (n->look == 1) {
+        n->look = 2;
+        n->sim_state[0] = 0;
+        send(n, CMD_SIM, "AT+CPIN?", ANSWER_MS, now);
+    } else if (n->look == 2) {
+        n->look = 0;
+        n->registered = -1;
+        send(n, CMD_NETWORK, "AT+CREG?", ANSWER_MS, now);
     } else if (n->sms_n && !n->pdu_n) {
         snprintf(text, sizeof text, "AT+CMGR=%d", n->sms[0]);
         n->pdu_next = 0;

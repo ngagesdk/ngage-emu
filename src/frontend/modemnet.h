@@ -51,6 +51,10 @@ typedef struct NgModemNet
 
     int signal; /* AT+CSQ's last value */
     u64 signal_at;
+    int look;           /* what is asked for with it: 1 the SIM card, 2 the network */
+    int sim, network;   /* what was logged about them, 0 nothing yet */
+    char sim_state[16]; /* AT+CPIN's answer */
+    int registered;     /* AT+CREG's, -1 none */
 } NgModemNet;
 
 /* Goes on with a modem that answers AT (ng_modem_probe). NULL with the

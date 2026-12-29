@@ -432,6 +432,10 @@ the simulated cell, but its calls and text messages go through the modem:
   network has taken it. Delivery reports do not come back.
 - The signal bars follow the modem's signal.
 
+Calls need the modem to be on its own network. The log says when it is not, and
+why: no SIM card, a SIM card that waits for its PIN (enter it with `AT+CPIN=` in
+`ngage-emu modem console`), or no network.
+
 **Calls and messages from the phone cost what they cost with that SIM card**,
 also those that `--press` or a program on the phone makes. `--modem off` keeps
 them in the simulated cell, where any number answers.
