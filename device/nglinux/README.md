@@ -45,7 +45,9 @@ There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
 Apps has Calc, the programs in `/apps` and those in `nglinux/apps` on the memory
-card. System's left softkey has Processes and Log.
+card. System's left softkey has Processes and Log. On the memory card the left
+softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
+or Move, go to the new place and press it again, or C to leave it.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
 red for the last one; System has the voltage, too. With a telephone Nokia's phone
@@ -187,7 +189,7 @@ folder `nglinux/c` on it.
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the

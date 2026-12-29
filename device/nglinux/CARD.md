@@ -43,7 +43,8 @@ To start Linux only when you want it, delete that file and start
 
 The rocker moves, a press on it or 5 opens, the right softkey goes back. On the
 home screen the left softkey and then star lock the keys, and unlock them again.
-Hold the menu key to see and end what is running.
+Hold the menu key to see and end what is running. In Files, in the folder `card`,
+the left softkey copies, moves and deletes files and folders.
 
 If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.

@@ -5,6 +5,7 @@
  * comes in over whatever is on the screen. */
 #include "calc.h"
 #include "contacts.h"
+#include "files.h"
 #include "link.h"
 #include "phone.h"
 #include "ring.h"
@@ -370,7 +371,8 @@ static void list_add(List *l, const char *s)
     }
 }
 
-static int clear_ends; /* C does not leave the list, which gives -3 */
+static int clear_ends;        /* C does not leave the list, which gives -3 */
+static const char *list_left; /* what the left softkey does instead of opening: -4 */
 
 /* With ms the list comes back with -2 after that time, to be filled anew. */
 static int list_run(const char *title, const List *l, int *at, const char *ok, int ms)
@@ -382,7 +384,9 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             *at = l->n ? l->n - 1 : 0;
         }
         first = *at - *at % ROWS;
-        frame(title, l->n ? ok : "", "Back");
+        frame(title, list_left ? list_left : l->n ? ok
+                                                  : "",
+              "Back");
         if (!l->n) {
             ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Nothing here");
         }
@@ -410,6 +414,10 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return -3;
         } else if (is_back(key)) {
             return -1;
+        } else if (key == NG_LSOFT && list_left) {
+            if (*list_left) {
+                return -4;
+            }
         } else if (is_ok(key) && l->n) {
             return *at;
         }
@@ -1231,18 +1239,139 @@ static void list_dir(const char *path, List *l)
     list_more(path, l);
 }
 
+static const char *files_doing;
+
+/* While files are copied or deleted: shows how far it is, and Back stops it. */
+static int files_step(void)
+{
+    static unsigned int last;
+    const char *name = strrchr(fl.from, '/');
+    char t[40];
+    int key;
+
+    if (fl.files && ng_ms() - last < 200) {
+        return 0;
+    }
+    last = ng_ms();
+    frame(files_doing, "", "Cancel");
+    ng_text(&ng_small, 8, 24, NG_W - 14, NG_TEXT, name ? name + 1 : "");
+    snprintf(t, sizeof t, fl.kb ? "%d files, %d KB" : "%d files", fl.files, (int)fl.kb);
+    ng_text(&ng_small, 8, 40, NG_W - 14, NG_DIM, t);
+    ng_show();
+    key = ui_key(0);
+    if (key == UI_REDRAW) {
+        store_writable(1); /* a message that came in ended that */
+    }
+    return is_back(key);
+}
+
+static void files_do(const char *doing, int (*what)(int), int move)
+{
+    static const char *const said[] = {
+        "", "There is already something of this name here.", "A folder cannot go into itself.", "The names are too long together.",
+        "Cancelled.", "The memory card is full, or cannot be written.", "This does not work for all of it. The memory card may have errors."
+    };
+    int r;
+
+    if (store_writable(1)) {
+        message(doing, "The memory card cannot be written.");
+        return;
+    }
+    files_doing = doing;
+    fl.step = files_step;
+    no_tasks++;
+    no_power++;
+    r = what(move);
+    no_tasks--;
+    no_power--;
+    store_writable(0);
+    if (r && r != FL_CANCEL) {
+        message(doing, said[r]);
+    }
+}
+
+static int files_delete(int unused)
+{
+    (void)unused;
+    return fl_delete();
+}
+
+/* What the left softkey offers for the file or folder at path: 1 to copy it, 2 to
+ * move it, once the place is chosen. */
+static int files_options(const char *name, const char *path)
+{
+    static List l;
+    int at = 0;
+
+    l.n = 0;
+    list_add(&l, "Copy");
+    list_add(&l, "Move");
+    list_add(&l, "Delete");
+    switch (list_run(name, &l, &at, "Choose", 0)) {
+    case 0:
+        return 1;
+    case 1:
+        return 2;
+    case 2:
+        l.n = at = 0;
+        list_add(&l, "No, keep it");
+        list_add(&l, "Yes, delete it");
+        if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
+            strlcpy(fl.from, path, sizeof fl.from);
+            files_do("Delete", files_delete, 0);
+        }
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
 static void files(void)
 {
     static List l;
-    char path[256] = "/";
-    int at = 0, i;
+    static char path[FL_PATH], source[FL_PATH];
+    int at = 0, i, take = 0; /* source is to be 1 copied, 2 moved */
 
+    strcpy(path, "/");
     for (;;) {
         struct stat st;
-        int n = (int)strlen(path);
+        char name[256];
+        int n = (int)strlen(path), card = store_mounted && !strncmp(path, "/card/", 6);
 
         list_dir(path, &l);
+        /* Only the card can be changed: the rest is in memory until the next start */
+        list_left = !card ? (take ? "" : NULL) : take == 1 ? "Copy here"
+                                             : take        ? "Move here"
+                                             : l.n         ? "Options"
+                                                           : NULL;
+        clear_ends = take != 0;
         i = list_run(path, &l, &at, "Open", 0);
+        list_left = NULL;
+        clear_ends = 0;
+        if (i == -3) { /* C: neither copy nor move */
+            take = 0;
+            continue;
+        }
+        if (i == -4 && take) {
+            strcpy(fl.from, source);
+            strcpy(fl.to, path);
+            fl.to[n - 1] = 0;
+            if (fl_add(fl.to, strrchr(source, '/') + 1) >= 0) {
+                files_do(take == 1 ? "Copy" : "Move", fl_paste, take == 2);
+            }
+            take = 0;
+            continue;
+        }
+        if (i == -4) {
+            if (fl_name(path, at, name, sizeof name) && n + (int)strlen(name) < (int)sizeof path) {
+                strlcat(path, name, sizeof path);
+                take = files_options(l.name[at], path);
+                strcpy(source, path);
+                path[n] = 0;
+            }
+            continue;
+        }
         if (i < 0) {
             if (n == 1) {
                 return;
@@ -1252,10 +1381,10 @@ static void files(void)
             at = 0;
             continue;
         }
-        if (n + (int)strlen(l.name[i]) + 2 > (int)sizeof path) {
+        if (!fl_name(path, i, name, sizeof name) || n + (int)strlen(name) + 2 > (int)sizeof path) {
             continue;
         }
-        strlcat(path, l.name[i], sizeof path);
+        strlcat(path, name, sizeof path); /* the list can have it cut */
         if (!stat(path, &st) && S_ISDIR(st.st_mode)) {
             strlcat(path, "/", sizeof path);
             at = 0;
