@@ -504,9 +504,13 @@ jobs:
             404) ;;
             *) echo "::error::Failed to check the existing CI release (HTTP $status)"; exit 1 ;;
           esac
+          # GitHub may still show a tag for a moment that is gone already
           status=$(api_status "git/ref/tags/$CI_RELEASE_TAG")
           case "$status" in
-            200) gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$CI_RELEASE_TAG" ;;
+            200) gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$CI_RELEASE_TAG" || {
+                   sleep 5
+                   test "$(api_status "git/ref/tags/$CI_RELEASE_TAG")" = 404
+                 } ;;
             404) ;;
             *) echo "::error::Failed to check the CI release tag (HTTP $status)"; exit 1 ;;
           esac
