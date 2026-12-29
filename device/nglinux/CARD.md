@@ -26,8 +26,6 @@ switches the radio on, also if Symbian is in its offline mode.
 3. Put the card in and switch the phone on.
 
 Linux starts by itself after some seconds, before the usual start is over.
-This start by itself has been tried in the emulator only; Linux itself has run
-on a phone.
 
 ## Back to Symbian
 

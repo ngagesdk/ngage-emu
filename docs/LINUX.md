@@ -66,7 +66,8 @@ Switching the phone off and on brings Symbian back.
 
 Its second program, `SharedDataServer.exe`, makes that happen at every start:
 on a card the phone runs it early in its start-up, as it does ngreset. A held
-key or a file on the card lets Symbian through (device/ngboot) [EMU].
+key or a file on the card lets Symbian through (device/ngboot) [EMU]. On a NEM-4
+Linux came up by itself that way, too [DEV].
 
 [EMU] NEM-4, V4.03, with a 1.2 MB test system in the kernel's place:
 
