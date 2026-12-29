@@ -421,7 +421,9 @@ static void test_state(void)
     run(11000);
     CHECK("modem state: no card", g_net.sim, 4);
     g.cpin = g.creg = NULL;
+    g.sent[0] = 0;
     run(11000);
+    CHECK("modem state: set up for messages again", count("AT+CNMI=2,1;"), 1);
     CHECK("modem state: ready after all", g_net.sim == 1 && g_net.network == 1, 1);
 }
 

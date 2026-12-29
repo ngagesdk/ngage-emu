@@ -175,6 +175,9 @@ static void sim_state(NgModemNet *n)
     if (state == n->sim) {
         return;
     }
+    if (n->sim && state == 1) {
+        n->step = 0; /* without its card it refused the settings */
+    }
     n->sim = state;
     if (state == 2) {
         ng_log(NG_LOG_WARN, "GSM modem: its SIM card waits for its PIN, so there are no calls; enter it with AT+CPIN= in "
