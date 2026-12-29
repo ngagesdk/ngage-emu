@@ -687,6 +687,19 @@ What games count on [EMU, unless noted]:
   the kernel only says -2, and EUSER calls the handler [ROM]; in another thread
   `raise_in()` calls it and lets the thread go on where it was. Still missing are
   calls for drivers, for debuggers and about how much memory a thread has.
+- **The start code of a library.** EUSER calls it for each library that is new to the
+  program, with those that this one needs, and asks the kernel for the list [ROM].
+  The kernel said that none was new, which most games do not notice: their start
+  code does nothing. Civilization's keeps an address there (`Dll::SetTls`), and
+  ended at the first use of it. `start_codes()` has the list now, without the ROM's
+  libraries. It also needs 6348 KB of free memory.
+- **Settings of the phone.** Mile High Pinball's library for vibration asks
+  SharedDataServer if the active profile allows it, and ends the game when nobody
+  has said so. On Symbian the phone's own programs copy these settings
+  (`100058fa.ini`) to C: when a new phone starts; `first_profile()` writes them.
+- **The telephone line.** SSX Out of Bounds asks the telephone server for the number
+  of lines, for the state of the line and to be told when it changes. `phone.h`
+  has one line, which stays idle; what waits for a change ends when it is cancelled.
 - **Internet connections.** Glimmerati looks for them at its start. The first
   attempt to connect to SocketServer has to fail with -1, then the game starts
   `c32exe.exe`. That reads the access points from `Cdbv2.dat`, which `commdb.dll`

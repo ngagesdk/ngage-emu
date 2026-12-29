@@ -1811,6 +1811,10 @@ static u32 call(u32 *r, u32 swi)
     case 0x800011:
         o = object(r[0], LIBRARY);
         return o ? ((u32 *)o->base)[4] : 0;
+    case 0x800015: /* what to call in a library that is new */
+        o = object(r[0], LIBRARY);
+        *(u32 *)r[1] = o && is_new(o->base) ? (u32)start_codes(o->base, *(u32 **)r[2], (int)*(u32 *)r[1]) : 0;
+        return 0;
     case 0x800016: /* the file's name */
         o = object(r[1], LIBRARY);
         if (o && name_of_library(((u32 *)o->base)[5], (u32 *)r[0]) == 0 && length_of((u32 *)r[0]) > 2) {
@@ -1875,7 +1879,8 @@ static u32 call(u32 *r, u32 swi)
         }
         return (u32)now();
     case 0x80005c: /* how often a handle is open; more than once: a library is there already */
-        ((u32 *)r[0])[0] = ((u32 *)r[0])[1] = 2;
+        o = object(r[1], LIBRARY);
+        ((u32 *)r[0])[0] = ((u32 *)r[0])[1] = o && is_new(o->base) ? 1 : 2;
         ((u32 *)r[0])[2] = ((u32 *)r[0])[3] = 1;
         return 0;
     case 0x8000bb: /* the file of the library with this address in it */
@@ -2027,7 +2032,10 @@ static u32 call(u32 *r, u32 swi)
         i = o->count == 0   ? file_server(o, r[1], (u32 *)r[2])
             : o->count == 1 ? window_server(o, r[1], (u32 *)r[2])
             : o->count == 2 ? loader(r[1], (u32 *)r[2])
-                            : phone_server(r[1], (u32 *)r[2]);
+                            : phone_server(r[1], (u32 *)r[2], (u32 *)r[3]);
+        if (i == NOT_YET && o->count == 3) {
+            return 0;
+        }
         done(current, (u32 *)r[3], (u32)i);
         return 0;
     case 0xc0009f: /* RThread::SetExceptionHandler */

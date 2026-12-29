@@ -26,14 +26,73 @@ static void phone_info(u32 *to, u32 *info, int numbers, const char *name)
     answer(to, info, 0x114);
 }
 
-static int phone_server(u32 number, u32 *a)
+/* Requests to be told of a call or a change: there is none, so they wait until the
+ * program does not want to know any more. */
+#define NOT_YET 1 /* phone_server() has kept the request */
+static struct
 {
-    u32 info[0x114 / 4] = { 0 }, v = 0;
+    struct object *thread;
+    u32 number, *status;
+} phone_waits[8];
+
+static int phone_wait(u32 number, u32 *status)
+{
+    int i;
+    for (i = 0; i < 8; i++) {
+        if (!phone_waits[i].status) {
+            phone_waits[i].thread = current;
+            phone_waits[i].number = number;
+            phone_waits[i].status = status;
+            return NOT_YET;
+        }
+    }
+    return E_NO_MEMORY;
+}
+
+/* For 0 all of this thread's */
+static void phone_wait_ends(u32 number)
+{
+    int i;
+    for (i = 0; i < 8; i++) {
+        u32 *status = phone_waits[i].status;
+        if (status && phone_waits[i].thread == current && (!number || phone_waits[i].number == number)) {
+            phone_waits[i].status = 0;
+            done(current, status, (u32)E_CANCEL);
+        }
+    }
+}
+
+static int phone_server(u32 number, u32 *a, u32 *status)
+{
+    u32 info[0x218 / 4] = { 0 }, v = 0;
 
     switch (number) {
+    case 0x04: /* a phone or a line is closed */
+        phone_wait_ends(0);
+        return 0;
+    case 0x11: /* a modem, */
+    case 0x14: /* what the phone can do, */
+    case 0x1b: /* a call, */
+    case 0x1d: /* the line's hook, */
+    case 0x1f: /* its status, */
+    case 0x21: /* a call of one's own, */
+    case 0x23: /* what the line can do */
+        return phone_wait(number, status);
+    case 0x12:
+    case 0x15:
+    case 0x1c:
+    case 0x1e:
+    case 0x20:
+    case 0x22:
+    case 0x24:
+        phone_wait_ends(number - 1);
+        return 0;
     case 0xffffffffu: /* the connection itself */
-    case 0x04:        /* a phone or a line is closed */
-    case 0x07:        /* load Nokia's module, and the end of it */
+    case 0x0b:        /* this program comes first */
+    case 0x0e:        /* how exact errors are to be */
+    case 0x0f:        /* the phone is to start */
+    case 0x10:
+    case 0x07: /* load Nokia's module, and the end of it */
     case 0x08:
         return 0;
     case 0x00: /* a phone, or one of its lines, by name */
@@ -44,6 +103,26 @@ static int phone_server(u32 number, u32 *a)
         v = number ? LINE : TELEPHONE;
         answer((u32 *)a[3], &v, 4);
         return 0;
+    case 0x16: /* what the phone can do, */
+    case 0x25: /* what the line can do: speech */
+        v = 4;
+        answer((u32 *)a[0], &v, 4);
+        return 0;
+    case 0x17: /* the phone waits, and is there */
+        info[0] = 1;
+        answer((u32 *)a[0], info, 8);
+        return 0;
+    case 0x27: /* the hook: off */
+    case 0x28: /* how many calls */
+        answer((u32 *)a[0], &v, 4);
+        return 0;
+    case 0x1a: /* the line: hook, status, the names of its last calls */
+        info[1] = CALL_IDLE;
+        info[2] = info[0x110 / 4] = 3u << 28;
+        info[3] = info[0x114 / 4] = 128;
+        answer((u32 *)a[0], info, 0x218);
+        return 0;
+    case 0x18: /* how many lines */
     case 0x09: /* how many phones */
         v = 1;
         answer((u32 *)a[0], &v, 4);

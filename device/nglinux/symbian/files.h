@@ -1235,6 +1235,40 @@ static struct session *session_of(struct object *o)
     return i < sizeof sessions / sizeof sessions[0] ? &sessions[i] : 0;
 }
 
+/* The active profile's settings, as a new phone has them: a phone's own programs
+ * copy them to C: when it starts for the first time. Games ask SharedDataServer
+ * whether the phone may vibrate, and some end if nobody has said so. */
+static void first_profile(void)
+{
+    static int looked;
+    static const char text[] = "RingType=0\r\nRingVol=7\r\nVibrAlert=0\r\nKeyVolume=2\r\nWarnTone=1\r\nMsgAlert=1\r\n";
+    u16 wide[sizeof text];
+    char path[PATH_SIZE];
+    struct stat t;
+    int i, fd;
+
+    if (looked++ || !with_interface || snprintf(path, sizeof path, "%s/System/Shareddata/100058fa.ini", c_folder) >= (int)sizeof path ||
+        (!stat(path, &t) && t.st_size) || writable(path)) { /* the server leaves an empty one if there was none */
+        return;
+    }
+    for (i = (int)strlen(c_folder) + 1; path[i]; i++) {
+        if (path[i] == '/') {
+            path[i] = 0;
+            mkdir(path, 0755);
+            path[i] = '/';
+        }
+    }
+    wide[0] = 0xfeff;
+    for (i = 0; text[i]; i++) {
+        wide[i + 1] = (u8)text[i];
+    }
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        put(fd, wide, (u32)(i + 1) * 2);
+        close(fd);
+    }
+}
+
 static int new_session(struct object *o)
 {
     struct session *s = session_of(0);
@@ -1251,6 +1285,7 @@ static int new_session(struct object *o)
         c_folder[strlen(c_folder)] = '/';
         mkdir(drives[0].folder, 0755);
     }
+    first_profile();
     s->object = o;
     s->path[0] = 'C';
     s->path[1] = ':';

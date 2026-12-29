@@ -55,6 +55,7 @@ enum
 static struct module
 {
     u32 header[ROM_WORDS], size;
+    int started; /* its start code was called */
     char path[PATH_SIZE];
 } modules[64];
 
@@ -146,7 +147,9 @@ static int same_path(const char *a, const char *b)
 /* A library by its name, with or without a number in it: where its header is */
 static u32 find_module(const char *name, int *error)
 {
-    char file[80], path[PATH_SIZE];
+    /* Not on the stack: a library may need one that needs another, and so on */
+    static char path[PATH_SIZE];
+    char file[80];
     const char *number = strchr(name, '['), *rest = number ? strchr(number, ']') : 0;
     u32 at = library_in_rom(number ? (u32)strtoul(number + 1, 0, 16) : 0);
     u16 wide[80];
@@ -262,6 +265,7 @@ static u32 load_module(const char *path, int *error)
     data += code;
     m->size = size;
     strlcpy(m->path, path, sizeof m->path); /* libraries may need each other */
+    path = m->path;                         /* the caller's is used for them, too */
     memcpy(m->header, h, 12);
     memcpy((void *)code, file + h[E32_CODE_AT], h[E32_CODE]);
     if (h[E32_DATA_AT]) {
@@ -312,6 +316,32 @@ static u32 load_module(const char *path, int *error)
         return 0;
     }
     return (u32)m->header;
+}
+
+/* A library's start code gets ready what the library needs, and Civilization's does
+ * so with something. EUSER calls it when it loads a library that was not there yet:
+ * of that one and of those it needs, these first. They follow it in the table. The
+ * ROM's libraries do without. */
+static int is_new(u32 header)
+{
+    struct module *m = (struct module *)header;
+    return m >= modules && m < modules + 64 && !m->started;
+}
+
+static int start_codes(u32 header, u32 *to, int most)
+{
+    struct module *m;
+    int n = 0;
+
+    for (m = modules + 63; m >= (struct module *)header; m--) {
+        if (m->path[0] == '/' && !m->started && m->header[0] == UID_LIBRARY) {
+            if (n < most) {
+                to[n++] = m->header[ROM_ENTRY];
+            }
+            m->started = 1;
+        }
+    }
+    return n;
 }
 
 /* The file's name of the library with this address in it, as Symbian would write
