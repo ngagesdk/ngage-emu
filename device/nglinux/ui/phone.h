@@ -39,6 +39,7 @@ static struct
     char number[PH_DIGITS + 1];
     unsigned int since; /* ng_ms when it was answered */
     unsigned char tx;
+    unsigned char audio, owner; /* the request that opened a call's sound, and what came, see ph_volume */
 } ph = { .fd = -1, .status = -1, .signal = -1 };
 
 #define PH_CALL    0x01 /* resources */
@@ -137,16 +138,48 @@ static int ph_code(PhCode what, const char *code, const char *pin)
     return ph_send(2, 0x37, PH_SIM, m, sizeof m);
 }
 
-/* The sound of a call that was answered here, as Symbian asks ENOS's audio
- * server for it [HYP: two volumes; one for a call made here is not needed]. */
-static void ph_sound(void)
-{
-    static const unsigned char m[3][4] = { { 0x19, 0x02, 0x04, 0x02 }, { 0x19, 0x02, 0x04, 0x00 }, { 0x19, 0x02, 0x05, 0x05 } };
-    int i;
+#define PH_LOUDEST 9
 
-    for (i = 0; i < 3; i++) {
-        ph_send(5, 0x4E, PH_AUDIO, m[i], sizeof m[i]);
+/* ENOS's audio server takes a wish for each setting from everybody who has opened
+ * it, and the most important one counts: 0x14 has the owner, the setting (1 the
+ * volume, 6 the way out) and the value in the 13th byte, 0x19 takes it back, 0x11
+ * asks what counts. ph.owner is the number that it gave us for the call, 0: none. */
+static void ph_volume(int volume)
+{
+    unsigned char m[] = { 0x14, (unsigned char)ph.owner, 0x01, 0xFF, 0xFF, 0xFF, 0x01, 0x03, 0x08, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF };
+    static const unsigned char end[] = { 0x11, 0x01, 0x00 };
+
+    if (!ph.owner) {
+        return;
     }
+    m[12] = (unsigned char)volume;
+    ph_send(2, 0x37, PH_AUDIO, m, sizeof m);
+    ph_send(2, 0x37, PH_AUDIO, end, sizeof end);
+}
+
+/* In the first call, once the two are connected. ph.owner comes with the answer and
+ * is good for all calls after it, too: Symbian asks once. */
+static void ph_voice(void)
+{
+    static const unsigned char m[] = { 0x00, 0x01, 0x00 };
+
+    ph.audio = ph.tx;
+    ph_send(2, 0x37, PH_AUDIO, m, sizeof m);
+}
+
+/* The other side's voice from the loudspeaker, or the earpiece again. Byte by byte
+ * as Symbian does it during a call, and then it sets the volume. */
+static void ph_loud(int on, int volume)
+{
+    const unsigned char loud[] = { 0x14, (unsigned char)ph.owner, 0x06, 0xFF, 0xFF, 0xFF, 0x01, 0x03, 0x08, 0x01, 0x00, 0x00, 0x0D, 0xFF, 0xFF };
+    const unsigned char ear[] = { 0x19, (unsigned char)ph.owner, 0x06, 0x01, 0x00, 0x00, 0x00 }, change[] = { 0x11, 0x06, 0x01 };
+
+    ph_send(2, 0x37, PH_AUDIO, on ? loud : ear, on ? (int)sizeof loud : (int)sizeof ear);
+    ph_send(2, 0x37, PH_AUDIO, change, sizeof change);
+    if (!on) {
+        ph_send(2, 0x37, PH_AUDIO, ear, sizeof ear);
+    }
+    ph_volume(volume);
 }
 
 static void ph_answer(void)
@@ -227,8 +260,6 @@ static void ph_event(const unsigned char *m, int n)
         }
         break;
     case 0x07: /* answered here; 03 follows */
-        ph_sound();
-        /* fall through */
     case 0x03: /* the two are connected */
         if (ph.call != PH_ACTIVE) {
             ph.call = PH_ACTIVE;
@@ -272,6 +303,9 @@ static int ph_read(void)
             changed = 1;
         } else if (b[4] == PH_SIM) {
             ph_sim(b + 9);
+            changed = 1;
+        } else if (b[4] == PH_AUDIO && b[9] == ph.audio && b[10] == 0x01) {
+            ph.owner = b[11];
             changed = 1;
         } else if (b[4] == PH_CALL) {
             ph_event(b + 9, n - 9);

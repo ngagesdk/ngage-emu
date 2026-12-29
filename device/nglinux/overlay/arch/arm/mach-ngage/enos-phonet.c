@@ -134,6 +134,8 @@ void enos_complete(struct client *client, u32 what, int error)
 	} else if (error) {
 		pr_warn("phonet: channel %u: error %d\n", c->number, error);
 	} else {
+		if (c->number == ENOS_AUDIO)
+			enos_sound_path(c->data, c->got);
 		m = kmalloc(sizeof(*m) + 1 + c->got, GFP_KERNEL);
 		if (m) {
 			m->length = 1 + c->got;

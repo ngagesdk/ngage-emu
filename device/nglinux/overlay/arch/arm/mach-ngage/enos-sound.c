@@ -58,11 +58,31 @@ static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n
 	return enos_send(channel, m, 8 + n);
 }
 
-/* To ENOS's audio server, as Symbian sends it around a ring tone [HYP: the
- * kind of sound, and two volumes] */
+/*
+ * ENOS's audio server. 0x00 opens something there and gets a number for it, 0x04
+ * closes it. Symbian opens 1 at its start, whose number its wishes for a ring
+ * tone's volumes have (0x14, 0x19 takes one back), and 0x0c for each sound.
+ */
+#define MINE	1	/* transactions: the answer has the same number */
+#define ONE	2
+
+static u8 mine, one;	/* what ENOS gave, 0: nothing yet */
+
 static void sound_path(const u8 *text, u32 n)
 {
 	sound_send(AUDIO, 0x0b, 0x4e, text, n);
+}
+
+/* What the audio server says, see enos-phonet.c */
+void enos_sound_path(const u8 *m, u32 n)
+{
+	if (n < 11 || m[3] != 0x0b || m[9] != 0x01)
+		return;
+	if (m[8] == MINE)
+		mine = m[10];
+	else if (m[8] == ONE)
+		one = m[10];
+	wake_up(&changed);
 }
 
 static void sound_fill(struct work_struct *w)
@@ -93,7 +113,7 @@ static void sound_started(struct work_struct *w)
 {
 	static const u8 start[] = { 0, START, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
 	/* 9 is all of it, as Symbian has it for games */
-	static const u8 volume[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 2, 0, 0, 9, 0xff, 0xff };
+	u8 volume[] = { 0, 0x14, mine, 4, 0xff, 0xff, 0xff, 1, 3, 8, 2, 0, 0, 9, 0xff, 0xff };
 
 	mutex_lock(&lock);
 	if (opened) {
@@ -133,9 +153,9 @@ void enos_sound_message(const u8 *m, u32 n)
 /* With the lock held */
 static int sound_begin(void)
 {
-	static const u8 kind[] = { 0, 0, 0x0c };
-	static const u8 volume1[] = { 0, 0x14, 2, 5, 0xff, 0xff, 0xff, 1, 3, 8, 5, 0, 0, 0x10, 0xff, 0xff };
-	static const u8 volume2[] = { 0, 0x14, 2, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
+	static const u8 me[] = { MINE, 0, 0x01 }, kind[] = { ONE, 0, 0x0c };
+	u8 volume1[] = { 0, 0x14, 0, 5, 0xff, 0xff, 0xff, 1, 3, 8, 5, 0, 0, 0x10, 0xff, 0xff };
+	u8 volume2[] = { 0, 0x14, 0, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
 	u32 at = __pa(buffer[0]), next = __pa(buffer[1]);
 	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
 		at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
@@ -146,7 +166,12 @@ static int sound_begin(void)
 	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
 		return -EIO;
 	opened = true;
+	one = 0;
+	if (!mine)
+		sound_path(me, sizeof(me));
 	sound_path(kind, sizeof(kind));
+	wait_event_timeout(changed, mine && one, ANSWER / 4);
+	volume1[2] = volume2[2] = mine;
 	sound_path(volume1, sizeof(volume1));
 	sound_path(volume2, sizeof(volume2));
 	return 0;
@@ -201,11 +226,12 @@ static int sound_release(struct inode *i, struct file *f)
 	/* Symbian's three messages after a sound; their length counts three
 	 * bytes that do not come. Without them ENOS leaves the loudspeaker's
 	 * amplifier on, which hisses. */
-	static const u8 silent[3][13] __aligned(4) = {
-		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 4, 2 },
-		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 4, 0 },
-		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 5, 5 },
+	static const u8 silent[3][13] = {
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 0, 4, 2 },
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 0, 4, 0 },
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 0, 5, 5 },
 	};
+	u8 end[] = { 0, 4, one };
 	u8 m[16] __aligned(4);
 	int k;
 
@@ -225,8 +251,11 @@ static int sound_release(struct inode *i, struct file *f)
 		stopped = false;
 		sound_send(STREAM, 0xe8, 0x4c, stop, sizeof(stop));
 		wait_event_timeout(changed, stopped, ANSWER);
+		if (one)
+			sound_path(end, sizeof(end));
 		for (k = 0; k < 3; k++) {
 			memcpy(m, silent[k], sizeof(silent[k]));
+			m[10] = mine;
 			enos_send(AUDIO, m, sizeof(silent[k]));
 		}
 	}

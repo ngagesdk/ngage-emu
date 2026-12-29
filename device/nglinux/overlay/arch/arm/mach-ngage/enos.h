@@ -35,6 +35,8 @@ int enos_phonet_init(void);
 
 /* A message without its channel; for enos-sound.c */
 int enos_send(u32 channel, const void *message, u32 n);
+#define ENOS_AUDIO	5	/* the channel of its audio server */
+void enos_sound_path(const u8 *m, u32 n);
 void enos_sound_message(const u8 *message, u32 n);
 int enos_sound_init(void);
 

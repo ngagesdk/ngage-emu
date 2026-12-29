@@ -388,14 +388,21 @@ them]:
   amplifier on (GENIO 8), and it hisses on a phone [DEV]. The volume is
   the highest, 9, as Symbian has it for games; the user interface makes ring
   tones and programs quieter itself;
-- after a call was answered here, three of 0x19. ENOS opens the speech path
-  itself;
+- ENOS opens the speech path of a call itself;
 - for a call made here, the ringing at the other side: 0x1F 0x01 starts 425 Hz,
-  one second of five, and 0x04 ends it.
+  one second of five, and 0x04 ends it;
+- during a call, from its telephone server (channel 2, object 0x37). ENOS's
+  audio server keeps wishes for each setting (1 the volume, 6 the way out, 4 and 5
+  for ring tones), and the most important one counts. Before the first call's, 0x00
+  01 asks for a number, 7 on Symbian and 4 here, which the wishes then have in
+  their second byte: with a wrong one ENOS confirms them and does nothing. 0x14 n
+  06 leads the voice to the loudspeaker, 0x19 n 06 back to the earpiece, 0x14 n
+  01 with 0 to 9 in its 13th byte sets the volume. 0x11 asks what counts, and 0x12
+  is the answer.
 
 Open:
 
-- what a phone needs on top: volume keys and vibration;
+- what a phone needs on top: vibration;
 - one program at a time has `/dev/sound`: while a stopped one holds it, a call
   does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in

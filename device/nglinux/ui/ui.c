@@ -668,17 +668,33 @@ static int follow(Program *p)
 
 static void call_screen(void)
 {
-    int came = ph.call == PH_INCOMING, taken = !came;
+    static int volume[] = { 3, 4 }; /* of the earpiece and the loudspeaker, as Symbian starts */
+    int came = ph.call == PH_INCOMING, taken = !came, loud = 0, voice = 0;
     char t[40];
 
     calling = 1;
     while (ph.call != PH_NONE) {
-        int in = ph.call == PH_INCOMING, key;
+        int in = ph.call == PH_INCOMING, on = ph.call == PH_ACTIVE, key;
         unsigned int s = (ng_ms() - ph.since) / 1000;
         const char *name = contact_name(ph.number);
 
-        taken |= ph.call == PH_ACTIVE;
-        frame(in ? "Incoming call" : "Call", in ? "Answer" : "", in ? "Reject" : "End");
+        taken |= on;
+        if (on && !voice) {
+            if (ph.owner) {
+                voice = 2;
+                ph_volume(volume[0]);
+            } else {
+                voice = 1;
+                ph_voice();
+            }
+        } else if (voice == 1 && ph.owner) {
+            voice = 2;
+            ph_volume(volume[0]);
+        }
+        frame(in ? "Incoming call" : "Call", in ? "Answer" : voice < 2 ? ""
+                                                         : loud        ? "Handset"
+                                                                       : "Loudsp.",
+              in ? "Reject" : "End");
         ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, name ? name : ph.number[0] ? ph.number
                                                                                 : "No number");
         if (name) {
@@ -701,12 +717,21 @@ static void call_screen(void)
         key = ui_key(1000);
         if (in && (key == KEY_SEND || is_ok(key))) {
             ph_answer();
+        } else if (voice == 2 && key == NG_LSOFT) {
+            loud = !loud;
+            ph_loud(loud, volume[loud]);
+        } else if (voice == 2 && ((key == KEY_LEFT && volume[loud]) || (key == KEY_RIGHT && volume[loud] < PH_LOUDEST))) {
+            volume[loud] += key == KEY_RIGHT ? 1 : -1;
+            ph_volume(volume[loud]);
         } else if (key == KEY_END || key == NG_RSOFT) {
             taken = 1; /* not missed */
             ph_hang_up();
         }
     }
     ring_stop();
+    if (loud) {
+        ph_loud(0, volume[0]); /* not for the next call */
+    }
     call_add(came ? taken ? CALL_IN : CALL_MISSED : CALL_OUT, ph.number);
     frame("Call", "", "");
     ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, contact_name(ph.number) ? contact_name(ph.number) : ph.number);
