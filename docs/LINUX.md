@@ -720,7 +720,9 @@ hidden until something is drawn below it.
 
 Linux is still slower than Symbian: Glimmerati's intro has 9 pictures per second
 and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. FIFA 2005's
-clock is right: a half of 2 minutes takes about that long [EMU].
+clock is right: a half of 2 minutes takes about that long [EMU]. It goes by the time
+and not by the pictures: 21 seconds of the match in one with 11 pictures at 104
+MHz, 23.4 with 16 pictures at 156, where 22.5 are due.
 
 The menu can run games at 130 or 156 MHz (`speed.c`), with the bus still at 26 MHz so
 that nothing else has to know (PULSE.md, presets 10 and 15). Tony Hawk's level
