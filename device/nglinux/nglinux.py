@@ -28,6 +28,10 @@ NGBOOT = os.path.join(HERE, "..", "ngboot")
 KERNEL = "6.18.71"
 SHA256 = "d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536"
 SITE = "https://cdn.kernel.org/pub/linux/kernel/v%s.x/"
+BUSYBOX = ("busybox-1.37.0.tar.bz2", "https://busybox.net/downloads/",
+           "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4")
+MUSL = ("musl-1.2.5.tar.gz", "https://musl.libc.org/releases/",
+        "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4")
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
 TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y"
 TOOLS = {  # command: Debian package
@@ -51,8 +55,30 @@ def digest(path):
 # --- the part that runs on Linux ---
 
 
+def unpacked(work, name, site, want, tree, size=""):
+    """The source as an unpacked tree of our own, checked."""
+    tar = os.path.join(work, "dl", name)
+    os.makedirs(os.path.dirname(tar), exist_ok=True)
+    if not os.path.exists(tar):
+        say("Fetching %s%s ..." % (name, size))
+        with urllib.request.urlopen(site + name) as r, open(tar + ".part", "wb") as f:
+            shutil.copyfileobj(r, f, 1 << 20)
+        os.replace(tar + ".part", tar)
+    if digest(tar) != want:
+        sys.exit("%s is damaged: its checksum is wrong. Delete it and start again." % tar)
+    if os.path.isdir(tree):
+        return tree
+    say("Unpacking ...")
+    part = tree + ".part"
+    shutil.rmtree(part, ignore_errors=True)
+    os.makedirs(part)
+    subprocess.run(["tar", "-xf", tar, "-C", part, "--strip-components=1"], check=True)
+    os.rename(part, tree)
+    return tree
+
+
 def source(work, version):
-    """An unpacked kernel tree of our own."""
+    """The kernel's"""
     tree = os.path.join(work, "tree-" + version)
     if os.path.isdir(tree):
         return tree
@@ -65,22 +91,29 @@ def source(work, version):
         if not m:
             sys.exit("kernel.org has no " + name)
         want = m.group(1)
-    tar = os.path.join(work, "dl", name)
-    os.makedirs(os.path.dirname(tar), exist_ok=True)
-    if not os.path.exists(tar):
-        say("Fetching %s (about 150 MB) ..." % name)
-        with urllib.request.urlopen(site + name) as r, open(tar + ".part", "wb") as f:
-            shutil.copyfileobj(r, f, 1 << 20)
-        os.replace(tar + ".part", tar)
-    if digest(tar) != want:
-        sys.exit("%s is damaged: its checksum is wrong. Delete it and start again." % tar)
-    say("Unpacking ...")
-    part = tree + ".part"
-    shutil.rmtree(part, ignore_errors=True)
-    os.makedirs(part)
-    subprocess.run(["tar", "-xJf", tar, "-C", part, "--strip-components=1"], check=True)
-    os.rename(part, tree)
-    return tree
+    return unpacked(work, name, site, want, tree, " (about 150 MB)")
+
+
+def build_busybox(a, result):
+    """For the terminal: a folder with BusyBox and what its shell reads"""
+    work = os.path.expanduser(a.work)
+    out = out_folder(a)
+    headers = os.path.join(out, "k", "usr", "include")
+    if not os.path.isdir(headers):
+        build(a)
+    if not shutil.which("bzip2"):
+        sys.exit("Missing program. Install it with:\n  sudo apt install bzip2")
+    trees = [unpacked(work, n, site, want, os.path.join(work, n.split(".tar")[0])) for n, site, want in (BUSYBOX, MUSL)]
+    with open(os.path.join(HERE, "busybox", "build.sh"), newline="") as f:
+        script = f.read().replace("\r", "")
+    os.makedirs(result, exist_ok=True)
+    say("Building BusyBox ...")
+    r = subprocess.run(["bash", "-c", script, "build.sh"] + trees + [headers, os.path.join(work, "out-busybox"), os.path.join(result, "busybox")],
+                       env=dict(os.environ, NGLINUX_BUSYBOX=os.path.join(HERE, "busybox")))
+    if r.returncode:
+        sys.exit("BusyBox does not build; see above.")
+    with open(os.path.join(HERE, "busybox", "profile"), newline="") as f, open(os.path.join(result, "profile"), "w", newline="") as g:
+        g.write(f.read().replace("\r", ""))
 
 
 def out_folder(a):
@@ -131,8 +164,8 @@ def wsl_path(path):
     return r.stdout.strip()
 
 
-def build_in_wsl(a, image):
-    args = ["wsl.exe", "-e", "python3", wsl_path(__file__), "--build", wsl_path(image),
+def build_in_wsl(a, image, what="--build"):
+    args = ["wsl.exe", "-e", "python3", wsl_path(__file__), what, wsl_path(image),
             "--kernel", a.kernel, "--work", a.work]
     if a.telephone:
         args += ["--telephone"]
@@ -140,7 +173,7 @@ def build_in_wsl(a, image):
         args += ["--qd"]
     if a.files:
         args += ["--files", wsl_path(a.files)]
-    if a.app:
+    if a.app and what == "--build":
         args += ["--app", wsl_path(a.app)]
     if subprocess.run(args).returncode:
         sys.exit(1)
@@ -223,6 +256,7 @@ def main():
     p.add_argument("--qd", action="store_true", help="for an N-Gage QD; a card can have both systems (not tried on a phone yet)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
+    p.add_argument("--busybox", metavar="DIR", help="only build BusyBox for the terminal, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
     p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/nglinux/out/card if none is given")
     p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
@@ -233,7 +267,7 @@ def main():
         p.error("--telephone is for the first N-Gage only")
     if a.app and not os.path.isfile(a.app):
         p.error("there is no " + a.app)
-    if not a.card and not a.build and not a.app:
+    if not a.card and not a.build and not a.app and not a.busybox:
         p.error("which card? A drive or a folder")
     if not re.fullmatch(r"6\.18(\.\d+)?", a.kernel):
         p.error("the N-Gage's part is for Linux 6.18")
@@ -249,6 +283,9 @@ def main():
 
     if a.app:
         return build_app(a, a.build) if a.build else app(a)
+    if a.busybox:
+        os.makedirs(a.busybox, exist_ok=True)
+        return build_in_wsl(a, a.busybox, "--busybox") if windows else build_busybox(a, a.busybox)
     name = "qd" if a.qd else "image"
     image = a.build or os.path.join(HERE, "out", name + ".bin")
     os.makedirs(os.path.dirname(os.path.abspath(image)), exist_ok=True)
@@ -261,10 +298,19 @@ def main():
         sys.exit("The system has %d bytes, ngboot takes %d at most." % (size, MAX_IMAGE))
     if a.build:
         return
+    tools = os.path.join(HERE, "out", "bin")
+    os.makedirs(tools, exist_ok=True)
+    if windows:
+        build_in_wsl(a, tools, "--busybox")
+    else:
+        build_busybox(a, tools)
     exe, start, repair = ngboot()
     say("The system has %d KB of %d KB. To the card:" % (size // 1024, MAX_IMAGE // 1024))
     put(image, os.path.join(a.card, "ngboot", name + ".bin"), os.path.join(a.card, "ngboot", name + ".old"))
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
+    put(os.path.join(tools, "busybox"), os.path.join(a.card, "nglinux", "bin", "busybox"))
+    if not os.path.exists(os.path.join(a.card, "nglinux", "bin", "profile")):  # it can be the user's own
+        put(os.path.join(tools, "profile"), os.path.join(a.card, "nglinux", "bin", "profile"))
     if a.autostart:
         put(start, os.path.join(a.card, "System", "Programs", "SharedDataServer.exe"))
         put(repair, os.path.join(a.card, "ngboot", "repair.exe"))

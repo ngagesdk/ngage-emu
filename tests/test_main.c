@@ -70,6 +70,7 @@ int main(void)
     test_words();
     test_notes();
     test_image();
+    test_term();
     test_date();
     test_gdb();
     test_monitor();

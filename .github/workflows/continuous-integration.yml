@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm flex bison bc
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm flex bison bc bzip2
       - uses: actions/cache@v4
         with:
           path: ~/ngage-linux/dl
@@ -39,6 +39,7 @@ jobs:
           python3 device/nglinux/tools/words.py dist/nglinux/words ~/ngage-linux/words
           python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
           python3 device/nglinux/nglinux.py --qd --build dist/telephone/qd.bin
+          python3 device/nglinux/nglinux.py --busybox dist/telephone/bin
       # For the phone: with calls, messages and sound. It needs the phone's
       # firmware, so the emulator's packages have the other one.
       - name: Build for the phone
@@ -50,9 +51,12 @@ jobs:
           test -s dist/nglinux/nglinux.bin
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
+          test -s dist/telephone/bin/busybox
           mkdir -p dist/nglinux/licenses dist/source
           cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
           cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
+          cp ~/ngage-linux/busybox-*/LICENSE dist/nglinux/licenses/BusyBox.txt
+          cp ~/ngage-linux/musl-*/COPYRIGHT dist/nglinux/licenses/musl.txt
           cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
           cp device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
@@ -60,7 +64,7 @@ jobs:
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
             "        the build script are in device/nglinux of ngage-emu's source" \
             > dist/nglinux/BUILD-INFO.txt
-          cp ~/ngage-linux/dl/linux-*.tar.xz dist/source/
+          cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz dist/source/
           ls -l dist/nglinux dist/source
       - uses: actions/upload-artifact@v4
         with:
@@ -508,6 +512,9 @@ jobs:
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
           test -s dist/source/linux-*.tar.xz
+          test -s dist/source/busybox-*.tar.bz2
+          test -s dist/source/musl-*.tar.gz
+          test -s dist/telephone/bin/busybox
           # nglinux.zip is laid out as the memory card: the program that the
           # phone starts early is in \System\Programs\, see device/ngboot.
           test -s dist/ngboot/ngboot.exe
@@ -520,6 +527,7 @@ jobs:
           mv dist/telephone/image.bin dist/telephone/qd.bin "$card/ngboot/"
           rm dist/nglinux/nglinux.bin
           mv dist/nglinux "$card/nglinux"
+          mv dist/telephone/bin "$card/nglinux/bin"
           mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"
           # PhantomLink's GameComms for games with several players, one for each
           # version that games have, see device/nglinux/symbian/link.h.
@@ -567,10 +575,10 @@ jobs:
             'The source archive includes the patched AaruFormat source used for both.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
-            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage (NEM-4, not the QD) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel; the rest of its source is in `device/nglinux`.' \
+            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage (NEM-4, not the QD) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/nglinux`.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \
             dist/ngage-emu-windows-x64-source.zip dist/ngage-emu-macos-universal.zip \
-            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz --repo "$GITHUB_REPOSITORY" \
+            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease

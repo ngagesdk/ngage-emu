@@ -15,6 +15,7 @@
 #include "phone.h"
 #include "ring.h"
 #include "sync.h"
+#include "term.h"
 #include <ctype.h>
 #include <linux/reboot.h>
 #include <sys/utsname.h>
@@ -3944,8 +3945,368 @@ static void notes_key(void)
     here = 0;
 }
 
+/* --- the terminal: BusyBox's shell from the card; term.h knows what is on its screen --- */
+
+#define BUSYBOX STORE "bin/busybox"
+#define PROFILE STORE "bin/profile" /* the shell reads it at its start */
+
+typedef struct Shell
+{
+    Term t;
+    int fd, pid, small;
+    int back;            /* lines scrolled back */
+    int mode;            /* small letters, capitals, digits */
+    const char *letters; /* of the key that was pressed last, and which it is so far */
+    int at;
+    unsigned int since;
+} Shell;
+
+static Shell *shell; /* it goes on when its page is left, until it ends */
+
+static void shell_size(Shell *s)
+{
+    const NgFont *f = s->small ? &ng_tiny : &ng_small;
+    struct winsize size;
+
+    size.ws_col = (unsigned short)(NG_W / f->w);
+    size.ws_row = (unsigned short)(AREA / f->h);
+    size.ws_xpixel = size.ws_ypixel = 0;
+    if (s->t.w) {
+        term_size(&s->t, size.ws_col, size.ws_row);
+    } else {
+        term_start(&s->t, size.ws_col, size.ws_row);
+    }
+    ioctl(s->fd, TIOCSWINSZ, &size);
+}
+
+static int shell_open(void)
+{
+    char *argv[3], *envp[7], name[24];
+    int lock = 0, n = 0;
+    Shell *s = (Shell *)malloc(sizeof *s);
+
+    mkdir("/dev/pts", 0755);
+    mkdir("/tmp", 0755);
+    mount("devpts", "/dev/pts", "devpts", 0, NULL); /* once is enough */
+    if (!s) {
+        return 0;
+    }
+    memset(s, 0, sizeof *s);
+    s->fd = open("/dev/ptmx", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (s->fd < 0 || ioctl(s->fd, TIOCSPTLCK, &lock) || ioctl(s->fd, TIOCGPTN, &n)) {
+        close(s->fd);
+        free(s);
+        return 0;
+    }
+    shell_size(s);
+    snprintf(name, sizeof name, "/dev/pts/%d", n);
+    argv[0] = (char *)"-ash";
+    argv[1] = NULL;
+    envp[0] = (char *)"PATH=" STORE "bin:/bin:/apps";
+    envp[1] = (char *)"TERM=linux";
+    envp[2] = (char *)"HOME=/card";
+    envp[3] = (char *)"ENV=" PROFILE;
+    envp[4] = (char *)"TMPDIR=/tmp";
+    envp[5] = (char *)"SHELL=" BUSYBOX;
+    envp[6] = NULL;
+    s->pid = fork();
+    if (!s->pid) {
+        int fd, i;
+
+        setsid();
+        fd = open(name, O_RDWR); /* it becomes the shell's own */
+        ioctl(fd, TIOCSCTTY, 0);
+        for (i = 0; i < 3; i++) {
+            dup2(fd, i);
+        }
+        for (i = 3; i < 32; i++) {
+            close(i);
+        }
+        chdir("/card");
+        execve(BUSYBOX, argv, envp);
+        exit(127);
+    }
+    if (s->pid < 0) {
+        close(s->fd);
+        free(s);
+        return 0;
+    }
+    shell = s;
+    return 1;
+}
+
+static void shell_close(void)
+{
+    if (shell) {
+        close(shell->fd); /* what runs in it gets a signal */
+        kill(shell->pid, SIGHUP);
+        waitpid(shell->pid, NULL, 0);
+        free(shell);
+        shell = NULL;
+    }
+}
+
+static void shell_send(const char *s)
+{
+    write(shell->fd, s, strlen(s));
+    shell->back = 0;
+}
+
+/* The character that a key was pressed for: it counts now. */
+static void shell_take(void)
+{
+    if (shell->letters) {
+        char b[2] = { shell->letters[shell->at], 0 };
+
+        shell->letters = NULL;
+        if (shell->mode == 1) {
+            b[0] = (char)toupper((unsigned char)b[0]);
+        }
+        shell_send(b);
+    }
+}
+
+static void shell_draw(void)
+{
+    static const unsigned short colors[16] = { NG_BACK, 0xC33, 0x4B4, 0xC83, 0x57D, 0xB5B, 0x3BB, 0xCCC, 0x777, 0xF65, 0x7E7, 0xFE6, 0x8AF, 0xF8F, 0x6EE, 0xFFF };
+    static const char *const modes[] = { "abc", "ABC", "123" };
+    const NgFont *f = shell->small ? &ng_tiny : &ng_small;
+    const Term *t = &shell->t;
+    char title[32];
+    int x, y;
+
+    if (shell->back) {
+        snprintf(title, sizeof title, "Terminal, %d back", shell->back);
+    } else {
+        snprintf(title, sizeof title, "Terminal %s", modes[shell->mode]);
+    }
+    frame(title, "Options", "Back");
+    for (y = 0; y < t->h; y++) {
+        const unsigned short *c = term_line(t, y, shell->back);
+
+        for (x = 0; x < t->w; x++) {
+            int back = c[x] >> 12 & 7, color = c[x] >> 8 & 15, here = !shell->back && y == t->y && x == t->x && !t->hidden;
+            char b[2] = { (char)(c[x] & 255), 0 };
+
+            if (here) {
+                back = -1;
+                color = 0;
+                if (shell->letters) {
+                    b[0] = shell->mode == 1 ? (char)toupper((unsigned char)shell->letters[shell->at]) : shell->letters[shell->at];
+                }
+            }
+            if (back) {
+                ng_rect(x * f->w, TOP + y * f->h, f->w, f->h, here ? NG_ACCENT : colors[back]);
+            }
+            if (b[0] != ' ') {
+                ng_text(f, x * f->w, TOP + y * f->h, f->w, colors[color], b);
+            }
+        }
+    }
+    ng_show();
+}
+
+/* All that is on no key. Star is another one of them, OK takes it. */
+static void shell_signs(void)
+{
+    static const char signs[] = "|><*~$&;=\"'`+-/_.,:!?@#%^\\()[]{}";
+    static int at;
+    int key, i, n = (int)sizeof signs - 1;
+
+    do {
+        frame("Signs", "Take", "Back");
+        for (i = 0; i < n; i++) {
+            char b[2] = { signs[i], 0 };
+            int x = 8 + i % 7 * 23, y = TOP + 14 + i / 7 * 28;
+
+            ng_rect(x, y, 21, 26, i == at ? NG_ACCENT : NG_PANEL);
+            ng_text(&ng_large, x + 7, y + 5, 8, i == at ? NG_BACK : NG_TEXT, b);
+        }
+        ng_show();
+        key = ui_key(-1);
+        at += key == KEY_LEFT ? n - 1 : key == KEY_RIGHT || key == KEY_NUMERIC_STAR ? 1
+                                    : key == KEY_UP                                 ? n - 7
+                                    : key == KEY_DOWN                               ? 7
+                                                                                    : 0;
+        at %= n;
+        if (is_ok(key)) {
+            char b[2] = { signs[at], 0 };
+
+            shell_send(b);
+            return;
+        }
+    } while (!is_back(key));
+}
+
+/* 0 if the page is to be left */
+static int shell_options(void)
+{
+    static List l;
+    int at = 0;
+
+    l.n = 0;
+    list_add(&l, "Tab (the pencil key)");
+    list_add(&l, "Ctrl+C (the green key)");
+    list_add(&l, "Ctrl+D");
+    list_add(&l, "Ctrl+Z");
+    list_add(&l, "Esc");
+    list_add(&l, "Scroll back");
+    list_add(&l, shell->small ? "Larger letters" : "Smaller letters");
+    list_add(&l, "The keys");
+    list_add(&l, "End the shell");
+    switch (list_run("Terminal", &l, &at, "Choose", 0)) {
+    case 0:
+        shell_send("\t");
+        break;
+    case 1:
+        shell_send("\3");
+        break;
+    case 2:
+        shell_send("\4");
+        break;
+    case 3:
+        shell_send("\32");
+        break;
+    case 4:
+        shell_send("\33");
+        break;
+    case 5:
+        shell->back = shell->t.olds < shell->t.h - 1 ? shell->t.olds : shell->t.h - 1;
+        break;
+    case 6:
+        shell->small = !shell->small;
+        shell->back = 0;
+        shell_size(shell);
+        break;
+    case 7:
+        message("Terminal", "2 to 9: letters, 0: space, 1: - / . _\n*: other signs\n#: abc, ABC, 123\nOK: enter\nC: deletes\nRocker: arrows, up and down for the last commands\nPencil: completes a name\nGreen key: Ctrl+C\n\nThe card is read-only until you enter rw, and again after ro.\nbusybox lists the commands.");
+        break;
+    case 8:
+        shell_close();
+        return 0;
+    default:
+        break;
+    }
+    return 1;
+}
+
+static void shell_key(int key)
+{
+    static const char *const letters[10] = { " 0", "-/._1", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
+    static const char *const arrows[4] = { "\33[A", "\33[B", "\33[C", "\33[D" }, *const other[4] = { "\33OA", "\33OB", "\33OC", "\33OD" };
+    int d = digit(key), i;
+
+    if (d >= '0' && d <= '9') {
+        const char *now = letters[d - '0'];
+
+        if (shell->mode == 2) {
+            char b[2] = { (char)d, 0 };
+
+            shell_send(b);
+        } else if (shell->letters == now) { /* the next one on the key */
+            shell->at = now[shell->at + 1] ? shell->at + 1 : 0;
+        } else {
+            shell_take();
+            shell->letters = now;
+            shell->at = 0;
+            shell->back = 0;
+        }
+        shell->since = ng_ms();
+        return;
+    }
+    if (key == NG_CLEAR && shell->letters) {
+        shell->letters = NULL;
+        return;
+    }
+    shell_take();
+    i = key == KEY_UP ? 0 : key == KEY_DOWN ? 1
+                        : key == KEY_RIGHT  ? 2
+                        : key == KEY_LEFT   ? 3
+                                            : -1;
+    if (shell->back && i >= 0) {
+        int by = i < 2 ? 1 : shell->t.h - 1;
+
+        shell->back += i == 0 || i == 3 ? by : -by;
+        shell->back = shell->back < 0 ? 0 : shell->back > shell->t.olds ? shell->t.olds
+                                                                        : shell->back;
+    } else if (i >= 0) {
+        shell_send(shell->t.keys ? other[i] : arrows[i]);
+    } else if (key == NG_OK) {
+        shell_send("\r");
+    } else if (key == NG_CLEAR) {
+        shell_send("\177");
+    } else if (key == NG_PENCIL) {
+        shell_send("\t");
+    } else if (key == KEY_SEND) {
+        shell_send("\3");
+    } else if (d == '#') {
+        shell->mode = (shell->mode + 1) % 3;
+    } else if (d == '*') {
+        shell_signs();
+    }
+}
+
+static void terminal(void)
+{
+    static char b[2048];
+    int draw = 1, key, status;
+
+    if (!shell && (!store_mounted || access(BUSYBOX, F_OK))) {
+        message("Terminal", "This needs BusyBox: the folder nglinux/bin of nglinux.zip on the memory card.");
+        return;
+    }
+    if (!shell && !shell_open()) {
+        message("Terminal", "There is not enough memory. End a program first: hold the menu key.");
+        return;
+    }
+    for (;;) {
+        struct pollfd p[2] = { { shell->fd, POLLIN, 0 }, { ng_keys, POLLIN, 0 } };
+        int n = 0, all = 0;
+
+        if (draw) {
+            shell_draw();
+            draw = 0;
+        }
+        poll(p, 2, shell->letters ? 100 : 500);
+        while (all < 16384 && poll(p, 1, 0) > 0 && (n = (int)read(shell->fd, b, sizeof b)) > 0) {
+            shell->t.answer[0] = 0;
+            term_write(&shell->t, b, n);
+            if (shell->t.answer[0]) {
+                write(shell->fd, shell->t.answer, strlen(shell->t.answer));
+            }
+            all += n;
+            draw = 1;
+        }
+        if (n < 0 || waitpid(shell->pid, &status, WNOHANG) == shell->pid) { /* it has ended */
+            shell_close();
+            return;
+        }
+        if (shell->letters && ng_ms() - shell->since >= 1000) {
+            shell_take();
+        }
+        key = ui_key(0);
+        if (!key) {
+            continue;
+        }
+        draw = 1;
+        if (key == NG_RSOFT && shell->back) {
+            shell->back = 0;
+        } else if (key == NG_RSOFT) {
+            shell_take();
+            return;
+        } else if (key == NG_LSOFT) {
+            shell_take();
+            if (!shell_options()) {
+                return;
+            }
+        } else if (key != UI_REDRAW) {
+            shell_key(key);
+        }
+    }
+}
+
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  5 /* that are part of this program */
+#define OWN_APPS  6 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
@@ -3954,6 +4315,7 @@ static void apps(void)
         { "Calc", calculator, ng_icon_calculator },
         { "Notes", notes_key, ng_icon_notebook_pen },
         { "Pictures", pictures, ng_icon_image },
+        { "Terminal", terminal, ng_icon_square_terminal },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };

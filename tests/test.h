@@ -50,6 +50,7 @@ void test_pksave(void);
 void test_words(void);
 void test_notes(void);
 void test_image(void);
+void test_term(void);
 void test_date(void);
 void test_gdb(void);
 void test_jit(void);

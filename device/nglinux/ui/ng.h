@@ -81,6 +81,7 @@ typedef struct NgFont
 } NgFont;
 
 static const NgFont ng_small = { ng_font_6x10, 6, 10 };
+static const __attribute__((unused)) NgFont ng_tiny = { ng_font_4x6, 4, 6 };
 static const NgFont ng_large = { ng_font_8x16, 8, 16 };
 
 static unsigned short ng_px[NG_W * NG_H_PX];

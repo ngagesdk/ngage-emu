@@ -45,7 +45,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Notes, Pictures, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Pictures, Terminal, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it. C alone asks
@@ -88,6 +88,29 @@ is turned already. At most 400,000 pixels of a picture are kept, so a photo need
 1 MB, and one of 12 megapixels some ten seconds [EMU]. Progressive JPEGs can lose more
 detail, to fit into the memory. `ui/image.h` reads the files, checked by
 `tests/test_image.c`.
+
+Terminal is a shell with the commands of [BusyBox](https://busybox.net) 1.37.0, among
+them `vi`, `less`, `awk`, `top`, `tar` and `unzip`. BusyBox is on the card,
+`nglinux/bin/busybox`, 0.5 MB, so it takes memory only while something of it runs. The
+page can be left: the shell stays, until `exit` or its End in the options.
+
+| Key | Does |
+| --- | --- |
+| `2` to `9`, `0`, `1` | letters, a space, and `-/._`; each press the next one on the key |
+| `*` | a page with all other signs |
+| `#` | small letters, capitals, digits |
+| OK, C | Enter, and deletes |
+| rocker | the arrow keys: up and down for the last commands |
+| pencil | Tab, which completes names |
+| green key | Ctrl+C |
+
+The left softkey has Ctrl+D, Ctrl+Z, Esc, smaller letters (44 x 29 instead of 29 x 17)
+and up to 150 lines that have gone up. The card is read-only until `rw` is entered, and
+again after `ro`; both are in `nglinux/bin/profile`, which the shell reads at its start
+and which is yours to change. `ui/term.h` is the screen, checked by
+`tests/test_term.c`. `busybox/build.sh` builds BusyBox with the C library
+[musl](https://musl.libc.org), and `nglinux.py --busybox DIR` fetches the sources and
+does so.
 
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
@@ -239,7 +262,8 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the

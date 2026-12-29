@@ -78,6 +78,10 @@ only, and not with the game itself.
   with a save from Symbian, copy `C:\System\Shareddata\101fd3dd.ini` from there
   into `nglinux\c\System\Shareddata` in the game's folder, beside its `System`.
 
+**Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
+the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
+what is on the card, so take care.
+
 **A Symbian that stops at a white screen** can be repaired: Apps, Repair. That
 empties the phone's drive C:, with Symbian's contacts, messages, settings and
 programs, and Symbian starts as on its first day. Before that, everything on C:

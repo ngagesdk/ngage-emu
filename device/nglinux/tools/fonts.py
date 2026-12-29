@@ -118,15 +118,31 @@ def glyph(b, h, c):
     return out
 
 
+def tiny(b, c):
+    """4 x 6: a letter without its accent, where the font has none with it"""
+    import unicodedata
+
+    c = SAME.get(c, c)
+    for ch in (c, unicodedata.normalize("NFD", c)[0], {"\u0131": "i"}.get(c, "?")):
+        try:
+            at = ch.encode("cp437")[0]
+            return b[at * 6:at * 6 + 6]
+        except UnicodeEncodeError:
+            pass
+
+
 def main():
     print("/* From the kernel's lib/fonts, GPL-2.0, and tools/fonts.py. */")
-    for name, h in (("6x10", 10), ("8x16", 16)):
+    for name, h in (("6x10", 10), ("8x16", 16), ("mini_4x6", 6)):
         with open("%s/lib/fonts/font_%s.c" % (sys.argv[1], name)) as f:
             s = f.read()
         s = re.sub(r"/\*.*?\*/", "", s[s.index("}, {"):], flags=re.S)
         b = [int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", s)]
         if len(b) != 256 * h:
             sys.exit("font %s: %d bytes" % (name, len(b)))
+        if h == 6:
+            print("static const unsigned char ng_font_4x6[] = { %s };" % ", ".join("0x%02x" % (v & 0xf0) for c in range(256) for v in (tiny(b, character(c)) if c >= 0x80 or c < 32 else b[c * 6:c * 6 + 6])))
+            continue
         out = [v for c in range(256) for v in (glyph(b, h, character(c)) if c >= 0x80 or 1 <= c <= 8 or 0x19 <= c <= 0x1e or c - 0x10 in range(len(MARKS)) else b[c * h:c * h + h])]
         print("static const unsigned char ng_font_%s[] = { %s };" % (name, ", ".join("0x%02x" % v for v in out)))
 
