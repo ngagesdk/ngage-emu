@@ -710,6 +710,20 @@ What games count on [EMU, unless noted]:
   on to the battle's lobby. Tony Hawk's Pro Skater runs out of memory when its own
   N-Gage Arena starts. Not tried: a battle, other games, a phone.
 
+- **Pocket Kingdom's save.** Link compares it with the one at PhantomLink's server,
+  which PhantomKingdom uses too, and copies the newer one (`ui/sync.h`). The game's `save.dat`
+  is encrypted with Blowfish; the key is the IMEI as text and the four bytes of
+  `C:\System\Shareddata\101fd3dd.ini`, and its last four bytes are a CRC. A phone's save
+  could be read that way, and gave the same bytes when it was encrypted again [DEV]. The server
+  gets it without the encryption, as other devices do, in a ZIP with the IMEI that
+  belongs to the account; an IMEI that is there already stays. HTTP goes through the bridge
+  in the messages for TCP/IP, to port 9843 (PhantomLink's docs/SAVE_SYNC.md).
+  What the game gets for the IMEI here is not known, as it has not been tried.
+  So a save is written only if the one in its place could be read, and with that key.
+  Newer is what changed since the last sync; if both did, the user chooses. With
+  PhantomLink's bridge and server, uploads, downloads and the choice work [EMU]. Not tried: the
+  game itself with a save from the server, a phone.
+
 A game without a number for its card (above) gets the answers that let it start,
 as in <https://mupf.dev/ngage-copy-protection-analysis.html>: `NOKIAFC.DLL`'s
 check says yes. With a number the check is the game's own.

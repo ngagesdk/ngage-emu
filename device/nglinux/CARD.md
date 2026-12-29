@@ -54,6 +54,26 @@ Start the bridge, then choose it once in Apps, Link. The game's files need no
 change. PhantomLink's documentation says which games work. Tried in the emulator
 only, with Tony Hawk's Pro Skater.
 
+**Pocket Kingdom on more than one device.** Its save can go to PhantomLink's server
+and come back, so that a game goes on with
+[PhantomKingdom](https://github.com/ngagesdk/PhantomKingdom), for example on an Android
+phone. It needs a bridge, a server that has `sync_tunnel` on, and an N-Gage Arena account
+there. The game belongs into `nglinux/games`. Start it, save and end it once. Then
+choose Options, Sync Pocket Kingdom in Link, with the game ended, and give the
+account's name and password. After that the saves are compared each time the
+game starts from Games and when it ends; "Sync with the game" turns that off, and
+the right softkey skips it once. If both saves changed, Link asks which one stays. The phone's
+save that was replaced last is `nglinux/link/save-before.dat`. Tried in the emulator
+only, and not with the game itself.
+
+- The password lies as it is in `nglinux/link/account.txt`, and nothing on the way
+  between bridge and server is encrypted. Use one that you have nowhere else.
+- The first save that a new account gets also gives it the phone's serial number (IMEI),
+  because PhantomKingdom needs one for N-Gage Arena. An account that has one keeps it.
+- The game encrypts its save with the IMEI and with a file on C:. To go on
+  with a save from Symbian, copy `C:\System\Shareddata\101fd3dd.ini` from there
+  into `nglinux\c\System\Shareddata` in the game's folder, beside its `System`.
+
 **A Symbian that stops at a white screen** can be repaired: Apps, Repair. That
 empties the phone's drive C:, with Symbian's contacts, messages, settings and
 programs, and Symbian starts as on its first day. Before that, everything on C:

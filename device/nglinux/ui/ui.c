@@ -11,6 +11,7 @@
 #include "ngversion.h"
 #include "phone.h"
 #include "ring.h"
+#include "sync.h"
 #include <ctype.h>
 #include <linux/reboot.h>
 #include <sys/utsname.h>
@@ -953,11 +954,13 @@ static void phone(void)
  * its characters, until another key or a second. # changes to capitals and
  * back. At most max characters. Returns 1 for the left softkey, 0 if it was
  * given up. */
+static const char *write_what; /* a line that says what to write */
+
 static int write_text(char *s, const char *ok, int max)
 {
     static const char *const keys[10] = { " 0\n", ".,?!1'@-:/()&%+=*#$_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
     unsigned int since = 0;
-    int last = -1, turn = 0, capital = 1;
+    int last = -1, turn = 0, capital = !write_what; /* names of accounts and passwords have none by themselves */
 
     for (;;) {
         int n = (int)strlen(s), key;
@@ -971,6 +974,9 @@ static int write_text(char *s, const char *ok, int max)
         strlcpy(text, s, sizeof text);
         strlcat(text, last < 0 ? "_" : "", sizeof text);
         text_box(TOP + 6, NG_TEXT, text);
+        if (write_what) {
+            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, write_what);
+        }
         ng_show();
         key = ui_key(last < 0 ? -1 : 100);
         if (digit(key) >= '0') { /* not * and # */
@@ -1953,6 +1959,226 @@ static void link_search(void)
     }
 }
 
+/* --- Pocket Kingdom's save and the one at the server --- */
+
+static const char *sync_text;
+
+/* While it is connected: shows that, and Back stops it. */
+static int sync_step(void)
+{
+    static unsigned int shown;
+    static const char *was;
+    static int dots;
+    int key;
+
+    if (sync_text != was || ng_ms() - shown > 500) {
+        was = sync_text;
+        shown = ng_ms();
+        dots = (dots + 1) % 4;
+        frame("Pocket Kingdom", "", "Back");
+        ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, sync_text);
+        ng_text(&ng_small, NG_W / 2 - 9, 112, 30, NG_ACCENT, &"..."[3 - dots]);
+        ng_show();
+    }
+    key = ui_key(20);
+    return !is_back(key);
+}
+
+/* Which one stays: 1 the phone's, 0 the server's, -1 none was chosen. */
+static int sync_which(void)
+{
+    static List l;
+    char phone[60], server[60];
+    int at = 0, i, key;
+
+    sync_about(phone, sizeof phone, sync_.phone);
+    sync_about(server, sizeof server, sync_.server);
+    snprintf(text, sizeof text, "The phone's save and the server's are different, and it is not known which one is to stay.\n\nPhone: %s\n\nServer: %s", phone, server);
+    l.n = 0;
+    list_add(&l, "Keep the phone's");
+    list_add(&l, "Take the server's");
+    for (;;) {
+        frame("Pocket Kingdom", "Choose", "Back");
+        text_box(TOP + 6, NG_TEXT, text);
+        ng_show();
+        key = ui_key(-1);
+        if (is_back(key)) {
+            return -1;
+        }
+        if (is_ok(key) && (i = list_run("Which save?", &l, &at, "Choose", 0)) >= 0) {
+            return !i;
+        }
+    }
+}
+
+/* 0 if the account is not there in the end. */
+static int sync_account(void)
+{
+    char name[SYNC_NAME + 1], pass[SYNC_PASS + 1] = "";
+    int ok = 0;
+
+    strlcpy(name, sync_.name, sizeof name);
+    write_what = "Name of the Arena account";
+    while (write_text(name, "Next", SYNC_NAME)) {
+        if (strchr(name, ':')) {
+            message("Link", "A name with a colon does not work here.");
+            continue;
+        }
+        write_what = "Its password";
+        if (write_text(pass, "Save", SYNC_PASS)) {
+            ok = 1;
+            break;
+        }
+        write_what = "Name of the Arena account";
+    }
+    write_what = NULL;
+    if (ok) {
+        strlcpy(sync_.name, name, sizeof sync_.name);
+        strlcpy(sync_.pass, pass, sizeof sync_.pass);
+        if (sync_account_save()) {
+            not_kept();
+        }
+    }
+    return ok;
+}
+
+static int is_kingdom(const char *path)
+{
+    const char *p;
+    int i;
+
+    for (p = path; *p; p++) {
+        for (i = 0; i < 6 && (p[i] | 32) == "/6rah/"[i]; i++) {
+        }
+        if (i == 6) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int kingdom_runs(void)
+{
+    int i;
+
+    for (i = 0; i < 8 && !(programs[i].pid && is_kingdom(programs[i].what)); i++) {
+    }
+    return i < 8;
+}
+
+/* The game's folder: where its save is, or else where the game is. */
+static int sync_find(void)
+{
+    static List all;
+    char path[SYNC_FOLDER + 40];
+    int pass, i;
+
+    list_dir("/card/nglinux/games", &all);
+    for (pass = 0; pass < 2; pass++) {
+        for (i = -1; i < all.n; i++) {
+            if (i < 0) {
+                strlcpy(sync_.folder, "/card", sizeof sync_.folder);
+            } else {
+                snprintf(sync_.folder, sizeof sync_.folder, "/card/nglinux/games/%s", all.name[i]);
+            }
+            snprintf(path, sizeof path, "%s" SYNC_APP "%s", sync_.folder, pass ? "6rah.app" : "save.dat");
+            if (!access(path, F_OK)) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+/* sync_.folder is known. With quiet only what needs the user is said. */
+static void sync_now(int quiet)
+{
+    PkAction done = PK_SAME;
+    const char *wrong;
+    int phone;
+
+    if (kingdom_runs()) {
+        if (!quiet) {
+            message("Pocket Kingdom", "End the game first.");
+        }
+        return;
+    }
+    sync_text = "Comparing the saves";
+    wrong = sync_run(&done, sync_step);
+    if (!wrong && done == PK_ASK) {
+        phone = sync_which();
+        if (phone < 0) {
+            return;
+        }
+        done = phone ? PK_UPLOAD : PK_DOWNLOAD;
+        sync_text = "Sending the save";
+        wrong = sync_choice(phone, sync_step);
+    }
+    if (wrong) {
+        if (*wrong) {
+            message("Pocket Kingdom", wrong);
+        }
+    } else if (!quiet) {
+        message("Pocket Kingdom", done == PK_UPLOAD     ? "The phone's save is at the server now."
+                                  : done == PK_DOWNLOAD ? "The server's save is on the phone now. The one before is save-before.dat in nglinux/link."
+                                                        : "The phone and the server have the same save.");
+    }
+}
+
+/* Before the game starts and after it has ended */
+static void sync_with_game(const char *folder)
+{
+    char s[32];
+
+    sync_account_load();
+    if (!sync_.name[0] || sync_.by_hand || access(BRIDGE_FILE, F_OK) || read_file(LINK_STATUS, s, sizeof s) <= 0 || !strcmp(s, "none")) {
+        return;
+    }
+    strlcpy(sync_.folder, folder, sizeof sync_.folder);
+    if (!access(sync_path(SYNC_APP "save.dat"), F_OK)) {
+        sync_now(1);
+    }
+}
+
+static void link_options(void)
+{
+    static List l;
+    char b[NAME];
+    int at = 0, i;
+
+    for (;;) {
+        sync_account_load();
+        l.n = 0;
+        list_add(&l, "Sync Pocket Kingdom");
+        list_add(&l, sync_.by_hand ? "Sync with the game: no" : "Sync with the game: yes");
+        snprintf(b, sizeof b, "Account: %s", sync_.name[0] ? sync_.name : "none");
+        list_add(&l, b);
+        list_add(&l, "Search for a bridge");
+        i = list_run("Link", &l, &at, "Choose", 0);
+        if (i < 0) {
+            return;
+        } else if (i == 0) {
+            if (!sync_find()) {
+                message("Pocket Kingdom", "The game is not on the memory card. It belongs into nglinux/games.");
+            } else if (sync_.name[0] || sync_account()) {
+                sync_now(0);
+            }
+        } else if (i == 1) {
+            sync_.by_hand = !sync_.by_hand;
+            if (!sync_.name[0]) {
+                sync_account();
+            } else if (sync_account_save()) {
+                not_kept();
+            }
+        } else if (i == 2) {
+            sync_account();
+        } else {
+            link_search();
+        }
+    }
+}
+
 static void phantom_link(void)
 {
     char b[80], s[32];
@@ -1964,7 +2190,9 @@ static void phantom_link(void)
         if (known && strchr(b, '\n')) {
             *strchr(b, '\n') = 0;
         }
-        frame("Link", usable ? "Search" : "", "Back");
+        frame("Link", !usable ? "" : known ? "Options"
+                                           : "Search",
+              "Back");
         ng_icon((NG_W - 24) / 2, 42, ng_icon_ghost, NG_ACCENT);
         ng_text_mid(&ng_small, 0, 74, NG_W, NG_TEXT, "PhantomLink");
         if (known) {
@@ -1980,7 +2208,11 @@ static void phantom_link(void)
             return;
         }
         if (usable && is_ok(key)) {
-            link_search();
+            if (known) {
+                link_options();
+            } else {
+                link_search();
+            }
         }
     }
 }
@@ -2639,11 +2871,17 @@ static void game_start(const char *title, const char *folder)
     if (!is_there(apps_folder, l.name[i], ".app", path, sizeof path)) {
         is_there(apps_folder, l.name[i], ".exe", path, sizeof path);
     }
+    snprintf(apps_folder, sizeof apps_folder, GAMES "/%s", folder);
+    if (is_kingdom(path) && !kingdom_runs()) {
+        sync_with_game(apps_folder);
+    }
     frame(title, "", "");
     ng_text_mid(&ng_small, 0, 100, NG_W, NG_DIM, "Starting...");
     ng_show(); /* stays until the game draws */
     if (run_with(title, "/bin/epoc", path) == NOT_YET) {
         message(title, "This game does not run on Linux yet.");
+    } else if (is_kingdom(path) && !kingdom_runs()) { /* it ended, and is not only in the background */
+        sync_with_game(apps_folder);
     }
 }
 

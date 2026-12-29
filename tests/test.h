@@ -46,6 +46,7 @@ void test_gsm(void);
 void test_btmod(void);
 void test_calc(void);
 void test_fatcheck(void);
+void test_pksave(void);
 void test_date(void);
 void test_gdb(void);
 void test_jit(void);
