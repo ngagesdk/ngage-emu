@@ -7,6 +7,7 @@
 #include "calls.h"
 #include "contacts.h"
 #include "files.h"
+#include "image.h"
 #include "keyboard.h"
 #include "link.h"
 #include "ngversion.h"
@@ -18,6 +19,9 @@
 #include <linux/reboot.h>
 #include <sys/utsname.h>
 
+#ifndef POSIX_FADV_DONTNEED
+#define POSIX_FADV_DONTNEED 4
+#endif
 #ifndef EVIOCGRAB
 #define EVIOCGRAB _IOW('E', 0x90, int) /* linux/input.h */
 #endif
@@ -1700,6 +1704,260 @@ static int files_options(const char *name, const char *path)
     return 0;
 }
 
+/* --- pictures: image.h reads them --- */
+
+typedef struct Picture
+{
+    Image m;
+    int fd, stopped;
+    int got, all; /* bytes of the file */
+    unsigned int shown;
+    const char *name;
+} Picture;
+
+static int is_picture(const char *name)
+{
+    static const char *const ends[] = { ".bmp", ".png", ".jpg", ".jpeg", ".jpe" };
+    int i, k, n = (int)strlen(name);
+
+    for (i = 0; i < 5; i++) {
+        int m = (int)strlen(ends[i]);
+
+        for (k = 0; k < m && n > m && tolower((unsigned char)name[n - m + k]) == ends[i][k]; k++) {
+        }
+        if (k == m) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int picture_read(void *from, unsigned char *b, int max)
+{
+    Picture *p = (Picture *)from;
+    int n;
+
+    if (ng_ms() - p->shown >= 300) {
+        frame(p->name, "", "Back");
+        ng_text_mid(&ng_small, 0, 90, NG_W, NG_DIM, "Reading...");
+        ng_rect(28, 106, 120, 6, NG_PANEL);
+        ng_rect(28, 106, p->all > 0 ? p->got / 1024 * 120 / (p->all / 1024 + 1) : 0, 6, NG_ACCENT);
+        ng_show();
+        p->stopped |= is_back(ui_key(0));
+        p->shown = ng_ms();
+    }
+    n = p->stopped ? 0 : (int)read(p->fd, b, (size_t)max);
+    p->got += n > 0 ? n : 0;
+    return n;
+}
+
+/* The picture on the whole screen: step is how many of its pixels go into one of the
+ * screen, in 1/256; x and y are what is in the middle. The screen has 4 bits a colour,
+ * so what is between two of them becomes a pattern. */
+static void picture_draw(const Image *m, int step, int x, int y)
+{
+    static const unsigned char pattern[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    int w, h, i, j, a, b, n = step > 640 ? 3 : step > 256 ? 2
+                                                          : 1;
+    int part = n == 3 ? 7282 : n == 2 ? 16384
+                                      : 65536; /* 1 / (n * n) */
+
+    image_shown(m, &w, &h);
+    for (j = 0; j < NG_H_PX; j++) {
+        for (i = 0; i < NG_W; i++) {
+            int fx = x * 256 + (i - NG_W / 2) * step, fy = y * 256 + (j - NG_H_PX / 2) * step, r = 0, g = 0, c = 0, more = pattern[(j & 3) * 4 + (i & 3)];
+
+            if (fx < 0 || fy < 0 || fx >> 8 >= w || fy >> 8 >= h) {
+                ng_px[j * NG_W + i] = 0;
+                continue;
+            }
+            for (b = 0; b < n; b++) {
+                for (a = 0; a < n; a++) {
+                    int px = (fx + (n > 1 ? a * step / n : 0)) >> 8, py = (fy + (n > 1 ? b * step / n : 0)) >> 8, v;
+
+                    v = image_pixel(m, px < w ? px : w - 1, py < h ? py : h - 1);
+                    r += v >> 11;
+                    g += v >> 5 & 63;
+                    c += v & 31;
+                }
+            }
+            /* to 0 to 15 with 4 bits after the point, and up by the pattern */
+            r = (int)((unsigned int)(r * part) >> 16) * 240 / 31 + more;
+            g = (int)((unsigned int)(g * part) >> 16) * 240 / 63 + more;
+            c = (int)((unsigned int)(c * part) >> 16) * 240 / 31 + more;
+            ng_px[j * NG_W + i] = NG_RGB(r >> 4 << 8 | g >> 4 << 4 | c >> 4);
+        }
+    }
+}
+
+/* Shows one, with its name; returns 1 or -1 for the next or the last one, if there are
+ * more, and 0 to go back. */
+static int picture_view(const char *path, const char *title, int more)
+{
+    Picture *p = (Picture *)malloc(sizeof *p);
+    const char *error = "This file cannot be read.";
+    int w, h, x, y, whole, step, key, told = 1, result = 2;
+    struct stat st;
+
+    if (!p) {
+        message(title, "There is not enough memory. End a program first: hold the menu key.");
+        return 0;
+    }
+    memset(p, 0, sizeof *p);
+    p->m.read = picture_read;
+    p->m.from = p;
+    p->name = title;
+    p->all = stat(path, &st) ? 0 : (int)st.st_size;
+    p->fd = open(path, O_RDONLY);
+    if (p->fd >= 0) {
+        error = image_load(&p->m);
+        my_syscall6(__NR_arm_fadvise64_64, p->fd, POSIX_FADV_DONTNEED, 0, 0, 0, 0); /* not in the memory twice */
+        close(p->fd);
+    }
+    if (error || p->stopped) {
+        w = p->stopped;
+        image_free(&p->m);
+        free(p);
+        if (!w) {
+            frame(title, "", "Back");
+            text_box(TOP + 6, NG_TEXT, error);
+            ng_show();
+            while (!is_back(key = ui_key(-1))) {
+                if (more && (key == KEY_LEFT || key == KEY_RIGHT)) {
+                    return key == KEY_LEFT ? -1 : 1;
+                }
+            }
+        }
+        return 0;
+    }
+    whole = step = x = y = 0;
+    while (result == 2) {
+        int to;
+
+        image_shown(&p->m, &w, &h);
+        if (!step) { /* all of it, but no pixel larger than it is */
+            whole = w * 256 / NG_W > h * 256 / NG_H_PX ? w * 256 / NG_W : h * 256 / NG_H_PX;
+            step = whole = whole > 256 ? whole + 1 : 256;
+            x = w / 2;
+            y = h / 2;
+        }
+        picture_draw(&p->m, step, x, y);
+        if (told) { /* its name, until the next key */
+            char b[32];
+
+            snprintf(b, sizeof b, "%d x %d", p->m.width, p->m.height);
+            ng_rect(0, NG_H_PX - 24, NG_W, 24, NG_BACK);
+            ng_text(&ng_small, 4, NG_H_PX - 22, NG_W - 8, NG_TEXT, title);
+            ng_text(&ng_small, 4, NG_H_PX - 11, NG_W - 8, NG_DIM, b);
+            ng_text(&ng_small, NG_W - 82, NG_H_PX - 11, 82, NG_DIM, "0 turns, OK +");
+        }
+        ng_show();
+        key = ui_key(told ? 3000 : -1);
+        told = key == NG_LSOFT ? !told : key == UI_REDRAW ? told
+                                                          : 0;
+        to = step * 60 / 256; /* a third of the screen */
+        to = to ? to : 1;
+        if (is_back(key)) {
+            result = 0;
+        } else if (more && (key == KEY_NUMERIC_STAR || key == KEY_NUMERIC_POUND || (step == whole && (key == KEY_LEFT || key == KEY_RIGHT)))) {
+            result = key == KEY_NUMERIC_STAR || key == KEY_LEFT ? -1 : 1;
+        } else if (key == NG_OK || key == KEY_5) { /* closer, at last as it was */
+            step = step <= 64 ? 0 : step / 2;
+        } else if (key == KEY_0) { /* a quarter clockwise */
+            p->m.turn = (p->m.turn + (p->m.mirror ? 3 : 1)) & 3;
+            step = 0;
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            x += key == KEY_LEFT ? -to : to;
+        } else if (key == KEY_UP || key == KEY_DOWN) {
+            y += key == KEY_UP ? -to : to;
+        }
+        if (step == whole) {
+            x = w / 2;
+            y = h / 2;
+        }
+        x = x < 0 ? 0 : x >= w ? w - 1
+                               : x;
+        y = y < 0 ? 0 : y >= h ? h - 1
+                               : y;
+    }
+    image_free(&p->m);
+    free(p);
+    return result;
+}
+
+#define PICTURES 200
+
+typedef struct Pictures
+{
+    List l;
+    char path[PICTURES][FL_PATH];
+} Pictures;
+
+/* All in a folder of the card and in those in it, but not what belongs to games and
+ * programs */
+static void pictures_look(Pictures *all, char *path, int deep)
+{
+    int n = (int)strlen(path);
+    struct dirent e, *p;
+    DIR *d = opendir(path);
+
+    while (d && all->l.n < PICTURES && !readdir_r(d, &e, &p) && p) {
+        struct stat st;
+
+        if (e.d_name[0] == '.' || n + (int)strlen(e.d_name) + 2 > FL_PATH) {
+            continue;
+        }
+        strcpy(path + n, "/");
+        strcpy(path + n + 1, e.d_name);
+        if (!stat(path, &st) && S_ISDIR(st.st_mode)) {
+            if (deep < 5 && strcmp(path, "/card/System") && strcmp(path, "/card/system") && strcmp(path, "/card/ngboot") && strcmp(path, STORE "games")) {
+                pictures_look(all, path, deep + 1);
+            }
+        } else if (is_picture(e.d_name)) {
+            strcpy(all->path[all->l.n], path);
+            list_add(&all->l, e.d_name);
+        }
+        path[n] = 0;
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+static void pictures(void)
+{
+    Pictures *all = (Pictures *)malloc(sizeof *all);
+    char path[FL_PATH] = "/card";
+    int at = 0, i, go;
+
+    if (!all) {
+        message("Pictures", "There is not enough memory. End a program first: hold the menu key.");
+        return;
+    }
+    frame("Pictures", "", "");
+    ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Looking...");
+    ng_show();
+    all->l.n = 0;
+    pictures_look(all, path, 0);
+    if (!all->l.n) {
+        message("Pictures", "There are no pictures on the memory card. Copy some to any folder of it but System: BMP, JPEG or PNG.");
+    }
+    while (all->l.n && (i = list_run("Pictures", &all->l, &at, "Open", 0)) >= 0) {
+        while ((go = picture_view(all->path[at], all->l.name[at], all->l.n > 1))) {
+            at = (at + go + all->l.n) % all->l.n;
+        }
+    }
+    free(all);
+}
+
+/* On the card every file may be started, so its beginning says what it is. */
+static int is_program(const char *path)
+{
+    char b[5];
+
+    return read_file(path, b, sizeof b) == 4 && (!memcmp(b, "\177ELF", 4) || !memcmp(b, "#!", 2));
+}
+
 static void files(void)
 {
     static List l;
@@ -1767,8 +2025,10 @@ static void files(void)
             at = 0;
             continue;
         }
-        if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_mode & 0111) {
+        if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_mode & 0111 && is_program(path)) {
             run_with(l.name[i], path, NULL);
+        } else if (S_ISREG(st.st_mode) && is_picture(path)) {
+            picture_view(path, l.name[i], 0);
         } else if (S_ISREG(st.st_mode)) {
             if (read_file(path, text, sizeof text) < 0) {
                 strlcpy(text, "This file cannot be read.", sizeof text);
@@ -3685,7 +3945,7 @@ static void notes_key(void)
 }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  4 /* that are part of this program */
+#define OWN_APPS  5 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
@@ -3693,6 +3953,7 @@ static void apps(void)
     static const Tile own_apps[OWN_APPS] = {
         { "Calc", calculator, ng_icon_calculator },
         { "Notes", notes_key, ng_icon_notebook_pen },
+        { "Pictures", pictures, ng_icon_image },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };

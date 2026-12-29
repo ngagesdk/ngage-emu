@@ -45,7 +45,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Notes, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Pictures, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it. C alone asks
@@ -79,6 +79,15 @@ read, and OK changes it. Each is a text file in `nglinux/notes` on the card, wit
 title in its first line, so a PC can write them as well; a line that begins with `[ ]`
 or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
 knows the lines, checked by `tests/test_notes.c`.
+
+Pictures lists the BMP, JPEG and PNG files on the card, but not those in `System` and
+in the games' folders; Files opens each of them, too. Left and right, or star and hash, go to
+the next picture; OK comes closer, three or four times, and then shows all of it again;
+the rocker moves about then, and 0 turns it. A photo that says how the camera was held
+is turned already. At most 400,000 pixels of a picture are kept, so a photo needs about
+1 MB, and one of 12 megapixels some ten seconds [EMU]. Progressive JPEGs can lose more
+detail, to fit into the memory. `ui/image.h` reads the files, checked by
+`tests/test_image.c`.
 
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
@@ -230,7 +239,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
