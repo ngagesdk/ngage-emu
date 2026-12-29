@@ -50,6 +50,8 @@ The programs in `device/` are built with the [N-Gage SDK](https://github.com/nga
 
 `nglinux.bin` in the packages is the [Linux](https://kernel.org) kernel 6.18.71 with the N-Gage's part from `device/nglinux/overlay`, under the GNU General Public License, version 2 (`licenses/Linux.txt`). Its source is `linux-6.18.71.tar.xz` in the same release together with `device/nglinux`. The programs in it use the kernel's nolibc (LGPL-2.1 or MIT) and fonts.
 
+`nglinux.zip` has the GameComms libraries of [PhantomLink](https://github.com/ngagesdk/PhantomLink), unchanged from its release, under the MIT license, copyright 2023-2026 Michael Fitzmayer; its Bluetooth search for a bridge is based on an example of Nokia's SDK, copyright 2002 Nokia. They are not in this repository.
+
 The user interface of `device/nglinux` has icons of [Lucide](https://lucide.dev) 1.96.0, under the ISC license, copyright 2026 Lucide Icons and Contributors; some come from Feather, under the MIT license, copyright 2013-present Cole Bemis. The icons and the full text are in `device/nglinux/ui/icons`.
 
 ## ngbox firmware

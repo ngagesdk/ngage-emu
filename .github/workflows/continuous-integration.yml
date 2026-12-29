@@ -508,6 +508,15 @@ jobs:
           rm dist/nglinux/nglinux.bin
           mv dist/nglinux "$card/nglinux"
           mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"
+          # PhantomLink's GameComms for games with several players, one for each
+          # version that games have, see device/nglinux/symbian/link.h.
+          gh release download continuous-integration --repo ngagesdk/PhantomLink --pattern PhantomLink.zip --dir dist/link
+          unzip -q dist/link/PhantomLink.zip -d dist/link
+          mkdir "$card/nglinux/link"
+          for v in 1 2 3 4 5 6 7 8 9 10 11; do
+            cp "dist/link/PhantomLink/ngage/v$v/gamecomms.dll" "$card/nglinux/link/gamecomms_v$v.dll"
+          done
+          gh api -H 'Accept: application/vnd.github.raw' repos/ngagesdk/PhantomLink/contents/LICENSE.md > "$card/nglinux/licenses/PhantomLink.txt"
           (cd "$card" && zip -r -9 -X ../nglinux.zip System ngboot nglinux)
           unzip -l dist/nglinux.zip
           api_status() {

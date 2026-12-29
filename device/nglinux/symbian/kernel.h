@@ -625,6 +625,11 @@ static void end_own_session(struct object *o);
 static void end_server(struct object *o);
 struct stream;
 static void play(struct stream *s, u32 *data);
+static u32 link_call(u32 what, u32 *a);
+static void link_look(void);
+static int link_waits(void);
+static u32 link_function(u32 ordinal);
+#define LINK_TIME 15000 /* so often a Bluetooth connection is looked at, in microseconds */
 static u64 utc(void);
 static void wait_for_keys(u32 time);
 static void read_keys(void);
@@ -1051,6 +1056,7 @@ static void panic(const char *what, int reason)
 
 #include "card.h"
 
+#include "link.h"
 #include "modules.h"
 
 static u32 *request_status; /* where the answer to the request goes */
@@ -1698,7 +1704,7 @@ static u32 call(u32 *r, u32 swi)
     case 0x800010: /* a library's function */
         o = object(r[1], LIBRARY);
         i = (int)r[0];
-        return o && i > 0 && i <= (int)((u32 *)o->base)[15] ? imported(o->base, (u32)i) : 0;
+        return o && i > 0 && i <= (int)((u32 *)o->base)[15] ? imported(o->base, (u32)i, 0) : 0;
     case 0x800011:
         o = object(r[0], LIBRARY);
         return o ? ((u32 *)o->base)[4] : 0;
@@ -1740,8 +1746,9 @@ static u32 call(u32 *r, u32 swi)
             write16((u32 *)r[0], o->program->command, o->program->command_length);
         }
         return 0;
-    case 0xc000fe:                                        /* not Symbian's: for sound.h */
-        o = r[0] ? &objects[r[1]] : new_object(TIMER, 0); /* r[1] is 0 if it is not used */
+    case 0xc000fe: /* not Symbian's: for sound.h and socket.h */
+        o = r[0] == 6 ? 0 : r[0] ? &objects[r[1]]
+                                 : new_object(TIMER, 0); /* r[1] is 0 if it is not used */
         switch (r[0]) {
         case 0:
             o->refs = 1;
@@ -1758,6 +1765,8 @@ static u32 call(u32 *r, u32 swi)
         case 5:
             play((struct stream *)r[2], (u32 *)r[3]);
             return 0;
+        case 6:
+            return link_call(r[1], (u32 *)r[2]);
         }
         return (u32)now();
     case 0x80005c: /* how often a handle is open; more than once: a library is there already */
@@ -1978,8 +1987,12 @@ static void next(void)
     while ((t = best()) == 0) {
         u64 at = timers(), time;
 
+        link_look();
         if (best()) {
             continue;
+        }
+        if (link_waits() && (!at || at > now() + LINK_TIME)) {
+            at = now() + LINK_TIME;
         }
         if ((input.status || raw.status) && input.keys > 0 && (!at || (input.repeat && input.repeat < at))) {
             at = input.repeat ? input.repeat : now() + 1000000;
@@ -2007,7 +2020,7 @@ static void next(void)
 u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
 {
     static u32 calls_made;
-    static u64 keys_read;
+    static u64 keys_read, link_looked;
     struct object *t = current;
     u32 r0;
     if (swi == 0x4d && t->requests > 0 && !alarm_late) { /* nothing to wait for: by far the most frequent call */
@@ -2023,6 +2036,10 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     if ((input.status || raw.status) && !(++calls_made & 15) && now() - keys_read > 10000) {
         keys_read = now();
         read_keys(); /* some games never wait */
+    }
+    if (link_waits() && now() - link_looked > LINK_TIME) {
+        link_looked = now();
+        link_look();
     }
     if (display.hidden && display.at && now() - display.looked > 100000) {
         look_at_screen(); /* some draw without a word */

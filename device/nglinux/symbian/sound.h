@@ -18,7 +18,8 @@ enum
     STOP_TIMER,
     FREE_TIMER,
     TIME,
-    PLAY /* 0, stream, buffer */
+    PLAY, /* 0, stream, buffer */
+    LINK  /* what, its words: see socket.h */
 };
 
 #define BUFFERS 32

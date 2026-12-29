@@ -659,6 +659,16 @@ What games count on [EMU, unless noted]:
   of the phone's own programs has done so; here `first_settings()` does.
   There is no connection to the Internet for games yet.
 
+- **Several players.** Games play over Bluetooth by a library they bring along,
+  `GAMECOMMS.DLL`. [PhantomLink](https://github.com/ngagesdk/PhantomLink) has one of
+  its own for each version of it, which plays over a bridge and a server. With those in
+  `nglinux/link` on the card and a bridge chosen in Linux (Apps, Link), `link.h` knows
+  the game's version by its MD5 sum and loads PhantomLink's instead; the game's file
+  stays. That library uses Symbian's sockets for one serial connection, which
+  `socket.h` makes with Linux's Bluetooth instead of Symbian's. Two emulated phones
+  played Tony Hawk's Pro Skater against each other, with PhantomLink's own bridge and
+  server [EMU]. Not tried on a phone. N-Gage Arena is not connected.
+
 A game without a number for its card (above) gets the answers that let it start,
 as in <https://mupf.dev/ngage-copy-protection-analysis.html>: `NOKIAFC.DLL`'s
 check says yes. With a number the check is the game's own.

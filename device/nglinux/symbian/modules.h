@@ -93,9 +93,12 @@ static u32 library_in_rom(u32 uid)
  * so the function returns at once, as in https://mupf.dev/ngage-copy-protection-analysis.html */
 static u32 no_answer(u32 a) { return a; }
 
-static u32 imported(u32 library, u32 ordinal)
+static u32 imported(u32 library, u32 ordinal, int from_link)
 {
-    u32 uid = ((u32 *)library)[2];
+    u32 uid = ((u32 *)library)[2], own = from_link && uid == 0x10003d3f ? link_function(ordinal) : 0;
+    if (own) {
+        return own;
+    }
     if (uid == 0x10003996) { /* sound: see sound.h. The second function also asks for the card */
         return (u32)stream_new_for_games;
     }
@@ -159,6 +162,9 @@ static u32 find_module(const char *name, int *error)
     }
     fd = find_on_card(path, file);
     if (fd >= 0) {
+        if (same_path(file, "gamecomms.dll")) {
+            link_replace(fd, path, sizeof path);
+        }
         close(fd);
         return load_module(path, error);
     }
@@ -279,7 +285,7 @@ static u32 load_module(const char *path, int *error)
             break;
         }
         for (k = 0; k < n; k++) {
-            *slot++ = imported(library, p[k]);
+            *slot++ = imported(library, p[k], !strncmp(path, LINK_FOLDER, sizeof LINK_FOLDER - 1));
         }
         p += n;
     }

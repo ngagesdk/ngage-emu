@@ -44,6 +44,13 @@ home screen the left softkey and then star lock the keys, and unlock them again.
 Hold the menu key to see and end what is running. In Files, in the folder `card`,
 the left softkey copies, moves and deletes files and folders.
 
+**Games with several players** can play over the Internet with
+[PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
+a bridge, such as PhantomLink's app on an Android phone, and that to a server.
+Start the bridge, then choose it once in Apps, Link. The game's files need no
+change. PhantomLink's documentation says which games work. Tried in the emulator
+only, with Tony Hawk's Pro Skater.
+
 If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.
 

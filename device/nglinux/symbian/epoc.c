@@ -6,6 +6,7 @@
  * page has branches to this program in their place. What the program prints
  * with RDebug::Print goes into the Log page. */
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -74,6 +75,8 @@ static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])
 
 #include "kernel.h"
 #include "sound.h"
+
+#include "socket.h" /* needs sound.h */
 
 static void known_rom(void)
 {

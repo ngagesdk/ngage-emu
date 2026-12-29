@@ -133,11 +133,15 @@ static void mgmt_send(int op, const void *data, int n)
 
 static void mgmt_set(int op, int v) { mgmt_send(op, &(u8){ (u8)v }, 1); }
 
+/* Linux refuses a PIN by itself unless this is on. With a bridge it has to be; who
+ * gets a PIN is for mgmt_event() to say. */
+static void bondable(int on) { mgmt_set(SET_BONDABLE, on || !access(BRIDGE_FILE, F_OK)); }
+
 static void discoverable(int on)
 {
     u8 d[3] = { (u8)on, on ? PAIR_MS / 1000 : 0, 0 };
 
-    mgmt_set(SET_BONDABLE, on);
+    bondable(on);
     mgmt_send(SET_DISCOVERABLE, d, 3);
 }
 
@@ -246,6 +250,8 @@ static int new_pin(char *pin)
     return n == LINK_PIN;
 }
 
+#include "bridge.h"
+
 static void mgmt_event(void)
 {
     static u8 b[1024];
@@ -277,7 +283,11 @@ static void mgmt_event(void)
 
         memset(r, 0, sizeof r);
         memcpy(r, d, 7);
-        if (pair_end && new_pin(pin)) {
+        if (bridge_wants_pin(d)) {
+            r[7] = sizeof BRIDGE_PIN - 1;
+            memcpy(r + 8, BRIDGE_PIN, sizeof BRIDGE_PIN - 1);
+            mgmt_send(PIN_REPLY, r, 24);
+        } else if (pair_end && new_pin(pin)) {
             r[7] = LINK_PIN;
             memcpy(r + 8, pin, LINK_PIN);
             mgmt_send(PIN_REPLY, r, 24);
@@ -296,6 +306,8 @@ static void mgmt_event(void)
             status("none");
         }
         printf("bluetooth: command %x: error %d\n", d[0] | d[1] << 8, d[2]);
+    } else {
+        bridge_event(event, d, n - 6);
     }
 }
 
@@ -310,7 +322,7 @@ static int mgmt_open(void)
     }
     mgmt_send(SET_NAME, name, sizeof name);
     mgmt_send(SET_CLASS, "\x02\x04", 2); /* phone, cellular */
-    mgmt_set(SET_BONDABLE, 0);
+    bondable(0);
     send_keys();
     mgmt_set(SET_POWERED, 1);
     mgmt_set(SET_CONNECTABLE, 1);
@@ -1061,11 +1073,11 @@ int main(void)
         return 1;
     }
     for (;;) {
-        struct pollfd p[5] = {
-            { mgmt, POLLIN, 0 }, { sdp_wait, POLLIN, 0 }, { rf_wait, POLLIN, 0 }, { sdp_fd, POLLIN, 0 }, { host, POLLIN, 0 }
+        struct pollfd p[6] = {
+            { mgmt, POLLIN, 0 }, { sdp_wait, POLLIN, 0 }, { rf_wait, POLLIN, 0 }, { sdp_fd, POLLIN, 0 }, { host, POLLIN, 0 }, { bridge.ask, (short)(bridge.sent ? POLLIN : POLLOUT), 0 }
         };
 
-        poll(p, 5, 1000);
+        poll(p, 6, 1000);
         if (p[0].revents) {
             mgmt_event();
         }
@@ -1087,7 +1099,22 @@ int main(void)
                 host_end();
             }
             host = sys_accept(rf_wait);
-            status("connected");
+            if (host >= 0) {
+                u8 from[10]; /* struct sockaddr_rc: family, address, channel */
+                int size = sizeof from;
+
+                if (my_syscall3(__NR_getpeername, host, from, &size) || bridge_pairing(from + 2)) {
+                    close(host); /* paired by a PIN that everybody knows */
+                    host = -1;
+                }
+            }
+            status(host >= 0 ? "connected" : "ready");
+        }
+        if (p[5].revents) {
+            bridge_ready(p[5].revents);
+        }
+        if (usable) {
+            bridge_look();
         }
         child_look();
         if (usable && !access(LINK_PAIR, F_OK)) {

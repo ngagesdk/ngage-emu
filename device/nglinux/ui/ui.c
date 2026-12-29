@@ -1652,6 +1652,108 @@ static void bluetooth(void)
     }
 }
 
+static void put_text(const char *path, const char *s)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+    if (fd >= 0) {
+        write(fd, s, strlen(s));
+        close(fd);
+    }
+}
+
+/* PhantomLink: games for several players over a bridge. This finds and keeps the bridge. */
+static void link_search(void)
+{
+    static List l;
+    char state[16], *p, *next;
+    int at = 0, i;
+
+    unlink(LINK_STATE);
+    put_text(LINK_FIND, "");
+    for (;;) {
+        static char found[2048];
+        const char *line = "Looking for the bridge ...";
+        int key;
+
+        if (read_file(LINK_STATE, state, sizeof state) <= 0) {
+            state[0] = 0;
+        }
+        if (!strcmp(state, "ok")) {
+            message("Link", "The bridge is saved.");
+            return;
+        }
+        if (!strcmp(state, "lost") || !strcmp(state, "none") || !strcmp(state, "card")) {
+            message("Link", state[0] == 'l' ? "It does not answer." : state[0] == 'n' ? "This is no PhantomLink bridge."
+                                                                                      : "Cannot write to the memory card.");
+            return;
+        }
+        if (!strcmp(state, "ask")) {
+            line = "Asking the bridge ...";
+        } else if (read_file(LINK_FOUND, found, sizeof found) > 0 && found[0]) {
+            l.n = 0;
+            for (p = found; *p && (next = strchr(p, '\n')) != NULL; p = next + 1) {
+                *next = 0;
+                list_add(&l, strlen(p) > 13 ? p + 13 : p);
+            }
+            i = list_run(strcmp(state, "found") ? "Looking ..." : "Choose", &l, &at, "Select", 2000);
+            if (i == -2) {
+                continue;
+            }
+            if (i < 0) {
+                return;
+            }
+            for (p = found; i--; p += strlen(p) + 1) {
+            }
+            put_text(LINK_CHOICE, p);
+            put_text(LINK_STATE, "ask");
+            continue;
+        } else if (!strcmp(state, "found")) {
+            line = "No device found.";
+        }
+        frame("Link", "", "Back");
+        ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, line);
+        ng_show();
+        key = ui_key(1000);
+        if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+static void phantom_link(void)
+{
+    char b[80], s[32];
+    int key, known, usable;
+
+    for (;;) {
+        known = read_file(BRIDGE_FILE, b, sizeof b) > 16;
+        usable = read_file(LINK_STATUS, s, sizeof s) > 0 && strcmp(s, "none");
+        if (known && strchr(b, '\n')) {
+            *strchr(b, '\n') = 0;
+        }
+        frame("Link", usable ? "Search" : "", "Back");
+        ng_icon((NG_W - 24) / 2, 42, ng_icon_ghost, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 74, NG_W, NG_TEXT, "PhantomLink");
+        if (known) {
+            ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, "Games play over:");
+            ng_text_mid(&ng_small, 0, 112, NG_W, NG_ACCENT, b + 16);
+        } else {
+            ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, usable ? "Start the bridge, make it" : "Bluetooth does not");
+            ng_text_mid(&ng_small, 0, 112, NG_W, NG_TEXT, usable ? "visible, then search." : "start.");
+        }
+        ng_show();
+        key = ui_key(1000);
+        if (is_back(key)) {
+            return;
+        }
+        if (usable && is_ok(key)) {
+            link_search();
+        }
+    }
+}
+
 /*
  * Linux' log. A line of it is "<6>[    4.331431] mmc0: new MMC card": here a
  * heading for each second, and the text wrapped between words, with a dot in
@@ -2373,14 +2475,17 @@ static void apps(void)
         list_dir("/apps", &l);
         own = l.n;
         list_more(CARD_APPS, &l);
-        n = 1 + l.n;
+        n = 2 + l.n;
         at = tile_move(0, at, n);
         if (n > PAGE) {
             snprintf(page, sizeof page, "Page %d of %d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
         }
         frame("Apps", page, "Back");
         for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
-            tile(i, at, i ? l.name[i - 1] : "Calc", i ? NULL : ng_icon_calculator);
+            tile(i, at, i > 1 ? l.name[i - 2] : i ? "Link"
+                                                  : "Calc",
+                 i > 1 ? NULL : i ? ng_icon_ghost
+                                  : ng_icon_calculator);
         }
         ng_show();
         key = ui_key(1000);
@@ -2390,11 +2495,13 @@ static void apps(void)
         at = tile_move(key, at, n);
         if (is_ok(key) && !at) {
             calculator();
+        } else if (is_ok(key) && at == 1) {
+            phantom_link();
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
 
-            snprintf(path, sizeof path, "%s/%s", at - 1 < own ? "/apps" : CARD_APPS, l.name[at - 1]);
-            run_with(l.name[at - 1], path, NULL);
+            snprintf(path, sizeof path, "%s/%s", at - 2 < own ? "/apps" : CARD_APPS, l.name[at - 2]);
+            run_with(l.name[at - 2], path, NULL);
         }
     }
 }
