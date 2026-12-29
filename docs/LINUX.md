@@ -254,9 +254,11 @@ interface works as before; over a minute of phone time without an error.
   starts last. With that all three work [DEV].
 - Stops the DSP and gives it its clock, see "The cellular DSP" in HARDWARE.md. On a
   NEM-4 the DSP starts now, ENOS runs on and answers, and Bluetooth works beside it
-  [DEV]. It registers with a real network there [DEV]. If Symbian was in its offline
-  mode before, it does not: the SIM card is read, but the signal stays 0, and
-  registration (resource 0x0A) says 8 [DEV]. [OPEN] Where that mode is kept.
+  [DEV]. It registers with a real network there [DEV]. With Symbian's offline profile
+  chosen before, it did not: the SIM card was read, but the signal stayed 0, and
+  registration (resource 0x0A) said 8 [DEV, EMU]. ENOS keeps that profile in its
+  settings, number 1 of group 0x32: its second byte is 1 then, else 0 [EMU]. Linux
+  clears it in its copy of them, and ENOS finds the network [EMU].
 - Maps ENOS's settings above 0x58004428. ENOS looks a flash block up in a table
   with an index past its end (0x514BE266), and what it finds there, the address
   of a register, sends it the right way only if the block is above it.

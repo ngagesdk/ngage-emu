@@ -14,8 +14,8 @@ Settings can change them for Linux.
 For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
 is different. Phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
 shows it), because Linux uses the phone software in the phone's flash; with
-another one it runs without them. If the phone finds no network, switch Symbian's
-offline mode off first; Linux takes it over.
+another one it runs without them. Linux works without a SIM card. With one it
+switches the radio on, also if Symbian is in its offline mode.
 
 ## Install
 

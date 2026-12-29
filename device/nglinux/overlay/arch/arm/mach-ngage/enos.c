@@ -490,6 +490,24 @@ static const struct {
 
 #define STORE_CODE	0x5167e000
 
+/*
+ * Symbian's offline profile is a setting of ENOS's: number 1 of group 0x32, whose
+ * second byte is 1 then. With it ENOS reads the SIM card but never listens for
+ * a network. Linux has no such profile, so the copy says 0.
+ */
+static void __init store_online(u8 *store)
+{
+	/* valid, group, number, 0, 0x55, three free bytes */
+	static const u8 head[] __initconst = { 0xf4, 0x32, 0x01, 0, 0x55, 0xff, 0xff, 0xff };
+	int i;
+
+	for (i = 0; i + 14 <= STORE_SIZE; i++)
+		if (!memcmp(store + i, head, sizeof(head)) && store[i + 13] == 1) {
+			store[i + 13] = 0;
+			pr_info("enos: Symbian was offline\n");
+		}
+}
+
 static void __init store_start(void)
 {
 	void __iomem *settings = ioremap(STORE_PHYS, STORE_SIZE);
@@ -500,6 +518,7 @@ static void __init store_start(void)
 		panic("enos: no memory for its settings");
 	memcpy_fromio((void *)COPY, settings, STORE_SIZE);
 	iounmap(settings);
+	store_online((u8 *)COPY);
 	for (i = 0; i < ARRAY_SIZE(store_functions); i++) {
 		p = (void *)PAGES + 0x6000 + store_functions[i].at - STORE_CODE;
 		p[0] = 0x46c04778;	/* Thumb: bx pc, nop */
