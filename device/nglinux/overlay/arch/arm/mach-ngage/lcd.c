@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The NEM-4's display, 176 x 208 with 4 bits a color, as the phone's own
- * software left it: switched on. The panel has its own memory; what changed
- * in the frame buffer is sent as whole pictures, at most 30 a second, by DMA
- * channel 1 as on Symbian.
+ * The display, 176 x 208 with 4 bits a color, as the phone's own software left
+ * it: switched on. The panel has its own memory; what changed in the frame
+ * buffer is sent as whole pictures, at most 30 a second, by DMA channel 1 as on
+ * Symbian.
+ *
+ * The QD's panel is another one, with the commands that became MIPI's. It has 16
+ * bits a pixel in Symbian, but takes 12 as well, packed as the NEM-4's: so every
+ * program draws the same way on both.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -50,6 +54,18 @@
 #define PAGES        0x75
 #define WRITE_MEMORY 0x5c
 
+/* The QD's panel. Its parameters go four bytes a word, the first one lowest. */
+#define DCS_PARAMETERS(n) (0x092c0000 | ((n) - 1))
+#define DCS_AWAKE         0x11
+#define DCS_ON            0x29
+#define DCS_COLUMNS       0x2a /* first and last, the high byte first */
+#define DCS_PAGES         0x2b
+#define DCS_WRITE         0x2c
+#define DCS_DIRECTIONS    0x36
+#define DIRECTIONS        0xd4 /* as Symbian's driver: the panel is upside down */
+#define DCS_FORMAT        0x3a
+#define FORMAT_444        3
+
 static void __iomem *lcd;
 static u32 pictures, timeouts;
 static void __iomem *dma, *dma_config;
@@ -57,6 +73,7 @@ static phys_addr_t port;
 static u32 *picture;
 static dma_addr_t picture_dma;
 static bool no_dma;
+static bool dcs;  /* it is the QD's panel */
 
 static void lcd_put(u32 v)
 {
@@ -102,6 +119,24 @@ static void lcd_range(u32 command, u32 range)
 	lcd_put(0);
 }
 
+static void dcs_set(u32 command, u32 parameters, int n)
+{
+	lcd_command(command);
+	writel(DCS_PARAMETERS(n), lcd + CONFIG);
+	lcd_put(parameters);
+}
+
+static void dcs_start(void)
+{
+	lcd_command(DCS_AWAKE);
+	lcd_finish();
+	msleep(120);  /* what such a panel needs if it slept */
+	dcs_set(DCS_DIRECTIONS, DIRECTIONS, 1);
+	dcs_set(DCS_FORMAT, FORMAT_444, 1);
+	lcd_command(DCS_ON);
+	lcd_finish();
+}
+
 /* See docs/HARDWARE.md in ngage-emu. +04 first: the channel takes no other
  * setting before. A picture takes 6 ms, which other programs can use. */
 static bool lcd_dma(void)
@@ -142,9 +177,15 @@ static void lcd_update(struct fb_info *info)
 	 * one would hide its next drawing. */
 	flush_cache_all();
 
-	lcd_range(COLUMNS, 0x0b100002);
-	lcd_range(PAGES, HEIGHT << 20);
-	lcd_command(WRITE_MEMORY);
+	if (dcs) {
+		dcs_set(DCS_COLUMNS, (WIDTH - 1) << 24, 4);
+		dcs_set(DCS_PAGES, (HEIGHT - 1) << 24, 4);
+		lcd_command(DCS_WRITE);
+	} else {
+		lcd_range(COLUMNS, 0x0b100002);
+		lcd_range(PAGES, HEIGHT << 20);
+		lcd_command(WRITE_MEMORY);
+	}
 	writel(PICTURE, lcd + CONFIG);
 	if (no_dma) {
 		for (i = 0; i < BYTES / 4; i++) /* two pixels a word, the left one low */
@@ -277,6 +318,9 @@ static int lcd_probe(struct platform_device *pdev)
 	writew(readw(pins + PINS_1) | PINS_1_LCD, pins + PINS_1);
 	writew(readw(pins + PINS_2) | PINS_2_LCD, pins + PINS_2);
 	writew(readw(pins + PINS_3) | PINS_3_LCD, pins + PINS_3);
+	dcs = of_device_is_compatible(pdev->dev.of_node, "nokia,ngage-rh29-lcd");
+	if (dcs)
+		dcs_start();
 	info = framebuffer_alloc(16 * sizeof(u32), &pdev->dev);
 	if (!info)
 		return -ENOMEM;
@@ -314,6 +358,7 @@ static int lcd_probe(struct platform_device *pdev)
 
 static const struct of_device_id lcd_match[] = {
 	{ .compatible = "nokia,ngage-lcd" },
+	{ .compatible = "nokia,ngage-rh29-lcd" },
 	{}
 };
 

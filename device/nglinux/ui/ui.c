@@ -2807,11 +2807,22 @@ static int repair_sure(void)
     return key == NG_LSOFT;
 }
 
+static int is_qd(void)
+{
+    char b[64]; /* "nokia,ngage-rh29", 0, ... */
+
+    return read_file("/sys/firmware/devicetree/base/compatible", b, sizeof b) >= 0 && !strcmp(b, "nokia,ngage-rh29");
+}
+
 static void repair(void)
 {
     static List l;
     int at = 0, i;
 
+    if (is_qd()) {
+        message("Repair", "This is for the first N-Gage. The N-Gage QD can do it by itself: hold the green key, * and 3 while you switch it on. That empties C:, without a copy.");
+        return;
+    }
     for (;;) {
         l.n = 0;
         list_add(&l, "What is this?");

@@ -18,6 +18,7 @@
 #define NGBOOT_NOTE_WORDS 48u
 
 #define NGBOOT_NOT_IF_KEY 1u                /* flags: do nothing while a key is held */
+#define NGBOOT_QD         2u                /* it should be an N-Gage QD: do nothing if the chip is another one */
 #define NGBOOT_NOTE_AT(f) (((f) >> 4) << 2) /* flags from bit 4: the word of the image that the note goes to, 0: none */
 
 /* The driver's request; its layout is make_ldd.py's: four words, then more. */

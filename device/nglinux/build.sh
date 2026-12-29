@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds image.bin for ngboot: build.sh KERNEL-TREE OUT-DIR [FILES-DIR], on
+# Builds image.bin for ngboot, and qd.bin for an N-Gage QD: build.sh KERNEL-TREE OUT-DIR [FILES-DIR], on
 # Linux with clang, lld and the LLVM tools (LLVM=1). nglinux.py does this and
 # the rest. The tree is a plain Linux 6.18; the N-Gage's files are copied into
 # it and a few lines changed (tools/edit.py). Only what changed is built again.
@@ -63,5 +63,10 @@ for f in "$here"/apps/*.c; do [ -e "$f" ] || continue; prog "$f" "$out/root/apps
 		done
 	done
 } > "$out/initramfs.list"
-mk zImage nokia/ngage-nem4.dtb
+mk zImage nokia/ngage-nem4.dtb nokia/ngage-rh29.dtb
 cat "$out/k/arch/arm/boot/zImage" "$out/k/arch/arm/boot/dts/nokia/ngage-nem4.dtb" > "$out/image.bin"
+# The same kernel for the QD, but not with ENOS, which is the NEM-4's
+rm -f "$out/qd.bin"
+if ! grep -q '^CONFIG_NGAGE_ENOS=y' "$out/fragment"; then
+	cat "$out/k/arch/arm/boot/zImage" "$out/k/arch/arm/boot/dts/nokia/ngage-rh29.dtb" > "$out/qd.bin"
+fi

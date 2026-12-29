@@ -852,9 +852,31 @@ An out-of-tree port on a long-term release is the realistic aim, not mainline.
 The emulator needed no change to run Linux; what the phone taught is in it now.
 
 The QD should work the same way [HYP]: same ASIC family, core and memory size,
-and the card way in needs no flashing. It has another display command set,
-another key matrix and a peripheral bus of 34.67 MHz (HARDWARE.md), so it
-needs its own device tree and display set-up. ngboot has not been tried on it.
+and the card way in needs no flashing. **Nothing of this has run on a QD.** The
+same kernel goes into `qd.bin` with a device tree of its own, `ngage-rh29.dts`.
+What it does differently (HARDWARE.md, "N-Gage QD (RH-29)"):
+
+- **Display.** Another panel, with MIPI's commands. Its pixel format 3 takes
+  pixels of 12 bits, packed as the NEM-4's, so all programs draw as before, with
+  4096 colours of the 65536. [HYP] The pin functions are the NEM-4's.
+- **Keys.** One matrix with the rocker in it, and no GPIO 19.
+- **Clocks.** Bus and timers run at 34.67 MHz; at 123, 130 and 147 MHz the bus has
+  a quarter, a fifth and a fifth of the processor's clock.
+- **Memory card.** The pin of its supply is not known, so it stays as it was.
+- **DMA.** The steps that the drivers use mean the same on both controllers.
+
+ngboot takes `qd.bin` on any machine but the NEM-4, whose UID it knows, and its
+driver then asks for the ASIC revision that a QD has. What is missing:
+
+- Calls, messages and sound: ENOS's addresses are those of V4.03 for the NEM-4.
+- Symbian's games: symbian/epoc.c calls into the same firmware. It needs the
+  addresses of the QD's.
+- Repair, which has not been tried there.
+
+`ngage-emu run --linux qd.bin` starts it on an emulated QD: the name in the
+device tree decides.
+There [run] it looks and answers keys as on the emulated NEM-4, and reads and
+writes the memory card.
 
 ## Suggested order
 
@@ -864,6 +886,6 @@ needs its own device tree and display set-up. ngboot has not been tried on it.
    registered SIM card. This decides whether it gets a phone.
 4. Sound, battery, sleep.
 5. Calls and messages in the user interface.
-6. The QD.
+6. The QD: written, to be tried on a phone.
 7. Linux from flash: the loader first in the emulator, then on a phone that
    Michael names for it.

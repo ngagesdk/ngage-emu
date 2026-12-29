@@ -1,7 +1,8 @@
 // ngboot.exe: starts another system from the memory card, with Symbian as the
-// boot loader. It loads E:\ngboot\image.bin into memory and a driver from the
-// card that hands the processor to it (ngboot_k.c). Nothing is written to the
-// phone's flash; switching the phone off and on brings Symbian back.
+// boot loader. It loads E:\ngboot\image.bin, or qd.bin on an N-Gage QD, into
+// memory and a driver from the card that hands the processor to it (ngboot_k.c).
+// Nothing is written to the phone's flash; switching the phone off and on brings
+// Symbian back.
 //
 // Built with NGBOOT_AUTOSTART it is SharedDataServer.exe, which Starter runs
 // early in the phone's start-up, from the card if it is there (see
@@ -26,7 +27,8 @@ extern "C" {
 #define _LIT(name, s) static const TLitC<sizeof(L##s) / 2> name = { sizeof(L##s) / 2 - 1, L##s }
 
 _LIT(KLogFile, "E:\\ngboot\\log.txt");
-_LIT(KImageFile, "E:\\ngboot\\image.bin");
+_LIT(KNem4Image, "E:\\ngboot\\image.bin");
+_LIT(KQdImage, "E:\\ngboot\\qd.bin");
 _LIT(KLibs, "E:\\System\\Libs\\");
 _LIT(KLddFile, "E:\\System\\Libs\\NGBOOT.LDD");
 _LIT(KDllFile, "E:\\System\\Libs\\NGBOOTK.DLL");
@@ -43,10 +45,23 @@ static const TUint32 KFlags = NGBOOT_NOT_IF_KEY;
 static const TUint32 KFlags = 0;
 #endif
 
-static const TInt KFirstNGage = 0x101F8C19; // NEM-4; the QD's hardware is different
+// NEM-4. Any other phone gets the image for the QD, if the card has one: the
+// driver looks at the chip before it does anything, and starts nothing else.
+static const TInt KFirstNGage = 0x101F8C19;
 
 static RFs gFs;
 static RFile gLog;
+static TInt gMachine;
+
+static TBool IsNem4()
+{
+    return gMachine == KFirstNGage;
+}
+
+static TPtrC ImageFile()
+{
+    return IsNem4() ? TPtrC(KNem4Image) : TPtrC(KQdImage);
+}
 
 static void Log(TRefByValue<const TDesC8> aFmt, ...)
 {
@@ -151,9 +166,10 @@ static TInt Run()
     RFile f;
     RChunk c;
     TInt size = 0;
-    TInt r = f.Open(gFs, KImageFile, EFileRead | EFileShareAny);
+    TInt r = f.Open(gFs, ImageFile(), EFileRead | EFileShareAny);
+    Log(_L8("machine %08x"), gMachine);
     if (r != KErrNone) {
-        Log(_L8("E:\\ngboot\\image.bin: %d"), r);
+        Log(IsNem4() ? _L8("E:\\ngboot\\image.bin: %d") : _L8("E:\\ngboot\\qd.bin: %d"), r);
         return r;
     }
     f.Size(size);
@@ -181,7 +197,7 @@ static TInt Run()
         r = WriteFile(KDllFile, TPtrC8(ngboot_dll, sizeof ngboot_dll));
     }
     if (r == KErrNone) {
-        r = WriteDriver((TUint32)c.Base(), pages, KFlags | FindNote(c.Base(), size));
+        r = WriteDriver((TUint32)c.Base(), pages, KFlags | (IsNem4() ? 0 : NGBOOT_QD) | FindNote(c.Base(), size));
     }
     if (r != KErrNone) {
         Log(_L8("preparing: %d"), r);
@@ -204,18 +220,16 @@ static TInt Run()
 // 0 if the log can be written and the image may start.
 static TInt Wanted()
 {
-    TInt machine = 0;
-    HAL::Get(HALData::EMachineUid, machine);
-    if (machine != KFirstNGage) {
+    TEntry entry;
+    if (!IsNem4() && gFs.Entry(KQdImage, entry) != KErrNone) {
         return KErrNotSupported;
     }
 #ifdef NGBOOT_AUTOSTART
-    TEntry entry;
     if (gFs.Entry(KSymbianOnce, entry) == KErrNone) {
         gFs.Delete(KSymbianOnce);
         return KErrCancel;
     }
-    TInt r = gFs.Entry(KImageFile, entry);
+    TInt r = gFs.Entry(ImageFile(), entry);
     if (r != KErrNone) {
         return r;
     }
@@ -257,8 +271,11 @@ GLDEF_C TInt E32Main()
 {
     TInt r = gFs.Connect();
     if (r == KErrNone) {
+        HAL::Get(HALData::EMachineUid, gMachine);
 #ifdef NGBOOT_AUTOSTART
-        Repair();
+        if (IsNem4()) { // not tried on a QD, which has a reset of its own
+            Repair();
+        }
 #endif
         r = Wanted();
         if (r == KErrNone) {

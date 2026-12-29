@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The NEM-4's keys. Most sit in a matrix: columns on port D 0-4 and GPIO 19,
- * rows on port E 0-5. The rocker has five GENIO lines of its own. While
+ * The keys. On the NEM-4 most sit in a matrix: columns on port D 0-4 and GPIO
+ * 19, rows on port E 0-5. The rocker has five GENIO lines of its own. On the QD
+ * the matrix has the rocker, too, and does without the GPIO column. While
  * nothing is pressed all columns are low and a key raises an interrupt; from
  * then on the lines are polled until all keys are up. The power key is the
  * UEM's, which raises an interrupt when it goes down.
@@ -56,18 +57,27 @@
 #define ROW_PINS 0x3f
 #define ROCKERS  5
 #define KEYS     (COLS * ROWS + ROCKERS)
+#define QD_COLS  5
+#define QD_KEYS  (QD_COLS * ROWS)
 #define POLL     msecs_to_jiffies(20)
 
 /* clang-format off */
-static const u16 codes[KEYS] = {
+static const u16 nem4_codes[KEYS] = {
 	/* rows E0 to E5 of a column */
-	KEY_F1, KEY_BACKSPACE, 0, 0, 0, 0,			/* left softkey, C */
+	KEY_F1, KEY_BACKSPACE, 0, 0, 0, 0,		/* left softkey, C */
 	KEY_MENU, 0, 0, 0, 0, 0,
-	0, 0, KEY_F2, KEY_1, KEY_4, KEY_7,			/* right softkey */
+	0, 0, KEY_F2, KEY_1, KEY_4, KEY_7,		/* right softkey */
 	0, 0, KEY_NUMERIC_STAR, KEY_2, KEY_5, KEY_8,
 	0, 0, KEY_NUMERIC_POUND, KEY_3, KEY_6, KEY_9,
-	0, 0, KEY_LEFTSHIFT, KEY_0, KEY_SEND, KEY_END,		/* pencil */
+	0, 0, KEY_LEFTSHIFT, KEY_0, KEY_SEND, KEY_END,	/* pencil */
 	KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_ENTER, KEY_LEFT,
+};
+static const u16 qd_codes[QD_KEYS] = {
+	KEY_UP, KEY_DOWN, KEY_F1, KEY_SEND, 0, 0,
+	KEY_LEFT, KEY_RIGHT, 0, 0, 0, 0,
+	KEY_F2, KEY_END, KEY_1, KEY_5, KEY_9, KEY_NUMERIC_STAR,
+	KEY_BACKSPACE, KEY_LEFTSHIFT, KEY_6, KEY_7, KEY_0, KEY_2,
+	KEY_MENU, KEY_ENTER, KEY_8, KEY_NUMERIC_POUND, KEY_3, KEY_4,
 };
 /* clang-format on */
 static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13 };
@@ -78,6 +88,9 @@ module_param(light_key, uint, 0644);
 
 struct keypad {
 	void __iomem *ports, *genio, *gpio, *enables, *pending;
+	const u16 *codes;
+	int cols, rockers, keys;
+	u16 rocker_events;
 	struct input_dev *input;
 	struct delayed_work work, power;
 	u64 last, reported;
@@ -88,9 +101,12 @@ struct keypad {
 /* Pulls the given columns low and lets the others go. */
 static void keypad_columns(struct keypad *k, unsigned int cols)
 {
-	u32 input = readl(k->gpio + GPIO_INPUT);
+	u32 input;
 
 	writew(SET(cols & COL_PINS) | CLR(~cols & COL_PINS), k->ports + PORT_D + P_DRIVE);
+	if (k->cols < COLS)
+		return;
+	input = readl(k->gpio + GPIO_INPUT);
 	writel(cols >> 5 ? input & ~GPIO_COLUMN : input | GPIO_COLUMN, k->gpio + GPIO_INPUT);
 }
 
@@ -100,7 +116,7 @@ static u64 keypad_scan(struct keypad *k)
 	u16 in;
 	int i;
 
-	for (i = 0; i < COLS; i++) {
+	for (i = 0; i < k->cols; i++) {
 		keypad_columns(k, BIT(i));
 		udelay(5);
 		in = ~readw(k->ports + PORT_E + P_DATA) & ROW_PINS;
@@ -108,7 +124,7 @@ static u64 keypad_scan(struct keypad *k)
 	}
 	keypad_columns(k, 0);
 	in = ~readw(k->genio + GENIO_IN);
-	for (i = 0; i < ROCKERS; i++)
+	for (i = 0; i < k->rockers; i++)
 		if (in & BIT(rocker_pins[i]))
 			keys |= BIT_ULL(COLS * ROWS + i);
 	return keys;
@@ -120,16 +136,16 @@ static void keypad_wait(struct keypad *k)
 	udelay(5);
 	k->waiting = true;
 	writew(MATRIX_EVENT, k->pending + G_PENDING(2));
-	writew(ROCKER_EVENTS, k->pending + G_PENDING(3));
+	writew(k->rocker_events, k->pending + G_PENDING(3));
 	writew(MATRIX_EVENT, k->enables + G_ENABLE(2));
-	writew(ROCKER_EVENTS, k->enables + G_ENABLE(3));
+	writew(k->rocker_events, k->enables + G_ENABLE(3));
 }
 
 static void keypad_quiet(struct keypad *k)
 {
 	k->waiting = false;
 	writew(MATRIX_EVENT, k->enables + G_DISABLE(2));
-	writew(ROCKER_EVENTS, k->enables + G_DISABLE(3));
+	writew(k->rocker_events, k->enables + G_DISABLE(3));
 }
 
 static void keypad_poll(struct work_struct *work)
@@ -140,10 +156,10 @@ static void keypad_poll(struct work_struct *work)
 	int i;
 
 	if (keys == k->last && changed) { /* the same twice: no bouncing */
-		for (i = 0; i < KEYS; i++)
-			if (codes[i] && changed >> i & 1) {
-				input_report_key(k->input, codes[i], keys >> i & 1);
-				light |= codes[i] == light_key;
+		for (i = 0; i < k->keys; i++)
+			if (k->codes[i] && changed >> i & 1) {
+				input_report_key(k->input, k->codes[i], keys >> i & 1);
+				light |= k->codes[i] == light_key;
 			}
 		input_sync(k->input);
 		k->reported = keys;
@@ -154,7 +170,7 @@ static void keypad_poll(struct work_struct *work)
 	if (!keys && !k->reported) {
 		keypad_wait(k);
 		keys = ~readw(k->ports + PORT_E + P_DATA) & ROW_PINS;
-		for (i = 0; i < ROCKERS; i++)
+		for (i = 0; i < k->rockers; i++)
 			keys |= ~readw(k->genio + GENIO_IN) & BIT(rocker_pins[i]);
 		if (!keys)
 			return;
@@ -236,7 +252,7 @@ static irqreturn_t keypad_irq(int irq, void *data)
 	/* The events are pending while they are off, too. */
 	if (!k->waiting ||
 	    (!(readw(k->pending + G_PENDING(2)) & MATRIX_EVENT) &&
-	     !(readw(k->pending + G_PENDING(3)) & ROCKER_EVENTS)))
+	     !(readw(k->pending + G_PENDING(3)) & k->rocker_events)))
 		return IRQ_NONE;
 	keypad_quiet(k);
 	schedule_delayed_work(&k->work, 0);
@@ -262,6 +278,17 @@ static int keypad_probe(struct platform_device *pdev)
 	k->gpio = r[2];
 	k->enables = r[3];
 	k->pending = r[4];
+	if (of_device_is_compatible(pdev->dev.of_node, "nokia,ngage-rh29-keypad")) {
+		k->codes = qd_codes;
+		k->cols = QD_COLS;
+		k->keys = QD_KEYS;
+	} else {
+		k->codes = nem4_codes;
+		k->cols = COLS;
+		k->rockers = ROCKERS;
+		k->keys = KEYS;
+		k->rocker_events = ROCKER_EVENTS;
+	}
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
 		return irq;
@@ -272,9 +299,9 @@ static int keypad_probe(struct platform_device *pdev)
 	k->input->name = "N-Gage keys";
 	k->input->id.bustype = BUS_HOST;
 	__set_bit(EV_REP, k->input->evbit);
-	for (i = 0; i < KEYS; i++)
-		if (codes[i])
-			input_set_capability(k->input, EV_KEY, codes[i]);
+	for (i = 0; i < k->keys; i++)
+		if (k->codes[i])
+			input_set_capability(k->input, EV_KEY, k->codes[i]);
 	input_set_capability(k->input, EV_KEY, KEY_POWER);
 	INIT_DELAYED_WORK(&k->work, keypad_poll);
 	INIT_DELAYED_WORK(&k->power, power_poll);
@@ -285,7 +312,8 @@ static int keypad_probe(struct platform_device *pdev)
 	writew(CLR(ROW_PINS), k->ports + PORT_E + P_DRIVE);
 	writew(SET(ROW_PINS), k->ports + PORT_E + P_IRQ);
 	writew(readw(k->ports + PORT_D + P_DATA) & ~COL_PINS, k->ports + PORT_D + P_DATA);
-	writel(GPIO_COLUMN, k->gpio + GPIO_CLEAR);
+	if (k->cols == COLS)
+		writel(GPIO_COLUMN, k->gpio + GPIO_CLEAR);
 
 	err = devm_request_irq(&pdev->dev, irq, keypad_irq, IRQF_SHARED, "keypad", k);
 	if (err)
@@ -314,6 +342,7 @@ static int keypad_probe(struct platform_device *pdev)
 
 static const struct of_device_id keypad_match[] = {
 	{ .compatible = "nokia,ngage-keypad" },
+	{ .compatible = "nokia,ngage-rh29-keypad" },
 	{}
 };
 

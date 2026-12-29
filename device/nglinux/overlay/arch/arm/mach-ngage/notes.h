@@ -2,6 +2,7 @@
 #ifndef MACH_NGAGE_NOTES_H
 #define MACH_NGAGE_NOTES_H
 
+#include <linux/of.h>
 #include <linux/types.h>
 
 /* Words in the on-chip RAM, which outlives a restart: see uem.c */
@@ -10,6 +11,12 @@
 #define NOTE_LCD_CONTROL  2 /* the configuration, as last read */
 
 void ngage_note(unsigned int n, u32 value);
+
+/* The N-Gage QD (RH-29); else it is the first N-Gage (NEM-4) */
+static inline bool ngage_qd(void)
+{
+	return of_machine_is_compatible("nokia,ngage-rh29");
+}
 
 /* Turns the light of the display and keys on, for a while: see uem.c */
 void ngage_light(void);

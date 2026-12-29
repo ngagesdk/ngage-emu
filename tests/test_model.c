@@ -265,9 +265,74 @@ static void test_boot(void)
     free(m);
 }
 
+static void lcd_send(NgMachine *m, u32 config, u32 data)
+{
+    ng_bus_write(&m->bus, LCD_CFG, 0x49200000u, 4, NULL);
+    ng_bus_write(&m->bus, LCD_CFG, config, 4, NULL);
+    ng_bus_write(&m->bus, LCD_DATA, data, 4, NULL);
+}
+
+static u32 key_rows(NgMachine *m, u32 key, u32 column)
+{
+    m->asic.keys = key;
+    ng_bus_write(&m->bus, PORT_D + 2u, 1u << column | (~(1u << column) & 0x1Fu) << 8, 2, NULL);
+    return ~ng_bus_read(&m->bus, PORT_E, 2, NULL) & 0x3Fu;
+}
+
+/* A Linux image for the QD, and what nglinux's drivers do there (device/nglinux,
+ * lcd.c and keypad.c): pixels of 4:4:4 as on the NEM-4, and no GPIO column. */
+static void test_linux_qd(void)
+{
+    static u8 image[0x5000];
+    NgMachine *m = (NgMachine *)malloc(sizeof *m);
+    int i;
+    CHECK_EQ("linux: an image without a name", ng_model_of_linux(image, sizeof image)->id, NG_MODEL_NEM4);
+    memcpy(image + 0x100, "nokia,ngage-rh29", 17);
+    CHECK_EQ("linux: not in its tree", ng_model_of_linux(image, sizeof image)->id, NG_MODEL_NEM4);
+    memcpy(image + sizeof image - 17, "nokia,ngage-rh29", 17);
+    CHECK_EQ("linux: for the QD", ng_model_of_linux(image, sizeof image)->id, NG_MODEL_RH29);
+    CHECK_EQ("linux: shorter than the name", ng_model_of_linux(image, 3)->id, NG_MODEL_NEM4);
+    if (!m || !ng_machine_init_empty(m, ng_model(NG_MODEL_RH29))) {
+        CHECK_EQ("linux: an empty QD", 0, 1);
+        free(m);
+        return;
+    }
+    CHECK_EQ("linux: the QD's chip", ng_bus_read(&m->bus, 0x0C14B000u, 2, NULL), 0x1081u);
+    lcd_send(m, 0x09200000u, 0x11);
+    lcd_send(m, 0x09200000u, 0x36);
+    lcd_send(m, 0x092C0000u, 0xD4);
+    lcd_send(m, 0x09200000u, 0x3A);
+    lcd_send(m, 0x092C0000u, 3);
+    lcd_send(m, 0x09200000u, 0x29);
+    lcd_send(m, 0x09200000u, 0x2A);
+    lcd_send(m, 0x092C0003u, 175u << 24);
+    lcd_send(m, 0x09200000u, 0x2B);
+    lcd_send(m, 0x092C0003u, 207u << 24);
+    lcd_send(m, 0x09200000u, 0x2C);
+    ng_bus_write(&m->bus, LCD_CFG, 0x8924D67Fu, 4, NULL);
+    for (i = 0; i < 176 * 208 / 2; i++) {
+        ng_bus_write(&m->bus, LCD_DATA, i ? (i == 176 * 208 / 2 - 1 ? 0x0FFF0000u : 0) : 0x00F00F00u, 4, NULL);
+    }
+    CHECK_EQ("linux: the first pixel is red", m->framebuffer[0], 0xF800u);
+    CHECK_EQ("linux: the next one green", m->framebuffer[1], 0x07E0u);
+    CHECK_EQ("linux: then black", m->framebuffer[2], 0);
+    CHECK_EQ("linux: the last one white", m->framebuffer[176 * 208 - 1], 0xFFFFu);
+    ng_bus_write(&m->bus, PORT_D, ng_bus_read(&m->bus, PORT_D, 2, NULL) & ~0x1Fu, 2, NULL);
+    ng_bus_write(&m->bus, PORT_E + 2u, 0x3F00, 2, NULL);
+    CHECK_EQ("linux: up", key_rows(m, NG_KEY_BIT(NG_KEY_UP), 0), 1u << 0);
+    CHECK_EQ("linux: right", key_rows(m, NG_KEY_BIT(NG_KEY_RIGHT), 1), 1u << 1);
+    CHECK_EQ("linux: star", key_rows(m, NG_KEY_BIT(NG_KEY_STAR), 2), 1u << 5);
+    CHECK_EQ("linux: 2", key_rows(m, NG_KEY_BIT(NG_KEY_2), 3), 1u << 5);
+    CHECK_EQ("linux: 3", key_rows(m, NG_KEY_BIT(NG_KEY_3), 4), 1u << 4);
+    CHECK_EQ("linux: not in another column", key_rows(m, NG_KEY_BIT(NG_KEY_3), 3), 0);
+    ng_machine_free(m);
+    free(m);
+}
+
 void test_model(void)
 {
     test_boot();
+    test_linux_qd();
     test_layout();
     test_flash_rh29();
     memset(&asic, 0, sizeof asic);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * UPP_WD2 timers: timer 1 gives the clock events, timer 2 runs free as the
- * clock source. Both count down at the peripheral bus' clock. That is 26 MHz, or
- * a little less at some clocks of the processor (speed.c). Linux always gets 26
- * MHz: the difference is worked out here.
+ * clock source. Both count down at the peripheral bus' clock. That is 26 MHz, on
+ * the QD 34.67, or less at some clocks of the processor (speed.c). Linux always
+ * gets the full clock: the difference is worked out here.
  */
 #include <linux/clk.h>
 #include <linux/clockchips.h>

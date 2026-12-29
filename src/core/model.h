@@ -92,6 +92,10 @@ const NgModel *ng_model(NgModelId id);
  * anything else is a NEM-4. */
 const NgModel *ng_model_of_image(const u8 *image);
 
+/* The model a Linux image is for: the device tree at its end names the RH-29,
+ * anything else is for a NEM-4. */
+const NgModel *ng_model_of_linux(const u8 *image, size_t size);
+
 /* The model whose firmware files write flash at physical address pa, or
  * NULL if both do. */
 const NgModel *ng_model_of_address(u32 pa);

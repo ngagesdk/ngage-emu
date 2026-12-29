@@ -5,6 +5,9 @@
  * timers and devices has a divider, with which it stays at 26 MHz at 104 and 130.
  * At the others it is about 5 % slower, for which timer.c makes up. ENOS's own
  * timer runs slower by as much. 156 was not stable in games on a phone.
+ *
+ * The QD's bus runs at a third of 104 MHz, and here never faster than that. A QD
+ * held these clocks in ngbench, 147 with the bus at a quarter for longer.
  */
 #include <linux/delay.h>
 #include <linux/init.h>
@@ -18,18 +21,30 @@
 #define CLOCK         0x0c120014 /* 1s set bits, at +4 they clear them */
 #define CLOCK_DIVIDER 0x000f8000 /* less one */
 
-static const struct {
+struct speed {
 	unsigned int mhz, khz;
 	u16 dpll;
 	u32 divider;
-	u32 bus;  /* Hz */
-} speeds[] = {
+	u32 bus; /* Hz */
+};
+
+static const struct speed nem4_speeds[] = {
 	{ 104, 104000, 0x2210, 3 << 15, 26000000 },
 	{ 123, 123500, 0x29f0, 4 << 15, 24700000 },
 	{ 130, 130000, 0x2a70, 4 << 15, 26000000 },
 	{ 147, 147333, 0x28d0, 5 << 15, 24555556 },
 };
 
+static const struct speed qd_speeds[] = {
+	{ 104, 104000, 0x2210, 2 << 15, 34666667 },
+	{ 123, 123500, 0x29f0, 3 << 15, 30875000 },
+	{ 130, 130000, 0x2a70, 4 << 15, 26000000 },
+	{ 147, 147333, 0x28d0, 4 << 15, 29466667 },
+};
+#define SPEEDS ARRAY_SIZE(nem4_speeds)
+static_assert(ARRAY_SIZE(qd_speeds) == SPEEDS);
+
+static const struct speed *speeds = nem4_speeds;
 static void __iomem *dpll, *clock;
 static unsigned int mhz = 104, khz = 104000;
 
@@ -41,9 +56,9 @@ static int speed_set(const char *text, const struct kernel_param *kp)
 
 	if (r)
 		return r;
-	for (i = 0; i < ARRAY_SIZE(speeds) && speeds[i].mhz != wanted; i++)
+	for (i = 0; i < SPEEDS && speeds[i].mhz != wanted; i++)
 		;
-	if (i == ARRAY_SIZE(speeds))
+	if (i == SPEEDS)
 		return -EINVAL;
 	if (wanted == mhz)
 		return 0;
@@ -51,7 +66,7 @@ static int speed_set(const char *text, const struct kernel_param *kp)
 		return -ENODEV;
 	local_irq_save(flags);
 	/* Until the clock has locked, the divider has the bits of both and so is not
-	 * less than either: no bus above 26 MHz on the way, up or down */
+	 * less than either: no faster bus on the way, up or down */
 	writel(speeds[i].divider, clock);
 	writew(speeds[i].dpll, dpll);
 	for (tries = 0; tries < 10000 && !(readw(dpll) & DPLL_LOCKED); tries++)
@@ -75,6 +90,8 @@ module_param_cb(mhz, &speed_ops, &mhz, 0644);
 
 static int __init speed_init(void)
 {
+	if (ngage_qd())
+		speeds = qd_speeds;
 	clock = ioremap(CLOCK, 8);
 	if (clock)
 		dpll = ioremap(DPLL, 2);

@@ -31,7 +31,9 @@ jobs:
           path: ~/ngage-linux/dl
           key: linux-source-${{ hashFiles('device/nglinux/nglinux.py') }}
       - name: Build
-        run: python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
+        run: |
+          python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
+          python3 device/nglinux/nglinux.py --qd --build dist/telephone/qd.bin
       # For the phone: with calls, messages and sound. It needs the phone's
       # firmware, so the emulator's packages have the other one.
       - name: Build for the phone
@@ -42,6 +44,7 @@ jobs:
           tree=$(echo ~/ngage-linux/tree-*)
           test -s dist/nglinux/nglinux.bin
           test -s dist/telephone/image.bin
+          test -s dist/telephone/qd.bin
           mkdir -p dist/nglinux/licenses dist/source
           cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
           cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
@@ -498,6 +501,7 @@ jobs:
           for p in ngbench ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
           test -s dist/nglinux/nglinux.bin
           test -s dist/telephone/image.bin
+          test -s dist/telephone/qd.bin
           test -s dist/source/linux-*.tar.xz
           # nglinux.zip is laid out as the memory card: the program that the
           # phone starts early is in \System\Programs\, see device/ngboot.
@@ -508,7 +512,7 @@ jobs:
           mkdir -p "$card/System/Programs" "$card/ngboot"
           mv dist/ngboot/SharedDataServer.exe "$card/System/Programs/"
           mv dist/ngboot/ngboot.exe dist/ngboot/repair.exe "$card/ngboot/"
-          mv dist/telephone/image.bin "$card/ngboot/image.bin"
+          mv dist/telephone/image.bin dist/telephone/qd.bin "$card/ngboot/"
           rm dist/nglinux/nglinux.bin
           mv dist/nglinux "$card/nglinux"
           mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"

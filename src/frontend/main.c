@@ -2686,7 +2686,7 @@ static int run_phone(int argc, char **argv)
             load_flash_changes(image);
         }
     }
-    if (!image || !m || !ng_machine_init(m, flash ? image : NULL) ||
+    if (!image || !m || !(linux_image ? ng_machine_init_empty(m, ng_model_of_linux(linux_image, linux_size)) : ng_machine_init(m, flash ? image : NULL)) ||
         (linux_image && !ng_machine_boot(m, linux_image, (u32)linux_size))) {
         SDL_free(linux_image);
         SDL_free(flash);

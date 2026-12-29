@@ -1,7 +1,8 @@
 # ngboot
 
 Starts another system on an N-Gage (NEM-4) from the memory card, with Symbian
-as the boot loader. It is the first step towards Linux on the phone
+as the boot loader. On an N-Gage QD it should do the same with `qd.bin`; that
+has not been tried. It is the first step towards Linux on the phone
 (docs/LINUX.md). **Nothing is written to the phone's flash**: switching the
 phone off and on brings Symbian back.
 
@@ -9,7 +10,8 @@ phone off and on brings Symbian back.
 
 ## How it works
 
-1. `ngboot.exe` loads `E:\ngboot\image.bin` (at most 720 pages, 2.8 MB) into a
+1. `ngboot.exe` loads `E:\ngboot\image.bin`, or `qd.bin` if the phone is not a
+   NEM-4 (at most 720 pages, 2.8 MB), into a
    global chunk, writes its driver to the card's `E:\System\Libs\`, closes its
    log, waits 2 s so that the card is at rest, and loads the driver. The
    driver is built like ngpeek's (device/ngpeek), so the kernel calls
@@ -37,8 +39,9 @@ watchdogs run on, which the new system has to feed:
 - the UEM's: 0x20 to UEM register 0x12, in an 8-bit frame, more often than
   every 36 s, or the phone switches off.
 
-It stops without doing anything on another phone than the first N-Gage, or if
-the image is missing or too large; see `E:\ngboot\log.txt`. A log that ends with "starting" means the image was
+It stops without doing anything if the image is missing or too large, or if the
+phone is neither a NEM-4 nor has the QD's ASIC revision (0x0C14B000 reads 1xxx);
+see `E:\ngboot\log.txt`. A log that ends with "starting" means the image was
 started.
 
 ## Autostart
@@ -58,6 +61,7 @@ can be on a card, the build also makes `repair.exe`, from ngreset's source. It
 goes to `E:\ngboot\`, and the autostart runs it first if there is a file
 `E:\ngreset\armed.txt`. nglinux's Repair writes that: "save" to copy the files of
 C: to `E:\ngreset\C` and then wipe C:, "only" to copy them and no more.
+It does so on a NEM-4 only.
 
 ## The test system
 

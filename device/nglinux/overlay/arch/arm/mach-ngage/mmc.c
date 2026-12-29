@@ -17,6 +17,8 @@
 #include <linux/scatterlist.h>
 #include <linux/workqueue.h>
 
+#include "notes.h"
+
 #define CONTROL       0x04
 #define START         BIT(0)
 #define ABORT         BIT(1)
@@ -276,7 +278,7 @@ static const struct mmc_host_ops card_ops = {
 	.set_ios = card_set_ios,
 };
 
-/* The card's supply, GENIO 12 */
+/* The card's supply on the NEM-4, GENIO 12. The QD's pin is not known. */
 #define PINS        0x0c150200
 #define PINS_SET    0x02 /* write ones */
 #define PINS_OUTPUT 0x0e
@@ -314,13 +316,15 @@ static int card_probe(struct platform_device *pdev)
 	INIT_WORK(&c->work, card_work);
 
 	/* Symbian leaves it on, but a start without Symbian does not */
-	pins = ioremap(PINS, 0x10);
-	if (!pins)
-		return -ENOMEM;
-	writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY, pins + PINS_OUTPUT);
-	writew(CARD_SUPPLY, pins + PINS_SET);
-	iounmap(pins);
-	usleep_range(10000, 20000);
+	if (!ngage_qd()) {
+		pins = ioremap(PINS, 0x10);
+		if (!pins)
+			return -ENOMEM;
+		writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY, pins + PINS_OUTPUT);
+		writew(CARD_SUPPLY, pins + PINS_SET);
+		iounmap(pins);
+		usleep_range(10000, 20000);
+	}
 
 	mmc->ops = &card_ops;
 	mmc->f_min = 26000000 / 144;

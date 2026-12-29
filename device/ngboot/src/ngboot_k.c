@@ -149,13 +149,20 @@ void *ngboot_kernel(const volatile NgBootRequest *req);
 #define KEY_GPIO_IN  (*(vu32 *)0x58120C14u)
 #define KEY_GPIO     (1u << 19)
 
-static int key_held(void)
+/* The ASIC's revision: 1081 on an N-Gage QD, 0082 on a NEM-4 [DEV] */
+#define CHIP_REVISION (*(volatile unsigned short *)0x5814B000u)
+#define IS_QD()       ((CHIP_REVISION & 0xF000u) == 0x1000u)
+
+/* The QD has no key at the GPIO, whose use there is not known. */
+static int key_held(int qd)
 {
     u32 i, rows = 0x3Fu;
 
     KEY_DRIVE = 0x1F;
-    KEY_GPIO_CLR = KEY_GPIO;
-    KEY_GPIO_IN &= ~KEY_GPIO;
+    if (!qd) {
+        KEY_GPIO_CLR = KEY_GPIO;
+        KEY_GPIO_IN &= ~KEY_GPIO;
+    }
     for (i = 0; i < 100u; i++) { /* some 10 us for the lines to settle */
         rows = KEY_ROWS;
     }
@@ -172,12 +179,15 @@ void *ngboot_kernel(const volatile NgBootRequest *req)
     if (req->magic != NGBOOT_SLOT_MAGIC || !pages || pages > NGBOOT_MAX_PAGES || (chunk & (NGBOOT_PAGE - 1u))) {
         return 0;
     }
+    if ((req->flags & NGBOOT_QD) && !IS_QD()) {
+        return 0;
+    }
     if (req->flags & NGBOOT_NOT_IF_KEY) {
         int held;
 
         __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
         __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr | 0xC0u));
-        held = key_held();
+        held = key_held((req->flags & NGBOOT_QD) != 0);
         __asm__ volatile("msr cpsr_c, %0" : : "r"(cpsr));
         if (held) {
             return 0;

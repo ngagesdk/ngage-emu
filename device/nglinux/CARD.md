@@ -11,8 +11,11 @@ for its PIN there is none. The
 battery runs down faster than in Symbian. Date and time are Symbian's, and
 Settings can change them for Linux.
 
-For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
-is different. Phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
+It is made for the first N-Gage. For the N-Gage QD there is a system of its own on
+the card, `ngboot/qd.bin`, **which nobody has tried on a phone yet**. It has no
+telephone, no sound and no Symbian games, and Repair is not for it.
+
+On the first N-Gage, phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
 shows it), because Linux uses the phone software in the phone's flash; with
 another one it runs without them. Linux works without a SIM card. With one it
 switches the radio on, also if Symbian is in its offline mode.

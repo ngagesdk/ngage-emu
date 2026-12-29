@@ -106,6 +106,21 @@ const NgModel *ng_model_of_image(const u8 *image)
     return &models[NG_MODEL_NEM4];
 }
 
+/* The kernel itself is compressed, so its drivers' names do not show. */
+#define TREE_SPAN 0x4000u
+
+const NgModel *ng_model_of_linux(const u8 *image, size_t size)
+{
+    static const char name[] = "nokia,ngage-rh29";
+    size_t at = size > TREE_SPAN ? size - TREE_SPAN : 0;
+    for (; at + sizeof name <= size; at++) {
+        if (!memcmp(image + at, name, sizeof name)) {
+            return &models[NG_MODEL_RH29];
+        }
+    }
+    return &models[NG_MODEL_NEM4];
+}
+
 long ng_model_offset(const NgModel *m, u32 pa)
 {
     int i;

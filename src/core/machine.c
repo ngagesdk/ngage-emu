@@ -241,12 +241,12 @@ static u32 find_idle_loop(const u8 *flash)
     return 0;
 }
 
-int ng_machine_init(NgMachine *m, const u8 *flash)
+static int init(NgMachine *m, const u8 *flash, const NgModel *model)
 {
     char err[160];
     int i;
     memset(m, 0, sizeof *m);
-    m->model = flash ? ng_model_of_image(flash) : ng_model(NG_MODEL_NEM4);
+    m->model = model;
     memcpy(m->imei, NG_IMEI_DEFAULT, sizeof m->imei);
     memcpy(m->mmc_cid, ng_cid_default, sizeof m->mmc_cid);
     ng_battery_init(&m->battery, m->model);
@@ -316,6 +316,13 @@ int ng_machine_init(NgMachine *m, const u8 *flash)
     ng_machine_reset(m);
     return 1;
 }
+
+int ng_machine_init(NgMachine *m, const u8 *flash)
+{
+    return init(m, flash, flash ? ng_model_of_image(flash) : ng_model(NG_MODEL_NEM4));
+}
+
+int ng_machine_init_empty(NgMachine *m, const NgModel *model) { return init(m, NULL, model); }
 
 int ng_machine_boot(NgMachine *m, const u8 *image, u32 size)
 {

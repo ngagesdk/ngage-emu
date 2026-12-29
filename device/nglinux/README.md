@@ -211,6 +211,9 @@ boot code do before Linux: the image at its place in the SDRAM, the processor
 at 104 MHz, the UEM's watchdog ready to be set. CI builds the image with every
 change and puts it into the packages.
 
+`nglinux.py --qd` builds the system for an N-Gage QD, `qd.bin`, which no phone has
+run yet; docs/LINUX.md ("Emulator and N-Gage QD") says what it lacks.
+
 ## With the phone's cellular software
 
 Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,

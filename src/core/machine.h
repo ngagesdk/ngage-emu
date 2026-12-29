@@ -82,6 +82,8 @@ typedef struct NgMachine
 /* Takes a copy of a flash image (NG_FLASH_IMAGE_SIZE bytes, see
  * nokiafw.h); NULL: a NEM-4 with nothing in its flash. Returns 0 on failure. */
 int ng_machine_init(NgMachine *m, const u8 *flash);
+/* The same with nothing in the flash, for ng_machine_boot. */
+int ng_machine_init_empty(NgMachine *m, const NgModel *model);
 /* From now on the phone starts this system and not what is in its flash, as
  * device/ngboot would leave it: the image (a Linux zImage with its device
  * tree) is at NG_BOOT_PA in the SDRAM and runs from its first byte, with

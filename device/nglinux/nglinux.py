@@ -104,7 +104,7 @@ def build(a):
                        env=dict(os.environ, NGLINUX=HERE, **({"NGLINUX_CONFIG": TELEPHONE} if a.telephone else {})))
     if r.returncode:
         sys.exit("The build failed; see above.")
-    return os.path.join(out, "image.bin")
+    return os.path.join(out, "qd.bin" if a.qd else "image.bin")
 
 
 def build_app(a, result):
@@ -136,6 +136,8 @@ def build_in_wsl(a, image):
             "--kernel", a.kernel, "--work", a.work]
     if a.telephone:
         args += ["--telephone"]
+    if a.qd:
+        args += ["--qd"]
     if a.files:
         args += ["--files", wsl_path(a.files)]
     if a.app:
@@ -218,6 +220,7 @@ def main():
     p.add_argument("--work", default="~/ngage-linux", metavar="DIR",
                    help="where source and build are kept, on Linux (default %(default)s, 2 GB)")
     p.add_argument("--telephone", action="store_true", help="with calls, messages and sound: Nokia's phone software in the phone's flash runs beside Linux (NEM-4 with V4.03 only)")
+    p.add_argument("--qd", action="store_true", help="for an N-Gage QD; a card can have both systems (not tried on a phone yet)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
@@ -226,6 +229,8 @@ def main():
     a = p.parse_args()
     if (a.run or a.send) and not a.app:
         p.error("--run and --send go with --app")
+    if a.qd and a.telephone:
+        p.error("--telephone is for the first N-Gage only")
     if a.app and not os.path.isfile(a.app):
         p.error("there is no " + a.app)
     if not a.card and not a.build and not a.app:
@@ -244,7 +249,8 @@ def main():
 
     if a.app:
         return build_app(a, a.build) if a.build else app(a)
-    image = a.build or os.path.join(HERE, "out", "image.bin")
+    name = "qd" if a.qd else "image"
+    image = a.build or os.path.join(HERE, "out", name + ".bin")
     os.makedirs(os.path.dirname(os.path.abspath(image)), exist_ok=True)
     if windows:
         build_in_wsl(a, image)
@@ -257,7 +263,7 @@ def main():
         return
     exe, start, repair = ngboot()
     say("The system has %d KB of %d KB. To the card:" % (size // 1024, MAX_IMAGE // 1024))
-    put(image, os.path.join(a.card, "ngboot", "image.bin"), os.path.join(a.card, "ngboot", "image.old"))
+    put(image, os.path.join(a.card, "ngboot", name + ".bin"), os.path.join(a.card, "ngboot", name + ".old"))
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
     if a.autostart:
         put(start, os.path.join(a.card, "System", "Programs", "SharedDataServer.exe"))

@@ -27,7 +27,8 @@ config NGAGE_ENOS
 	select IRQ_WORK
 	help
 	  Starts ENOS from the phone's flash beside Linux. Takes 1 MB of
-	  memory, and the FBUS port. Does not make calls yet.
+	  memory, and the FBUS port. Does not make calls yet. For the NEM-4
+	  only: not on an N-Gage QD.
 
 config NGAGE_BT
 	bool "Bluetooth module"
@@ -35,12 +36,12 @@ config NGAGE_BT
 	default y
 
 config NGAGE_KEYPAD
-	bool "NEM-4 keys"
+	bool "Keys"
 	depends on INPUT
 	default y
 
 config NGAGE_LCD
-	bool "NEM-4 display"
+	bool "Display"
 	depends on FB
 	select FB_SYSMEM_HELPERS_DEFERRED
 	default y
