@@ -303,9 +303,9 @@ static struct object *start(u32 at, const u16 *file, int length, const u16 *comm
     char number[20];
     int i, k, n;
 
-    for (g = programs + 1; g < programs + 16 && g->length; g++) {
+    for (g = programs + 1; g < programs + PROCESSES && g->length; g++) {
     }
-    p = g < programs + 16 ? new_object(PROCESS, 0) : 0;
+    p = g < programs + PROCESSES ? new_object(PROCESS, 0) : 0;
     t = p ? new_object(THREAD, 0) : 0;
     if (!t) {
         if (p) {
@@ -449,7 +449,7 @@ static struct
 static struct
 {
     struct object *thread;
-    u32 a[4], request;
+    u32 a[4], request, *status;
 } waiting[16];
 
 static int is_text(const u16 *name, int n, const char *text)
@@ -481,18 +481,26 @@ static int connect(u32 *a, u32 request)
     }
     for (k = !with_interface; k < PHONE_SERVERS && !is_text(name, n, phone_servers[k].name); k++) {
     }
-    if (k == SOCKETS && phone_servers[k].started) {
+    if (k == SOCKETS && phone_servers[k].started == 2) {
         return E_NOT_FOUND; /* now it can start it */
     }
     if (k < PHONE_SERVERS) {
         for (i = 0; i < 16 && waiting[i].thread; i++) {
         }
-        if (i == 16 || (!phone_servers[k].started && !start_server(phone_servers[k].file))) {
+        if (i == 16) {
             return E_NOT_FOUND;
         }
-        phone_servers[k].started = 1;
+        if (!phone_servers[k].started) {
+            o = start_server(phone_servers[k].file);
+            if (!o) {
+                return E_NOT_FOUND;
+            }
+            o->is_network = k == SOCKETS;
+            phone_servers[k].started = 1;
+        }
         waiting[i].thread = current;
         waiting[i].request = request;
+        waiting[i].status = request_status;
         memcpy(waiting[i].a, a, sizeof waiting[i].a);
         current->ready = 0;
         changed = 1;
@@ -522,13 +530,17 @@ static void server_is_there(void)
 {
     struct object *server = current;
     int i;
+    if (server->is_network) {
+        phone_servers[SOCKETS].started = 2;
+    }
     for (i = 0; i < 16; i++) {
         if (waiting[i].thread) {
             current = waiting[i].thread;
             waiting[i].thread = 0;
             current->ready = 1;
             changed = 1;
-            ((u32 *)current->sp)[0] = (u32)connect(waiting[i].a, waiting[i].request);
+            request_status = waiting[i].status; /* it has 0 from before */
+            *request_status = (u32)connect(waiting[i].a, waiting[i].request);
         }
     }
     current = server;

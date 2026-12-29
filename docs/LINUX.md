@@ -222,7 +222,11 @@ interface works as before; over a minute of phone time without an error.
   check that they are in IRQ mode, those of FIQ sources in FIQ mode. So they
   are called in those modes, on a stack of their own.
 - Passes on ENOS's interrupts: FIQ source 26 (groups 0 and 1), and IRQ sources
-  4 (timer 4), 25 (groups 2 to 6), 46, 51 and 52. The FBUS port is ENOS's
+  4 (timer 4), 25 (groups 2 to 6), 46, 51 and 52. Source 25 is Linux's as well,
+  for the keys, Bluetooth and the FBUS port, but most of its interrupts are
+  ENOS's. Linux switches an interrupt off once its own handlers have not wanted
+  nearly any of 100,000. That happened some minutes after the start and left
+  ENOS, the keys and Bluetooth without theirs [EMU]; `irq.c` now exempts it. The FBUS port is ENOS's
   again, so Linux has no console there.
 - Shows the first page of the flash at address 0. ENOS reads through null
   pointers before it checks them (0x516A6E72), and it maps that page itself, in
@@ -349,7 +353,8 @@ The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
 network and signal, dials, takes calls, also while a program runs, and has text
 messages and contacts, which it keeps on the memory card.
 
-**Sound** [EMU]. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
+**Sound** [EMU]. While a program is late with its samples the DSP gets silence.
+Without an answer it repeats what it had. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
 channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
 between channel 20 (object 0x4C, resource 0xE8) and the cellular DSP, which plays
 them: 0x20 opens a stream with the length and the addresses of two buffers, 0x23 starts it, the DSP
@@ -499,6 +504,13 @@ away at the right pace. `tone.cpp` plays tones at every volume: in the emulator 
 come out as loud as on Symbian, within a few percent for 200 Hz and 1 dB quieter for
 1 kHz. In seven seconds two gaps of 3 and 5 ms were left [EMU].
 
+`position.cpp` prints what `Position()` says and when. On Symbian a buffer counts as
+a whole from when it starts to play, not sample by sample; about three buffers are
+taken before their time, however long they are; and the position is 0 again once the
+sound ran dry, or with the first buffer after a stop. `sound.h` does the same [EMU].
+Games decide by it when to write more: while it always said 0, FIFA 2005 wrote two
+buffers of silence and nothing after that.
+
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
 [DEV]. `threads.cpp` is for step 1 below: it prints 69 lines about threads,
@@ -563,7 +575,7 @@ only [EMU]:
 | FIFA 2005 | menus and a match |
 | Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
 | Tony Hawk's Pro Skater | menus and a level |
-| Glimmerati | decrypts itself, then crashes in its protection code; the cause is not known |
+| Glimmerati | menus and the race of its demo |
 
 An `.app` is a library. As on Symbian, `AppRun.exe` from the ROM starts it, and
 the servers it wants start with it, also from the ROM: the window server
@@ -582,7 +594,9 @@ What games count on [EMU, unless noted]:
   does the same for the game; the servers, which on Symbian have an address space
   of their own, come after 0x04000000.
 - **Free memory.** FIFA 2005 ends if there are less than about 5.5 MB, Pathway to
-  Glory with less than about 6.5 MB. Linux has 7 MB at that point. The files of the
+  Glory with less than about 6.5 MB. Tony Hawk's Pro Skater wants 8,500,000 bytes:
+  it compares. With the telephone Linux had 8,376,000 to offer. Now the kernel
+  keeps 128 KB from programs instead of 440, and records fewer lines of its log. The files of the
   ROM therefore take no memory, and a game's file is dropped from the cache once
   it is loaded.
 - **The memory before a picture.** FIFA 2005 sometimes draws one line above its
@@ -590,6 +604,19 @@ What games count on [EMU, unless noted]:
 - **`MOVS PC` in user mode**, where there is no saved status to restore: Tony
   Hawk's Pro Skater uses it as a plain jump. `qemu-arm` stops there.
 - **Writing its own code** with `RDebug`, as Glimmerati does to decrypt it.
+- **Code in a chunk.** Glimmerati copies a part of itself into a chunk for code
+  (`RChunk::CreateLocalCode`) and jumps from there back into the program. A `BL`
+  reaches 32 MB, so such a chunk has to be near the programs, as on Symbian.
+- **A card that is read-only.** On Symbian an ECP game's card cannot be written:
+  opening for write, creating, deleting and renaming give -21, removing what is
+  not there gives -1. For a folder with such a game `files.h` answers the same.
+- **Internet connections.** Glimmerati looks for them at its start. The first
+  attempt to connect to SocketServer has to fail with -1, then the game starts
+  `c32exe.exe`. That reads the access points from `Cdbv2.dat`, which `commdb.dll`
+  copies from the ROM if it is not there, but it wants to know the database's
+  kind, noted there by the first program that opens it with one. On Symbian one
+  of the phone's own programs has done so; here `first_settings()` does.
+  There is no connection to the Internet for games yet.
 
 A game without a number for its card (above) gets the answers that let it start,
 as in <https://mupf.dev/ngage-copy-protection-analysis.html>: `NOKIAFC.DLL`'s
@@ -598,7 +625,11 @@ check says yes. With a number the check is the game's own.
 In the version with the telephone the window server's place for its variables,
 0x80200000, belongs to the kernel. There `/dev/symbian-vars`
 (mach-ngage/enos-vars.c) puts six pages at that address, for the program that maps
-it only. FIFA 2005 starts there [EMU].
+it only. FIFA 2005 starts there [EMU]. Linux makes a program's page writable
+at the first write to it, by a fault, and has no answer to a fault at these addresses.
+So the pages are writable from the start. Before, that went unnoticed for as long as
+the processor did not check (domain 0 as manager); when it did, the window server
+crashed at its next write [EMU].
 
 ### Other notes
 

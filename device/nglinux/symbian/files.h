@@ -55,6 +55,12 @@ static const struct drive
 };
 #define DRIVES (sizeof drives / sizeof drives[0])
 
+/* An ECP game was sold on a card that cannot be written, and checks that. E: is one
+ * then, as for the emulator; what follows from it is measured with Symbian there. */
+static int card_protected;
+
+static u32 media_of(const struct drive *d) { return d->letter == 'E' && card_protected ? 0x08 : d->media; }
+
 struct session
 {
     struct object *object;
@@ -481,14 +487,20 @@ static int remount(u32 flags)
     return my_syscall5(__NR_mount, "none", CARD, 0, MS_REMOUNT | MS_NOATIME | flags, 0);
 }
 
-/* Before a change. Everything that follows until settle() is one. */
-static void writable(const char *path)
+/* Before a change. Everything that follows until settle() is one. Not 0: it may not. */
+static int writable(const char *path)
 {
+    u32 e = (u32)strlen(card_folder), c = (u32)strlen(c_folder);
+
+    if (card_protected && !strncmp(path, card_folder, e) && (!path[e] || path[e] == '/') && strncmp(path, c_folder, c)) {
+        return E_ACCESS_DENIED;
+    }
     if (!strncmp(path, CARD "/", sizeof CARD)) {
         if (!remount(0)) { /* else the change fails, and says why */
             written = now() | 1;
         }
     }
+    return 0;
 }
 
 /* When the program waits, has ended or wrote a while ago */
@@ -714,6 +726,9 @@ static int open_file(struct object *session, int how, struct parse *p, const cha
     if (!o) {
         return E_NO_MEMORY;
     }
+    if (writes && writable(path)) {
+        return E_ACCESS_DENIED;
+    }
     exists = !stat(path, &t);
     if (exists && how == CREATE) {
         return E_ALREADY_EXISTS;
@@ -730,9 +745,6 @@ static int open_file(struct object *session, int how, struct parse *p, const cha
         if (!entry(e, path, 0) && e[0] & READ_ONLY) {
             return E_ACCESS_DENIED;
         }
-    }
-    if (writes) {
-        writable(path);
     }
     o->fd = open(path, (writes ? O_RDWR : O_RDONLY) | (how == OPEN ? 0 : O_CREAT) | (how == REPLACE ? O_TRUNC : 0), 0644);
     if (o->fd < 0) {
@@ -987,7 +999,9 @@ static int make_folder(struct session *s, u32 *name, int all)
     if (upper(p.name[0]) == 'Z') {
         return E_ACCESS_DENIED;
     }
-    writable(path);
+    if (writable(path)) {
+        return E_ACCESS_DENIED;
+    }
     for (c = path + strlen(drive_of(p.name[0])->folder) + 1; all && (c = strchr(c, '/')) != 0; c++) {
         *c = 0;
         mkdir(path, 0755);
@@ -1011,7 +1025,9 @@ static int remove_folder(struct session *s, u32 *name)
     if (p.wild & 8) {
         return E_IN_USE; /* the root */
     }
-    writable(path);
+    if (!access(path, F_OK) && writable(path)) {
+        return E_ACCESS_DENIED;
+    }
     return rmdir(path) ? error(path) : 0;
 }
 
@@ -1044,7 +1060,9 @@ static int delete_file(struct session *s, u32 *name)
     if (r) {
         return r;
     }
-    writable(path);
+    if (writable(path)) {
+        return E_ACCESS_DENIED;
+    }
     return unlink(path) ? error(path) : 0;
 }
 
@@ -1060,8 +1078,9 @@ static int rename_path(const char *from, const char *to, int replace)
     if (no_parent(to)) {
         return E_PATH_NOT_FOUND;
     }
-    writable(to);
-    writable(from);
+    if (writable(to) || writable(from)) {
+        return E_ACCESS_DENIED;
+    }
     if (!stat(from, &a) && !stat(to, &b)) {
         if (a.st_ino == b.st_ino && a.st_dev == b.st_dev) {
             /* Only capitals change, which Linux would not do on a card */
@@ -1190,7 +1209,7 @@ static int volume(struct session *s, u32 *d, u32 number)
     }
     i[0] = v->type;
     i[2] = v->attributes;
-    i[3] = v->media;
+    i[3] = media_of(v);
     if (v->folder && !my_syscall3(__NR_statfs64, v->letter == 'D' ? "/tmp" : CARD, sizeof f, &f)) {
         size = f.blocks * f.block;
         room = f.available * f.block;
@@ -1331,7 +1350,7 @@ static int file_request(struct session *s, struct open *o, u32 number, u32 *a)
         if (d) {
             info[0] = d->type;
             info[2] = d->attributes;
-            info[3] = d->media;
+            info[3] = media_of(d);
         }
         answer((u32 *)a[0], &at, 4);
         answer((u32 *)a[1], info, 16);
@@ -1398,7 +1417,7 @@ static int file_server(struct object *object, u32 number, u32 *a)
         v[0] = d ? d->type : 0;
         v[1] = 0;
         v[2] = d ? d->attributes : 0;
-        v[3] = d ? d->media : 0;
+        v[3] = d ? media_of(d) : 0;
         answer((u32 *)a[0], v, 16);
         return 0;
     case 0x07:
@@ -1461,7 +1480,9 @@ static int file_server(struct object *object, u32 number, u32 *a)
             real_name(path, p.name + fd);
             return put_entry((u32 *)a[1], v, p.name + fd, r - fd, 0) ? 0 : E_ARGUMENT;
         }
-        writable(path);
+        if (writable(path)) {
+            return E_ACCESS_DENIED;
+        }
         fd = open(path, O_RDONLY);
         if (fd < 0) {
             return error(path);

@@ -18,22 +18,27 @@ CLEAN = """	/*
 
 def edit(path, changes):
     with open(path) as f:
-        s = f.read()
-    if "NGAGE" in s:
-        return
+        s = before = f.read()
     for old, new in changes:
+        if new in s:
+            continue
         if s.count(old) != 1:
             sys.exit("%s: %r found %d times" % (path, old, s.count(old)))
         s = s.replace(old, new)
-    with open(path, "w") as f:
-        f.write(s)
+    if s != before:
+        with open(path, "w") as f:
+            f.write(s)
 
 
 # Each has a device with files in /sys, some 5 KB; one for messages is enough
 edit(sys.argv[1] + "/include/uapi/linux/vt.h", [("#define MAX_NR_CONSOLES	63	", "#define MAX_NR_CONSOLES	2	/* NGAGE */	")])
 # Freed pages may wait in a list that does not count as free memory, here up to an
 # eighth of it all: 1.6 MB. 1/128 is the least that it takes.
-edit(sys.argv[1] + "/mm/page_alloc.c", [("static int percpu_pagelist_high_fraction;\n", "static int percpu_pagelist_high_fraction = 128; /* NGAGE */\n")])
+edit(sys.argv[1] + "/mm/page_alloc.c", [("static int percpu_pagelist_high_fraction;\n", "static int percpu_pagelist_high_fraction = 128; /* NGAGE */\n"),
+      # What programs cannot have: 440 KB otherwise. This is the least that Linux takes.
+      ("	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);\n", "	new_min_free_kbytes = 128; /* NGAGE */\n")])
+# Room for twice as many lines as the log holds: 24 KB
+edit(sys.argv[1] + "/kernel/printk/printk.c", [("#define PRB_AVGBITS 5	", "#define PRB_AVGBITS 6	")])
 t = sys.argv[1] + "/arch/arm/"
 edit(t + "Makefile", [("machine-$(CONFIG_ARCH_NOMADIK)", "machine-$(CONFIG_ARCH_NGAGE)\t\t+= ngage\nmachine-$(CONFIG_ARCH_NOMADIK)")])
 edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/arm/mach-ngage/Kconfig"\n\nsource "arch/arm/mach-nomadik/Kconfig"')])

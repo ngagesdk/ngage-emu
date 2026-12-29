@@ -61,6 +61,7 @@ static void ecp_number(const char *path)
     if (!nc) {
         return;
     }
+    card_protected = 1;
     tables = beside(path, "cwivenc.dat", &m);
     for (i = 0; i < 2 && tables; i++) {
         int k;

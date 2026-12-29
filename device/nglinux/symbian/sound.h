@@ -22,7 +22,7 @@ enum
 };
 
 #define BUFFERS 32
-#define AHEAD   170000 /* microseconds: the phone takes almost three blocks of 64 ms ahead; 150 to 200 ms on Symbian */
+#define AHEAD   3 /* so many buffers does the phone take before their time, as long as they may be [position.cpp in the emulator] */
 
 struct stream;
 struct active /* CActive */
@@ -46,7 +46,13 @@ static struct stream
     {
         u32 *data, start; /* when it is taken, in microseconds */
     } buffer[BUFFERS];
-    u32 end; /* when the last buffer has been taken; AHEAD later it has been heard */
+    u32 end; /* when the last buffer has been heard */
+    struct
+    {
+        u32 start, length;
+    } heard[64];     /* the last buffers: when each plays, and how long */
+    u32 first, next; /* that does not play yet; the number of the next one */
+    int stopped;
 } streams[4];
 
 /* On the kernel's stack: to /dev/sound, which wants 16000 samples a second. What
@@ -92,7 +98,7 @@ static void stream_wait(struct stream *s)
     if (s->active.active || !(s->opening || s->count || s->end)) {
         return;
     }
-    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end + AHEAD) - ask_kernel(TIME, 0, 0, 0));
+    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end) - ask_kernel(TIME, 0, 0, 0));
     s->active.status = 0x80000001u;
     s->active.active = 1;
     ask_kernel(SET_TIMER, s->timer, left > 0 ? (u32)left : 0, (u32)&s->active.status);
@@ -115,7 +121,8 @@ static void stream_run(struct active *a)
         CALLBACK(s, 1)
         (s->callback, 0, data);
     } else if (s->end) {
-        s->end = 0;
+        s->end = s->position[0] = s->position[1] = 0;
+        s->first = s->next;
         CALLBACK(s, 2)
         (s->callback, -10, 0); /* it ran dry */
     }
@@ -138,6 +145,8 @@ static void stream_stop(struct stream *s)
         data[i] = s->buffer[i].data;
     }
     s->count = 0;
+    s->first = s->next = 0;
+    s->stopped = 1;
     for (i = 0; i < count; i++) {
         CALLBACK(s, 1)
         (s->callback, -3, data[i]);
@@ -188,25 +197,46 @@ static int stream_volume(struct stream *s) { return s->volume; }
 static void stream_set_volume(struct stream *s, int v) { s->volume = v < 0 ? 0 : v > 9 ? 9
                                                                                        : v; }
 static void stream_priority(struct stream *s, int a, int b) { (void)s, (void)a, (void)b; }
+/* As on Symbian [position.cpp in the emulator]: a buffer counts as a whole from when it
+ * starts to play, and it is 0 again once the sound ran dry, or with the first buffer
+ * after a stop. Games find out by it when to write more. */
+static u32 *stream_position(struct stream *s)
+{
+    u32 time = ask_kernel(TIME, 0, 0, 0);
+
+    while (s->first != s->next && (int)(time - s->heard[s->first & 63].start) >= 0) {
+        u32 length = s->heard[s->first++ & 63].length;
+        s->position[0] += length;
+        s->position[1] += s->position[0] < length;
+    }
+    return s->position;
+}
+
 static void stream_write(struct stream *s, u32 *data)
 {
     u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels;
     if (s->count == BUFFERS) {
         return;
     }
-    if (!s->end || (int)(s->end + AHEAD - time) < 0) { /* it ran dry */
-        s->end = (time - AHEAD) | 1;
+    stream_position(s); /* for a program that never asks: no more than 64 wait */
+    if (s->stopped) {
+        s->stopped = 0;
+        s->position[0] = s->position[1] = 0;
+    }
+    if (!s->end || (int)(s->end - time) < 0) { /* it ran dry */
+        s->end = time | 1;
     }
     ask_kernel(PLAY, 0, (u32)s, (u32)data);
     s->buffer[s->count].data = data;
-    s->buffer[s->count++].start = s->end;
+    s->buffer[s->count++].start = s->next < AHEAD || (int)(s->heard[(s->next - AHEAD) & 63].start - time) < 0 ? time : s->heard[(s->next - AHEAD) & 63].start;
+    s->heard[s->next & 63].start = s->end;
+    s->heard[s->next++ & 63].length = samples * (u32)s->rate >> 8;
     s->end = (s->end + (samples * (u32)s->rate >> 8)) | 1;
     if (s->active.active && s->count == 1) { /* it waits for the end of the sound */
         ((void (*)(struct active *)) export(EUSER, 152))(&s->active);
     }
     stream_wait(s);
 }
-static u32 *stream_position(struct stream *s) { return s->position; }
 
 static u32 stream_new_for_games(u32 *callback)
 {

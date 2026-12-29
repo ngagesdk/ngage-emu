@@ -72,11 +72,14 @@ static void sound_fill(struct work_struct *w)
 	u32 n;
 
 	mutex_lock(&lock);
-	if (wanted && opened && !kfifo_is_empty(&queue) &&
-	    (kfifo_len(&queue) >= BLOCK || ending)) {
+	if (wanted && opened && !(ending && kfifo_is_empty(&queue))) {
 		wanted = false;
 		to = buffer[which];
-		n = kfifo_out(&queue, to, BLOCK);
+		/* Without an answer the DSP plays what is still there, over and
+		 * over: so silence, until there is enough again */
+		n = 0;
+		if (kfifo_len(&queue) >= BLOCK || ending)
+			n = kfifo_out(&queue, to, BLOCK);
 		memset(to + n, 0, BLOCK - n);
 		__cpuc_flush_dcache_area(to, BLOCK);
 		sound_send(STREAM, 0xe8, 0x4c, filled, sizeof(filled));

@@ -80,7 +80,9 @@ static int vars_mmap(struct file *file, struct vm_area_struct *vma)
 		v->page[i] = alloc_page(GFP_USER | __GFP_ZERO);
 		if (!v->page[i])
 			break;
-		set_pte_ext(v->table + pte_index(at), mk_pte(v->page[i], PAGE_SHARED), PTE_EXT_NG);
+		/* Dirty from the start: otherwise it is read-only until a fault,
+		 * and nobody handles one up here */
+		set_pte_ext(v->table + pte_index(at), pte_mkdirty(mk_pte(v->page[i], PAGE_SHARED)), PTE_EXT_NG);
 		r = vm_insert_page(vma, vma->vm_start + i * PAGE_SIZE, v->page[i]);
 	}
 	if (i < PAGES || r) {

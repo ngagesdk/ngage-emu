@@ -54,6 +54,7 @@ enum
 
 #define NAME      80
 #define OBJECTS   512
+#define PROCESSES 32
 #define HANDLES   1024
 #define TRAPS     64
 #define TLS       16
@@ -71,7 +72,7 @@ static struct program
     u16 command[256]; /* what comes after it in the command line */
     int command_length;
     u32 uids[3];
-} programs[16];
+} programs[PROCESSES];
 static char program_path[300]; /* the first one's, for Linux */
 static const u16 main_name[] = { 'M', 'a', 'i', 'n' };
 static int with_interface; /* Symbian's */
@@ -121,6 +122,7 @@ struct object
     u16 category[16];
     int category_length;
     u32 function, parameter, heap, heap_min, heap_max;
+    int is_network;       /* the first thread of Symbian's program for connections */
     u32 handler, handles; /* a function of its own for its crashes, and for which (KException..) */
     int is_card;          /* a connection to the card's driver, not to the screen's */
     u32 trap[TRAPS], trap_handler, scheduler;
@@ -693,6 +695,31 @@ static void kill_thread(struct object *t, int type, int reason)
 
 /* A new thread begins here, on its own stack */
 static u32 export(u32 header, u32 ordinal);
+static u32 rom_path(const char *path);
+
+/* A new phone's telephone program is the first that opens the settings for the
+ * Internet (CCommsDatabase), with 1 for their kind: that copies them from the ROM and
+ * notes the kind in them. Those who open them without one, as Symbian's network
+ * does, need that. Here it is done before the network starts. */
+static void __attribute__((noinline)) first_settings(void)
+{
+    u32 commdb = rom_path("system/libs/commdb.dll"), cleanup, trap[64];
+    int error = 0;
+    if (!commdb) {
+        return;
+    }
+    cleanup = ((u32 (*)(void)) export(EUSER, 746))();                   /* CTrapCleanup::New */
+    if (!((int (*)(u32 *, int *)) export(EUSER, 1148))(trap, &error)) { /* TTrap::Trap */
+        u32 *settings = ((u32 * (*)(int)) export(commdb, 27))(1);       /* CCommsDatabase::NewL */
+        ((void (*)(void)) export(EUSER, 1164))();                       /* TTrap::UnTrap */
+        ((void (*)(u32 *, int))((u32 *)*settings)[2])(settings, 3);
+    }
+    if (error) {
+        say("settings for the Internet: error %d\n", error);
+    }
+    ((void (*)(u32, int))(*(u32 **)cleanup)[2])(cleanup, 3);
+}
+
 static void __attribute__((used)) begin(struct object *t)
 {
     int r = E_NO_MEMORY;
@@ -700,6 +727,9 @@ static void __attribute__((used)) begin(struct object *t)
         t->heap = ((u32 (*)(u32, u32, u32, u32)) export(EUSER, 166))(0, t->heap_min, t->heap_max, 0x400);
     }
     if (t->heap) {
+        if (t->is_network) {
+            first_settings();
+        }
         r = ((int (*)(u32))t->function)(t->parameter);
     }
     ((void (*)(int)) export(EUSER, 397))(r); /* User::Exit */
@@ -830,7 +860,7 @@ static int adjust(struct object *c, u32 size)
 
 static int new_chunk(u32 *a, u32 *name, u32 request)
 {
-    u32 *d = text_of((u32 *)a[2]); /* size, maximum */
+    u32 *d = text_of((u32 *)a[2]); /* size, maximum, 1 for code */
     struct object *c;
     /* FIFA 2005 sometimes draws one line above its picture. On Symbian the pictures
      * of other programs are there, here it can be the first one. */
@@ -846,7 +876,9 @@ static int new_chunk(u32 *a, u32 *name, u32 request)
         return E_NO_MEMORY;
     }
     c->max = (d[1] + 0xfffff) & ~0xfffffu;
-    c->base = place(area_of(current->process), c->max + before, PROT_NONE);
+    /* RChunk::CreateLocalCode: next to the programs, as on Symbian. Glimmerati jumps
+     * from there into its own code, which reaches 32 MB. */
+    c->base = place(d[2] == 1 ? CODE : area_of(current->process), c->max + before, PROT_NONE);
     if (!c->base) {
         c->type = FREE;
         return E_NO_MEMORY;
@@ -910,6 +942,8 @@ static void panic(const char *what, int reason)
 #include "card.h"
 
 #include "modules.h"
+
+static u32 *request_status; /* where the answer to the request goes */
 
 #include "servers.h"
 
@@ -1212,7 +1246,7 @@ static u32 find_folded(u32 *in, const void *what, int n, int wide)
     return (u32)E_NOT_FOUND;
 }
 
-#define KERNEL_KEEPS 256 /* KB */
+#define KERNEL_KEEPS 160 /* KB: 128 that it does not give away, and for page tables */
 /* The memory that programs can still get, in bytes: what is free, and what only
  * holds files for the next time they are read. Linux' own estimate leaves half of
  * these files out. Some stays with the kernel. */
@@ -1800,6 +1834,7 @@ static u32 call(u32 *r, u32 swi)
         return 0;
     case 0xc00076:
         old = r[2]; /* the thread may end, and its stack with it */
+        request_status = (u32 *)old;
         i = request(r[0], (u32 *)r[1]);
         done(current, (u32 *)old, (u32)i);
         return 0;
