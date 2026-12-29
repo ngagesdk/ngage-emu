@@ -981,6 +981,13 @@ static void sbus_start(NgAsic *a)
  * phone's side of the bus drives the clock, so it finishes its transfer. */
 static int sbus_held(const NgAsic *a, u16 cmd) { return a->sbus_fault[(sbus_index(cmd) >> 5) & 7u]; }
 
+/* The SIM card's switch; see "SIM interface" */
+#define UEM_SIM_CTRL   0x28u
+#define UEM_SIM_START  0x01u /* [DEV] reads 0 */
+#define UEM_SIM_FAILED 0x02u /* [DEV] all it reads then */
+
+static int sim_supplied(const NgAsic *a);
+
 static void sbus_command(NgAsic *a, u16 cmd)
 {
     if ((cmd & SBUS_READ) && sbus_held(a, cmd)) {
@@ -1037,6 +1044,9 @@ static void sbus_command(NgAsic *a, u16 cmd)
             break;
         case UEM_RTC_DAY:
             v = (u32)(rtc_seconds(a) / 86400u % 256u);
+            break;
+        case UEM_SIM_CTRL:
+            v = sim_supplied(a) ? v & ~UEM_SIM_START : UEM_SIM_FAILED;
             break;
         default:
             break;
@@ -1391,8 +1401,8 @@ static void sbus_write_data(NgAsic *a, u16 lo)
         a->adc_vbat_set = a->sbus_regs[UEM_ADC_SET] == 0;
         a->adc_ready = a->cpu->cycles + (u64)a->cpu_hz / 1000000u * UEM_ADC_US;
     }
-    if (sbus_index(a->sbus_cmd) == 0x28u) {
-        sim_uem(a, a->sbus_regs[0x28]);
+    if (sbus_index(a->sbus_cmd) == UEM_SIM_CTRL) {
+        sim_uem(a, a->sbus_regs[UEM_SIM_CTRL]);
     }
     if (sbus_index(a->sbus_cmd) == UEM_REG(UEM_ADSP)) {
         adsp_power(a);
@@ -2513,8 +2523,17 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v)
  *     The interrupt is ENOS interrupt 8: group 0 (+1500B8) bit 2.
  * The card is powered through the UEM: ENOS writes UEM register 0x28 with
  * 0x40, 0x42, 0x43 as it starts the card (at 348M cycles), so [HYP] bit 6
- * is the card's supply, bit 1 its clock and bit 0 its reset line. With all
- * three set the card answers with its ATR.
+ * is the card's supply, bit 1 its clock and bit 0 releases its reset. With
+ * all three set the card answers with its ATR.
+ * [DEV] On a phone bit 0 reads 0 after it was written, so the driver, which
+ * reads, changes a bit and writes, goes on with 0x4A and 0x8C, and the card
+ * stays on: writing 0 there does not reset it. The register read 2 whatever
+ * was written, and the card did not answer, while the copies of UEM 0x0F,
+ * 0x10 and 0x1B that Symbian's bus driver keeps were 0 instead of the
+ * bootstrap's values; [HYP] of these it is bits 3 and 5 of 0x1B, the only
+ * ones that differ before ENOS starts. That is modelled at once; on the
+ * phone, for a reason not known, the first values written read back for a
+ * while (0 read 2 only after 248 ms, and 0x4A read 0x48 26 ms later).
  * [HYP] status bits are raised as above: 0x04 when the last byte written
  * starts out on the line, 0x08 when it has gone out (with 0x04 again), a
  * character before the card's answer can arrive; +06 reads 0; +0E and +10 read 0
@@ -2531,10 +2550,16 @@ static void lprf_write(NgAsic *a, u32 reg, u16 v)
 #define SIM_GROUP_BIT  0x0004u
 #define SIM_CHAR_CLKS  (12u * 372u)
 #define SIM_RX_BLOCK   16
-#define UEM_SIM_CTRL   0x28u
+#define UEM_SIM_SUPPLY 0x3Bu
+#define UEM_SIM_VOLTS  0x28u /* [HYP] bits 3 and 5 of it */
 #define UEM_SIM_CMD    0xC0u /* [HYP] bits 7-6 pick what the rest means */
 #define UEM_SIM_PINS   0x40u /* [HYP] the card pins: */
-#define UEM_SIM_ON     0x43u /* [HYP] clock (bit 1), reset released (bit 0) */
+#define UEM_SIM_CLOCK  0x02u
+
+static int sim_supplied(const NgAsic *a)
+{
+    return (a->sbus_regs[UEM_SIM_SUPPLY] & UEM_SIM_VOLTS) == UEM_SIM_VOLTS;
+}
 
 static u64 sim_char_cycles(const NgAsic *a)
 {
@@ -2580,8 +2605,11 @@ static void sim_uem(NgAsic *a, u32 v)
     if ((v & UEM_SIM_CMD) != UEM_SIM_PINS) {
         return;
     }
-    a->sim_pins = (u8)(v & (NG_SIM_PIN_RESET | NG_SIM_PIN_CLOCK));
-    on = (v & UEM_SIM_ON) == UEM_SIM_ON;
+    on = (v & UEM_SIM_CLOCK) && (a->sim_on || (v & UEM_SIM_START));
+    a->sim_pins = (u8)(v & NG_SIM_PIN_CLOCK);
+    if (on) {
+        a->sim_pins |= NG_SIM_PIN_RESET;
+    }
     if (on == a->sim_on) {
         return;
     }
@@ -2592,7 +2620,7 @@ static void sim_uem(NgAsic *a, u32 v)
     if (!on) {
         return;
     }
-    a->sim_mute = a->sim_open;
+    a->sim_mute = a->sim_open || !sim_supplied(a);
     if (a->sim_mute) {
         return; /* no answer to reset */
     }

@@ -888,6 +888,29 @@ static void test_dma(void)
     CHECK_EQ("dma: a reset helps", ng_bus_read(&a_bus, ch + 0x48, 4, NULL), 0);
 }
 
+/* The SIM card's switch in the UEM, as a phone answers. */
+static void test_sim_switch(void)
+{
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    a_cpu.cycles = 0;
+    ng_asic_reset(&a_asic);
+    uem_write16(0x3Bu, 0x40u); /* without bits 3 and 5 it has no supply */
+    uem_write8(0x28u, 0x43u);
+    CHECK_EQ("sim switch: 2 without its supply", sbus_read16(0x28u), 2u);
+    CHECK_EQ("sim switch: no answer to reset", a_asic.sim_out_n, 0);
+    uem_write8(0x28u, 0x40u);
+    uem_write16(0x3Bu, 0x68u);
+    uem_write8(0x28u, 0x43u);
+    CHECK_EQ("sim switch: bit 0 reads 0", sbus_read16(0x28u), 0x42u);
+    CHECK_EQ("sim switch: the card answers", a_asic.sim_out_n > 0, 1);
+    uem_write8(0x28u, 0x4Au);
+    CHECK_EQ("sim switch: stays on without bit 0", a_asic.sim_on, 1);
+    CHECK_EQ("sim switch: goes on answering", a_asic.sim_out_n > 0, 1);
+    uem_write8(0x28u, 0x40u);
+    CHECK_EQ("sim switch: off without its clock", a_asic.sim_on, 0);
+}
+
 /* Commands sent to the SIM without reading its answers. */
 static void test_sim_unread(void)
 {
@@ -970,6 +993,7 @@ void test_asic(void)
     test_fbus();
     test_reset_cause();
     test_intc_ack();
+    test_sim_switch();
     test_sim_unread();
     test_timer_far();
 }
