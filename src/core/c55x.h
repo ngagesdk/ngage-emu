@@ -141,7 +141,7 @@ typedef struct C55x
 
     u16 *ram;               /* ram_words words */
     u32 ram_words;          /* C55X_RAM_WORDS unless changed after c55x_init */
-    int asleep;             /* IDLE stopped the CPU until an interrupt */
+    int asleep;             /* IDLE stopped the CPU until an interrupt; 2: its clock, too */
     int rev1;               /* the core's first revision, see c55x_rev1 */
     const u8 *flash;        /* the ADSP's flash, at C55X_FLASH_BYTE */
     u32 flash_size;         /* bytes */

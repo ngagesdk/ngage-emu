@@ -105,6 +105,9 @@ int ng_cdsp_start(NgCdsp *d, const u8 *dspmem, u32 size, const u8 *flash, u32 fl
 void ng_cdsp_free(NgCdsp *d);
 C55xStop ng_cdsp_run(NgCdsp *d, u64 budget);
 
+/* It is in its deep sleep, without a clock. */
+int ng_cdsp_sleeps(const NgCdsp *d);
+
 /* The main processor's accesses to the shared memory and to the SRAM;
  * offsets in bytes, size 1, 2 or 4. */
 u32 ng_cdsp_mdi_read(NgCdsp *d, u32 off, int size);

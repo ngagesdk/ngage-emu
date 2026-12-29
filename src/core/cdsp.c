@@ -841,6 +841,8 @@ u32 ng_cdsp_mdi_read(NgCdsp *d, u32 off, int size)
     return get(d, NG_CDSP_MDI, 0, off, size);
 }
 
+int ng_cdsp_sleeps(const NgCdsp *d) { return d->cpu.asleep == 2; }
+
 void ng_cdsp_mdi_write(NgCdsp *d, u32 off, u32 v, int size)
 {
     if (off + (u32)size > NG_CDSP_MDI_WORDS * 2) {

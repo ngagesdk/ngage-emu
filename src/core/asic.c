@@ -3732,6 +3732,9 @@ static u32 periph_read(void *ctx, u32 off, int size)
          * follow the requests here. */
         if (off == 0x120000) {
             if (a->clkmode & CLKMODE_DSP_RUN) {
+                if (a->cdsp && ng_cdsp_sleeps(a->cdsp)) {
+                    return 0x0001267Fu; /* [DEV] */
+                }
                 return 0x0001267Fu | CLK_DSP | CLK_DSP_ON;
             }
             return 0x0001267Fu | (a->cdsp_gate ? CLK_DSP : 0u);
@@ -3889,6 +3892,11 @@ static u32 periph_read(void *ctx, u32 off, int size)
     }
     if ((size == 2 || size == 4) && (i = dpll_index(off)) >= 0) {
         ng_asic_advance(a, a->cpu->cycles);
+        /* [DEV] while the cellular DSP sleeps without its clock: 0x2492,
+         * awake 0x3493 */
+        if (i == DPLL_DSP && a->cdsp && ng_cdsp_sleeps(a->cdsp)) {
+            return (a->dpll[i] & ~0x1001u) | 2u;
+        }
         /* [DEV] bit 1 reads as set in all three DPLLs on a phone, in
          * bypass too (0x2492, 0x2213, 0x2C02), whatever was written */
         return a->dpll[i] | 2u;

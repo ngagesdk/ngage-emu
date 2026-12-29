@@ -1542,8 +1542,8 @@ static int i_nop(C55x *c, Insn *in)
 }
 
 /* IDLE [TRM 8.2]: the domains the idle configuration register (port 0001h)
- * names go to sleep, among them the CPU (bit 0) until an enabled interrupt
- * is flagged. */
+ * names go to sleep, among them the CPU (bit 0) and the clock generator
+ * (bit 4) until an enabled interrupt is flagged. */
 static int i_idle(C55x *c, Insn *in)
 {
     u16 icr;
@@ -1553,7 +1553,7 @@ static int i_idle(C55x *c, Insn *in)
     if (!slow_rd(c, 1, 1, &icr)) {
         return 0;
     }
-    c->asleep = icr & 1;
+    c->asleep = icr & 1 ? 1 + (icr >> 4 & 1) : 0;
     return 1;
 }
 

@@ -629,7 +629,8 @@ writes 0x001F, which stops the clock generator, too, and after waking waits
 0x1965 turns for the clock. In the emulator, with a network, it goes there once,
 0.2 s long during the start, and then only idles, some 8000 times a second. [HYP] The
 phone above was in its offline profile, so its DSP had nothing to stay awake for.
-The emulator does not stop the DPLL then.
+The emulator's registers read as in the table then; what is written to the DSP's
+memory during the sleep it still keeps.
 
 The other words, awake: +120004 `0x0001367F`, +120008 `0x0101367F`, +12000C
 `0x0001267F`, +120010 to +12001C `0x2A118480`, +120024 1, +120028 and +12002C
