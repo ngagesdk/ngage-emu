@@ -74,7 +74,7 @@ static int tch_burst(NgAir *a, u8 b[NG_GSM_BURST], u64 frame)
     if (n != a->tch_n) {
         u8 blk[NG_GSM_BLOCK];
         int next = n == a->tch_n + 1u;
-        memcpy(a->tch[0], a->tch[4], sizeof a->tch / 2);
+        memcpy(a->tch, a->tch + 4, sizeof a->tch / 2);
         a->tch_on[0] = next ? a->tch_on[1] : 0;
         a->tch_on[1] = 0;
         a->tch_n = n;
