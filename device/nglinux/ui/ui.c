@@ -443,6 +443,11 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             *at = *at ? *at - 1 : l->n - 1;
         } else if (key == KEY_DOWN) {
             *at = *at + 1 < l->n ? *at + 1 : 0;
+        } else if (key == KEY_LEFT) { /* a page */
+            *at = *at > ROWS ? *at - ROWS : 0;
+        } else if (key == KEY_RIGHT) {
+            *at = *at + ROWS < l->n ? *at + ROWS : l->n ? l->n - 1
+                                                        : 0;
         } else if (key == NG_CLEAR && clear_ends) {
             return -3;
         } else if (key == KEY_SEND && list_calls && l->n) {
