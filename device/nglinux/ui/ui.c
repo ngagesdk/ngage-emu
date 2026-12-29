@@ -351,6 +351,9 @@ static int is_back(int key)
     return key == NG_RSOFT || key == NG_CLEAR || key == KEY_END;
 }
 
+/* Where digits are typed C only deletes them, also when it is held for too long. */
+static int leaves_number(int key) { return is_back(key) && key != NG_CLEAR; }
+
 static int is_ok(int key)
 {
     return key == NG_LSOFT || key == NG_OK || key == KEY_5;
@@ -700,13 +703,15 @@ static char digit(int key)
                                                                                         : 0;
 }
 
-static void place_call(const char *number)
+/* 0 if there was none. */
+static int place_call(const char *number)
 {
     if (!registered() || ph_dial(number)) {
         message("Phone", "No call is possible now: there is no network.");
-    } else {
-        call_screen();
+        return 0;
     }
+    call_screen();
+    return 1;
 }
 
 /* Lets one be chosen from the contacts; NULL if none was. */
@@ -730,7 +735,7 @@ static void dial(char first)
     for (;;) {
         int n = (int)strlen(number), key;
 
-        frame("Phone", n ? "Call" : "", n ? "Clear" : "Back");
+        frame("Phone", n ? "Call" : "", "Back");
         ng_text_mid(&ng_small, 0, 28, NG_W, NG_DIM, registered() ? (ph.network[0] ? ph.network : "Network") : "No network yet");
         if (registered() && ph.signal >= 0) {
             snprintf(t, sizeof t, "Signal %d %% (%d dBm)", ph.signal, ph.dbm);
@@ -750,16 +755,18 @@ static void dial(char first)
             number[n] = digit(key);
             number[n + 1] = 0;
         } else if ((key == KEY_SEND || key == NG_LSOFT || key == NG_OK) && n) {
-            place_call(number);
+            if (place_call(number)) {
+                number[0] = 0;
+            }
         } else if ((key == KEY_UP || key == KEY_DOWN) && contacts.n) {
             const Contact *c = pick_contact();
 
             if (c) {
                 strlcpy(number, c->number, sizeof number);
             }
-        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+        } else if (n && key == NG_CLEAR) {
             number[n - 1] = 0;
-        } else if (is_back(key)) {
+        } else if (leaves_number(key)) {
             return;
         }
     }
@@ -778,7 +785,7 @@ static int ask_code(const char *title, const char *line, char *code, int min)
 
         memset(stars, '*', sizeof stars);
         stars[n] = 0;
-        frame(title, n >= min ? "OK" : "", n ? "Clear" : "Later");
+        frame(title, n >= min ? "OK" : "", "Later");
         ng_icon((NG_W - 24) / 2, 34, ng_icon_lock, NG_ACCENT);
         ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
         ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, stars);
@@ -790,9 +797,9 @@ static int ask_code(const char *title, const char *line, char *code, int min)
         } else if ((key == NG_LSOFT || key == NG_OK) && n >= min) {
             code[n] = 0;
             return 1;
-        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+        } else if (n && key == NG_CLEAR) {
             n--;
-        } else if (is_back(key)) {
+        } else if (leaves_number(key)) {
             return 0;
         }
     }
@@ -910,7 +917,7 @@ static int ask_number(char *to, const char *title, const char *ok, int from_cont
     for (;;) {
         int n = (int)strlen(to), key;
 
-        frame(title, n ? ok : "", n ? "Clear" : "Back");
+        frame(title, n ? ok : "", "Back");
         ng_rect(6, 84, NG_W - 12, 24, NG_PANEL);
         ng_text_mid(&ng_large, 8, 88, NG_W - 16, NG_TEXT, to);
         ng_text_mid(&ng_small, 0, 130, NG_W, NG_DIM, "** for +");
@@ -935,9 +942,9 @@ static int ask_number(char *to, const char *title, const char *ok, int from_cont
             to[n + 1] = 0;
         } else if ((key == NG_LSOFT || key == NG_OK || key == KEY_SEND) && n) {
             return 1;
-        } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
+        } else if (n && key == NG_CLEAR) {
             to[n - 1] = 0;
-        } else if (is_back(key)) {
+        } else if (leaves_number(key)) {
             return 0;
         }
     }

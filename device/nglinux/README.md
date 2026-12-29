@@ -38,7 +38,8 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 
 ## The user interface
 
-The rocker moves, select or 5 opens, the right softkey or C goes back; in lists
+The rocker moves, select or 5 opens, the right softkey or C goes back (where a
+number is typed, C deletes its last digit and does not go back); in lists
 the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
 Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
