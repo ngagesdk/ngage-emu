@@ -606,6 +606,12 @@ What games count on [EMU, unless noted]:
   init waits for the two programs that it keeps running itself, without a process
   for each. With that its story mode runs beside the telephone [EMU: up to the
   first drive, 2026-12-29].
+  Pathway to Glory asks the HAL: with 6488 KB free it ends, with 6534 KB it goes
+  on. Beside the telephone there were 6348 KB. `CONFIG_MEM_ALLOC_PROFILING` showed
+  some 500 KB that Linux sets aside at its start and nothing here needs: DMA
+  memory for allocations that cannot wait, transfers for iomap file systems, and
+  64 requests for the card, which gets 4 now (tools/edit.py). The game then finds
+  6952 KB, and its first mission starts beside the telephone, too [EMU].
 - **The memory before a picture.** FIFA 2005 sometimes draws one line above its
   picture. On Symbian other programs' pictures are there.
 - **`MOVS PC` in user mode**, where there is no saved status to restore: Tony

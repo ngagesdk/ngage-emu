@@ -37,6 +37,12 @@ edit(sys.argv[1] + "/include/uapi/linux/vt.h", [("#define MAX_NR_CONSOLES	63	", 
 edit(sys.argv[1] + "/mm/page_alloc.c", [("static int percpu_pagelist_high_fraction;\n", "static int percpu_pagelist_high_fraction = 128; /* NGAGE */\n"),
       # What programs cannot have: 440 KB otherwise. This is the least that Linux takes.
       ("	new_min_free_kbytes = int_sqrt(lowmem_kbytes * 16);\n", "	new_min_free_kbytes = 128; /* NGAGE */\n")])
+# What Linux sets aside at its start for many transfers at once: 256 KB of DMA memory
+# for allocations that cannot wait (no driver here makes any), 192 KB for block
+# transfers of file systems that are not here, and 64 requests for the card, 72 KB
+edit(sys.argv[1] + "/arch/arm/mm/dma-mapping.c", [("#define DEFAULT_DMA_COHERENT_POOL_SIZE	SZ_256K\n", "#define DEFAULT_DMA_COHERENT_POOL_SIZE	SZ_16K /* NGAGE */\n")])
+edit(sys.argv[1] + "/fs/iomap/ioend.c", [("const unsigned int nr_mempool_entries = 4 * (PAGE_SIZE / SECTOR_SIZE);", "const unsigned int nr_mempool_entries = 1; /* NGAGE */")])
+edit(sys.argv[1] + "/drivers/mmc/core/queue.c", [("#define MMC_QUEUE_DEPTH 64\n", "#define MMC_QUEUE_DEPTH 4 /* NGAGE */\n")])
 # Room for twice as many lines as the log holds: 24 KB
 edit(sys.argv[1] + "/kernel/printk/printk.c", [("#define PRB_AVGBITS 5	", "#define PRB_AVGBITS 6	")])
 t = sys.argv[1] + "/arch/arm/"
