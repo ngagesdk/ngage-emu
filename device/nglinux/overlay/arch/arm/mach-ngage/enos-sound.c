@@ -23,25 +23,25 @@
 
 #include "enos.h"
 
-#define AUDIO		5	/* channels */
-#define STREAM		20
-#define BLOCK		(1024 * 2)	/* bytes the DSP gets at a time, 64 ms */
-#define ANSWER		msecs_to_jiffies(1000)
+#define AUDIO  5 /* channels */
+#define STREAM 20
+#define BLOCK  (1024 * 2) /* bytes the DSP gets at a time, 64 ms */
+#define ANSWER msecs_to_jiffies(1000)
 
 /* The second byte of the DSP's messages; its answers are one higher */
-#define OPEN		0x20
-#define START		0x23
-#define WANTED		0x26
-#define FILLED		0x27
-#define CLOSE		0x2a
+#define OPEN   0x20
+#define START  0x23
+#define WANTED 0x26
+#define FILLED 0x27
+#define CLOSE  0x2a
 
 /* Two buffers, as long as Symbian's. The DSP says which one it wants next; the
  * samples go to its start. The DSP sees the
  * memory from 0x0a060000, where its own ends, to 0x0a3fffff. The kernel's
  * variables are in between; Symbian has its buffer at 0x0a061000. */
-#define SIZE		(5600 * 2)
-#define DSP_SEES	0x0a060000
-#define DSP_SEES_END	0x0a400000
+#define SIZE         (5600 * 2)
+#define DSP_SEES     0x0a060000
+#define DSP_SEES_END 0x0a400000
 static u8 buffer[2][SIZE] __aligned(32);
 static DEFINE_KFIFO(queue, u8, 16384);
 static DEFINE_MUTEX(lock);
@@ -63,10 +63,10 @@ static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n
  * closes it. Symbian opens 1 at its start, whose number its wishes for a ring
  * tone's volumes have (0x14, 0x19 takes one back), and 0x0c for each sound.
  */
-#define MINE	1	/* transactions: the answer has the same number */
-#define ONE	2
+#define MINE 1 /* transactions: the answer has the same number */
+#define ONE  2
 
-static u8 mine, one;	/* what ENOS gave, 0: nothing yet */
+static u8 mine, one; /* what ENOS gave, 0: nothing yet */
 
 static void sound_path(const u8 *text, u32 n)
 {
@@ -142,7 +142,7 @@ void enos_sound_message(const u8 *m, u32 n)
 		stopped = true;
 		wake_up(&changed);
 		break;
-	case OPEN + 2:		/* the DSP wants the stream closed */
+	case OPEN + 2:  /* the DSP wants the stream closed */
 	case START + 2:
 		closed = true;
 		wake_up(&changed);
@@ -158,7 +158,7 @@ static int sound_begin(void)
 	u8 volume2[] = { 0, 0x14, 0, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
 	u32 at = __pa(buffer[0]), next = __pa(buffer[1]);
 	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
-		at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
+		      at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
 
 	wanted = closed = false;
 	memset(buffer, 0, sizeof(buffer)); /* the first one is played before it is asked for */
@@ -194,7 +194,8 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 
 	while (done < n) {
 		mutex_lock(&lock);
-		r = !opened ? sound_begin() : closed ? -EPIPE : 0;
+		r = !opened ? sound_begin() : closed ? -EPIPE
+		                                     : 0;
 		if (!r)
 			r = kfifo_from_user(&queue, from + done, n - done, &copied);
 		mutex_unlock(&lock);
@@ -241,7 +242,7 @@ static int sound_release(struct inode *i, struct file *f)
 		/* Until the DSP asks for more than there is */
 		while (!closed && !(wanted && kfifo_is_empty(&queue)) &&
 		       wait_event_interruptible_timeout(changed,
-				closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
+		                                        closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
 			;
 	}
 	cancel_work_sync(&start_work);

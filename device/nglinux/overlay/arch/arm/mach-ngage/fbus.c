@@ -12,21 +12,21 @@
 #include <linux/serial_core.h>
 #include <linux/tty_flip.h>
 
-#define TX		0x00	/* first byte in bits 8-15 */
-#define RX		0x02	/* bits 8-15 */
-#define STATUS		0x04
-#define TX_FREE		BIT(8)
+#define TX      0x00 /* first byte in bits 8-15 */
+#define RX      0x02 /* bits 8-15 */
+#define STATUS  0x04
+#define TX_FREE BIT(8)
 
 /* Interrupt group 1 */
-#define DISABLE		0x00	/* write ones */
-#define ENABLE		0x02	/* write ones */
-#define RX_EVENT	BIT(0)
-#define TX_EVENT	BIT(1)
+#define DISABLE  0x00 /* write ones */
+#define ENABLE   0x02 /* write ones */
+#define RX_EVENT BIT(0)
+#define TX_EVENT BIT(1)
 
 struct fbus {
 	struct uart_port port;
 	void __iomem *groups;
-	void __iomem *pending;	/* write ones to clear */
+	void __iomem *pending; /* write ones to clear */
 };
 
 static struct fbus fbus;
@@ -200,17 +200,17 @@ static void fbus_config_port(struct uart_port *port, int flags)
 }
 
 static const struct uart_ops fbus_ops = {
-	.tx_empty	= fbus_tx_empty,
-	.set_mctrl	= fbus_set_mctrl,
-	.get_mctrl	= fbus_get_mctrl,
-	.stop_tx	= fbus_stop_tx,
-	.start_tx	= fbus_start_tx,
-	.stop_rx	= fbus_stop_rx,
-	.startup	= fbus_startup,
-	.shutdown	= fbus_shutdown,
-	.set_termios	= fbus_set_termios,
-	.type		= fbus_type,
-	.config_port	= fbus_config_port,
+	.tx_empty = fbus_tx_empty,
+	.set_mctrl = fbus_set_mctrl,
+	.get_mctrl = fbus_get_mctrl,
+	.stop_tx = fbus_stop_tx,
+	.start_tx = fbus_start_tx,
+	.stop_rx = fbus_stop_rx,
+	.startup = fbus_startup,
+	.shutdown = fbus_shutdown,
+	.set_termios = fbus_set_termios,
+	.type = fbus_type,
+	.config_port = fbus_config_port,
 };
 
 static void fbus_console_write(struct console *co, const char *s, unsigned int n)
@@ -236,21 +236,21 @@ static int fbus_console_setup(struct console *co, char *options)
 static struct uart_driver fbus_driver;
 
 static struct console fbus_console = {
-	.name	= "ttyNG",
-	.write	= fbus_console_write,
-	.device	= uart_console_device,
-	.setup	= fbus_console_setup,
-	.flags	= CON_PRINTBUFFER,
-	.index	= -1,
-	.data	= &fbus_driver,
+	.name = "ttyNG",
+	.write = fbus_console_write,
+	.device = uart_console_device,
+	.setup = fbus_console_setup,
+	.flags = CON_PRINTBUFFER,
+	.index = -1,
+	.data = &fbus_driver,
 };
 
 static struct uart_driver fbus_driver = {
-	.owner		= THIS_MODULE,
-	.driver_name	= "fbus",
-	.dev_name	= "ttyNG",
-	.nr		= 1,
-	.cons		= &fbus_console,
+	.owner = THIS_MODULE,
+	.driver_name = "fbus",
+	.dev_name = "ttyNG",
+	.nr = 1,
+	.cons = &fbus_console,
 };
 
 static void fbus_early_write(struct console *co, const char *s, unsigned int n)
@@ -306,7 +306,7 @@ static int fbus_probe(struct platform_device *pdev)
 
 static const struct of_device_id fbus_match[] = {
 	{ .compatible = "nokia,upp-wd2-fbus" },
-	{ }
+	{}
 };
 
 static struct platform_driver fbus_platform = {

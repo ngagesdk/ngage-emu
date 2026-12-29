@@ -15,22 +15,22 @@
 #include "enos.h"
 #include "notes.h"
 
-#define BANKS		3
-#define GROUPS		25	/* interrupt groups 2 to 6: ENOS has some, Linux others */
-#define BANK(n)		((n) * 0x40)
-#define FIQ		0xc0
-#define ENABLE		0x08	/* write ones */
-#define DISABLE		0x0c	/* write ones */
-#define FIRST		0x14	/* the first pending enabled source + 1, or 0 */
+#define BANKS   3
+#define GROUPS  25 /* interrupt groups 2 to 6: ENOS has some, Linux others */
+#define BANK(n) ((n) * 0x40)
+#define FIQ     0xc0
+#define ENABLE  0x08 /* write ones */
+#define DISABLE 0x0c /* write ones */
+#define FIRST   0x14 /* the first pending enabled source + 1, or 0 */
 
 /*
  * The second level: groups 0 and 1 are source 26, groups 2 to 6 source 25. An
  * event that nobody handles keeps its source pending.
  */
-#define EVENTS		0x0c150000
-#define EVENTS_OFF(g)	(0x08 + (g) * 4)	/* write ones */
+#define EVENTS            0x0c150000
+#define EVENTS_OFF(g)     (0x08 + (g) * 4) /* write ones */
 #define EVENTS_PENDING(g) ((g) < 2 ? 0xb8 + (g) * 2 : 0xfc + (g) * 2)
-#define EVENT_GROUPS	7
+#define EVENT_GROUPS      7
 
 static void __iomem *intc, *events;
 static struct irq_domain *intc_domain;
@@ -46,9 +46,9 @@ static void intc_unmask(struct irq_data *d)
 }
 
 static struct irq_chip intc_chip = {
-	.name		= "upp-wd2",
-	.irq_mask	= intc_mask,
-	.irq_unmask	= intc_unmask,
+	.name = "upp-wd2",
+	.irq_mask = intc_mask,
+	.irq_unmask = intc_unmask,
 };
 
 static int intc_map(struct irq_domain *d, unsigned int virq, irq_hw_number_t hw)
@@ -66,8 +66,8 @@ static int intc_map(struct irq_domain *d, unsigned int virq, irq_hw_number_t hw)
 }
 
 static const struct irq_domain_ops intc_ops = {
-	.map	= intc_map,
-	.xlate	= irq_domain_xlate_onecell,
+	.map = intc_map,
+	.xlate = irq_domain_xlate_onecell,
 };
 
 /*
@@ -75,9 +75,9 @@ static const struct irq_domain_ops intc_ops = {
  * has a handler for it. After Symbian the event can be there already, and
  * nobody would ever clear it. The phone does without that bus.
  */
-#define MBUS_ROUNDS	1000
-#define MBUS		1	/* in group 0 */
-#define MBUS_REG(n)	(0x21c + (n) * 2)
+#define MBUS_ROUNDS 1000
+#define MBUS        1 /* in group 0 */
+#define MBUS_REG(n) (0x21c + (n) * 2)
 
 static void mbus_off(void)
 {
@@ -88,22 +88,22 @@ static void mbus_off(void)
 	writew(MBUS, events + EVENTS_OFF(0));
 	if (!told)
 		pr_warn("irq: MBUS off, %04x %04x %04x\n", readw(events + MBUS_REG(0)),
-			readw(events + MBUS_REG(1)), readw(events + MBUS_REG(2)));
+		        readw(events + MBUS_REG(1)), readw(events + MBUS_REG(2)));
 	told = true;
 }
 
 /* Better a restart that says why than a phone that stands still. */
-#define ROUNDS		20000
+#define ROUNDS 20000
 static void intc_stuck(u32 source)
 {
 	int g = source == GROUPS ? 2 : 0, last = source == GROUPS ? EVENT_GROUPS : 2, n;
 	char text[64];
 
 	n = scnprintf(text, sizeof(text), "irq %u", source);
-	if (source == GROUPS || source == GROUPS + 1)	/* what is pending of what is on */
+	if (source == GROUPS || source == GROUPS + 1) /* what is pending of what is on */
 		for (; g < last; g++)
 			n += scnprintf(text + n, sizeof(text) - n, " %x/%x",
-				       readw(events + EVENTS_PENDING(g)), readw(events + EVENTS_OFF(g) + 2));
+			               readw(events + EVENTS_PENDING(g)), readw(events + EVENTS_OFF(g) + 2));
 	panic("%s", text);
 }
 

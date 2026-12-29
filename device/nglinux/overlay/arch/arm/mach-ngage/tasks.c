@@ -14,14 +14,14 @@
 
 struct ngage_tasks {
 	char magic[12];
-	const void *self;	/* where it was made for: no copy of it */
+	const void *self; /* where it was made for: no copy of it */
 	u32 version;
 	const void *init_task, *current_task, *switch_to;
 	/* offsets in task_struct */
 	u32 tasks, thread_node, signal, mm, pid, tgid, comm, state, exit_state;
 	u32 prio, flags;
-	u32 thread_head;	/* in signal_struct */
-	u32 rss[3];		/* in mm_struct: pages, low word */
+	u32 thread_head; /* in signal_struct */
+	u32 rss[3];  /* in mm_struct: pages, low word */
 	u32 page_size;
 };
 
@@ -31,7 +31,7 @@ static const struct ngage_tasks ngage_tasks __used __aligned(64) = {
 	.version = 1,
 	.init_task = &init_task,
 	.current_task = &__current,
-	.switch_to = __switch_to,	/* r2: the next task */
+	.switch_to = __switch_to, /* r2: the next task */
 	.tasks = offsetof(struct task_struct, tasks),
 	.thread_node = offsetof(struct task_struct, thread_node),
 	.signal = offsetof(struct task_struct, signal),

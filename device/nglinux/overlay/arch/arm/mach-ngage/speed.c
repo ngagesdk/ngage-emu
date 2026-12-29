@@ -13,16 +13,16 @@
 #include <linux/moduleparam.h>
 #include "notes.h"
 
-#define DPLL		0x0c149000
-#define DPLL_LOCKED	0x0001
-#define CLOCK		0x0c120014	/* 1s set bits, at +4 they clear them */
-#define CLOCK_DIVIDER	0x000f8000	/* less one */
+#define DPLL          0x0c149000
+#define DPLL_LOCKED   0x0001
+#define CLOCK         0x0c120014 /* 1s set bits, at +4 they clear them */
+#define CLOCK_DIVIDER 0x000f8000 /* less one */
 
 static const struct {
 	unsigned int mhz, khz;
 	u16 dpll;
 	u32 divider;
-	u32 bus;		/* Hz */
+	u32 bus;  /* Hz */
 } speeds[] = {
 	{ 104, 104000, 0x2210, 3 << 15, 26000000 },
 	{ 123, 123500, 0x29f0, 4 << 15, 24700000 },

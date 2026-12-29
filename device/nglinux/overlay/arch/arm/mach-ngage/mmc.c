@@ -17,49 +17,49 @@
 #include <linux/scatterlist.h>
 #include <linux/workqueue.h>
 
-#define CONTROL		0x04
-#define START		BIT(0)
-#define ABORT		BIT(1)
-#define KIND(k)		((k) << 2)
-#define NO_CRC		BIT(6)
-#define LENGTH		0x08
-#define STATUS		0x18
-#define CRC_WRONG	BIT(1)
-#define DATA_BUSY	BIT(2)
-#define COMMAND_BUSY	BIT(3)
-#define NO_ANSWER	BIT(6)
-#define ANSWER		BIT(8)
-#define COMMAND_WRONG	BIT(9)
-#define DATA_WRONG	(BIT(0) | BIT(5) | BIT(7) | BIT(10))
-#define COMMAND		0x1c
-#define ARGUMENT	0x20	/* reads as the answer */
-#define DATA		0x24
+#define CONTROL       0x04
+#define START         BIT(0)
+#define ABORT         BIT(1)
+#define KIND(k)       ((k) << 2)
+#define NO_CRC        BIT(6)
+#define LENGTH        0x08
+#define STATUS        0x18
+#define CRC_WRONG     BIT(1)
+#define DATA_BUSY     BIT(2)
+#define COMMAND_BUSY  BIT(3)
+#define NO_ANSWER     BIT(6)
+#define ANSWER        BIT(8)
+#define COMMAND_WRONG BIT(9)
+#define DATA_WRONG    (BIT(0) | BIT(5) | BIT(7) | BIT(10))
+#define COMMAND       0x1c
+#define ARGUMENT      0x20 /* reads as the answer */
+#define DATA          0x24
 
 /* Kinds of command */
-#define NOTHING		0
-#define R1		1
-#define R3		2
-#define R2		3
-#define R1B		4
-#define WRITE_BLOCK	5	/* + 1: the next block, + 2: the last one, then CMD12 */
-#define READ_BLOCK	8	/* the same */
+#define NOTHING     0
+#define R1          1
+#define R3          2
+#define R2          3
+#define R1B         4
+#define WRITE_BLOCK 5 /* + 1: the next block, + 2: the last one, then CMD12 */
+#define READ_BLOCK  8 /* the same */
 
-#define CLOCK_SET	0x00
-#define CLOCK_CLEAR	0x04
-#define CLOCK_BITS	0x780	/* bit 10 has to stay set */
-#define CLOCK_DATA	0x480	/* 26 MHz / 3 */
-#define CLOCK_IDENTIFY	0x580	/* 26 MHz / 144 */
+#define CLOCK_SET      0x00
+#define CLOCK_CLEAR    0x04
+#define CLOCK_BITS     0x780 /* bit 10 has to stay set */
+#define CLOCK_DATA     0x480 /* 26 MHz / 3 */
+#define CLOCK_IDENTIFY 0x580 /* 26 MHz / 144 */
 
-#define DMA_SET		0x04	/* four bits a channel */
-#define DMA_CLEAR	0x08
-#define DMA_CHANNEL	5
+#define DMA_SET     0x04 /* four bits a channel */
+#define DMA_CLEAR   0x08
+#define DMA_CHANNEL 5
 
 /* Of an answer: the card does not do it */
-#define REFUSED		(R1_OUT_OF_RANGE | R1_ADDRESS_ERROR | R1_BLOCK_LEN_ERROR | \
-			 R1_WP_VIOLATION | R1_ILLEGAL_COMMAND | R1_ERROR)
+#define REFUSED (R1_OUT_OF_RANGE | R1_ADDRESS_ERROR | R1_BLOCK_LEN_ERROR | \
+	         R1_WP_VIOLATION | R1_ILLEGAL_COMMAND | R1_ERROR)
 
-#define BLOCK		512
-#define BLOCKS		8	/* in one transfer */
+#define BLOCK  512
+#define BLOCKS 8 /* in one transfer */
 
 struct card {
 	struct device *dev;
@@ -82,7 +82,7 @@ static void card_put(struct card *c, u32 reg, u32 v)
 static int card_wait(struct card *c, u32 mask, u32 want, u32 *status, u32 us)
 {
 	return readl_poll_timeout(c->regs + STATUS, *status,
-				  (*status & mask) == want || (*status & NO_ANSWER), 20, us);
+	                          (*status & mask) == want || (*status & NO_ANSWER), 20, us);
 }
 
 static void card_start(struct card *c, u32 kind)
@@ -161,8 +161,9 @@ static int card_data(struct card *c, struct mmc_request *mrq)
 			card_put(c, ARGUMENT, 0);
 			card_put(c, LENGTH, BLOCK);
 		}
-		card_start(c, kind + (last ? 2 : i ? 1 : 0));
-		writel(2, c->dma + 0x08);	/* go */
+		card_start(c, kind + (last ? 2 : i ? 1
+		                                   : 0));
+		writel(2, c->dma + 0x08); /* go */
 		if (!i) {
 			r = card_answer(c, mrq->cmd, R1);
 			if (r) {
@@ -271,15 +272,15 @@ static void card_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
 }
 
 static const struct mmc_host_ops card_ops = {
-	.request	= card_request,
-	.set_ios	= card_set_ios,
+	.request = card_request,
+	.set_ios = card_set_ios,
 };
 
 /* The card's supply, GENIO 12 */
-#define PINS		0x0c150200
-#define PINS_SET	0x02	/* write ones */
-#define PINS_OUTPUT	0x0e
-#define CARD_SUPPLY	BIT(12)
+#define PINS        0x0c150200
+#define PINS_SET    0x02 /* write ones */
+#define PINS_OUTPUT 0x0e
+#define CARD_SUPPLY BIT(12)
 
 static int card_probe(struct platform_device *pdev)
 {
@@ -297,7 +298,7 @@ static int card_probe(struct platform_device *pdev)
 	c->regs = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(c->regs))
 		return PTR_ERR(c->regs);
-	c->port = 0x10000000 | (res->start & 0xffffff) | DATA;	/* as the DMA controller sees it */
+	c->port = 0x10000000 | (res->start & 0xffffff) | DATA; /* as the DMA controller sees it */
 	c->clock = devm_platform_ioremap_resource(pdev, 1);
 	if (IS_ERR(c->clock))
 		return PTR_ERR(c->clock);
@@ -325,7 +326,7 @@ static int card_probe(struct platform_device *pdev)
 	mmc->f_min = 26000000 / 144;
 	mmc->f_max = 26000000 / 3;
 	mmc->ocr_avail = MMC_VDD_27_28 | MMC_VDD_28_29 | MMC_VDD_29_30 | MMC_VDD_30_31;
-	mmc->caps = MMC_CAP_NONREMOVABLE;	/* it is under the battery */
+	mmc->caps = MMC_CAP_NONREMOVABLE; /* it is under the battery */
 	mmc->caps2 = MMC_CAP2_NO_SDIO | MMC_CAP2_NO_SD;
 	mmc->max_blk_size = BLOCK;
 	mmc->max_blk_count = BLOCKS;
@@ -337,7 +338,7 @@ static int card_probe(struct platform_device *pdev)
 
 static const struct of_device_id card_match[] = {
 	{ .compatible = "nokia,upp-wd2-mmc" },
-	{ }
+	{}
 };
 
 static struct platform_driver card_driver = {

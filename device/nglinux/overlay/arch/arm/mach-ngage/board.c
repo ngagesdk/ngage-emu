@@ -10,9 +10,9 @@ static const char *const ngage_compat[] __initconst = {
 };
 
 DT_MACHINE_START(NGAGE, "Nokia N-Gage")
-	.dt_compat	= ngage_compat,
+	.dt_compat = ngage_compat,
 #ifdef CONFIG_NGAGE_ENOS
-	.map_io		= enos_map_io,
-	.reserve	= enos_reserve,
+       .map_io = enos_map_io,
+       .reserve = enos_reserve,
 #endif
-MACHINE_END
+       MACHINE_END

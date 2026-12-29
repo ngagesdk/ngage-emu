@@ -19,8 +19,8 @@
 #include <asm/pgalloc.h>
 #include <asm/tlbflush.h>
 
-#define VARS	0x80200000
-#define PAGES	6		/* 5 there, the last one 1 MB further */
+#define VARS  0x80200000
+#define PAGES 6  /* 5 there, the last one 1 MB further */
 
 struct vars {
 	struct page *page[PAGES];

@@ -33,49 +33,49 @@
 
 #include "notes.h"
 
-#define CHIP		(5 << 5)
-#define R_DATA		(CHIP | 0)	/* high byte first */
-#define R_LENGTH	(CHIP | 1)	/* of the module's message */
-#define R_STATUS	(CHIP | 6)	/* written: 0 holds it in reset, 1 lets it go,
+#define CHIP      (5 << 5)
+#define R_DATA    (CHIP | 0) /* high byte first */
+#define R_LENGTH  (CHIP | 1) /* of the module's message */
+#define R_STATUS  (CHIP | 6) /* written: 0 holds it in reset, 1 lets it go,
 					   0 and then 2 wake it */
-#define S_AWAKE		BIT(2)
-#define S_UP		(S_AWAKE | BIT(3))
-#define S_MESSAGE	BIT(4)
-#define S_TIRED		BIT(5)		/* it is going to sleep */
-#define S_HEADER	BIT(6)
-#define S_RESET		BIT(7)		/* the reset is over */
-#define S_WAKING	BIT(8)
-#define EVENTS		(S_MESSAGE | S_HEADER | S_RESET)
-#define R_HEADER	(CHIP | 8)
-#define H_TYPE		0xc000
-#define H_GO		0x0000
-#define H_GOT		0x4000
-#define H_ASK		0x8000
-#define H_SENT		0xc000
-#define R_REASON	(CHIP | 9)
-#define R_WAKE		(CHIP | 10)
-#define WAKE		0x8000
+#define S_AWAKE   BIT(2)
+#define S_UP      (S_AWAKE | BIT(3))
+#define S_MESSAGE BIT(4)
+#define S_TIRED   BIT(5)  /* it is going to sleep */
+#define S_HEADER  BIT(6)
+#define S_RESET   BIT(7)  /* the reset is over */
+#define S_WAKING  BIT(8)
+#define EVENTS    (S_MESSAGE | S_HEADER | S_RESET)
+#define R_HEADER  (CHIP | 8)
+#define H_TYPE    0xc000
+#define H_GO      0x0000
+#define H_GOT     0x4000
+#define H_ASK     0x8000
+#define H_SENT    0xc000
+#define R_REASON  (CHIP | 9)
+#define R_WAKE    (CHIP | 10)
+#define WAKE      0x8000
 
 /* Interrupt group 3, shared with the rocker */
-#define G_DISABLE	0x00
-#define G_ENABLE	0x02
-#define EVENT		BIT(4)
+#define G_DISABLE 0x00
+#define G_ENABLE  0x02
+#define EVENT     BIT(4)
 
-#define MAX_MESSAGE	2048
-#define MAX_SEND	520
-#define MAX_PACKETS	2		/* it says 4, but with 4 on their way it fell silent */
+#define MAX_MESSAGE 2048
+#define MAX_SEND    520
+#define MAX_PACKETS 2  /* it says 4, but with 4 on their way it fell silent */
 
 struct bt {
 	struct hci_dev *hdev;
 	void __iomem *enables, *pending;
 	struct completion awake;
 	struct sk_buff_head queue;
-	struct sk_buff *sending;	/* asked for, not yet confirmed */
+	struct sk_buff *sending; /* asked for, not yet confirmed */
 	bool ready;
-	bool at_once;			/* does not answer H_ASK */
-	bool sleeps;			/* it has said that it does */
-	u16 seen;			/* events read outside of the interrupt */
-	struct mutex lock;		/* all from here up, and the module */
+	bool at_once;   /* does not answer H_ASK */
+	bool sleeps;   /* it has said that it does */
+	u16 seen;   /* events read outside of the interrupt */
+	struct mutex lock;  /* all from here up, and the module */
 	u8 message[MAX_MESSAGE];
 };
 
@@ -129,7 +129,7 @@ static void bt_next(struct bt *b)
 
 static void bt_header(struct bt *b, u16 header)
 {
-	if (!b->ready) {		/* the answer to the waking */
+	if (!b->ready) {  /* the answer to the waking */
 		b->ready = true;
 		b->at_once = (header & H_TYPE) == H_GO && (header & ~H_TYPE) >= MAX_SEND;
 		complete(&b->awake);
@@ -343,7 +343,7 @@ static int bt_probe(struct platform_device *pdev)
 
 	writew(EVENT, b->enables + G_DISABLE);
 	err = devm_request_threaded_irq(&pdev->dev, irq, bt_irq, bt_thread, IRQF_SHARED,
-					"bluetooth", b);
+	                                "bluetooth", b);
 	if (!err)
 		err = hci_register_dev(hdev);
 	if (err < 0)
@@ -353,7 +353,7 @@ static int bt_probe(struct platform_device *pdev)
 
 static const struct of_device_id bt_match[] = {
 	{ .compatible = "nokia,ngage-bluetooth" },
-	{ }
+	{}
 };
 
 static struct platform_driver bt_driver = {

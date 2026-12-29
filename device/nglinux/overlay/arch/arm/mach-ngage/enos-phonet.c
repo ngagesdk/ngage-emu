@@ -26,27 +26,27 @@
 #include "enos.h"
 
 /* Exports of firmware V4.03 */
-#define ENOS_RECEIVE	((void (*)(struct handle *, u32, void *, void *))0x514a1654)
-#define ENOS_SEND	((int (*)(struct handle *, u32, const u32 *))0x514a1554)
-#define ENOS_REGISTER	((void (*)(struct client *, u32))0x514a0a50)
-#define ENOS_OPEN	((void (*)(struct handle *, u32))0x514a13cc)
+#define ENOS_RECEIVE  ((void (*)(struct handle *, u32, void *, void *))0x514a1654)
+#define ENOS_SEND     ((int (*)(struct handle *, u32, const u32 *))0x514a1554)
+#define ENOS_REGISTER ((void (*)(struct client *, u32))0x514a0a50)
+#define ENOS_OPEN     ((void (*)(struct handle *, u32))0x514a13cc)
 
-#define SEND_MESSAGE	4
-#define FOR_MESSAGE	0	/* what a request waits for */
-#define CHANNELS	26
-#define SOUND		20
-#define LONGEST		1024
-#define WAITING		256	/* messages, then the oldest go */
+#define SEND_MESSAGE 4
+#define FOR_MESSAGE  0 /* what a request waits for */
+#define CHANNELS     26
+#define SOUND        20
+#define LONGEST      1024
+#define WAITING      256 /* messages, then the oldest go */
 
 struct handle {
 	u8 channel;
 	void *vtable;
 };
 
-struct client {		/* the parts of Symbian's object that ENOS uses */
+struct client {  /* the parts of Symbian's object that ENOS uses */
 	u32 unused[5];
 	void *thread;
-	u32 request[4];	/* 0: none is waiting */
+	u32 request[4]; /* 0: none is waiting */
 };
 
 struct channel {
@@ -54,7 +54,7 @@ struct channel {
 	struct handle handle;
 	u8 number;
 	bool open, again;
-	u32 length;	/* ENOS writes it if a message is too long */
+	u32 length; /* ENOS writes it if a message is too long */
 	u16 got;
 	u8 data[LONGEST];
 };
@@ -99,9 +99,14 @@ int enos_thread_write(struct channel *c, void *to, const u32 *descriptor, u32 of
 	const u8 *text;
 
 	switch (descriptor[0] >> 28) {
-	case 1: text = (const u8 *)descriptor[1]; break;
-	case 2: text = (const u8 *)descriptor[2]; break;
-	default: return -1;
+	case 1:
+		text = (const u8 *)descriptor[1];
+		break;
+	case 2:
+		text = (const u8 *)descriptor[2];
+		break;
+	default:
+		return -1;
 	}
 	if (to != c->data || offset || length > LONGEST)
 		return -1;
@@ -212,7 +217,7 @@ static ssize_t phonet_write(struct file *f, const char __user *from, size_t n, l
 		kfree(data);
 		return -EINVAL;
 	}
-	memmove(data, data + 1, n - 1);	/* ENOS wants it aligned */
+	memmove(data, data + 1, n - 1); /* ENOS wants it aligned */
 	result = enos_send(channel, data, n - 1);
 	kfree(data);
 	return result ? result : n;

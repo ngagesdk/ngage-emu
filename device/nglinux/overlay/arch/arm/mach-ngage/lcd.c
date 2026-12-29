@@ -17,38 +17,38 @@
 
 #include "notes.h"
 
-#define WIDTH		176
-#define HEIGHT		208
-#define BYTES		(WIDTH * HEIGHT * 2)
+#define WIDTH  176
+#define HEIGHT 208
+#define BYTES  (WIDTH * HEIGHT * 2)
 
-#define CONFIG		0x00
-#define CONTROL		0x04
-#define IDLE		BIT(2)
-#define DATA		0x08
+#define CONFIG  0x00
+#define CONTROL 0x04
+#define IDLE    BIT(2)
+#define DATA    0x08
 
-#define FINISH		0x49200000
-#define FINISHED	BIT(30)
-#define COMMAND		0x09200000
-#define PARAMETERS	0x09240003	/* four bytes */
-#define PICTURE		0x8924d67f	/* 176 x 208 x 12 bits */
+#define FINISH     0x49200000
+#define FINISHED   BIT(30)
+#define COMMAND    0x09200000
+#define PARAMETERS 0x09240003 /* four bytes */
+#define PICTURE    0x8924d67f /* 176 x 208 x 12 bits */
 
 /* The pin functions that lead the panel's lines to this interface. Symbian
  * sets them for each picture and takes them away after it. */
-#define PINS_1		0x08
-#define PINS_1_LCD	0x0002
-#define PINS_2		0x10
-#define PINS_2_LCD	0x0050
-#define PINS_3		0x18
-#define PINS_3_LCD	0x2000
+#define PINS_1     0x08
+#define PINS_1_LCD 0x0002
+#define PINS_2     0x10
+#define PINS_2_LCD 0x0050
+#define PINS_3     0x18
+#define PINS_3_LCD 0x2000
 
-#define DMA_SET		0x04	/* four bits a channel */
-#define DMA_CLEAR	0x08
-#define DMA_CHANNEL	1
-#define DMA_REQUEST	7
+#define DMA_SET     0x04 /* four bits a channel */
+#define DMA_CLEAR   0x08
+#define DMA_CHANNEL 1
+#define DMA_REQUEST 7
 
-#define COLUMNS		0x15
-#define PAGES		0x75
-#define WRITE_MEMORY	0x5c
+#define COLUMNS      0x15
+#define PAGES        0x75
+#define WRITE_MEMORY 0x5c
 
 static void __iomem *lcd;
 static u32 pictures, timeouts;
@@ -147,12 +147,12 @@ static void lcd_update(struct fb_info *info)
 	lcd_command(WRITE_MEMORY);
 	writel(PICTURE, lcd + CONFIG);
 	if (no_dma) {
-		for (i = 0; i < BYTES / 4; i++)	/* two pixels a word, the left one low */
+		for (i = 0; i < BYTES / 4; i++) /* two pixels a word, the left one low */
 			lcd_put(picture[i]);
 	} else if (!lcd_dma()) {
 		dev_warn(info->device, "no DMA to the display\n");
 		timeouts++;
-		no_dma = true;	/* the next picture goes without */
+		no_dma = true; /* the next picture goes without */
 		schedule_delayed_work(&info->deferred_work, 1);
 	}
 	lcd_finish();
@@ -166,10 +166,10 @@ static void lcd_update(struct fb_info *info)
  * display at once then. Else, some time after the first change: that is even
  * only by chance for a game, whose pictures would take turns of one and two.
  */
-#define FBIO_NGAGE_READY	_IO('N', 1)
+#define FBIO_NGAGE_READY _IO('N', 1)
 
 static struct fb_info *display;
-static unsigned long said;	/* when the last program did */
+static unsigned long said; /* when the last program did */
 
 static void lcd_work(struct work_struct *work)
 {
@@ -196,7 +196,7 @@ static int lcd_ioctl(struct fb_info *info, unsigned int request, unsigned long v
 
 /* A program that says so gets the memory as it is, at this offset: without a
  * fault for each page of each picture. */
-#define PLAIN		(0x100000 >> PAGE_SHIFT)
+#define PLAIN (0x100000 >> PAGE_SHIFT)
 
 static int lcd_mmap(struct fb_info *info, struct vm_area_struct *vma)
 {
@@ -210,8 +210,8 @@ static int lcd_mmap(struct fb_info *info, struct vm_area_struct *vma)
 }
 
 static struct fb_deferred_io lcd_defio = {
-	.delay		= HZ / 30,
-	.deferred_io	= lcd_deferred,
+	.delay = HZ / 30,
+	.deferred_io = lcd_deferred,
 };
 
 static void lcd_damage_range(struct fb_info *info, off_t off, size_t len)
@@ -227,7 +227,7 @@ static void lcd_damage_area(struct fb_info *info, u32 x, u32 y, u32 w, u32 h)
 FB_GEN_DEFAULT_DEFERRED_SYSMEM_OPS(lcd, lcd_damage_range, lcd_damage_area)
 
 static int lcd_setcolreg(unsigned int n, unsigned int r, unsigned int g, unsigned int b,
-			 unsigned int t, struct fb_info *info)
+                         unsigned int t, struct fb_info *info)
 {
 	if (n >= 16)
 		return -EINVAL;
@@ -236,12 +236,12 @@ static int lcd_setcolreg(unsigned int n, unsigned int r, unsigned int g, unsigne
 }
 
 static const struct fb_ops lcd_ops = {
-	.owner		= THIS_MODULE,
+	.owner = THIS_MODULE,
 	__FB_DEFAULT_DEFERRED_OPS_RDWR(lcd),
 	__FB_DEFAULT_DEFERRED_OPS_DRAW(lcd),
-	.fb_mmap	= lcd_mmap,
-	.fb_setcolreg	= lcd_setcolreg,
-	.fb_ioctl	= lcd_ioctl,
+	.fb_mmap = lcd_mmap,
+	.fb_setcolreg = lcd_setcolreg,
+	.fb_ioctl = lcd_ioctl,
 };
 
 static int lcd_probe(struct platform_device *pdev)
@@ -254,7 +254,7 @@ static int lcd_probe(struct platform_device *pdev)
 	lcd = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
 	if (IS_ERR(lcd))
 		return PTR_ERR(lcd);
-	port = 0x10000000 | (res->start & 0xffffff);	/* as the DMA controller sees it */
+	port = 0x10000000 | (res->start & 0xffffff); /* as the DMA controller sees it */
 	dma = devm_platform_ioremap_resource(pdev, 2);
 	if (IS_ERR(dma))
 		return PTR_ERR(dma);
@@ -314,7 +314,7 @@ static int lcd_probe(struct platform_device *pdev)
 
 static const struct of_device_id lcd_match[] = {
 	{ .compatible = "nokia,ngage-lcd" },
-	{ }
+	{}
 };
 
 static struct platform_driver lcd_driver = {

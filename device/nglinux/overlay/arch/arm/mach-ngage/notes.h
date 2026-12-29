@@ -5,9 +5,9 @@
 #include <linux/types.h>
 
 /* Words in the on-chip RAM, which outlives a restart: see uem.c */
-#define NOTE_LCD_PICTURES	0
-#define NOTE_LCD_TIMEOUTS	1	/* the interface did not get idle */
-#define NOTE_LCD_CONTROL	2	/* the configuration, as last read */
+#define NOTE_LCD_PICTURES 0
+#define NOTE_LCD_TIMEOUTS 1 /* the interface did not get idle */
+#define NOTE_LCD_CONTROL  2 /* the configuration, as last read */
 
 void ngage_note(unsigned int n, u32 value);
 
@@ -15,7 +15,7 @@ void ngage_note(unsigned int n, u32 value);
 void ngage_light(void);
 void ngage_bus_clock(u32 hz);
 void ngage_light_again(void);
-bool ngage_power_irq(void);	/* in keypad.c, true if it was the power key */
+bool ngage_power_irq(void); /* in keypad.c, true if it was the power key */
 
 /* The serial bus, 16 bits a frame: chip in bits 5-7, register in 0-4 */
 u16 ngage_bus_read(u8 address);

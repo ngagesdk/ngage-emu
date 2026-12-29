@@ -18,46 +18,47 @@
 
 /* Ports D and E. The mode registers set what is in the low byte and clear
  * what is in the high byte. */
-#define PORT_D		0x00
-#define PORT_E		0x0c
-#define P_DATA		0x00
-#define P_DRIVE		0x02
-#define P_IRQ		0x04
-#define SET(b)		(b)
-#define CLR(b)		((b) << 8)
+#define PORT_D  0x00
+#define PORT_E  0x0c
+#define P_DATA  0x00
+#define P_DRIVE 0x02
+#define P_IRQ   0x04
+#define SET(b)  (b)
+#define CLR(b)  ((b) << 8)
 
-#define GENIO_IN	0x0a
+#define GENIO_IN 0x0a
 
-#define GPIO_CLEAR	0x10
-#define GPIO_INPUT	0x14
-#define GPIO_COLUMN	BIT(19)
+#define GPIO_CLEAR  0x10
+#define GPIO_INPUT  0x14
+#define GPIO_COLUMN BIT(19)
 
 /* Interrupt groups 2 to 6 all lead to this interrupt, Bluetooth's (bt.c) too. */
-#define FIRST_GROUP	2
-#define GROUPS		5
-#define G_DISABLE(g)	(((g) - FIRST_GROUP) * 4)
-#define G_ENABLE(g)	(((g) - FIRST_GROUP) * 4 + 2)
-#define G_PENDING(g)	(((g) - FIRST_GROUP) * 2)
-#define MATRIX_EVENT	0x04	/* group 2 */
-#define ROCKER_EVENTS	0xae	/* group 3 */
+#define FIRST_GROUP   2
+#define GROUPS        5
+#define G_DISABLE(g)  (((g) - FIRST_GROUP) * 4)
+#define G_ENABLE(g)   (((g) - FIRST_GROUP) * 4 + 2)
+#define G_PENDING(g)  (((g) - FIRST_GROUP) * 2)
+#define MATRIX_EVENT  0x04 /* group 2 */
+#define ROCKER_EVENTS 0xae /* group 3 */
 
 /* The power key, as Symbian's driver takes it (docs/HARDWARE.md) */
-#define UEM_EVENT	0x8000	/* group 2 */
-#define UEM_PENDING	0x35	/* writing a 1 clears */
-#define UEM_MASK	0x36	/* a 1 keeps quiet */
-#define UEM_MASK_A	0x26	/* the same for the UEM's other events */
-#define UEM_POWER	BIT(9)
-#define UEM_KEYS	0x3f
-#define UEM_KEY_DOWN	BIT(1)
+#define UEM_EVENT    0x8000 /* group 2 */
+#define UEM_PENDING  0x35 /* writing a 1 clears */
+#define UEM_MASK     0x36 /* a 1 keeps quiet */
+#define UEM_MASK_A   0x26 /* the same for the UEM's other events */
+#define UEM_POWER    BIT(9)
+#define UEM_KEYS     0x3f
+#define UEM_KEY_DOWN BIT(1)
 
-#define COLS		6	/* the last one is the GPIO */
-#define ROWS		6
-#define COL_PINS	0x1f
-#define ROW_PINS	0x3f
-#define ROCKERS		5
-#define KEYS		(COLS * ROWS + ROCKERS)
-#define POLL		msecs_to_jiffies(20)
+#define COLS     6 /* the last one is the GPIO */
+#define ROWS     6
+#define COL_PINS 0x1f
+#define ROW_PINS 0x3f
+#define ROCKERS  5
+#define KEYS     (COLS * ROWS + ROCKERS)
+#define POLL     msecs_to_jiffies(20)
 
+/* clang-format off */
 static const u16 codes[KEYS] = {
 	/* rows E0 to E5 of a column */
 	KEY_F1, KEY_BACKSPACE, 0, 0, 0, 0,			/* left softkey, C */
@@ -68,6 +69,7 @@ static const u16 codes[KEYS] = {
 	0, 0, KEY_LEFTSHIFT, KEY_0, KEY_SEND, KEY_END,		/* pencil */
 	KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_ENTER, KEY_LEFT,
 };
+/* clang-format on */
 static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13 };
 
 /* The key that turns the light on, alone; 0: any of them. For the keypad lock. */
@@ -79,7 +81,7 @@ struct keypad {
 	struct input_dev *input;
 	struct delayed_work work, power;
 	u64 last, reported;
-	bool waiting;	/* for the interrupt */
+	bool waiting; /* for the interrupt */
 	int enos_starts;
 };
 
@@ -137,7 +139,7 @@ static void keypad_poll(struct work_struct *work)
 	bool light = !light_key;
 	int i;
 
-	if (keys == k->last && changed) {	/* the same twice: no bouncing */
+	if (keys == k->last && changed) { /* the same twice: no bouncing */
 		for (i = 0; i < KEYS; i++)
 			if (codes[i] && changed >> i & 1) {
 				input_report_key(k->input, codes[i], keys >> i & 1);
@@ -156,7 +158,7 @@ static void keypad_poll(struct work_struct *work)
 			keys |= ~readw(k->genio + GENIO_IN) & BIT(rocker_pins[i]);
 		if (!keys)
 			return;
-		keypad_quiet(k);	/* pressed before the interrupt was on */
+		keypad_quiet(k); /* pressed before the interrupt was on */
 	}
 	schedule_delayed_work(&k->work, POLL);
 }
@@ -166,7 +168,7 @@ static void keypad_poll(struct work_struct *work)
  * goes by a copy of what it wrote last (table 0x50383574, register 0x16: number
  * 0x12).
  */
-#define MASK_COPY	((void __iomem *)0x58004744)
+#define MASK_COPY ((void __iomem *)0x58004744)
 
 static void power_quiet(bool quiet)
 {
@@ -229,7 +231,7 @@ static irqreturn_t keypad_irq(int irq, void *data)
 	struct keypad *k = data;
 
 	if (ngage_power_irq())
-		return IRQ_HANDLED;	/* and again, if there is more */
+		return IRQ_HANDLED; /* and again, if there is more */
 
 	/* The events are pending while they are off, too. */
 	if (!k->waiting ||
@@ -304,7 +306,7 @@ static int keypad_probe(struct platform_device *pdev)
 	writew(UEM_EVENT, k->enables + G_ENABLE(2));
 	power_key = k;
 	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {
-		k->enos_starts = 10;	/* seconds */
+		k->enos_starts = 10; /* seconds */
 		schedule_delayed_work(&k->power, HZ);
 	}
 	return 0;
@@ -312,7 +314,7 @@ static int keypad_probe(struct platform_device *pdev)
 
 static const struct of_device_id keypad_match[] = {
 	{ .compatible = "nokia,ngage-keypad" },
-	{ }
+	{}
 };
 
 static struct platform_driver keypad_driver = {

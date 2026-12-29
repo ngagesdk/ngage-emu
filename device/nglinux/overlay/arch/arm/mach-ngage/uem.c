@@ -37,61 +37,61 @@
 
 #include "notes.h"
 
-#define BUS_BITS	0x00	/* frame length - 1 */
-#define BUS_ADDRESS	0x02
-#define BUS_READ	BIT(8)
-#define BUS_DONE	BIT(10)
-#define BUS_DATA	0x06
+#define BUS_BITS    0x00 /* frame length - 1 */
+#define BUS_ADDRESS 0x02
+#define BUS_READ    BIT(8)
+#define BUS_DONE    BIT(10)
+#define BUS_DATA    0x06
 
-#define UEM_WATCHDOG	0x32	/* 8 bits only: a longer frame switches off */
-#define WATCHDOG_TIME	0x20	/* about 36 s, as Symbian writes it */
-#define FEED_EVERY	(3 * HZ)
+#define UEM_WATCHDOG  0x32 /* 8 bits only: a longer frame switches off */
+#define WATCHDOG_TIME 0x20 /* about 36 s, as Symbian writes it */
+#define FEED_EVERY    (3 * HZ)
 
 /* What Symbian writes for a key, and 15 s later: it dims first, and without
  * that a phone's light stays on. */
-#define UEM_LIGHT_LEVEL	0x2f	/* the low four bits dim the display */
-#define LIGHT_FULL	0xff
-#define LIGHT_NONE	0xf0
-#define DIM_EVERY	(HZ / 33)
-#define UEM_LIGHT_MODE	0x33
-#define LIGHT_MODE	0x80
-#define UEM_LIGHT	0x30
-#define LIGHT_ON	0xc0
-#define LIGHT_OFF	0x40
+#define UEM_LIGHT_LEVEL 0x2f /* the low four bits dim the display */
+#define LIGHT_FULL      0xff
+#define LIGHT_NONE      0xf0
+#define DIM_EVERY       (HZ / 33)
+#define UEM_LIGHT_MODE  0x33
+#define LIGHT_MODE      0x80
+#define UEM_LIGHT       0x30
+#define LIGHT_ON        0xc0
+#define LIGHT_OFF       0x40
 
-#define ASIC_WATCHDOG	0x06	/* after the restart register */
-#define ASIC_TIME	0x28	/* as Symbian writes it, every 2.9 s */
-#define ASIC_LONGEST	0xFF	/* and before it switches off */
+#define ASIC_WATCHDOG 0x06 /* after the restart register */
+#define ASIC_TIME     0x28 /* as Symbian writes it, every 2.9 s */
+#define ASIC_LONGEST  0xFF /* and before it switches off */
 
-#define RESET_NOW	4
-#define RESET_REASON	26	/* as Symbian; with an unknown one the phone goes off */
+#define RESET_NOW    4
+#define RESET_REASON 26 /* as Symbian; with an unknown one the phone goes off */
 
 /*
  * Nokia's phone software counts its starts here, and at the fourth in a row,
  * or without the mark, it switches the phone off. See enos.c.
  */
-#define STARTS		0x0c004200
-#define START_COUNT	0x00
-#define START_VALID	0x0c
+#define STARTS      0x0c004200
+#define START_COUNT 0x00
+#define START_VALID 0x0c
 
-#define NOTE_MARK	0x00	/* "NGLX" */
-#define NOTE_SECONDS	0x04	/* at the last feeding */
-#define NOTE_END	0x08	/* one of these: */
-#define END_NONE	0
-#define END_RESTART	1
-#define END_POWER_OFF	2
-#define END_PANIC	3
-#define NOTE_FEEDINGS	0x0c
-#define NOTE_TEXT	0x10	/* why it panicked */
-#define TEXT_SIZE	0x20
-#define NOTE_DEVICES	0x30	/* four words, see notes.h */
-#define NOTE_FAULT	0x40	/* status and address of the first oops */
-#define NOTE_REGS	0x48	/* r0 to r15, cpsr; of the program at a panic */
-#define NOTE_CALLS	0x8c	/* code addresses on its stack, the last first */
-#define NOTE_SIZE	0x100
-#define LAST_SIZE	(48 * 4)	/* what ngboot saves of it */
+#define NOTE_MARK     0x00 /* "NGLX" */
+#define NOTE_SECONDS  0x04 /* at the last feeding */
+#define NOTE_END      0x08 /* one of these: */
+#define END_NONE      0
+#define END_RESTART   1
+#define END_POWER_OFF 2
+#define END_PANIC     3
+#define NOTE_FEEDINGS 0x0c
+#define NOTE_TEXT     0x10 /* why it panicked */
+#define TEXT_SIZE     0x20
+#define NOTE_DEVICES  0x30 /* four words, see notes.h */
+#define NOTE_FAULT    0x40 /* status and address of the first oops */
+#define NOTE_REGS     0x48 /* r0 to r15, cpsr; of the program at a panic */
+#define NOTE_CALLS    0x8c /* code addresses on its stack, the last first */
+#define NOTE_SIZE     0x100
+#define LAST_SIZE     (48 * 4) /* what ngboot saves of it */
 
-static void __iomem *bus, *reset, *reason, *starts, *notes;	/* notes: once cleared */
+static void __iomem *bus, *reset, *reason, *starts, *notes; /* notes: once cleared */
 static DEFINE_SPINLOCK(bus_lock);
 
 static u16 transfer(u16 address, unsigned int bits, u16 value)
@@ -156,7 +156,7 @@ static DEFINE_TIMER(feeder, feed);
 
 static unsigned int light_seconds = 15;
 
-static u8 light_level;		/* LIGHT_FULL: on, 0: off */
+static u8 light_level;  /* LIGHT_FULL: on, 0: off */
 
 static void light_dim(struct timer_list *t)
 {
@@ -211,14 +211,14 @@ module_param_cb(light, &light_ops, &light_seconds, 0644);
  * day and a count of days that Symbian adds to a date of its own: that gives a
  * day in 1970. The user interface adds what the owner set (ui/clock.h).
  */
-#define UEM_DAYS	0x21
-#define UEM_CLOCK_SET	0x24	/* the top two bits */
-#define UEM_SECONDS	0x31
-#define UEM_MINUTES	0x32
-#define UEM_HOURS	0x33
-#define START_MARK	0x4e475431	/* "NGT1" */
+#define UEM_DAYS      0x21
+#define UEM_CLOCK_SET 0x24 /* the top two bits */
+#define UEM_SECONDS   0x31
+#define UEM_MINUTES   0x32
+#define UEM_HOURS     0x33
+#define START_MARK    0x4e475431 /* "NGT1" */
 
-static u32 clock_start;	/* when Linux started; 0: not known */
+static u32 clock_start; /* when Linux started; 0: not known */
 module_param_named(start, clock_start, uint, 0444);
 
 /*
@@ -230,14 +230,14 @@ module_param_named(start, clock_start, uint, 0444);
  * ones for each phone. So has the limit of each bar, seen under Symbian: at
  * 3847 mV all 7, at 3735 3, at 3696 2, at 3629 1.
  */
-#define UEM_LOADS	0x29	/* what else hangs on the converter's inputs */
-#define LOADS_ON	8
-#define UEM_ADC		0x39
-#define ADC_BATTERY	0xcda4
-#define ADC_BEFORE	0xc5a4
-#define ADC_AFTER	0x0da4
-#define UEM_ADC_RESULT	0x3a
-#define ENOS_BARS	((const u8 *)0x80022a0e)
+#define UEM_LOADS      0x29 /* what else hangs on the converter's inputs */
+#define LOADS_ON       8
+#define UEM_ADC        0x39
+#define ADC_BATTERY    0xcda4
+#define ADC_BEFORE     0xc5a4
+#define ADC_AFTER      0x0da4
+#define UEM_ADC_RESULT 0x3a
+#define ENOS_BARS      ((const u8 *)0x80022a0e)
 
 static int battery_get(char *text, const struct kernel_param *kp)
 {
@@ -255,7 +255,7 @@ static int battery_get(char *text, const struct kernel_param *kp)
 	for (i = 0; i < 9; i++) {
 		ngage_bus_write(UEM_ADC, ADC_BATTERY);
 		udelay(200);
-		if (i)		/* the first can be low */
+		if (i)  /* the first can be low */
 			raw += ngage_bus_read(UEM_ADC_RESULT) & 0x3ff;
 	}
 	ngage_bus_write(UEM_LOADS, LOADS_ON);
@@ -277,10 +277,10 @@ module_param_cb(battery, &battery_ops, NULL, 0444);
  * these bytes beside its bars; seen with chargers of 5.7 V and 800 mA, 4.5 V and
  * 1500 mA. Without that software nothing is charged.
  */
-#define ENOS_CHARGE	((const u8 *)0x80022a15)	/* 0 charging, 1 not, 2 full */
-#define ENOS_CHARGES	((const u8 *)0x80022a17)	/* 1: the charger is taken */
-#define UEM_STATES	0x3f	/* the power key is in it, too */
-#define CHARGER_THERE	BIT(3)
+#define ENOS_CHARGE   ((const u8 *)0x80022a15) /* 0 charging, 1 not, 2 full */
+#define ENOS_CHARGES  ((const u8 *)0x80022a17) /* 1: the charger is taken */
+#define UEM_STATES    0x3f /* the power key is in it, too */
+#define CHARGER_THERE BIT(3)
 
 static int charger_get(char *text, const struct kernel_param *kp)
 {
@@ -292,7 +292,8 @@ static int charger_get(char *text, const struct kernel_param *kp)
 		what = 3;
 		if (IS_ENABLED(CONFIG_NGAGE_ENOS) && READ_ONCE(*ENOS_CHARGES) == 1) {
 			charge = READ_ONCE(*ENOS_CHARGE);
-			what = !charge ? 1 : charge == 2 ? 2 : 3;
+			what = !charge ? 1 : charge == 2 ? 2
+			                                 : 3;
 		}
 	}
 	return sysfs_emit(text, "%u\n", what);
@@ -306,7 +307,7 @@ module_param_cb(charger, &charger_ops, NULL, 0444);
  * The IMEI: 14 digits in 8 bytes, the low half of the first and the high half of
  * the last are none (docs/ACCURACY.md); the 15th follows from the others.
  */
-#define UEM_IMEI	0x3b
+#define UEM_IMEI 0x3b
 
 static int imei_get(char *text, const struct kernel_param *kp)
 {
@@ -341,7 +342,7 @@ static u8 uem_read8(u8 address)
 
 static void clock_init(void)
 {
-	struct timespec64 t = { };
+	struct timespec64 t = {};
 	u32 given[2], up = ktime_get_seconds();
 	u8 d, h, m, s, again;
 	int tries = 5;
@@ -369,7 +370,7 @@ static int note_panic(struct notifier_block *nb, unsigned long event, void *text
 {
 	size_t i, n = strlen(text) + 1;
 
-	if (n > TEXT_SIZE) {	/* the end says more: "... init! exitcode=0x0000000b" */
+	if (n > TEXT_SIZE) { /* the end says more: "... init! exitcode=0x0000000b" */
 		text += n - TEXT_SIZE;
 		n = TEXT_SIZE;
 	}
@@ -379,7 +380,7 @@ static int note_panic(struct notifier_block *nb, unsigned long event, void *text
 	for (i = 0; i < n; i++)
 		writeb(((const char *)text)[i], notes + NOTE_TEXT + i);
 	writel(END_PANIC, notes + NOTE_END);
-	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);	/* time to read it */
+	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG); /* time to read it */
 	return NOTIFY_DONE;
 }
 static struct notifier_block panic_nb = { .notifier_call = note_panic };
@@ -392,8 +393,8 @@ static int note_oops(struct notifier_block *nb, unsigned long event, void *data)
 
 	if (event != DIE_OOPS || !regs || readl(notes + NOTE_REGS + 15 * 4))
 		return NOTIFY_DONE;
-	asm("mrc p15, 0, %0, c5, c0, 0" : "=r" (fault));
-	asm("mrc p15, 0, %0, c6, c0, 0" : "=r" (address));
+	asm("mrc p15, 0, %0, c5, c0, 0" : "=r"(fault));
+	asm("mrc p15, 0, %0, c6, c0, 0" : "=r"(address));
 	writel(fault, notes + NOTE_FAULT);
 	writel(address, notes + NOTE_FAULT + 4);
 	for (i = 0; i < 17; i++)
@@ -451,7 +452,7 @@ static void last_end(void)
 	saved = of_get_property(of_chosen, "nokia,last-end", &i);
 	if (!saved || i < 4 + LAST_SIZE)
 		return;
-	memcpy(old, saved + 4, LAST_SIZE);	/* after ngboot's mark */
+	memcpy(old, saved + 4, LAST_SIZE); /* after ngboot's mark */
 	end = old[NOTE_END / 4];
 	if (old[NOTE_MARK / 4] != 0x584c474e || end > END_PANIC)
 		return;
@@ -464,9 +465,9 @@ static void last_end(void)
 		if (text[i] < ' ' || text[i] > '~')
 			text[i] = '?';
 	pr_notice("last end: \"%s\" fault %x at %x\n", text, old[NOTE_FAULT / 4],
-		  old[NOTE_FAULT / 4 + 1]);
+	          old[NOTE_FAULT / 4 + 1]);
 	pr_notice("last end: pc %x lr %x sp %x cpsr %x\n", old[NOTE_REGS / 4 + 15],
-		  old[NOTE_REGS / 4 + 14], old[NOTE_REGS / 4 + 13], old[NOTE_REGS / 4 + 16]);
+	          old[NOTE_REGS / 4 + 14], old[NOTE_REGS / 4 + 13], old[NOTE_REGS / 4 + 16]);
 	for (i = NOTE_CALLS / 4; i < NOTE_CALLS / 4 + 12; i += 4)
 		pr_notice("last end: %x %x %x %x\n", old[i], old[i + 1], old[i + 2], old[i + 3]);
 }
@@ -498,15 +499,15 @@ static int uem_probe(struct platform_device *pdev)
 	feed(&feeder);
 	ngage_light();
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_DEFAULT,
-				      uem_restart, NULL);
+	                              uem_restart, NULL);
 	devm_register_sys_off_handler(&pdev->dev, SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_DEFAULT,
-				      uem_power_off, NULL);
+	                              uem_power_off, NULL);
 	return 0;
 }
 
 static const struct of_device_id uem_match[] = {
 	{ .compatible = "nokia,uem" },
-	{ }
+	{}
 };
 
 static struct platform_driver uem_driver = {

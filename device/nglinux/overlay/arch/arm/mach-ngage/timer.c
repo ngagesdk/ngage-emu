@@ -16,21 +16,21 @@
 #include <linux/sched_clock.h>
 #include "notes.h"
 
-#define TIMERS		6
-#define TIMER(n)	((n) * 0x20)
-#define MODE		0x04	/* 0 stopped, 1 down through 0 and on, 2 with reload */
-#define PRESCALER	0x0c
-#define COUNTER		0x10	/* a write while it runs also ends the interrupt */
+#define TIMERS    6
+#define TIMER(n)  ((n) * 0x20)
+#define MODE      0x04 /* 0 stopped, 1 down through 0 and on, 2 with reload */
+#define PRESCALER 0x0c
+#define COUNTER   0x10 /* a write while it runs also ends the interrupt */
 
-#define EVENT		TIMER(1)
-#define SOURCE		TIMER(2)
-#define FAR_AWAY	0x7fffffff
+#define EVENT    TIMER(1)
+#define SOURCE   TIMER(2)
+#define FAR_AWAY 0x7fffffff
 
-#define SHIFT		24
+#define SHIFT 24
 
 static void __iomem *timers;
 static u32 full_hz;
-static u32 to_full;		/* full_hz / the bus' << SHIFT; 0: they are the same */
+static u32 to_full;  /* full_hz / the bus' << SHIFT; 0: they are the same */
 static u32 count_raw, count_full, count_rest;
 
 /* The time in ticks of full_hz: counts on from the last call. */
@@ -66,11 +66,11 @@ static u64 notrace source_read(struct clocksource *c)
 }
 
 static struct clocksource source = {
-	.name	= "upp-wd2",
-	.rating	= 200,
-	.read	= source_read,
-	.mask	= CLOCKSOURCE_MASK(32),
-	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
+	.name = "upp-wd2",
+	.rating = 200,
+	.read = source_read,
+	.mask = CLOCKSOURCE_MASK(32),
+	.flags = CLOCK_SOURCE_IS_CONTINUOUS,
 };
 
 /* The bus runs at hz from now on. Interrupts are off. */
@@ -112,13 +112,13 @@ static irqreturn_t event_irq(int irq, void *data)
 }
 
 static struct clock_event_device event = {
-	.name			= "upp-wd2-event",
-	.features		= CLOCK_EVT_FEAT_ONESHOT,
-	.rating			= 200,
-	.set_next_event		= event_next,
-	.set_state_oneshot	= event_oneshot,
-	.set_state_shutdown	= event_shutdown,
-	.cpumask		= cpu_possible_mask,
+	.name = "upp-wd2-event",
+	.features = CLOCK_EVT_FEAT_ONESHOT,
+	.rating = 200,
+	.set_next_event = event_next,
+	.set_state_oneshot = event_oneshot,
+	.set_state_shutdown = event_shutdown,
+	.cpumask = cpu_possible_mask,
 };
 
 static int __init upp_timers_init(struct device_node *node)

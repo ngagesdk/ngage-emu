@@ -28,26 +28,26 @@
 #include "notes.h"
 
 /* Firmware V4.03 */
-#define ENOS_ENTRY	0x5149d284
-#define ENOS_HEADER	0x5149d220
-#define ENOS_UID	0x1000afaf
-#define ENOS_DATA_ROM	0x51711138
-#define ENOS_DATA	0x80006ef0
-#define ENOS_DATA_SIZE	0x5790
-#define ENOS_BSS_SIZE	0xc27a8
+#define ENOS_ENTRY     0x5149d284
+#define ENOS_HEADER    0x5149d220
+#define ENOS_UID       0x1000afaf
+#define ENOS_DATA_ROM  0x51711138
+#define ENOS_DATA      0x80006ef0
+#define ENOS_DATA_SIZE 0x5790
+#define ENOS_BSS_SIZE  0xc27a8
 
 /* ENOS's bytes in the on-chip RAM (0x514C1E90, 0x514C21D0, 0x514C59C0) */
-#define START_COUNT	((void __iomem *)0x58004200)
-#define START_STATE	((void __iomem *)0x58004206)
-#define START_VALID	((void __iomem *)0x5800420c)
+#define START_COUNT ((void __iomem *)0x58004200)
+#define START_STATE ((void __iomem *)0x58004206)
+#define START_VALID ((void __iomem *)0x5800420c)
 
-#define RAM_PHYS	0x0af00000	/* the last MB */
-#define RAM_VIRT	0x80000000
-#define PAGES		(RAM_VIRT + 0xf8000)	/* six pages of pointers, two of code */
-#define PAGES_PHYS	(RAM_PHYS + 0xf8000)
-#define COPY		(RAM_VIRT + 0xe8000)	/* of its settings, see store_write() */
-#define COPY_PHYS	(RAM_PHYS + 0xe8000)
-#define STORE_SIZE	0x10000
+#define RAM_PHYS   0x0af00000 /* the last MB */
+#define RAM_VIRT   0x80000000
+#define PAGES      (RAM_VIRT + 0xf8000) /* six pages of pointers, two of code */
+#define PAGES_PHYS (RAM_PHYS + 0xf8000)
+#define COPY       (RAM_VIRT + 0xe8000) /* of its settings, see store_write() */
+#define COPY_PHYS  (RAM_PHYS + 0xe8000)
+#define STORE_SIZE 0x10000
 
 /*
  * ENOS shows the flash at address 0 while it calls the chip's boot ROM, by way
@@ -55,30 +55,30 @@
  * has Linux show the flash there for good. ENOS reads through null pointers,
  * too.
  */
-#define TABLES		(RAM_VIRT + 0xe5000)
-#define TABLES_PHYS	(RAM_PHYS + 0xe5000)
-#define SYM_DIRECTORY	0x41000000
-#define SYM_TABLE_INFO	0x41080000
-#define SYM_TABLES	0x42000000
+#define TABLES         (RAM_VIRT + 0xe5000)
+#define TABLES_PHYS    (RAM_PHYS + 0xe5000)
+#define SYM_DIRECTORY  0x41000000
+#define SYM_TABLE_INFO 0x41080000
+#define SYM_TABLES     0x42000000
 
 /* The exports of kernel and user library, as ENOS and as other drivers see them */
-#define ENOS_KERNEL	0x5146e018
-#define ROM_KERNEL	0x50347f48
-#define ENOS_ALLOC	0x51470544	/* User::Alloc */
-#define ENOS_NEW	0x51471d70	/* CBase's operator new: cleared */
-#define ROM_NEW		0x503cc430
-#define ENOS_NEW_PLAIN	0x51471c3c	/* operator new */
-#define ENOS_FREE	0x51471c38	/* operator delete */
-#define ENOS_DELETE	0x51471870	/* CBase's destructor */
-#define ENOS_LOCALE	0x51471aac	/* TLocale's constructor */
-#define ENOS_TRAP	0x514716a8	/* TTrap::Trap */
-#define ENOS_UNTRAP	0x514716e8	/* TTrap::UnTrap */
+#define ENOS_KERNEL    0x5146e018
+#define ROM_KERNEL     0x50347f48
+#define ENOS_ALLOC     0x51470544 /* User::Alloc */
+#define ENOS_NEW       0x51471d70 /* CBase's operator new: cleared */
+#define ROM_NEW        0x503cc430
+#define ENOS_NEW_PLAIN 0x51471c3c /* operator new */
+#define ENOS_FREE      0x51471c38 /* operator delete */
+#define ENOS_DELETE    0x51471870 /* CBase's destructor */
+#define ENOS_LOCALE    0x51471aac /* TLocale's constructor */
+#define ENOS_TRAP      0x514716a8 /* TTrap::Trap */
+#define ENOS_UNTRAP    0x514716e8 /* TTrap::UnTrap */
 
 /* Variables of the Symbian kernel that its own code in the flash uses */
-#define KERN_VARIANT	(*(void **)0x8000038c)
-#define KERN_HOOK_ENTER	(*(void (**)(void))0x80005e78)
-#define KERN_HOOK_LEAVE	(*(int (**)(void))0x80005e7c)
-#define KERN_HOOK_SCHED	(*(int (**)(void))0x80005e80)
+#define KERN_VARIANT    (*(void **)0x8000038c)
+#define KERN_HOOK_ENTER (*(void (**)(void))0x80005e78)
+#define KERN_HOOK_LEAVE (*(int (**)(void))0x80005e7c)
+#define KERN_HOOK_SCHED (*(int (**)(void))0x80005e80)
 
 #define FLASH(virt, end, phys) \
 	{ virt, __phys_to_pfn(phys), (end) - (virt), MT_MEMORY_RWX }
@@ -87,8 +87,8 @@ static struct map_desc enos_map[] __initdata = {
 	/* What is in the flash, with eight pages of it from RAM */
 	FLASH(0x50000000, 0x50010000, 0),
 	FLASH(0x50010000, 0x50100000, 0x510000),
-	FLASH(0x50100000, 0x50180000, 0x600000),	/* in parts, for page tables: */
-	FLASH(0x50180000, 0x50280000, 0x680000),	/* 2 MB cannot be half sections */
+	FLASH(0x50100000, 0x50180000, 0x600000), /* in parts, for page tables: */
+	FLASH(0x50180000, 0x50280000, 0x680000), /* 2 MB cannot be half sections */
 	FLASH(0x50280000, 0x50300000, 0x780000),
 	FLASH(0x50300000, 0x50347000, 0x300000),
 	FLASH(0x50347000, 0x50349000, PAGES_PHYS),
@@ -96,8 +96,8 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(0x503ad000, 0x503cc000, 0x3ad000),
 	FLASH(0x503cc000, 0x503cd000, PAGES_PHYS + 0x2000),
 	FLASH(0x503cd000, 0x50700000, 0x3cd000),
-	FLASH(0x50700000, 0x50b00000, 0x02000000),	/* only for Symbian's programs, */
-	FLASH(0x50b00000, 0x51300000, 0x04000000),	/* see rom_for_programs() */
+	FLASH(0x50700000, 0x50b00000, 0x02000000), /* only for Symbian's programs, */
+	FLASH(0x50b00000, 0x51300000, 0x04000000), /* see rom_for_programs() */
 	FLASH(0x51400000, 0x5146e000, 0),
 	FLASH(0x5146e000, 0x5146f000, PAGES_PHYS + 0x3000),
 	FLASH(0x5146f000, 0x51470000, 0x6f000),
@@ -112,10 +112,10 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(SYM_TABLE_INFO, SYM_TABLE_INFO + 0x1000, TABLES_PHYS + 0x1000),
 	FLASH(SYM_TABLES, SYM_TABLES + 0x1000, TABLES_PHYS + 0x2000),
 	{ 0x58000000, __phys_to_pfn(0x0c000000), 0x200000, MT_DEVICE },
-	{ 0x58200000, __phys_to_pfn(0x0d000000), 0x1000000, MT_DEVICE },	/* DSP */
-	{ 0x59200000, __phys_to_pfn(0x02400000), 0x600000, MT_DEVICE },		/* the second flash chip */
+	{ 0x58200000, __phys_to_pfn(0x0d000000), 0x1000000, MT_DEVICE }, /* DSP */
+	{ 0x59200000, __phys_to_pfn(0x02400000), 0x600000, MT_DEVICE },  /* the second flash chip */
 	FLASH(0x59800000, 0x59e00000, 0x02400000),
-	FLASH(0x5a0f0000, 0x5a100000, COPY_PHYS),	/* STORE */
+	FLASH(0x5a0f0000, 0x5a100000, COPY_PHYS), /* STORE */
 	{ 0x59e00000, __phys_to_pfn(0x08000000), 0x1000, MT_DEVICE },
 };
 
@@ -128,23 +128,23 @@ static bool running;
  * kernel calls is a copy, in which each one goes to ROM_CALL in the program,
  * with its number in r12.
  */
-#define ROM_CALL	0x003f0000
-#define CALLS_PAGE	0x503ac000
-#define CALLS_FIRST	(0x504 / 4)
-#define CALLS_LAST	(0x898 / 4)
-#define ROM_LAST	0x51300000
-#define STUBS		0x51a00000	/* not in the same 2 MB as sections */
+#define ROM_CALL    0x003f0000
+#define CALLS_PAGE  0x503ac000
+#define CALLS_FIRST (0x504 / 4)
+#define CALLS_LAST  (0x898 / 4)
+#define ROM_LAST    0x51300000
+#define STUBS       0x51a00000 /* not in the same 2 MB as sections */
 static u32 rom_pages[5][PAGE_SIZE / 4] __page_aligned_bss;
 
 /*
  * The pages with the routines by which ENOS restarts the phone and switches it
  * off, and with the one that would write its log: see enos_restart()
  */
-#define RESTART_PAGE	0x514c1000
-#define RESTART		0x514c1138
-#define SWITCH_OFF	0x514c214c
-#define LOG_PAGE	0x514bd000
-#define LOG		0x514bd538
+#define RESTART_PAGE 0x514c1000
+#define RESTART      0x514c1138
+#define SWITCH_OFF   0x514c214c
+#define LOG_PAGE     0x514bd000
+#define LOG          0x514bd538
 
 static void __init rom_readable(u32 at, u32 end)
 {
@@ -186,11 +186,11 @@ static u32 __init rom_new(u32 programs, void *function)
 {
 	u32 *stub = &rom_pages[1][PAGE_SIZE / 4 - 8];
 
-	stub[0] = 0xe10fc000;		/* mrs r12, cpsr */
-	stub[1] = 0xe31c000f;		/* tst r12, #15: user mode? */
-	stub[2] = 0x059fc008;		/* ldreq r12, programs */
-	stub[3] = 0x012fff1c;		/* bxeq r12 */
-	stub[4] = 0xe59ff004;		/* ldr pc, function */
+	stub[0] = 0xe10fc000;  /* mrs r12, cpsr */
+	stub[1] = 0xe31c000f;  /* tst r12, #15: user mode? */
+	stub[2] = 0x059fc008;  /* ldreq r12, programs */
+	stub[3] = 0x012fff1c;  /* bxeq r12 */
+	stub[4] = 0xe59ff004;  /* ldr pc, function */
 	stub[6] = programs;
 	stub[7] = (u32)function;
 	return STUBS + PAGE_SIZE - 32;
@@ -204,8 +204,8 @@ static void __init rom_for_programs(const u32 *page)
 	for (i = CALLS_FIRST; i < CALLS_LAST; i++, stub += 4) {
 		u32 from = CALLS_PAGE + i * 4 + 8, to = STUBS + (stub - rom_pages[1]) * 4;
 
-		stub[0] = 0xe59fc000;	/* ldr r12, the number */
-		stub[1] = 0xe59ff000;	/* ldr pc, ROM_CALL */
+		stub[0] = 0xe59fc000; /* ldr r12, the number */
+		stub[1] = 0xe59ff000; /* ldr pc, ROM_CALL */
 		stub[2] = copy[i] & 0xffffff;
 		stub[3] = ROM_CALL;
 		copy[i] = 0xea000000 | ((to - from) >> 2 & 0xffffff);
@@ -238,8 +238,8 @@ void __init enos_reserve(void)
 asmlinkage u32 enos_missing(u32 *r, u32 what, u32 lr)
 {
 	pr_warn("enos: missing %s %u: %08x %08x %08x %08x from %08x\n",
-		what >> 16 ? "method of object" : "import", what & 0xffff ? : what >> 16,
-		r[0], r[1], r[2], r[3], lr);
+	        what >> 16 ? "method of object" : "import", what & 0xffff ?: what >> 16,
+	        r[0], r[1], r[2], r[3], lr);
 	return 0;
 }
 
@@ -252,10 +252,18 @@ static void enos_fault(const u32 *category, u32 reason)
 
 	/* The top 4 bits say where a Symbian descriptor has its text. */
 	switch (category[0] >> 28) {
-	case 0: text = (const u16 *)&category[1]; break;
-	case 1: text = (const u16 *)category[1]; break;
-	case 2: text = (const u16 *)category[2]; break;
-	default: text = (const u16 *)&category[2]; break;
+	case 0:
+		text = (const u16 *)&category[1];
+		break;
+	case 1:
+		text = (const u16 *)category[1];
+		break;
+	case 2:
+		text = (const u16 *)category[2];
+		break;
+	default:
+		text = (const u16 *)&category[2];
+		break;
 	}
 	for (i = 0; i < length; i++)
 		name[i] = text[i];
@@ -265,18 +273,18 @@ static void enos_fault(const u32 *category, u32 reason)
 
 /* The DSP: +2 runs it (bit 0), +4 stops it; its clock and its PLL; what opens
  * its memory to us, and its first word of what ENOS loads. */
-#define DSP_START	((void __iomem *)0x58150002)
-#define DSP_STOP	((void __iomem *)0x58150004)
-#define DSP_CLOCK_ON	((void __iomem *)0x58120008)
-#define DSP_CLOCK	0x1000
-#define DSP_PLL		((void __iomem *)0x58148000)
-#define DSP_PLL_SET	0x2492
-#define DSP_PLL_LOCKED	1
-#define DSP_OPEN	((void __iomem *)0x5814b002)	/* 2 here, then 0x2a to the next */
-#define DSP_PROGRAM	((void __iomem *)0x58030100)
-#define DSP_EVENTS	((void __iomem *)0x58150100)
+#define DSP_START      ((void __iomem *)0x58150002)
+#define DSP_STOP       ((void __iomem *)0x58150004)
+#define DSP_CLOCK_ON   ((void __iomem *)0x58120008)
+#define DSP_CLOCK      0x1000
+#define DSP_PLL        ((void __iomem *)0x58148000)
+#define DSP_PLL_SET    0x2492
+#define DSP_PLL_LOCKED 1
+#define DSP_OPEN       ((void __iomem *)0x5814b002) /* 2 here, then 0x2a to the next */
+#define DSP_PROGRAM    ((void __iomem *)0x58030100)
+#define DSP_EVENTS     ((void __iomem *)0x58150100)
 
-static u16 dsp_opened;	/* what its memory kept in dsp_stop() */
+static u16 dsp_opened; /* what its memory kept in dsp_stop() */
 
 /*
  * Did it get its program? +14B004 says how far its loader got: 0x5911 is before
@@ -319,7 +327,7 @@ static void enos_switch_off(u32 how)
 }
 
 /* What ENOS would log. The message that asks to switch the phone off or to restart it: */
-#define LOG_REQUEST	0xd000d		/* data: its byte 9 */
+#define LOG_REQUEST 0xd000d  /* data: its byte 9 */
 
 static void enos_log(u32 size, u32 what, const u8 *data)
 {
@@ -333,8 +341,8 @@ static void enos_log(u32 size, u32 what, const u8 *data)
 static void __init enos_replace(u32 *copy, u32 at, void *function)
 {
 	copy += (at & ~PAGE_MASK) / 4;
-	copy[0] = 0x46c04778;		/* bx pc; nop */
-	copy[1] = 0xe51ff004;		/* ldr pc, the next word */
+	copy[0] = 0x46c04778;  /* bx pc; nop */
+	copy[1] = 0xe51ff004;  /* ldr pc, the next word */
 	copy[2] = (u32)function;
 }
 
@@ -344,9 +352,9 @@ static void __init enos_replace(u32 *copy, u32 at, void *function)
  * Memory for ENOS's few objects: what is left of its MB. The first block that
  * is large enough is taken.
  */
-#define HEAP		0x800cf000
+#define HEAP 0x800cf000
 struct block {
-	u32 size;	/* with this header */
+	u32 size; /* with this header */
 	u32 used;
 };
 
@@ -393,7 +401,7 @@ static void enos_delete(void *p, u32 flags)
 		enos_free(p);
 }
 
-struct hw_chunk {	/* the kernel's DPlatChunkHw, as far as ENOS has it */
+struct hw_chunk { /* the kernel's DPlatChunkHw, as far as ENOS has it */
 	u32 base[5];
 	u32 phys;
 	u32 virt;
@@ -406,8 +414,8 @@ struct hw_chunk {	/* the kernel's DPlatChunkHw, as far as ENOS has it */
  * table with an index past its end, finds the address of a register there, and
  * goes on as it should only if the block is above that (0x58004428).
  */
-#define STORE		0x5a0f0000
-#define STORE_PHYS	0x007f0000
+#define STORE      0x5a0f0000
+#define STORE_PHYS 0x007f0000
 
 static void enos_chunk_new(struct hw_chunk *c, u32 phys, u32 size, u32 attributes)
 {
@@ -430,7 +438,7 @@ static u32 store_write(u32 chip, u16 *to, const u16 *from, u16 count)
 		return 0;
 	}
 	while (count--)
-		*to++ &= *from++;	/* as the flash does: from 1 to 0 only */
+		*to++ &= *from++; /* as the flash does: from 1 to 0 only */
 	return 0;
 }
 
@@ -439,7 +447,7 @@ static u32 store_erase(u32 chip, u16 *at)
 	if ((u32)at < STORE || (u32)at >= STORE + STORE_SIZE)
 		pr_warn("enos: erases the flash at %px\n", at);
 	else
-		memset((void *)((u32)at & ~0x3fff), 0xff, 0x4000);	/* a sector */
+		memset((void *)((u32)at & ~0x3fff), 0xff, 0x4000); /* a sector */
 	return 0;
 }
 
@@ -485,10 +493,10 @@ static const struct {
 	{ 0x5167f768, store_erase },
 	{ 0x5167f82c, store_erase },
 	{ 0x5167f92c, store_lock },
-	{ 0x5167f9f0, pll_set },	/* also from this page */
+	{ 0x5167f9f0, pll_set }, /* also from this page */
 };
 
-#define STORE_CODE	0x5167e000
+#define STORE_CODE 0x5167e000
 
 /*
  * Symbian's offline profile is a setting of ENOS's: number 1 of group 0x32, whose
@@ -521,20 +529,20 @@ static void __init store_start(void)
 	store_online((u8 *)COPY);
 	for (i = 0; i < ARRAY_SIZE(store_functions); i++) {
 		p = (void *)PAGES + 0x6000 + store_functions[i].at - STORE_CODE;
-		p[0] = 0x46c04778;	/* Thumb: bx pc, nop */
-		p[1] = 0xe51ff004;	/* ARM: ldr pc, the next word */
+		p[0] = 0x46c04778; /* Thumb: bx pc, nop */
+		p[1] = 0xe51ff004; /* ARM: ldr pc, the next word */
 		p[2] = (u32)store_functions[i].function;
 	}
 }
 
 /* Interrupts: FIQ sources are 0 up, IRQ sources 93 up, as the kernel has it */
 
-#define INTC		0x58120100
-#define FIQ_BANKS	0xc0
-#define ID_IRQ		93
-#define IDS		(ID_IRQ + 96)
+#define INTC      0x58120100
+#define FIQ_BANKS 0xc0
+#define ID_IRQ    93
+#define IDS       (ID_IRQ + 96)
 
-struct enos_int {	/* the kernel's TInterrupt */
+struct enos_int { /* the kernel's TInterrupt */
 	u32 id;
 	u32 enabled;
 	u32 shared;
@@ -543,15 +551,15 @@ struct enos_int {	/* the kernel's TInterrupt */
 };
 
 static struct enos_int *handlers[IDS];
-u32 enos_irqs[3];	/* the sources that are ENOS's, for irq.c */
+u32 enos_irqs[3]; /* the sources that are ENOS's, for irq.c */
 
 static u32 source(u32 id)
 {
 	return id >= ID_IRQ ? id - ID_IRQ : id;
 }
 
-struct enos_name {	/* a Symbian text descriptor */
-	u32 length;	/* and its kind in the top 4 bits */
+struct enos_name { /* a Symbian text descriptor */
+	u32 length; /* and its kind in the top 4 bits */
 	const char *text;
 };
 
@@ -561,9 +569,9 @@ static int enos_id(const struct enos_name *name)
 		const char *name;
 		int id;
 	} ids[] = {
-		{ "FiqCTSI_FIQ", 26 },		/* groups 0 and 1 */
+		{ "FiqCTSI_FIQ", 26 },  /* groups 0 and 1 */
 		{ "IrqTimer4", ID_IRQ + 4 },
-		{ "IrqCTSI_IRQ", ID_IRQ + 25 },	/* groups 2 to 6 */
+		{ "IrqCTSI_IRQ", ID_IRQ + 25 }, /* groups 2 to 6 */
 		{ "IrqGPIO8High", ID_IRQ + 46 },
 		{ "IrqGPIO11Low", ID_IRQ + 51 },
 		{ "IrqGPIO11High", ID_IRQ + 52 },
@@ -629,9 +637,9 @@ void enos_irq(u32 s)
  * further: then the phone would stand still until the UEM's watchdog switches
  * it off. This says where that is instead, and restarts.
  */
-#define PATIENCE	8	/* seconds */
+#define PATIENCE 8 /* seconds */
 
-static time64_t deadline;	/* 0: ENOS does not run */
+static time64_t deadline; /* 0: ENOS does not run */
 
 static void enos_alive(struct timer_list *t)
 {
@@ -660,7 +668,7 @@ static void enos_calls(void);
 /* From the end of every interrupt, on the stack it came on (entry-armv.S) */
 asmlinkage void enos_irq_leave(void)
 {
-	static bool inside;	/* what was interrupted is a task of ENOS's */
+	static bool inside; /* what was interrupted is a task of ENOS's */
 
 	enos_calls();
 	if (!running || enos_in_mode(KERN_HOOK_LEAVE, NULL, IRQ_MODE) != 1)
@@ -705,7 +713,7 @@ static void enos_run_dfcs(struct work_struct *w)
 		local_irq_save(flags);
 		d = dfcs;
 		if (d) {
-			dfcs = d->prev;		/* ours goes by prev */
+			dfcs = d->prev;  /* ours goes by prev */
 			if (!dfcs)
 				dfcs_end = &dfcs;
 			d->next = NULL;
@@ -771,18 +779,18 @@ static void enos_wait(void)
 
 /* The object that Arch::Variant returns: a list of drivers */
 
-#define VARIANT_ADD	(0xfc / 4)
-#define VARIANT_GET	(0x100 / 4)
-#define VARIANT_ONE	(0xc4 / 4)	/* asked once at the start, 1 on the phone */
-#define VARIANT_STATE	(0xd0 / 4)
-#define VARIANT_VERSION	(0x10c / 4)	/* 4, 4, 4 on the phone */
-#define VARIANT_CLOCK	(0x104 / 4)
-#define VARIANT_NOTE	(0x128 / 4)
-#define VARIANT_PRODUCT	(0x138 / 4)
-#define VARIANT_FLASH	(0x118 / 4)	/* the start of the flash, for its commands */
+#define VARIANT_ADD     (0xfc / 4)
+#define VARIANT_GET     (0x100 / 4)
+#define VARIANT_ONE     (0xc4 / 4) /* asked once at the start, 1 on the phone */
+#define VARIANT_STATE   (0xd0 / 4)
+#define VARIANT_VERSION (0x10c / 4) /* 4, 4, 4 on the phone */
+#define VARIANT_CLOCK   (0x104 / 4)
+#define VARIANT_NOTE    (0x128 / 4)
+#define VARIANT_PRODUCT (0x138 / 4)
+#define VARIANT_FLASH   (0x118 / 4) /* the start of the flash, for its commands */
 
-#define METHODS		96
-#define OBJECTS		9
+#define METHODS 96
+#define OBJECTS 9
 struct enos_object {
 	u32 *vtable;
 	void *driver[OBJECTS];
@@ -795,8 +803,8 @@ static struct enos_object variant = { vtables[0] };
 static struct enos_object other = { vtables[1] };
 
 /* Symbian's driver for the bus to the UEM works as it is, from the flash. */
-#define BUS_NEW		0x50381d98	/* its constructor */
-#define BUS_START	0x50381e5c
+#define BUS_NEW   0x50381d98 /* its constructor */
+#define BUS_START 0x50381e5c
 static u32 bus[0x210 / 4];
 /*
  * Its copies of the UEM's registers that cannot be read, in the on-chip RAM.
@@ -804,9 +812,9 @@ static u32 bus[0x210 / 4];
  * and ENOS would write that to the UEM. They start as the phone's bootstrap
  * leaves them. Without bits 3 and 5 of UEM 0x1B the SIM card has no supply.
  */
-#define BUS_COPIES	((void __iomem *)0x58004720)
-#define BUS_COPIES_SIZE	0x28
-#define BUS_COPY(n)	(BUS_COPIES + (n) * 2)
+#define BUS_COPIES      ((void __iomem *)0x58004720)
+#define BUS_COPIES_SIZE 0x28
+#define BUS_COPY(n)     (BUS_COPIES + (n) * 2)
 
 static u32 variant_add(struct enos_object *o, u32 n, void *driver)
 {
@@ -870,7 +878,7 @@ static void variant_note(void)
  * Driver 1 is told something once while ENOS starts (0x514a4d64): the number 1
  * and the addresses of three times 8 bytes. Nothing comes of it here.
  */
-#define OTHER_TOLD	(0x20 / 4)
+#define OTHER_TOLD (0x20 / 4)
 
 static void other_told(void)
 {
@@ -883,8 +891,8 @@ static void other_told(void)
  */
 static u32 *enos_locale(u32 *settings)
 {
-	settings[0] = 0;	/* the country */
-	settings[1] = 0;	/* the seconds */
+	settings[0] = 0; /* the country */
+	settings[1] = 0; /* the seconds */
 	return settings;
 }
 
@@ -945,7 +953,7 @@ static void __init dsp_stop(void)
 	writew(0x5afe, DSP_PROGRAM);
 	dsp_opened = readw(DSP_PROGRAM);
 	pr_info("enos: the DSP is stopped, %04x %04x %04x\n", readw(DSP_START),
-		readw(DSP_PLL), dsp_opened);
+	        readw(DSP_PLL), dsp_opened);
 	/* What Symbian has not seen to yet is not for ENOS. */
 	for (i = 0; i < 2; i++)
 		writew(0xffff, EVENTS_PENDING(i));
@@ -960,15 +968,15 @@ static void __init dsp_stop(void)
  * On Symbian the drivers of those start later. Here the card's does, too
  * (mmc.c).
  */
-#define PINS_SET	((void __iomem *)0x58150202)	/* GENIO 0-15, write ones */
-#define PINS_CONFIG	((void __iomem *)0x5815021a)
-#define CARD_SUPPLY	BIT(12)
+#define PINS_SET    ((void __iomem *)0x58150202) /* GENIO 0-15, write ones */
+#define PINS_CONFIG ((void __iomem *)0x5815021a)
+#define CARD_SUPPLY BIT(12)
 
 static int __init enos_start(void)
 {
 	u16 pins = readw(PINS_CONFIG);
 	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000,
-					     0x27e000, 0x27f000 };
+		                                 0x27e000, 0x27f000 };
 	const u32 *header = (const u32 *)ENOS_HEADER;
 	unsigned long flags;
 	void __iomem *rom;
@@ -980,7 +988,7 @@ static int __init enos_start(void)
 	}
 	memset((void *)RAM_VIRT, 0, PAGES - RAM_VIRT);
 	((struct block *)HEAP)->size = TABLES - HEAP;
-	*(u32 *)SYM_DIRECTORY = 1;	/* a page table, number 0 */
+	*(u32 *)SYM_DIRECTORY = 1; /* a page table, number 0 */
 	for (i = 0; i < ARRAY_SIZE(pages); i++) {
 		rom = ioremap(pages[i], PAGE_SIZE);
 		if (!rom)
@@ -1039,9 +1047,9 @@ static int __init enos_start(void)
 	memcpy((void *)ENOS_DATA, (void *)ENOS_DATA_ROM, ENOS_DATA_SIZE);
 	flush_cache_all();
 	memset_io(BUS_COPIES, 0, BUS_COPIES_SIZE);
-	writew(0x0f, BUS_COPY(7));	/* UEM 0x0f */
-	writew(0x04, BUS_COPY(8));	/* UEM 0x10 */
-	writew(0x28, BUS_COPY(16));	/* UEM 0x1b */
+	writew(0x0f, BUS_COPY(7)); /* UEM 0x0f */
+	writew(0x04, BUS_COPY(8)); /* UEM 0x10 */
+	writew(0x28, BUS_COPY(16)); /* UEM 0x1b */
 	((void *(*)(void *))BUS_NEW)(bus);
 	variant.driver[0] = bus;
 	((void (*)(void *))BUS_START)(bus);
@@ -1053,7 +1061,7 @@ static int __init enos_start(void)
 	 * fourth start in a row. Getting here is good enough to count anew.
 	 */
 	pr_info("enos: starting, state %u, valid %u, count %u\n", readb(START_STATE),
-		readb(START_VALID), readb(START_COUNT));
+	        readb(START_VALID), readb(START_COUNT));
 	writeb(1, START_VALID);
 	writeb(0, START_COUNT);
 	deadline = ktime_get_seconds() + PATIENCE;
@@ -1061,7 +1069,7 @@ static int __init enos_start(void)
 	writew(CARD_SUPPLY, PINS_SET);
 	ngage_light_again();
 	pr_info("enos: started, %d; hooks %px %px %px\n", i, KERN_HOOK_ENTER,
-		KERN_HOOK_LEAVE, KERN_HOOK_SCHED);
+	        KERN_HOOK_LEAVE, KERN_HOOK_SCHED);
 	local_irq_save(flags);
 	running = KERN_HOOK_ENTER && KERN_HOOK_LEAVE && KERN_HOOK_SCHED;
 	mod_timer(&alive, jiffies + 1);

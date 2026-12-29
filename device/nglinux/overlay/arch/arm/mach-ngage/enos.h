@@ -20,8 +20,12 @@ asmlinkage void enos_irq_leave(void);
 asmlinkage u32 enos_missing(u32 *r, u32 what, u32 lr);
 #else
 #define enos_irqs ((const u32[3]){ 0 })
-static inline void enos_irq(u32 source) { }
-static inline void enos_irq_enter(struct pt_regs *regs) { }
+static inline void enos_irq(u32 source)
+{
+}
+static inline void enos_irq_enter(struct pt_regs *regs)
+{
+}
 #endif
 
 /* For ENOS, in place of the Symbian kernel's */
@@ -35,7 +39,7 @@ int enos_phonet_init(void);
 
 /* A message without its channel; for enos-sound.c */
 int enos_send(u32 channel, const void *message, u32 n);
-#define ENOS_AUDIO	5	/* the channel of its audio server */
+#define ENOS_AUDIO 5 /* the channel of its audio server */
 void enos_sound_path(const u8 *m, u32 n);
 void enos_sound_message(const u8 *message, u32 n);
 int enos_sound_init(void);
