@@ -1,7 +1,7 @@
 # Linux on the N-Gage: is it possible?
 
-The goal is Linux instead of Symbian, as an everyday phone with programs, and
-without flashing if possible. The memory card, with Symbian as the boot loader,
+The goal is to replace Symbian with a Linux system that you can use as your
+everyday phone, with programs, and without flashing it if possible. The memory card, with Symbian as the boot loader,
 does that; Linux in the flash, from power-on, is the other way and stays open.
 
 State on 2026-12-27: **Linux 6.18.71 runs in the emulator**, started from the
