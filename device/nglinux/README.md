@@ -175,7 +175,8 @@ Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot o
 firmware V4.03, choose Epoc in Apps, and see the Log page. Games starts a program
 in `nglinux/games/NAME/system/apps/X/X.exe` without that, with that folder as E:. `threads.cpp` tests the kernel
 calls in `kernel.h`, `files.cpp` the file calls in `files.h`, `window.cpp` the
-window and the keys in `screen.h`: all print the same on Symbian (`ngage-emu run --app`). For a program, E: is the card and C: the
+window and the keys in `screen.h`, `states.cpp` prints what `phone_state()` in
+`servers.h` has. The first three print the same on Symbian (`ngage-emu run --app`). For a program, E: is the card and C: the
 folder `nglinux/c` on it.
 
 ## Files

@@ -69,7 +69,7 @@ static void play(struct stream *s, u32 *data)
     const short *in = text_of(data);
     int n = length_of(data) / 2, i, k = 0;
 
-    if (!fd) {
+    if (fd <= 0) { /* a sound before may still be ending */
         fd = open("/dev/sound", O_WRONLY | O_NONBLOCK);
     }
     for (i = 0; fd > 0 && i + s->channels <= n; i += s->channels) {
@@ -87,8 +87,9 @@ static void play(struct stream *s, u32 *data)
         s->place -= 0x10000;
         s->last = now;
     }
-    if (k) {
-        write(fd, out, (u32)k * 2);
+    if (k && write(fd, out, (u32)k * 2) < 0 && errno == EPIPE) {
+        close(fd); /* the DSP has ended it: from the start again */
+        fd = 0;
     }
 }
 

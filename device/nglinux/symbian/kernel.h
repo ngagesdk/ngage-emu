@@ -700,6 +700,15 @@ static void ended(int why)
     exit(0);
 }
 
+/* The last request to the kernel server, for the log: EUSER ends a thread with
+ * USER 83 if one failed that must not */
+static struct
+{
+    struct object *thread;
+    u32 number;
+    int error;
+} asked;
+
 static void end_thread(struct object *t, int type, int reason, const u16 *category, int length)
 {
     int i, k;
@@ -713,6 +722,9 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
         }
         say(" panicked with %d, ", reason);
         text16(category, length);
+        if (reason == 83 && asked.thread == t) {
+            say("its request %x failed with %d\n", asked.number, asked.error);
+        }
     }
     if (t == main_thread) {
         ended(reason);
@@ -1869,7 +1881,10 @@ static u32 call(u32 *r, u32 swi)
         }
         return 0;
     case 0xc0006b:
-        return (u32)complete(r[0], r[1]);
+        if (complete(r[0], r[1])) {
+            panic("KERN-EXEC", 4); /* it has its answer already */
+        }
+        return 0;
     case 0x800040:
         return r[0] ? (u32)length_of((u32 *)r[0]) : (u32)E_BAD_DESCRIPTOR;
     case 0x800041:
@@ -1976,7 +1991,9 @@ static u32 call(u32 *r, u32 swi)
     case 0xc00076:
         old = r[2]; /* the thread may end, and its stack with it */
         request_status = (u32 *)old;
-        i = request(r[0], (u32 *)r[1]);
+        asked.thread = current; /* it may be another one's turn afterwards */
+        asked.number = r[0];
+        i = asked.error = request(r[0], (u32 *)r[1]);
         done(current, (u32 *)old, (u32)i);
         return 0;
     }

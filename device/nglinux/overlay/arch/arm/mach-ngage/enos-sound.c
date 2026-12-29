@@ -169,7 +169,7 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 
 	while (done < n) {
 		mutex_lock(&lock);
-		r = opened ? 0 : sound_begin();
+		r = !opened ? sound_begin() : closed ? -EPIPE : 0;
 		if (!r)
 			r = kfifo_from_user(&queue, from + done, n - done, &copied);
 		mutex_unlock(&lock);

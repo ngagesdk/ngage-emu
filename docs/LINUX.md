@@ -623,6 +623,12 @@ What games count on [EMU, unless noted]:
   there on. Tony Hawk's Pro Skater keeps such addresses in 24 bits. `place()`
   does the same for the game; the servers, which on Symbian have an address space
   of their own, come after 0x04000000.
+- **The phone's state.** Before each sound Pathway to Glory asks the SystemAgent
+  (`Sysagx.exe`, which starts from the ROM as well) if there is a call. On Symbian
+  the phone's own programs tell it, and with nobody to do so it says "unknown",
+  which the game takes for a call: it stayed silent. `phone_state()` in
+  `servers.h` has what it says on Symbian while nothing happens; `states.cpp`
+  prints that. The game's own volume is a third at first, which is quiet.
 - **Free memory.** FIFA 2005 ends if there are less than about 5.5 MB, Pathway to
   Glory with less than about 6.5 MB. Tony Hawk's Pro Skater wants 8,500,000 bytes:
   it compares. With the telephone Linux had 8,376,000 to offer. Now the kernel

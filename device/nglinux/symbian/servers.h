@@ -77,11 +77,46 @@ static int send(struct object *server, struct object *session, u32 function, u32
     return 0;
 }
 
+static int is_text(const u16 *name, int n, const char *text)
+{
+    int i;
+    for (i = 0; i < n && text[i] == (char)name[i]; i++) {
+    }
+    return i == n && !text[i];
+}
+
+/* Symbian's SystemAgent keeps the phone's state, which the phone's own programs tell
+ * it. They do not run here, so it says "unknown" (-19), and Pathway to Glory stays
+ * silent because it is not told that there is no call. Instead: what it says on
+ * Symbian while nothing happens [states.cpp in the emulator] */
+static int phone_state(u32 uid)
+{
+    enum
+    {
+        NO = -19
+    };
+    static const int state[] = { /* from 0x100052c5: phone on, SIM card, network, its strength, charger,
+                                    battery, no call, ... */
+                                 1, 0, 0, 3, 1, 2, 0, NO, 0, 0, NO, 0, NO, 703171, 7, 7, 0, NO, 0, NO, NO, 0, 0, 0, 0, NO, 0, NO, NO, NO, NO, 0, NO, NO, NO, 1, 7, 1, NO, NO, NO, NO, NO, 0, NO, 0
+    };
+    static const int nokia[] = { 2, 0, 0, NO, 0 }; /* from 0x101f5ce2 */
+
+    return uid - 0x100052c5 < sizeof state / sizeof *state   ? state[uid - 0x100052c5]
+           : uid - 0x101f5ce2 < sizeof nokia / sizeof *nokia ? nokia[uid - 0x101f5ce2]
+                                                             : NO;
+}
+
 static int complete(u32 number, u32 result)
 {
     struct message *m = &messages[number - 1];
     if (number - 1 >= 64 || m->state != 2) {
         return E_BAD_HANDLE;
+    }
+    if (!result && !m->function && m->status && m->a[1] && is_text(m->server->name, m->server->length, "SystemAgent")) {
+        u32 *state = text_of((u32 *)m->a[1]);
+        if (*state == (u32)-19) {
+            *state = (u32)phone_state(m->a[0]);
+        }
     }
     m->state = 0;
     if (m->status) {
@@ -451,14 +486,6 @@ static struct
     struct object *thread;
     u32 a[4], request, *status;
 } waiting[16];
-
-static int is_text(const u16 *name, int n, const char *text)
-{
-    int i;
-    for (i = 0; i < n && text[i] == (char)name[i]; i++) {
-    }
-    return i == n && !text[i];
-}
 
 /* A session with a server: this program is the only one here */
 static int connect(u32 *a, u32 request)
