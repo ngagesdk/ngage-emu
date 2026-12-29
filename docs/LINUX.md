@@ -383,7 +383,9 @@ Around it, channel 5 (object 0x4E) has ENOS's audio server (resource 0x0B) and i
 tones (0x1F). All messages to these are Symbian's, byte by byte [HYP: what is in
 them]:
 
-- before and after a ring tone, kind and volume (0x00, 0x14, 0x04). The volume is
+- before a ring tone, kind and volume (0x00, 0x14), and after it, once the DSP has
+  closed the stream, three of 0x19. Without these ENOS leaves the loudspeaker's
+  amplifier on (GENIO 8), and it hisses on a phone [DEV]. The volume is
   the highest, 9, as Symbian has it for games; the user interface makes ring
   tones and programs quieter itself;
 - after a call was answered here, three of 0x19. ENOS opens the speech path

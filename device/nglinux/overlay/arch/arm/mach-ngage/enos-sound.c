@@ -47,7 +47,7 @@ static DEFINE_KFIFO(queue, u8, 16384);
 static DEFINE_MUTEX(lock);
 static DECLARE_WAIT_QUEUE_HEAD(changed);
 static unsigned long in_use;
-static bool opened, wanted, closed, ending;
+static bool opened, wanted, closed, ending, stopped;
 static u8 which;
 
 static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n)
@@ -85,7 +85,7 @@ static void sound_fill(struct work_struct *w)
 		sound_send(STREAM, 0xe8, 0x4c, filled, sizeof(filled));
 	}
 	mutex_unlock(&lock);
-	wake_up_interruptible(&changed);
+	wake_up(&changed);
 }
 static DECLARE_WORK(fill_work, sound_fill);
 
@@ -118,10 +118,14 @@ void enos_sound_message(const u8 *m, u32 n)
 		wanted = true;
 		queue_work(system_highpri_wq, &fill_work); /* the DSP waits 4 ms at most */
 		break;
+	case CLOSE + 1:
+		stopped = true;
+		wake_up(&changed);
+		break;
 	case OPEN + 2:		/* the DSP wants the stream closed */
 	case START + 2:
 		closed = true;
-		wake_up_interruptible(&changed);
+		wake_up(&changed);
 		break;
 	}
 }
@@ -193,7 +197,17 @@ static __poll_t sound_poll(struct file *f, poll_table *wait)
 
 static int sound_release(struct inode *i, struct file *f)
 {
-	static const u8 stop[] = { 0, CLOSE }, silent[] = { 0, 4, 5 };
+	static const u8 stop[] = { 0, CLOSE };
+	/* Symbian's three messages after a sound; their length counts three
+	 * bytes that do not come. Without them ENOS leaves the loudspeaker's
+	 * amplifier on, which hisses. */
+	static const u8 silent[3][13] __aligned(4) = {
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 4, 2 },
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 4, 0 },
+		{ 0, 0, 0, 0x0b, 10, 0, 0, 0x4e, 0, 0x19, 2, 5, 5 },
+	};
+	u8 m[16] __aligned(4);
+	int k;
 
 	if (opened && !(current->flags & PF_EXITING)) {
 		ending = true;
@@ -208,8 +222,13 @@ static int sound_release(struct inode *i, struct file *f)
 	cancel_work_sync(&fill_work);
 	mutex_lock(&lock);
 	if (opened) {
-		sound_path(silent, sizeof(silent));
+		stopped = false;
 		sound_send(STREAM, 0xe8, 0x4c, stop, sizeof(stop));
+		wait_event_timeout(changed, stopped, ANSWER);
+		for (k = 0; k < 3; k++) {
+			memcpy(m, silent[k], sizeof(silent[k]));
+			enos_send(AUDIO, m, sizeof(silent[k]));
+		}
 	}
 	opened = false;
 	mutex_unlock(&lock);
