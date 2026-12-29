@@ -399,7 +399,13 @@ Open:
   the phone or switch it off, and notes the reason in the on-chip RAM (uem.c), which
   ngpeek can read afterwards if the phone kept its power. ngpeek has to read it at
   0x58004300: a physical address restarts the phone [DEV];
-- time: how late ENOS's interrupts may be when Linux holds them off.
+- time: how late ENOS's interrupts may be when Linux holds them off. The SIM
+  driver stands less than a character's time, 1.4 ms: with seven bytes of the
+  card's answer waiting it took the end for reached too early, asked for the
+  next file, and had no SIM card from then on, so no network [EMU]. Linux drew
+  its start-up log with interrupts off, up to 14 ms for a line that scrolls,
+  and that hit 14 of 20 starts. With them on (`tools/edit.py`) six of six
+  found the network [EMU].
 
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
 this can be tried without a phone and without a network.

@@ -44,7 +44,19 @@ edit(sys.argv[1] + "/arch/arm/mm/dma-mapping.c", [("#define DEFAULT_DMA_COHERENT
 edit(sys.argv[1] + "/fs/iomap/ioend.c", [("const unsigned int nr_mempool_entries = 4 * (PAGE_SIZE / SECTOR_SIZE);", "const unsigned int nr_mempool_entries = 1; /* NGAGE */")])
 edit(sys.argv[1] + "/drivers/mmc/core/queue.c", [("#define MMC_QUEUE_DEPTH 64\n", "#define MMC_QUEUE_DEPTH 4 /* NGAGE */\n")])
 # Room for twice as many lines as the log holds: 24 KB
-edit(sys.argv[1] + "/kernel/printk/printk.c", [("#define PRB_AVGBITS 5	", "#define PRB_AVGBITS 6	")])
+edit(sys.argv[1] + "/kernel/printk/printk.c", [("#define PRB_AVGBITS 5	", "#define PRB_AVGBITS 6	"),
+      # A line that scrolls the screen takes up to 14 ms, too long for ENOS without
+      # interrupts: it loses step with the SIM card. What others print meanwhile
+      # waits in the log. ENOS's own tasks count as interrupts here.
+      ("		printk_legacy_allow_spinlock_enter();\n		con->write(con, outbuf, pmsg.outbuf_len);\n"
+       "		printk_legacy_allow_spinlock_exit();\n",
+       "		printk_legacy_allow_spinlock_enter();\n"
+       "		if (!irqs_disabled_flags(flags) && !in_interrupt()) {	/* NGAGE */\n"
+       "			preempt_disable();\n			local_irq_enable();\n"
+       "			con->write(con, outbuf, pmsg.outbuf_len);\n"
+       "			local_irq_disable();\n			preempt_enable_no_resched();\n"
+       "		} else {\n			con->write(con, outbuf, pmsg.outbuf_len);\n		}\n"
+       "		printk_legacy_allow_spinlock_exit();\n")])
 t = sys.argv[1] + "/arch/arm/"
 edit(t + "Makefile", [("machine-$(CONFIG_ARCH_NOMADIK)", "machine-$(CONFIG_ARCH_NGAGE)\t\t+= ngage\nmachine-$(CONFIG_ARCH_NOMADIK)")])
 edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/arm/mach-ngage/Kconfig"\n\nsource "arch/arm/mach-nomadik/Kconfig"')])
