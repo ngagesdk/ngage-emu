@@ -8,6 +8,7 @@
 #include "link.h"
 #include "phone.h"
 #include "ring.h"
+#include <ctype.h>
 #include <linux/reboot.h>
 #include <sys/utsname.h>
 
@@ -2343,7 +2344,9 @@ static void home(void)
     static int at, asked;
 
     for (;;) {
-        int i, key, named, tel = ph.fd >= 0;
+        int i, key, tel = ph.fd >= 0;
+        const char *name;
+        char first[2] = "";
         const Tile *t = tel ? tiles : tiles + TEL;
         int n = tel ? TILES : TILES - TEL;
 
@@ -2352,10 +2355,11 @@ static void home(void)
             asked = 1; /* once: the Phone tile asks again */
             sim_code();
         }
-        named = registered() && ph.network[0];
-        frame(named ? ph.network : "N-GAGE", "Lock", "");
-        if (!named) {
-            ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, "N");
+        name = registered() && ph.network[0] ? ph.network : "N-GAGE";
+        frame(name, "Lock", "");
+        first[0] = name[0];
+        if (isalpha((unsigned char)first[0]) && name[1] == '-') { /* as in N-Gage, and E-Plus */
+            ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, first);
         }
         for (i = 0; i < n; i++) {
             tile(i, at, t[i].name, t[i].icon);
