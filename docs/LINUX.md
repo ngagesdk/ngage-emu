@@ -344,6 +344,10 @@ Symbian with `--sim-pin`:
 | ENOS | `T 09 06 00` | wrong |
 | ENOS | `T 09 08 00` | wrong, and now blocked |
 
+ENOS asks once after its start. It did not again when the network was gone for a
+minute and came back. If a phone asks later, Linux or ENOS has started again: the log
+has "last end" then.
+
 Without the PIN ENOS does not register. A call to 112 without it is not
 possible from the Linux user interface yet.
 
@@ -368,7 +372,7 @@ four, contents:
 - 0x80: the message. When it comes in: length, one byte, and the whole
   SMS-DELIVER of 3GPP TS 23.040. When it goes out: length in bytes, length in
   characters, and only the text, in the 7-bit alphabet. For other characters the
-  third byte after the 15 is 08 (TP-DCS: UCS-2), and both lengths are in bytes [HYP];
+  third byte after the 15 is 08 (TP-DCS: UCS-2), and both lengths are in bytes: the simulated network got a Russian message right;
 - 0x08: `08 04 01 A7`, how long the centre may try (A7: a day).
 
 The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows

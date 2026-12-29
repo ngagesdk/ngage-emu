@@ -154,6 +154,7 @@ static void test_words_mode(void)
     CHECK(!strcmp(type("4663*0"), "Good home home "));
     CHECK(!strcmp(type("22810"), "Good home home act. ")); /* the space goes before the mark */
     CHECK(!strcmp(type("4663$"), "Good home home act. Good"));
+    CHECK(!strcmp(type("0228=$"), "Good home home act. Good act")); /* nor is one left at the end */
 
     start(160, WRITE_WORDS);
     CHECK(!strcmp(type("46636="), "Goodness ")); /* longer than what was typed */

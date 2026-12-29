@@ -575,6 +575,10 @@ static void writer_key(Writer *w, int key)
             w->keys[0] = 0;
         }
         writer_spelled(w);
+        if (w->space) {
+            w->s[writer_length(w) - 1] = 0;
+            w->space = 0;
+        }
     } else if (key == WRITE_LEFT || key == WRITE_RIGHT || (key == '*' && w->n)) {
         if (w->n) { /* after the last one: to spell it, if it was begun */
             int all = w->n + (n > 0);
