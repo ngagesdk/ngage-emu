@@ -52,8 +52,10 @@ or Move, go to the new place and press it again, or C to leave it. C alone asks
 whether to delete what is chosen.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
-red for the last one; System has the voltage, too. With a telephone Nokia's phone
-software counts the bars. Without it Linux measures the voltage, with that
+red for the last one; System has the voltage, too. A bolt before it means that the
+battery is being charged, and System says whether it is full, or the charger was
+refused. With a telephone Nokia's phone software counts the bars and charges.
+Without it nothing is charged, and Linux measures the voltage, with that
 software's default factors, so up to about 0.1 V beside the phone's own [DEV:
 one phone's].
 

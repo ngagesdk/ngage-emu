@@ -271,6 +271,37 @@ static const struct kernel_param_ops battery_ops = {
 };
 module_param_cb(battery, &battery_ops, NULL, 0444);
 
+/*
+ * The charger: 0 there is none, 1 it charges, 2 the battery is full, 3 one is
+ * there and does not charge. Nokia's phone software does the charging and has
+ * these bytes beside its bars; seen with chargers of 5.7 V and 800 mA, 4.5 V and
+ * 1500 mA. Without that software nothing is charged.
+ */
+#define ENOS_CHARGE	((const u8 *)0x80022a15)	/* 0 charging, 1 not, 2 full */
+#define ENOS_CHARGES	((const u8 *)0x80022a17)	/* 1: the charger is taken */
+#define UEM_STATES	0x3f	/* the power key is in it, too */
+#define CHARGER_THERE	BIT(3)
+
+static int charger_get(char *text, const struct kernel_param *kp)
+{
+	unsigned int what = 0, charge;
+
+	if (!bus)
+		return -ENODEV;
+	if (ngage_bus_read(UEM_STATES) & CHARGER_THERE) {
+		what = 3;
+		if (IS_ENABLED(CONFIG_NGAGE_ENOS) && READ_ONCE(*ENOS_CHARGES) == 1) {
+			charge = READ_ONCE(*ENOS_CHARGE);
+			what = !charge ? 1 : charge == 2 ? 2 : 3;
+		}
+	}
+	return sysfs_emit(text, "%u\n", what);
+}
+static const struct kernel_param_ops charger_ops = {
+	.get = charger_get,
+};
+module_param_cb(charger, &charger_ops, NULL, 0444);
+
 static u8 uem_read8(u8 address)
 {
 	return transfer(address | BUS_READ, 8, 0);

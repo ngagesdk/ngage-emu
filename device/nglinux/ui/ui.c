@@ -278,11 +278,21 @@ static void signal_bars(int x, int y)
     }
 }
 
-/* Bars, 0 to 7, and mV or 0; looked at every 10 s. */
+/* The charger, as uem.c numbers it. */
+enum
+{
+    NO_CHARGER,
+    CHARGING,
+    CHARGED,
+    NOT_CHARGING
+};
+static int charger;
+
+/* Bars, 0 to 7, and mV or 0; looked at every 10 s, and the charger every second. */
 static int battery(int *mv)
 {
     static int bars = -1, volts;
-    static time_t next;
+    static time_t next, last;
     char b[16];
     time_t now = time(NULL);
 
@@ -293,16 +303,30 @@ static int battery(int *mv)
         bars = b[0] >= '0' && b[0] <= '7' ? b[0] - '0' : -1;
         volts = b[0] && b[1] ? atoi(b + 2) : 0;
     }
+    if (now != last) {
+        last = now;
+        b[0] = 0;
+        read_file("/sys/module/uem/parameters/charger", b, sizeof b);
+        charger = atoi(b);
+    }
     if (mv) {
         *mv = volts;
     }
     return bars;
 }
 
-/* A battery on its side, red when it is nearly empty. */
+/* A battery on its side, red when it is nearly empty, and a bolt before it while
+ * it is charged. */
 static void battery_sign(int x, int y)
 {
-    int bars = battery(NULL);
+    static const unsigned char bolt[8] = { 2, 2, 4, 15, 15, 2, 4, 4 }; /* 4 pixels each, the left one is 8 */
+    int bars = battery(NULL), i;
+
+    for (i = 0; i < 32 && charger == CHARGING; i++) {
+        if (bolt[i / 4] >> (3 - i % 4) & 1) {
+            ng_rect(x - 5 + i % 4, y + i / 4, 1, 1, NG_TEXT);
+        }
+    }
 
     if (bars < 0) {
         return;
@@ -1518,14 +1542,17 @@ static void system_info(void)
         ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
-        row(108, "System", u.sysname);
-        row(122, "Version", u.release);
-        row(136, "Machine", u.machine);
-        row(150, "Chip", "ARM915T, 104 MHz");
+        row(100, "System", u.sysname);
+        row(113, "Version", u.release);
+        row(126, "Machine", u.machine);
+        row(139, "Chip", "ARM915T, 104 MHz");
         x = battery(&total);
         if (x >= 0) {
             snprintf(b, sizeof b, total ? "%d of 7, %d.%d%d V" : "%d of 7", x, total / 1000, total / 100 % 10, total / 10 % 10);
-            row(164, "Battery", b);
+            row(152, "Battery", b);
+            row(165, "Charger", charger == CHARGING ? "charging" : charger == CHARGED    ? "battery full"
+                                                               : charger == NOT_CHARGING ? "does not charge"
+                                                                                         : "not connected");
         }
         uptime(b, sizeof b);
         row(178, "Running", b);
