@@ -29,6 +29,7 @@ KERNEL = "6.18.71"
 SHA256 = "d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536"
 SITE = "https://cdn.kernel.org/pub/linux/kernel/v%s.x/"
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
+TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y"
 TOOLS = {  # command: Debian package
     "clang": "clang", "ld.lld": "lld", "llvm-ar": "llvm", "make": "make", "flex": "flex",
     "bison": "bison", "gcc": "gcc", "perl": "perl", "xz": "xz-utils", "cmp": "diffutils",
@@ -82,13 +83,17 @@ def source(work, version):
     return tree
 
 
+def out_folder(a):
+    return os.path.join(os.path.expanduser(a.work), "out-" + a.kernel + ("-telephone" if a.telephone else ""))
+
+
 def build(a):
     missing = sorted(p for c, p in TOOLS.items() if not shutil.which(c))
     if missing:
         sys.exit("Missing programs. Install them with:\n  sudo apt install " + " ".join(missing))
     work = os.path.expanduser(a.work)
     tree = source(work, a.kernel)
-    out = os.path.join(work, "out-" + a.kernel)
+    out = out_folder(a)
     os.makedirs(out, exist_ok=True)
     # Git on Windows gives the scripts line ends that bash does not take.
     with open(os.path.join(HERE, "build.sh"), newline="") as f:
@@ -96,7 +101,7 @@ def build(a):
     script = script.replace('here=$(cd "$(dirname "$0")" && pwd)', "here=$NGLINUX")
     say("Building (the first time takes 5 to 10 minutes) ...")
     r = subprocess.run(["bash", "-c", script, "build.sh", tree, out] + ([a.files] if a.files else []),
-                       env=dict(os.environ, NGLINUX=HERE))
+                       env=dict(os.environ, NGLINUX=HERE, **({"NGLINUX_CONFIG": TELEPHONE} if a.telephone else {})))
     if r.returncode:
         sys.exit("The build failed; see above.")
     return os.path.join(out, "image.bin")
@@ -105,7 +110,7 @@ def build(a):
 def build_app(a, result):
     """One program, with the kernel's headers from the last build."""
     work = os.path.expanduser(a.work)
-    tree, out = os.path.join(work, "tree-" + a.kernel), os.path.join(work, "out-" + a.kernel)
+    tree, out = os.path.join(work, "tree-" + a.kernel), out_folder(a)
     if not os.path.exists(os.path.join(out, "image.bin")):
         build(a)
     with open(os.path.join(HERE, "prog.sh"), newline="") as f:
@@ -129,6 +134,8 @@ def wsl_path(path):
 def build_in_wsl(a, image):
     args = ["wsl.exe", "-e", "python3", wsl_path(__file__), "--build", wsl_path(image),
             "--kernel", a.kernel, "--work", a.work]
+    if a.telephone:
+        args += ["--telephone"]
     if a.files:
         args += ["--files", wsl_path(a.files)]
     if a.app:
@@ -210,6 +217,7 @@ def main():
     p.add_argument("--kernel", default=KERNEL, metavar="VERSION", help="another 6.18 release (default %(default)s)")
     p.add_argument("--work", default="~/ngage-linux", metavar="DIR",
                    help="where source and build are kept, on Linux (default %(default)s, 2 GB)")
+    p.add_argument("--telephone", action="store_true", help="with calls, messages and sound: Nokia's phone software in the phone's flash runs beside Linux (NEM-4 with V4.03 only)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")

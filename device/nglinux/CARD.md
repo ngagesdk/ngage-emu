@@ -4,13 +4,18 @@ Runs Linux with a user interface of its own on a Nokia N-Gage (NEM-4) from
 its memory card, in place of Symbian. Nothing in the phone's own memory is
 changed: without the card it is as it was.
 
-**It is an experiment.** While Linux runs the phone cannot make or take
-calls, not even emergency calls, and sends no messages. There is no sound yet,
-and the battery runs down faster than in Symbian. Date and time are
-Symbian's, and Settings can change them for Linux.
+**It is an experiment.** On a phone it finds the network and receives text
+messages. Calls, sending and sound have been tried in the emulator only, so do
+not rely on it, least of all for an emergency call: with a SIM card that waits
+for its PIN there is none. The
+battery runs down faster than in Symbian. Date and time are Symbian's, and
+Settings can change them for Linux.
 
 For the first N-Gage only. On an N-Gage QD the files do nothing; its hardware
-is different. It was made with firmware V4.03.
+is different. Phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
+shows it), because Linux uses the phone software in the phone's flash; with
+another one it runs without them. If the phone finds no network, switch Symbian's
+offline mode off first; Linux takes it over.
 
 ## Install
 

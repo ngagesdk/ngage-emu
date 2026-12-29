@@ -197,7 +197,7 @@ boot code do before Linux: the image at its place in the SDRAM, the processor
 at 104 MHz, the UEM's watchdog ready to be set. CI builds the image with every
 change and puts it into the packages.
 
-## With the phone's cellular software (unfinished)
+## With the phone's cellular software
 
 Nokia's ENOS can run beside Linux, from the phone's flash (docs/LINUX.md,
 "Calls"). The user interface then is a telephone as well: signal bars and the
@@ -219,13 +219,9 @@ Contacts show with their names in calls and messages, also if one of the two
 numbers has the country's code and the other a 0. Up or down chooses one where
 a number is asked for, and `*` in a message adds its sender.
 
-This has run in the emulator only. `build.sh` takes more lines for the
-kernel's configuration:
-
-```
-NGLINUX_CONFIG='CONFIG_VMSPLIT_1G=y
-CONFIG_NGAGE_ENOS=y' ./build.sh TREE OUT
-```
+On a NEM-4 it finds the network and receives messages; calls, sending and sound have
+been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`
+has it. The emulator's packages have the version without, which needs no firmware.
 
 It knows firmware V4.03 of the NEM-4 only, takes 1 MB of memory, and Linux has
 no serial console then. ENOS's settings go to a copy in memory, not to the flash.
