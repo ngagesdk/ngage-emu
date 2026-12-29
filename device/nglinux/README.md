@@ -44,8 +44,8 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Link (PhantomLink's bridge, for games with several players), the programs in `/apps` and those in `nglinux/apps` on the memory
-card. System's left softkey has Processes and Log. On the memory card the left
+Apps has Calc, Link (PhantomLink's bridge, for games with several players and for
+N-Gage Arena), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
 

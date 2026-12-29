@@ -659,7 +659,7 @@ What games count on [EMU, unless noted]:
   copies from the ROM if it is not there, but it wants to know the database's
   kind, noted there by the first program that opens it with one. On Symbian one
   of the phone's own programs has done so; here `first_settings()` does.
-  There is no connection to the Internet for games yet.
+  Games have no connection to the Internet but the one for N-Gage Arena, below.
 
 - **Several players.** Games play over Bluetooth by a library they bring along,
   `GAMECOMMS.DLL`. [PhantomLink](https://github.com/ngagesdk/PhantomLink) has one of
@@ -669,7 +669,24 @@ What games count on [EMU, unless noted]:
   stays. That library uses Symbian's sockets for one serial connection, which
   `socket.h` makes with Linux's Bluetooth instead of Symbian's. Two emulated phones
   played Tony Hawk's Pro Skater against each other, with PhantomLink's own bridge and
-  server [EMU]. Not tried on a phone. N-Gage Arena is not connected.
+  server [EMU]. Not tried on a phone.
+
+- **N-Gage Arena.** Games with an online mode bring its client along and expect a
+  dial-up connection and TCP/IP. With a bridge chosen in Linux, `network.h` stands
+  for that part of Symbian: there is one access point, PhantomLink, and "dialing"
+  connects to the bridge. A phone with Symbian speaks PPP to the bridge, which turns
+  each connection and datagram into a message for PhantomLink's server (its
+  docs/ARENA.md). Here the games layer makes these messages itself, so nothing needs
+  TCP/IP; `symbian/phantomlink` has PhantomLink's own code for them, unchanged. Only
+  sockets of the internet's kind go there, all others stay with Symbian's server.
+  The names of Arena's computers all stand for the server; no others are known. In
+  Symbian 6.1 `RNif::Progress` says 1000 when the connection is there. Pathway to
+  Glory: Ikusa Islands makes an account, logs in, searches for rooms and creates one
+  [EMU]. The version tried, v07115, has the game's own checks compiled in and then stops with
+  "Assertion failed": it wants the number of the part in a message's second byte, and
+  the server counts messages there. With a server that sends the part's number it goes
+  on to the battle's lobby. Tony Hawk's Pro Skater runs out of memory when its own
+  N-Gage Arena starts. Not tried: a battle, other games, a phone.
 
 A game without a number for its card (above) gets the answers that let it start,
 as in <https://mupf.dev/ngage-copy-protection-analysis.html>: `NOKIAFC.DLL`'s

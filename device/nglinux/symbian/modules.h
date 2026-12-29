@@ -99,6 +99,10 @@ static u32 imported(u32 library, u32 ordinal, int from_link)
     if (own) {
         return own;
     }
+    own = from_link ? 0 : network_function(library, uid, ordinal);
+    if (own) {
+        return own;
+    }
     if (uid == 0x10003996) { /* sound: see sound.h. The second function also asks for the card */
         return (u32)stream_new_for_games;
     }
@@ -146,7 +150,7 @@ static u32 find_module(const char *name, int *error)
     const char *number = strchr(name, '['), *rest = number ? strchr(number, ']') : 0;
     u32 at = library_in_rom(number ? (u32)strtoul(number + 1, 0, 16) : 0);
     u16 wide[80];
-    int i, fd;
+    int i, fd, length;
 
     *error = 0;
     if (at) {
@@ -160,6 +164,14 @@ static u32 find_module(const char *name, int *error)
     for (i = 0; file[i]; i++) {
         wide[i] = (u8)file[i];
     }
+    length = i;
+    /* One that is there already serves, wherever it came from */
+    for (i = 0; number && i < (int)(sizeof modules / sizeof modules[0]); i++) {
+        const char *own = strrchr(modules[i].path, '/');
+        if (modules[i].path[0] == '/' && own && same_path(own + 1, file) && modules[i].header[2] == (u32)strtoul(number + 1, 0, 16)) {
+            return (u32)modules[i].header;
+        }
+    }
     fd = find_on_card(path, file);
     if (fd >= 0) {
         if (same_path(file, "gamecomms.dll")) {
@@ -168,7 +180,7 @@ static u32 find_module(const char *name, int *error)
         close(fd);
         return load_module(path, error);
     }
-    at = rom_file(rom_path("system/libs"), wide, i);
+    at = rom_file(rom_path("system/libs"), wide, length);
     if (!at) {
         *error = E_NOT_FOUND;
     }

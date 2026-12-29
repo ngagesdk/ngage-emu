@@ -52,6 +52,7 @@ static void link_look(void)
 {
     struct link_socket *s;
 
+    net_look();
     for (s = link_sockets; s < link_sockets + SOCKETS_MAX; s++) {
         struct pollfd p = { s->fd, 0, 0 };
         u32 *status;
@@ -109,6 +110,9 @@ static void link_look(void)
 static int link_waits(void)
 {
     int i;
+    if (net_waits()) {
+        return 1;
+    }
     for (i = 0; i < SOCKETS_MAX; i++) {
         if (link_sockets[i].used && (link_sockets[i].connecting || link_sockets[i].reading || link_sockets[i].writing)) {
             return 1;

@@ -19,6 +19,14 @@ typedef unsigned u32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
+/* PhantomLink's protocol, as it is there: https://github.com/ngagesdk/PhantomLink */
+#include "phantomlink/gc_codec.c"
+#include "phantomlink/gc_link.c"
+#include "phantomlink/gc_msg.c"
+#include "phantomlink/gc_net.c"
+
+#define GC_API_ARENA 3 /* its gc_arena.h */
+
 #define SWIS       0x503ac504u
 #define SWIS_END   0x503ac898u
 #define STUBS      0x51900000u
@@ -77,6 +85,8 @@ static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])
 #include "sound.h"
 
 #include "socket.h" /* needs sound.h */
+
+#include "network.h" /* needs that */
 
 static void known_rom(void)
 {

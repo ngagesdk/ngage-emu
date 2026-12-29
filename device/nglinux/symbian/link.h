@@ -91,6 +91,30 @@ static void md5(u32 *sum, const u8 *p, u32 length)
     }
 }
 
+/* Its address, lowest byte first, and channel. 0: none was chosen */
+static int link_bridge(u8 *address, u8 *channel)
+{
+    char chosen[16];
+    int fd = open(LINK_FOLDER "/bridge.txt", O_RDONLY), n = fd < 0 ? 0 : (int)read(fd, chosen, 15), i;
+
+    if (fd >= 0) {
+        close(fd);
+    }
+    if (n < 15) { /* address, blank, channel in two digits */
+        return 0;
+    }
+    memset(address, 0, 6);
+    for (i = 0; i < 12; i++) {
+        int c = chosen[i] >= 'a' ? chosen[i] - 32 : chosen[i], v = c >= 'A' ? c - 'A' + 10 : c - '0';
+        if (v < 0 || v > 15) {
+            return 0;
+        }
+        address[5 - i / 2] = (u8)(address[5 - i / 2] << 4 | v);
+    }
+    *channel = (u8)((chosen[13] - '0') * 10 + chosen[14] - '0');
+    return 1;
+}
+
 /* The bridge that was chosen in Linux ("Link", see ui/bridge.h), for the library: it reads
  * it from its settings on C:, which each game has for itself. 0 if there is none. */
 static int link_settings(void)

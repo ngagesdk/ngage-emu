@@ -629,6 +629,10 @@ static u32 link_call(u32 what, u32 *a);
 static void link_look(void);
 static int link_waits(void);
 static u32 link_function(u32 ordinal);
+static u32 net_call(u32 what, u32 *a);
+static void net_look(void);
+static int net_waits(void);
+static u32 network_function(u32 library, u32 uid, u32 ordinal);
 #define LINK_TIME 15000 /* so often a Bluetooth connection is looked at, in microseconds */
 static u64 utc(void);
 static void wait_for_keys(u32 time);
@@ -1576,10 +1580,26 @@ static u32 call(u32 *r, u32 swi)
     case 0x800058:
     case 0x800059:
         return find_folded((u32 *)r[0], &r[1], 1, swi == 0x800059);
+    case 0x800054:
     case 0x800055:
     { /* does the text match, with * and ?; from where */
+        static u16 wide[2][1024];
         const u16 *w = text_of((u32 *)r[1]), *s = text_of((u32 *)r[0]);
         int k = length_of((u32 *)r[1]), length = length_of((u32 *)r[0]);
+        if (swi == 0x800054) { /* the same with 8 bits */
+            const u8 *w8 = (const u8 *)w, *s8 = (const u8 *)s;
+            k = k > 1024 ? 1024 : k;
+            length = length > 1024 ? 1024 : length;
+            for (i = 0; i < k; i++) {
+                wide[0][i] = w8[i];
+            }
+            for (i = 0; i < length; i++) {
+                wide[1][i] = s8[i];
+            }
+            w = wide[0];
+            s = wide[1];
+            i = 0;
+        }
         for (i = 0; k && *w == '*'; w++, k--) {
             i = 1;
         }
@@ -1747,7 +1767,7 @@ static u32 call(u32 *r, u32 swi)
         }
         return 0;
     case 0xc000fe: /* not Symbian's: for sound.h and socket.h */
-        o = r[0] == 6 ? 0 : r[0] ? &objects[r[1]]
+        o = r[0] >= 6 ? 0 : r[0] ? &objects[r[1]]
                                  : new_object(TIMER, 0); /* r[1] is 0 if it is not used */
         switch (r[0]) {
         case 0:
@@ -1767,6 +1787,8 @@ static u32 call(u32 *r, u32 swi)
             return 0;
         case 6:
             return link_call(r[1], (u32 *)r[2]);
+        case 7:
+            return net_call(r[1], (u32 *)r[2]);
         }
         return (u32)now();
     case 0x80005c: /* how often a handle is open; more than once: a library is there already */
