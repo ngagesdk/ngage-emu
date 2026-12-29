@@ -54,6 +54,13 @@ static struct irq_chip intc_chip = {
 static int intc_map(struct irq_domain *d, unsigned int virq, irq_hw_number_t hw)
 {
 	irq_set_chip_and_handler(virq, &intc_chip, handle_level_irq);
+	/*
+	 * Most of these are ENOS's, so no handler of Linux's takes them. After
+	 * 100000 Linux would switch such an interrupt off, and with it the
+	 * telephone, the keys and Bluetooth.
+	 */
+	if (IS_ENABLED(CONFIG_NGAGE_ENOS) && hw == GROUPS)
+		irq_set_status_flags(virq, IRQ_IS_POLLED);
 	irq_set_status_flags(virq, IRQ_LEVEL);
 	return 0;
 }
