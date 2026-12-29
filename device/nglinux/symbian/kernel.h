@@ -94,6 +94,24 @@ struct logon
     struct object *thread;
 };
 
+/* What only threads and undertakers have. The others are some 300 of
+ * 370 in a large game, and this is most of an object. */
+static struct running
+{
+    struct object *of;
+    struct sigcontext_arm
+    {
+        u32 trap_no, error_code, oldmask, r[16], cpsr, fault;
+    } context;
+    u16 category[16];
+    u32 trap[TRAPS];
+    struct
+    {
+        u32 library, value;
+    } tls[TLS];
+    struct logon logon[8];
+} running[OBJECTS / 4];
+
 struct object
 {
     int type, refs;
@@ -115,23 +133,14 @@ struct object
     int requests;
     u32 sp;    /* where its registers are, if it called the kernel */
     int whole; /* or it was interrupted, and this is all of them */
-    struct sigcontext_arm
-    {
-        u32 trap_no, error_code, oldmask, r[16], cpsr, fault;
-    } context;
-    u16 category[16];
+    struct running *run;
     int category_length;
     u32 function, parameter, heap, heap_min, heap_max;
     int is_network;       /* the first thread of Symbian's program for connections */
     u32 handler, handles; /* a function of its own for its crashes, and for which (KException..) */
     int is_card;          /* a connection to the card's driver, not to the screen's */
-    u32 trap[TRAPS], trap_handler, scheduler;
+    u32 trap_handler, scheduler;
     int traps;
-    struct
-    {
-        u32 library, value;
-    } tls[TLS];
-    struct logon logon[8];
 };
 
 static struct object objects[OBJECTS];
@@ -254,6 +263,19 @@ static void set_name(struct object *o, u32 *d)
 
 /* --- Objects and handles --- */
 
+static struct running *new_running(struct object *o)
+{
+    struct running *r;
+    for (r = running; r < running + OBJECTS / 4; r++) {
+        if (!r->of || r->of->run != r || r->of->type == FREE) {
+            memset(r, 0, sizeof *r);
+            r->of = o;
+            return r;
+        }
+    }
+    return 0;
+}
+
 static struct object *new_object(int type, u32 *name)
 {
     int i;
@@ -261,6 +283,12 @@ static struct object *new_object(int type, u32 *name)
         struct object *o = &objects[i];
         if (o->type == FREE) {
             memset(o, 0, sizeof *o);
+            if (type == THREAD || type == UNDERTAKER) {
+                o->run = new_running(o);
+                if (!o->run) {
+                    return 0;
+                }
+            }
             if (i >= used) {
                 used = i + 1;
             }
@@ -624,7 +652,7 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
     t->timer.at = 0;
     t->reason = reason;
     t->category_length = length > 16 ? 16 : length;
-    memcpy(t->category, category, (u32)t->category_length * 2);
+    memcpy(t->run->category, category, (u32)t->category_length * 2);
     t->refs++;
     for (i = 0; i < used; i++) {
         struct object *o = &objects[i];
@@ -635,8 +663,8 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
             signal_mutex(o);
         }
         for (k = 0; k < 8; k++) {
-            if ((o->type == THREAD || o->type == UNDERTAKER) && o->logon[k].thread == t) {
-                o->logon[k].status = 0;
+            if ((o->type == THREAD || o->type == UNDERTAKER) && o->run->logon[k].thread == t) {
+                o->run->logon[k].status = 0;
             }
         }
     }
@@ -644,20 +672,20 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
     changed = 1;
     for (i = 0; i < used; i++) {
         struct object *o = &objects[i], *was = current;
-        if (o->type == UNDERTAKER && o->logon[0].status) {
+        if (o->type == UNDERTAKER && o->run->logon[0].status) {
             u32 d[2] = { 0, 0 };
-            u32 *status = o->logon[0].status;
-            current = o->logon[0].thread; /* its process gets the handle */
+            u32 *status = o->run->logon[0].status;
+            current = o->run->logon[0].thread; /* its process gets the handle */
             give(t, d, 0);
             current = was;
             *(u32 *)o->base = d[1];
-            o->logon[0].status = 0;
-            done(o->logon[0].thread, status, 0);
+            o->run->logon[0].status = 0;
+            done(o->run->logon[0].thread, status, 0);
         }
     }
     for (i = 0; i < 8; i++) {
-        if (t->logon[i].status) {
-            done(t->logon[i].thread, t->logon[i].status, (u32)reason);
+        if (t->run->logon[i].status) {
+            done(t->run->logon[i].thread, t->run->logon[i].status, (u32)reason);
         }
     }
     if (t->heap && --((u32 *)t->heap)[4] == 0) { /* nobody else has this heap (iAccessCount) */
@@ -784,10 +812,10 @@ static int area_of(const struct object *process)
 static void begin_at(struct object *t)
 {
     t->whole = 1;
-    t->context.r[0] = (u32)t;
-    t->context.r[13] = t->base + t->size;
-    t->context.r[15] = (u32)begin & ~1u;
-    t->context.cpsr = (u32)begin & 1 ? 0x30 : 0x10;
+    t->run->context.r[0] = (u32)t;
+    t->run->context.r[13] = t->base + t->size;
+    t->run->context.r[15] = (u32)begin & ~1u;
+    t->run->context.cpsr = (u32)begin & 1 ? 0x30 : 0x10;
 }
 
 static int new_thread(u32 *a, u32 request)
@@ -839,6 +867,24 @@ static int relative(int p) { return !p ? -30 : p > NORMAL + 30 || p < NORMAL - 3
 
 /* --- Chunks --- */
 
+static u32 memory_free(u32 most);
+
+/* Linux gives memory away before it is there, and ends the program when it is not.
+ * Symbian says no. So this looks what is free, for small pieces not each time. */
+static int memory_there(u32 size)
+{
+    static u32 left;
+    if (size >= 0x10000 || left < size + 0x40000) {
+        left = memory_free(0x1000000);
+    }
+    if (left < size) {
+        say("no memory for %u KB, %u KB are free\n", size >> 10, left >> 10);
+        return 0;
+    }
+    left -= size;
+    return 1;
+}
+
 static int adjust(struct object *c, u32 size)
 {
     size = (size + 0xfff) & ~0xfffu;
@@ -847,7 +893,7 @@ static int adjust(struct object *c, u32 size)
     }
     if (size > c->size) {
         void *p = (void *)(c->base + c->size);
-        if (protect(p, size - c->size, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+        if (!memory_there(size - c->size) || protect(p, size - c->size, PROT_READ | PROT_WRITE | PROT_EXEC)) {
             return E_NO_MEMORY;
         }
         memset(p, 0x29, size - c->size); /* like most free memory on Symbian */
@@ -1003,15 +1049,15 @@ static int request(u32 number, u32 *a)
             return E_BAD_HANDLE;
         }
         if ((number & 0xff) == 0x46) {
-            if (o->logon[0].status) {
-                u32 *status = o->logon[0].status;
-                o->logon[0].status = 0;
-                done(o->logon[0].thread, status, (u32)E_CANCEL);
+            if (o->run->logon[0].status) {
+                u32 *status = o->run->logon[0].status;
+                o->run->logon[0].status = 0;
+                done(o->run->logon[0].thread, status, (u32)E_CANCEL);
             }
             return 0;
         }
-        o->logon[0].status = (u32 *)a[1];
-        o->logon[0].thread = current;
+        o->run->logon[0].status = (u32 *)a[1];
+        o->run->logon[0].thread = current;
         o->base = a[2];
         return 0;
     case 0x0e: /* what one of the TFind... found */
@@ -1113,16 +1159,16 @@ static int request(u32 number, u32 *a)
         return 0;
     case 0x34:
     case 0x35:
-        for (i = 0; i < TLS && current->tls[i].library != a[0]; i++) {
+        for (i = 0; i < TLS && current->run->tls[i].library != a[0]; i++) {
         }
         for (; i == TLS && number == 0x34;) {
-            for (i = 0; i < TLS && current->tls[i].library; i++) {
+            for (i = 0; i < TLS && current->run->tls[i].library; i++) {
             }
             break;
         }
         if (i < TLS) {
-            current->tls[i].library = number == 0x34 ? a[0] : 0;
-            current->tls[i].value = a[1];
+            current->run->tls[i].library = number == 0x34 ? a[0] : 0;
+            current->run->tls[i].value = a[1];
         }
         return i < TLS || number == 0x35 ? 0 : E_NO_MEMORY;
     }
@@ -1162,17 +1208,17 @@ static int thread_request(u32 number, struct object *t, u32 *a)
             return 0;
         }
         for (i = 0; i < 8; i++) {
-            if (!t->logon[i].status) {
-                t->logon[i].status = (u32 *)a[1];
-                t->logon[i].thread = current;
+            if (!t->run->logon[i].status) {
+                t->run->logon[i].status = (u32 *)a[1];
+                t->run->logon[i].thread = current;
                 return 0;
             }
         }
         return E_NO_MEMORY;
     case 0x31:
         for (i = 0; i < 8; i++) {
-            if (t->logon[i].status == (u32 *)a[1] && t->logon[i].thread == current) {
-                t->logon[i].status = 0;
+            if (t->run->logon[i].status == (u32 *)a[1] && t->run->logon[i].thread == current) {
+                t->run->logon[i].status = 0;
                 done(current, (u32 *)a[1], 0);
                 return 0;
             }
@@ -1332,7 +1378,7 @@ static u32 call(u32 *r, u32 swi)
     case 0xc00022:
         o = object(r[1], PROCESS);
         if (o) {
-            write16((u32 *)r[0], o->owner->category, o->owner->category_length);
+            write16((u32 *)r[0], o->owner->run->category, o->owner->category_length);
         }
         return 0;
     case 0x23:
@@ -1397,7 +1443,7 @@ static u32 call(u32 *r, u32 swi)
     case 0xc0003f:
         o = object(r[1], THREAD);
         if (o) {
-            write16((u32 *)r[0], o->category, o->category_length);
+            write16((u32 *)r[0], o->run->category, o->category_length);
         }
         return 0;
     case 0xc00046:
@@ -1528,11 +1574,11 @@ static u32 call(u32 *r, u32 swi)
             panic("KERN-EXEC", 3);
             return 0;
         }
-        current->trap[current->traps++] = r[0];
+        current->run->trap[current->traps++] = r[0];
         ((u32 *)r[0])[0x48 / 4] = current->trap_handler;
         return 0;
     case 0x73:
-        return current->traps ? current->trap[--current->traps] : 0;
+        return current->traps ? current->run->trap[--current->traps] : 0;
     case 0x74:
         return current->scheduler;
     case 0x75:
@@ -1540,8 +1586,8 @@ static u32 call(u32 *r, u32 swi)
         return 0;
     case 0x80:
         for (i = 0; i < TLS; i++) {
-            if (current->tls[i].library == r[0]) {
-                return current->tls[i].value;
+            if (current->run->tls[i].library == r[0]) {
+                return current->run->tls[i].value;
             }
         }
         return 0;
@@ -1985,7 +2031,7 @@ static void on_signal(int n, void *info, struct context_arm *u)
         if (t == current) {
             return;
         }
-        current->context = u->c;
+        current->run->context = u->c;
         current->whole = 1;
         switch_to(t);
         slice = SLICE;
@@ -2017,7 +2063,7 @@ static void on_signal(int n, void *info, struct context_arm *u)
         next();
     }
     if (current->whole) {
-        u->c = current->context;
+        u->c = current->run->context;
         in_kernel = 0;
     } else {
         u->c.r[0] = current->sp;

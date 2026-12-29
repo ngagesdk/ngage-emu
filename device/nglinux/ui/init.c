@@ -63,28 +63,62 @@ static void forks(void)
     printf("%d of 8 processes well\n", good);
 }
 
-/* Keeps a program running, whatever happens to it, until it is done. */
-static void keep(const char *path)
+/* These run whatever happens to them, until they are done. */
+static struct
 {
-    char *argv[2] = { (char *)path, NULL }, *envp[1] = { NULL };
+    char *path;
+    int pid;
+} kept[] = { { "/bin/ui", 0 }, { "/bin/link", 0 } };
 
-    if (fork()) {
-        return;
-    }
-    for (;;) {
-        int status, pid = fork();
+static void start(int i)
+{
+    char *argv[2] = { kept[i].path, NULL }, *envp[1] = { NULL };
 
-        if (!pid) {
-            execve(argv[0], argv, envp);
-            exit(127);
-        }
-        waitpid(pid, &status, 0);
-        if (!status) {
-            exit(0);
-        }
-        printf("\n%s ended (%d), starting it again\n", path, status);
-        sleep(2);
+    kept[i].pid = fork();
+    if (!kept[i].pid) {
+        unsigned long none[2] = { 0, 0 };
+
+        my_syscall4(__NR_rt_sigprocmask, 2 /* SIG_SETMASK */, none, 0, 8);
+        execve(argv[0], argv, envp);
+        exit(127);
     }
+}
+
+/* SIGCHLD. A process for each that only waits would take some 40 KB. */
+static void ended(int number)
+{
+    int i, status;
+
+    (void)number;
+    for (i = 0; i < 2; i++) {
+        if (kept[i].pid <= 0 || waitpid(kept[i].pid, &status, WNOHANG) != kept[i].pid) {
+            continue;
+        }
+        kept[i].pid = 0;
+        if (status) {
+            printf("\n%s ended (%d), starting it again\n", kept[i].path, status);
+            sleep(2);
+            start(i);
+        }
+    }
+}
+
+static void keep(void)
+{
+    struct
+    {
+        void (*handler)(int);
+        unsigned long flags;
+        void *restorer;
+        unsigned long mask[2];
+    } action = { ended, SA_RESTART, 0, { 0, 0 } };
+    int i;
+
+    my_syscall4(__NR_rt_sigaction, SIGCHLD, &action, 0, 8);
+    for (i = 0; i < 2; i++) {
+        start(i);
+    }
+    ended(SIGCHLD); /* one that ended before its number was here */
 }
 
 static void run(char *line)
@@ -128,8 +162,7 @@ int main(void)
     mount("dev", "/dev", "devtmpfs", 0, 0);
     uname(&u);
     printf("\n%s %s on the N-Gage (%s)\n", u.sysname, u.release, u.machine);
-    keep("/bin/ui");
-    keep("/bin/link");
+    keep();
     for (;;) {
         printf("ngage# ");
         n = read(0, line, sizeof(line) - 1);

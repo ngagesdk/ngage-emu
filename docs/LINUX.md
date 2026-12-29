@@ -596,9 +596,16 @@ What games count on [EMU, unless noted]:
 - **Free memory.** FIFA 2005 ends if there are less than about 5.5 MB, Pathway to
   Glory with less than about 6.5 MB. Tony Hawk's Pro Skater wants 8,500,000 bytes:
   it compares. With the telephone Linux had 8,376,000 to offer. Now the kernel
-  keeps 128 KB from programs instead of 440, and records fewer lines of its log. The files of the
-  ROM therefore take no memory, and a game's file is dropped from the cache once
-  it is loaded.
+  keeps 128 KB from programs instead of 440, and records fewer lines of its log.
+  The files of the ROM take no memory, and a game's file is dropped from the cache
+  once it is loaded. Glimmerati asks for 3760 KB in one piece; with the telephone
+  3684 were left. Linux gives memory away before it is there, and later ends the
+  program when it is not: `memory_there()` therefore looks first, and the game
+  gets KErrNoMemory as on Symbian. What only threads need is now apart from the
+  other kernel objects (`struct running`), some 170 KB less for a large game, and
+  init waits for the two programs that it keeps running itself, without a process
+  for each. With that its story mode runs beside the telephone [EMU: up to the
+  first drive, 2026-12-29].
 - **The memory before a picture.** FIFA 2005 sometimes draws one line above its
   picture. On Symbian other programs' pictures are there.
 - **`MOVS PC` in user mode**, where there is no saved status to restore: Tony
