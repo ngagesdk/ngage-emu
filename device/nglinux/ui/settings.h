@@ -16,8 +16,9 @@ static struct
     int volume;          /* 0 is off */
     int light;           /* seconds */
     int mhz;             /* the processor's clock while a game runs */
+    char words[8];       /* the language to write in, a file in nglinux/words; empty: none */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
-} set = { "", SET_LOUDEST, 15, 104, 0 };
+} set = { "", SET_LOUDEST, 15, 104, "en", 0 };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -71,6 +72,8 @@ static void set_load(void)
             set.mhz = n;
         } else if (!strcmp(name, "fps")) {
             set.fps = n == 1;
+        } else if (!strcmp(name, "words")) {
+            strlcpy(set.words, strchr(value, '/') ? "" : value, sizeof set.words);
         } else if (!strcmp(name, "clock")) {
             clock_set((unsigned int)n);
         }
@@ -88,6 +91,8 @@ static int set_save(void)
     }
     store_text(&s, "ringtone\t");
     store_text(&s, set.tune);
+    store_text(&s, "\r\nwords\t");
+    store_text(&s, set.words);
     snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.volume, set.light, set.mhz, set.fps, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);

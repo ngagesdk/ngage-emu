@@ -1,0 +1,303 @@
+/* Writing with the number keys in the Linux user interface (device/nglinux/ui/words.h), and
+ * the alphabet of its text messages (gsm7.h). The words here are made up for this. */
+#include "test.h"
+
+#include "../device/nglinux/ui/gsm7.h"
+#include "../device/nglinux/ui/words.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define CHECK(x) CHECK_EQ(#x, !(x), 0)
+
+/* In the order of their keys, the most frequent first */
+static const struct
+{
+    const char *word;
+    int weight;
+} list[] = {
+    { "c'", 200 }, { "a", 150 }, { "act", 90 }, { "cat", 80 }, { "Bau", 70 }, { "bat", 60 }, { "est", 180 }, { "good", 200 }, { "home", 190 }, { "gone", 100 }, { "hood", 20 }, { "goodness", 50 }, { "homework", 40 }, { "\xfc\x62\x65r", 99 }, { "don't", 170 }
+};
+#define WORDS_N ((int)(sizeof list / sizeof list[0]))
+
+static void put(unsigned char *p, unsigned int v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+    p[2] = (unsigned char)(v >> 16);
+    p[3] = (unsigned char)(v >> 24);
+}
+
+static void keys_of(const char *word, char *keys)
+{
+    for (; *word; word++) {
+        if (letter_key(*word)) {
+            *keys++ = (char)letter_key(*word);
+        }
+    }
+    *keys = 0;
+}
+
+/* Returns its size */
+static int make(unsigned char *d)
+{
+    int order[WORDS_N], i, j, at = WORDS_HEAD + 4 * WORDS_N;
+
+    memset(d, 0, WORDS_HEAD);
+    memcpy(d, "NGW1", 4);
+    strcpy((char *)d + 16, "Test");
+    strcpy((char *)d + 32, ".,?!'");
+    for (i = 0; i < WORDS_N; i++) {
+        char a[WORD_MAX], b[WORD_MAX];
+
+        keys_of(list[i].word, a);
+        for (j = i; j; j--) {
+            int c;
+
+            keys_of(list[order[j - 1]].word, b);
+            c = strcmp(b, a);
+            if (c < 0 || (!c && list[order[j - 1]].weight >= list[i].weight)) {
+                break;
+            }
+            order[j] = order[j - 1];
+        }
+        order[j] = i;
+    }
+    for (i = 0; i < WORDS_N; i++) {
+        const char *s = list[order[i]].word;
+
+        put(d + WORDS_HEAD + 4 * i, (unsigned int)at | (unsigned int)list[order[i]].weight << 24);
+        strcpy((char *)d + at, s);
+        at += (int)strlen(s) + 1;
+    }
+    put(d + 4, WORDS_N);
+    put(d + 8, (unsigned int)at);
+    return at;
+}
+
+static unsigned char file[1024];
+static Words words;
+static OwnWords own;
+static char text[200];
+static Writer w;
+
+/* < > the arrows, = OK, c Clear, $ the end, the rest as on the keys, a space a pause */
+static const char *type(const char *keys)
+{
+    for (; *keys; keys++) {
+        if (*keys == ' ') {
+            writer_rest(&w);
+        } else {
+            writer_key(&w, *keys == '<' ? WRITE_LEFT : *keys == '>' ? WRITE_RIGHT
+                                                   : *keys == '='   ? WRITE_OK
+                                                   : *keys == 'c'   ? WRITE_CLEAR
+                                                   : *keys == '$'   ? WRITE_END
+                                                                    : *keys);
+        }
+    }
+    return text;
+}
+
+static void start(int max, WriteMode mode)
+{
+    text[0] = 0;
+    writer_begin(&w, text, max, &words, &own, mode);
+}
+
+static void test_word_file(void)
+{
+    unsigned char bad[sizeof file];
+    int size = make(file), i;
+    Words x;
+
+    CHECK(words_open(&words, file, size));
+    CHECK(words.n == WORDS_N && !words.cyrillic);
+    for (i = 0; i < WORDS_N; i++) { /* each is there for all of its keys */
+        char keys[WORD_MAX];
+        Hit hits[WORDS_HITS];
+        int n, k, found = 0;
+
+        keys_of(list[i].word, keys);
+        n = words_hits(&words, &own, keys, NULL, hits);
+        for (k = 0; k < n; k++) {
+            found |= hits[k].whole && !strcmp(hits[k].word, list[i].word);
+        }
+        CHECK(found);
+    }
+    for (i = 0; i < size; i += 7) { /* cut */
+        CHECK(!words_open(&x, file, i) && !x.n);
+    }
+    for (i = 0; i < size; i++) { /* damaged: nothing outside of it is read */
+        Hit hits[WORDS_HITS];
+
+        memcpy(bad, file, sizeof bad);
+        bad[i] ^= 0xFF;
+        if (words_open(&x, bad, size)) {
+            words_hits(&x, &own, "4663", "", hits);
+            words_hits(&x, &own, "2378", NULL, hits);
+        }
+    }
+}
+
+static void test_words_mode(void)
+{
+    char shown[WORD_MAX];
+
+    memset(&own, 0, sizeof own);
+    start(160, WRITE_WORDS);
+    CHECK(w.n == 0);
+    type("46");
+    writer_shown(&w, shown);
+    CHECK(!strcmp(shown, "Go")); /* the first two letters of the best one, a capital at the start */
+    CHECK(!strcmp(type("63="), "Good "));
+    CHECK(!strcmp(type("4663>="), "Good home "));
+    CHECK(!strcmp(type("4663*0"), "Good home home "));
+    CHECK(!strcmp(type("22810"), "Good home home act. ")); /* the space goes before the mark */
+    CHECK(!strcmp(type("4663$"), "Good home home act. Good"));
+
+    start(160, WRITE_WORDS);
+    CHECK(!strcmp(type("46636="), "Goodness ")); /* longer than what was typed */
+    CHECK(!strcmp(type("1"), "Goodness."));
+    CHECK(!strcmp(type("1"), "Goodness,"));
+    CHECK(!strcmp(type("228="), "Goodness, act ")); /* a space of its own after a mark */
+    CHECK(!strcmp(type("c"), "Goodness, act"));
+    CHECK(!strcmp(type("ccc"), "Goodness, "));
+    CHECK(!strcmp(type("8237=3668="), "Goodness, \xfc\x62\x65r don't "));
+
+    start(160, WRITE_WORDS); /* c'est */
+    CHECK(!strcmp(type("2378="), "C'est "));
+
+    start(160, WRITE_WORDS); /* another capital */
+    CHECK(!strcmp(type("228=228#="), "Act Act "));
+    CHECK(!strcmp(type("228c c"), "Act Act ")); /* only the keys go */
+
+    start(6, WRITE_WORDS); /* no room */
+    type("46636=");
+    CHECK(strlen(text) <= 6);
+    CHECK(strlen(type("4663=4663=0011")) <= 6);
+}
+
+static void test_own_words(void)
+{
+    memset(&own, 0, sizeof own);
+    start(160, WRITE_WORDS);
+    type("228="); /* Act */
+    type("99");   /* nothing begins so */
+    CHECK(w.n == 0);
+    type("=");
+    CHECK(w.spelling && !strcmp(text, "Act "));
+    CHECK(!strcmp(type("99 999 "), "Act xy"));
+    CHECK(!strcmp(type("0"), "Act xy "));
+    CHECK(own.changed);
+    CHECK(!strcmp(type("99="), "Act xy xy ")); /* known now */
+
+    start(160, WRITE_WORDS);
+    type("228=");
+    CHECK(w.n == 1 && !strcmp(w.hits[0].word, "xy")); /* what came after it before */
+    CHECK(!strcmp(type("="), "Act xy "));
+
+    start(160, WRITE_WORDS); /* the arrows go past the last one, to spell it */
+    type("8237<=");
+    CHECK(w.spelling && !text[0]);
+    CHECK(!strcmp(type("8 2 33 777 $"), "Taer"));
+    CHECK(!strcmp(own.w[own.n - 1].word, "taer")); /* the capital was the sentence's */
+
+    start(160, WRITE_WORDS); /* the end does not lose a word that is not known */
+    type("9999$");
+    CHECK(w.spelling);
+
+    for (own.n = 0, w.at = 0; w.at < OWN_WORDS + 5; w.at++) { /* the oldest go */
+        char word[8];
+
+        sprintf(word, "a%c%c", 'a' + w.at / 26, 'a' + w.at % 26);
+        own_add(&own, "-", word);
+    }
+    CHECK(own.n == OWN_WORDS && !strcmp(own.w[0].word, "aaf"));
+}
+
+static void test_letters_mode(void)
+{
+    memset(&own, 0, sizeof own);
+    start(20, WRITE_SMALL); /* as it was without words */
+    CHECK(!strcmp(type("44 33555 555666"), "Hello"));
+    CHECK(!strcmp(type("0"), "Hello "));
+    CHECK(!strcmp(type("#2"), "Hello A"));
+    CHECK(!strcmp(type("#22"), "Hello A22"));
+    CHECK(!strcmp(type("#228="), "Hello A22act "));
+    start(20, WRITE_SMALL);
+    w.plain = 1;
+    CHECK(!strcmp(type("22#2##2222 2"), "bA2a"));
+    memset(&own, 0, sizeof own);
+    type("$");
+    CHECK(!own.n);
+    words.n = 0; /* no file: no words */
+    start(20, WRITE_WORDS);
+    CHECK(w.mode == WRITE_SMALL && !strcmp(type("2###2"), "Aa"));
+    words.n = WORDS_N;
+}
+
+static void test_utf8(void)
+{
+    char s[] = "a\xc3\xa4\xd0\x96\xd1\x91\xe2\x82\xac\xe2\x80\x99\xf0\x9f\x98\x80\xe4z\xc3", back[64];
+    int i;
+
+    text_from_utf8(s);
+    CHECK(!strcmp(s, "a\xe4\x86\xf7\x14'?\xe4z\xc3"));
+    for (i = 1; i < 256; i++) {
+        char one[2];
+
+        one[0] = (char)i;
+        one[1] = 0;
+        if (i > 8 && i < ' ' && i != '\n' && (i < 0x10 || i >= 0x10 + LETTER_MARKS)) {
+            continue; /* no character has these */
+        }
+        CHECK(letter_small(letter_capital(one[0])) == letter_small(one[0]));
+        text_to_utf8(back, one);
+        text_from_utf8(back);
+        CHECK(!strcmp(back, one));
+    }
+    CHECK(letter_key('\1') == '3' && letter_key('\6') == '4' && letter_key('\7') == '4' && letter_key('\4') == '2' && letter_small('\2') == '\6');
+    CHECK(letter_key('\x80') == '2' && letter_key('\xbf') == '9' && letter_key('\xf7') == '3' && letter_key('\xdf') == '7' && !letter_key('\''));
+}
+
+static void test_alphabet(void)
+{
+    unsigned char two[2];
+    char s[200];
+    GsmText t;
+    int i;
+
+    for (i = 0; i < 0x80; i++) {
+        char c = gsm_char(i, 0);
+
+        CHECK(i == GSM_ESCAPE || i == '\r' || c == '?' || (gsm_codes(c, two) == 1 && two[0] == i));
+    }
+    CHECK(gsm_codes('\x14', two) == 2 && two[1] == 0x65 && gsm_char(0x65, 1) == '\x14');
+    gsm_text(&t, "\xe4\x14@");
+    CHECK(!t.wide && t.n == 4 && t.room == 156 && t.code[0] == 0x7B && t.code[1] == 0x1B && t.code[2] == 0x65 && !t.code[3]);
+    gsm_text(&t, "\x80\xa1");
+    CHECK(t.wide && t.n == 2 && t.room == 68);
+    memset(s, 'x', 160);
+    s[160] = 0;
+    s[0] = '\xea';
+    s[1] = '\xc0';
+    gsm_text(&t, s); /* too long for two bytes each: without the accents */
+    CHECK(!t.wide && t.n == 160 && t.room == 0 && t.code[0] == 'e' && t.code[1] == 'A');
+    s[60] = 0;
+    gsm_text(&t, s);
+    CHECK(t.wide && t.n == 60 && t.room == 100);
+    s[60] = 'x';
+    s[2] = '\xa0';
+    gsm_text(&t, s);
+    CHECK(t.wide && t.room == -90);
+}
+
+void test_words(void)
+{
+    test_word_file();
+    test_words_mode();
+    test_own_words();
+    test_letters_mode();
+    test_utf8();
+    test_alphabet();
+}

@@ -80,6 +80,27 @@ Linux: digits type over what is there, the rocker goes from one to the next. The
 difference is kept on the memory card and Symbian's clock stays as it is. In the
 emulator without a firmware there is only the time of day until the date is set.
 
+Text is written with the number keys. With a language's words on the card, one
+press for each letter is enough, and the line above the softkeys has the words that
+it can be, longer ones after those with as many letters:
+
+| Key | Does |
+| --- | --- |
+| left, right, `*` | choose another suggestion; after the last one is `abc...`, to spell a word that is missing |
+| OK | takes the suggestion, with a space; a word that is not known can be spelled then, each press the next character on the key, and is known from then on |
+| `0` | takes as many letters as were typed, and a space |
+| `1` | takes the word and writes `.`, again: `,` and other marks |
+| `#` within a word | a capital instead of a small letter, or back |
+| `#` | words, small letters, capitals, digits |
+
+Before a word is begun the line has those that you wrote after the last one before.
+Messages start with words, names of contacts with letters. Settings chooses the
+language: English, German, French, Spanish, Russian and Ukrainian are in `nglinux.zip`. A file
+of another one can be made with `tools/words.py`; `nglinux/words/en.ngw` is where
+English is. The words stay on the card and are read only while something is written.
+What you wrote is in `words/en.txt` beside them, also parts of messages; delete the
+file to forget it. Names and passwords for servers are not kept there.
+
 Settings also has how long the light stays on (3 seconds while the keys are
 locked), and with a telephone (below) the
 ringtone and its volume. A tone plays when it is chosen. Four are built in; for
@@ -100,8 +121,9 @@ while the phone is off:
 | --- | --- |
 | `contacts.txt` | name, tab, number |
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
+| `words/en.txt` | what was written in that language, for the suggestions: a word, a tab, and the next one; `-` before a tab: only the word is known |
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
@@ -194,13 +216,14 @@ folder `nglinux/c` on it.
 | `symbian/` | starts a Symbian program, among them some commercial games |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |
 | `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
+| `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the
-fonts that programs get from the kernel. The icons have their licence beside
+fonts that programs get from the kernel; `tools/fonts.py` draws the letters they do not have. The icons have their licence beside
 them, `ui/icons/LICENSE` (ISC, some MIT).
 
 ## In the emulator without a firmware
@@ -225,8 +248,7 @@ card has a PIN, it is asked for at the start; a blocked card takes its PUK and
 a new PIN.
 
 The Messages tile lists the text messages, reads, answers, writes and deletes
-them. Writing is with the number keys, each press the next character on the key;
-`#` changes between capitals and small letters. An envelope in the title bar
+them. The title has how many characters are left: 160, or 70 with Cyrillic letters. An envelope in the title bar
 shows that there is an unread one. When there are 200, a new one takes the
 oldest one's place. A longer message comes in its parts, and characters that
 the font does not have show as the nearest letter or `?`.

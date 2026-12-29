@@ -76,7 +76,7 @@ int __aeabi_idiv(int n, int d)
 
 typedef struct NgFont
 {
-    const unsigned char *bits; /* 128 characters, a byte a line */
+    const unsigned char *bits; /* 256 characters (letters.h), a byte a line */
     int w, h;
 } NgFont;
 
@@ -141,7 +141,7 @@ static __attribute__((unused)) int ng_text(const NgFont *f, int x, int y, int w,
         right = NG_W;
     }
     for (; *s && x + f->w <= right; s++, x += f->w) {
-        const unsigned char *g = f->bits + (*s & 127) * f->h;
+        const unsigned char *g = f->bits + (unsigned char)*s * f->h;
 
         for (j = 0; j < f->h; j++) {
             for (i = 0; i < f->w; i++) {

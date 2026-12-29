@@ -4,6 +4,7 @@
 #ifndef CONTACTS_H
 #define CONTACTS_H
 
+#include "letters.h"
 #include "phone.h"
 #include "store.h"
 
@@ -37,14 +38,19 @@ static int is_number(const char *s)
     return i <= PH_DIGITS + (*s == '+');
 }
 
-/* Capitals count as small letters. */
+/* Capitals count as small letters, and accents do not count. */
 static int name_order(const char *a, const char *b)
 {
     for (;; a++, b++) {
-        int x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        int x = letter_base(*a), y = letter_base(*b);
 
-        if (x != y || !x) {
+        x = x > 1 ? x : (unsigned char)letter_small(*a);
+        y = y > 1 ? y : (unsigned char)letter_small(*b);
+        if (x != y) {
             return x - y;
+        }
+        if (!x) {
+            return 0;
         }
     }
 }
@@ -109,7 +115,7 @@ static const char *contact_name(const char *number)
 static void contacts_load(void)
 {
     static Store s;
-    char line[128];
+    char line[160];
 
     if (store_read(&s, STORE "contacts.txt")) {
         return;
@@ -119,7 +125,9 @@ static void contacts_load(void)
         Contact c;
         int k;
 
-        strlcpy(c.name, store_field(&p), sizeof c.name);
+        q = store_field(&p);
+        text_from_utf8(q);
+        strlcpy(c.name, q, sizeof c.name);
         q = store_field(&p);
         for (k = 0; *q && k < (int)sizeof c.number - 1; q++) {
             if (!strchr(" -/().", *q)) { /* as people write them */
@@ -136,13 +144,15 @@ static void contacts_load(void)
 static int contacts_save(void)
 {
     static Store s;
+    char utf[3 * CONTACT_NAME + 1];
     int i, r;
 
     if (store_begin(&s)) {
         return -1;
     }
     for (i = 0; i < contacts.n; i++) {
-        store_text(&s, contacts.c[i].name);
+        text_to_utf8(utf, contacts.c[i].name);
+        store_text(&s, utf);
         store_char(&s, '\t');
         store_text(&s, contacts.c[i].number);
         store_text(&s, "\r\n");

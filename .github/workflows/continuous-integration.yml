@@ -30,8 +30,13 @@ jobs:
         with:
           path: ~/ngage-linux/dl
           key: linux-source-${{ hashFiles('device/nglinux/nglinux.py') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/ngage-linux/words
+          key: words-${{ hashFiles('device/nglinux/tools/words.py') }}
       - name: Build
         run: |
+          python3 device/nglinux/tools/words.py dist/nglinux/words ~/ngage-linux/words
           python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
           python3 device/nglinux/nglinux.py --qd --build dist/telephone/qd.bin
       # For the phone: with calls, messages and sound. It needs the phone's

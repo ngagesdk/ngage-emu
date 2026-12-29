@@ -47,6 +47,10 @@ home screen the left softkey and then star lock the keys, and unlock them again.
 Hold the menu key to see and end what is running. In Files, in the folder `card`,
 the left softkey copies, moves and deletes files and folders, and C deletes.
 
+Messages are written with one press for each letter: left and right choose another
+suggestion, OK takes it, `#` changes a capital, or to letters and digits between words.
+Settings, Writing has the language.
+
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
 a bridge, such as PhantomLink's app on an Android phone, and that to a server.

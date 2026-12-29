@@ -1,12 +1,13 @@
 /* Text messages, through ENOS as the telephone's other parts (phone.h, which
  * includes this). The bytes are Symbian's own (docs/LINUX.md, "Messages");
  * within them are the transfer layer's of 3GPP TS 23.040 and the 7-bit
- * alphabet of TS 23.038. They are kept in messages.txt on the memory card, the
+ * alphabet of TS 23.038 (gsm7.h). They are kept in messages.txt on the memory card, the
  * newest first: a line for each with new, read or sent, the time, the number
  * and the text, tabs between them. */
 #ifndef SMS_H
 #define SMS_H
 
+#include "gsm7.h"
 #include "store.h"
 
 #define SMS_TEXT 160
@@ -67,7 +68,7 @@ static int sms_unread(void)
 static void sms_load(void)
 {
     static Store s;
-    char line[2 * SMS_TEXT + 80];
+    char line[4 * SMS_TEXT + 80]; /* UTF-8 */
 
     if (store_read(&s, STORE "messages.txt")) {
         return;
@@ -77,6 +78,8 @@ static void sms_load(void)
         Sms *m = &sms.box[sms.n]; /* after those that came before the card was there */
         int k = 0;
 
+        text_from_utf8(number);
+        text_from_utf8(p);
         if (!*number || sms.n == SMS_BOX) {
             continue;
         }
@@ -91,7 +94,7 @@ static void sms_load(void)
             if (c == '\\' && p[1]) { /* \n is a new line, \\ the character itself */
                 c = *++p == 'n' ? '\n' : *p;
             }
-            m->text[k++] = c == '\n' || (c >= ' ' && c <= '~') ? c : '?';
+            m->text[k++] = c == '\n' || letter_from(letter_unicode(c)) ? c : '?';
         }
         sms.n++;
     }
@@ -108,56 +111,26 @@ static int sms_save(void)
     for (i = 0; i < sms.n; i++) {
         const Sms *m = &sms.box[i];
         const char *p;
+        char utf[3 * (PH_DIGITS + 2)], one[2] = "";
 
         store_text(&s, m->sent ? "sent\t" : m->unread ? "new\t"
                                                       : "read\t");
         store_text(&s, m->time);
         store_char(&s, '\t');
-        store_text(&s, m->number);
+        text_to_utf8(utf, m->number);
+        store_text(&s, utf);
         store_char(&s, '\t');
         for (p = m->text; *p; p++) {
             if (*p == '\n' || *p == '\\') {
                 store_char(&s, '\\');
             }
-            store_char(&s, *p == '\n' ? 'n' : *p);
+            one[0] = *p == '\n' ? 'n' : *p;
+            text_to_utf8(utf, one);
+            store_text(&s, utf);
         }
         store_text(&s, "\r\n");
     }
     return store_end(&s, STORE "messages.txt", NULL);
-}
-
-/* The alphabet's code for a character; -1 if it has none without an escape. */
-static int sms_code(char c)
-{
-    return c == '@' ? 0 : c == '$'                                                                 ? 2
-                      : c == '_'                                                                   ? 0x11
-                      : c == '\n'                                                                  ? '\n'
-                      : (c >= ' ' && c <= '?') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ? c
-                                                                                                   : -1;
-}
-
-/* The nearest of the font's characters; after an escape if so. */
-static char sms_char(int code, int escaped)
-{
-    static const char low[] = "@?$?eeuio?\nOo\rAa?_?????????\033AasE", other[] = "AONU?", last[] = "aonua";
-    static const char escapes[] = "\x14^\x28{\x29}\x2F\\\x3C[\x3D~\x3E]\x40|\x65"
-                                  "E";
-    int i;
-
-    if (escaped) {
-        for (i = 0; escapes[i]; i += 2) {
-            if (escapes[i] == code) {
-                return escapes[i + 1];
-            }
-        }
-        return '?';
-    }
-    return code < 0x20 ? low[code] : code == 0x24               ? 'o'
-                                 : code == 0x40                 ? '!'
-                                 : code == 0x60                 ? '?'
-                                 : code >= 0x7B                 ? last[code - 0x7B]
-                                 : code >= 0x5B && code <= 0x5F ? other[code - 0x5B]
-                                                                : (char)code;
 }
 
 static int sms_septet(const unsigned char *p, int i)
@@ -194,7 +167,7 @@ static void sms_deliver(const unsigned char *p, int n)
     s = sms_new();
     if ((p[2] & 0x70) == 0x50) { /* a name, in the 7-bit alphabet */
         for (i = 0; i < digits * 4 / 7 && i <= PH_DIGITS; i++) {
-            s->number[i] = sms_char(sms_septet(p + 3, i), 0);
+            s->number[i] = gsm_char(sms_septet(p + 3, i), 0);
         }
     } else {
         sms_digits(s->number, p + 3, digits, (p[2] & 0x70) == 0x10);
@@ -209,9 +182,9 @@ static void sms_deliver(const unsigned char *p, int n)
         int w = dcs & 8 ? 2 : 1;
 
         for (i = s->text[0] = 0; i + w <= len && i + w <= n && k < SMS_TEXT; i += w) {
-            int c = w == 2 ? p[i] << 8 | p[i + 1] : p[i];
+            int c = letter_from(w == 2 ? (unsigned int)(p[i] << 8 | p[i + 1]) : p[i]);
 
-            s->text[k++] = (c >= ' ' && c <= '~') || c == '\n' ? (char)c : '?';
+            s->text[k++] = (char)(c ? c : '?');
         }
     } else if ((len * 7 + 7) / 8 <= n && len <= SMS_TEXT) {
         if (p[-(at + 10)] & 0x40) { /* a header first: one part of a longer message */
@@ -220,11 +193,11 @@ static void sms_deliver(const unsigned char *p, int n)
         for (i = skip; i < len; i++) {
             int c = sms_septet(p, i);
 
-            if (c == 0x1B && !escaped) {
+            if (c == GSM_ESCAPE && !escaped) {
                 escaped = 1;
                 continue;
             }
-            s->text[k++] = sms_char(c, escaped);
+            s->text[k++] = gsm_char(c, escaped);
             escaped = 0;
         }
     }
@@ -251,9 +224,13 @@ static int sms_address(unsigned char *m, int kind, const unsigned char *a, int n
 static int sms_send(const char *number, const char *s)
 {
     unsigned char m[7 + 8 + 2 * 20 + 4 + 140 + 4] = { 0x02, 0x01, 0x01, 0x00, 0x00, 0x00, 0x01, 0x02, 0x00, 0x15 }, a[2 + (PH_DIGITS + 1) / 2] = { 0 };
-    int plus = *number == '+', digits = (int)strlen(number + plus), len = (int)strlen(s), bytes = (len * 7 + 7) / 8, n = 15, i;
+    int plus = *number == '+', digits = (int)strlen(number + plus), len, bytes, n = 15, i;
+    GsmText t;
 
-    if (!digits || digits > PH_DIGITS || !len || len > SMS_TEXT || !sms.centre[0] || sms.state == SMS_SENDING) {
+    gsm_text(&t, s);
+    len = t.wide ? 2 * t.n : t.n;
+    bytes = t.wide ? len : (len * 7 + 7) / 8;
+    if (!digits || digits > PH_DIGITS || !len || t.room < 0 || !sms.centre[0] || sms.state == SMS_SENDING) {
         return -1;
     }
     a[0] = (unsigned char)digits;
@@ -274,8 +251,15 @@ static int sms_send(const char *number, const char *s)
     m[n + 1] = (unsigned char)((4 + bytes + 3) & ~3);
     m[n + 2] = (unsigned char)bytes;
     m[n + 3] = (unsigned char)len;
-    for (i = 0; i < len; i++) {
-        int v = (sms_code(s[i]) < 0 ? '?' : sms_code(s[i])) << (i * 7 % 8), at = n + 4 + i * 7 / 8;
+    if (t.wide) {
+        m[12] = 0x08; /* the coding scheme: UCS-2 */
+    }
+    for (i = 0; i < t.n && t.wide; i++) {
+        m[n + 4 + 2 * i] = (unsigned char)(letter_unicode(s[i]) >> 8);
+        m[n + 5 + 2 * i] = (unsigned char)letter_unicode(s[i]);
+    }
+    for (i = 0; i < t.n && !t.wide; i++) {
+        int v = t.code[i] << (i * 7 % 8), at = n + 4 + i * 7 / 8;
 
         m[at] |= (unsigned char)v;
         if (v > 0xFF) {

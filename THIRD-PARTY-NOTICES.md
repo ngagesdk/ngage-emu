@@ -54,6 +54,8 @@ The programs in `device/` are built with the [N-Gage SDK](https://github.com/nga
 
 The user interface of `device/nglinux` has icons of [Lucide](https://lucide.dev) 1.96.0, under the ISC license, copyright 2026 Lucide Icons and Contributors; some come from Feather, under the MIT license, copyright 2013-present Cole Bemis. The icons and the full text are in `device/nglinux/ui/icons`.
 
+The word files in `nglinux.zip` (`nglinux/words/*.ngw`) are made by `device/nglinux/tools/words.py` out of the word lists of [FrequencyWords](https://github.com/hermitdave/FrequencyWords) by Hermit Dave, from the subtitles of [OpenSubtitles](https://www.opensubtitles.org) 2018 (corpus by [OPUS](https://opus.nlpl.eu)). The lists are under the [Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/) license, and so are these files. Changed: words left out, some capitals and English short forms added, frequencies as logarithms, another format. They are not in this repository.
+
 ## ngbox firmware
 
 | Software | License | Copyright |

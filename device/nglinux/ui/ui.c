@@ -7,6 +7,7 @@
 #include "calls.h"
 #include "contacts.h"
 #include "files.h"
+#include "keyboard.h"
 #include "link.h"
 #include "ngversion.h"
 #include "phone.h"
@@ -950,68 +951,104 @@ static void phone(void)
 
 /* --- text messages --- */
 
-/* Writing with the number keys: each press of the same key takes the next of
- * its characters, until another key or a second. # changes to capitals and
- * back. At most max characters. Returns 1 for the left softkey, 0 if it was
- * given up. */
-static const char *write_what; /* a line that says what to write */
+/* Writing with the number keys. With a language's words (words.h) one press is enough for
+ * each letter; the suggestions are above the softkeys. Else each press of the same key
+ * takes the next of its characters, until another key or a second. # changes between
+ * words, small letters, capitals and digits. At most max characters. Returns 1 for the
+ * left softkey, 0 if it was given up. */
+static const char *write_what; /* a line that says what to write: a name or a password for a server */
+
+/* The suggestions, so that the chosen one can be seen. */
+static void show_hits(const Writer *w)
+{
+    static const char *const spell = "abc...";
+    int y = NG_H_PX - BOTTOM - 14, x = 3, all = w->n + (w->keys[0] != 0), first = 0, i, width;
+
+    ng_rect(0, y, NG_W, 14, NG_PANEL);
+    for (i = w->at, width = 0; i >= 0 && i < all; i--) {
+        width += (int)strlen(i < w->n ? w->hits[i].word : spell) * 6 + 8;
+        if (width > NG_W && i < w->at) {
+            break;
+        }
+        first = i;
+    }
+    for (i = first; i < all && x < NG_W; i++) {
+        const char *s = i < w->n ? w->hits[i].word : spell;
+        char word[WORD_MAX];
+
+        if (w->n && i == w->at && i < w->n) {
+            writer_word(w, word, 1);
+            s = word;
+        }
+        width = (int)strlen(s) * 6;
+        if (i == w->at) {
+            ng_rect(x - 2, y + 1, width + 4, 12, NG_SELECT);
+        }
+        ng_text(&ng_small, x, y + 2, NG_W - x, i == w->at ? NG_TEXT : NG_DIM, s);
+        x += width + 8;
+    }
+}
 
 static int write_text(char *s, const char *ok, int max)
 {
-    static const char *const keys[10] = { " 0\n", ".,?!1'@-:/()&%+=*#$_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
+    static const char *const modes[] = { "Words", "abc", "ABC", "123" };
+    Keyboard *k = kb_open(s, max, write_what != NULL, max == SMS_TEXT);
     unsigned int since = 0;
-    int last = -1, turn = 0, capital = !write_what; /* names of accounts and passwords have none by themselves */
+    int result = -1;
+    Writer *w;
 
-    for (;;) {
-        int n = (int)strlen(s), key;
-        char t[24];
+    if (!k) {
+        return 0;
+    }
+    w = &k->w;
+    w->lines = max == SMS_TEXT;
+    while (result < 0) {
+        int n = (int)strlen(s), room = max - n, key;
+        char t[24], word[WORD_MAX];
 
-        if (last >= 0 && ng_ms() - since >= 1000) {
-            last = -1;
+        if (max == SMS_TEXT) { /* fewer with Cyrillic letters */
+            GsmText gsm;
+
+            gsm_text(&gsm, s);
+            room = gsm.room;
         }
-        snprintf(t, sizeof t, "%s %d", capital ? "Abc" : "abc", max - n);
-        frame(t, n ? ok : "", n ? "Clear" : "Back");
+        w->max = n + (room > 0 ? room : 0);
+        if (w->last >= 0 && ng_ms() - since >= 1000) {
+            writer_rest(w);
+        }
+        writer_shown(w, word);
+        snprintf(t, sizeof t, "%s %d", w->mode == WRITE_SMALL && !w->plain && writer_starts(w) ? "Abc" : modes[w->mode], room - (int)strlen(word));
+        n += w->keys[0] != 0;
+        frame(t, n && room >= 0 ? ok : "", n ? "Clear" : "Back");
         strlcpy(text, s, sizeof text);
-        strlcat(text, last < 0 ? "_" : "", sizeof text);
+        strlcat(text, word, sizeof text);
+        strlcat(text, w->last < 0 ? "_" : "", sizeof text);
         text_box(TOP + 6, NG_TEXT, text);
         if (write_what) {
             ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, write_what);
+        } else if (w->n || w->keys[0]) {
+            show_hits(w);
         }
         ng_show();
-        key = ui_key(last < 0 ? -1 : 100);
-        if (digit(key) >= '0') { /* not * and # */
-            const char *k = keys[digit(key) - '0'];
-            char c;
-
-            if (key == last) {
-                turn = k[turn + 1] && (k[turn + 1] != '\n' || max == SMS_TEXT) ? turn + 1 : 0; /* one line in a name */
-                n--;
-            } else if (n < max) {
-                turn = 0;
-                capital = n && capital == 1 ? 0 : capital; /* 1: only the first is one */
-            } else {
-                continue;
-            }
-            c = k[turn];
-            s[n] = capital && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
-            s[n + 1] = 0;
-            last = key;
+        key = ui_key(w->last < 0 ? -1 : 100);
+        if (digit(key)) { /* with * and # */
+            writer_key(w, digit(key));
             since = ng_ms();
-        } else if (key == KEY_NUMERIC_POUND) {
-            capital = capital ? 0 : 2; /* 2: until it is changed again */
-            last = -1;
-        } else if (key == KEY_NUMERIC_STAR && n < max) {
-            strlcat(s, "+", max + 1);
-            last = -1;
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            writer_key(w, key == KEY_LEFT ? WRITE_LEFT : WRITE_RIGHT);
+        } else if (key == NG_OK && w->mode == WRITE_WORDS) {
+            writer_key(w, WRITE_OK);
         } else if ((key == NG_LSOFT || key == NG_OK) && n) {
-            return 1;
+            writer_key(w, WRITE_END);
+            result = w->spelling || room < 0 ? -1 : 1;
         } else if (n && (key == NG_RSOFT || key == NG_CLEAR)) {
-            s[n - 1] = 0;
-            last = -1;
+            writer_key(w, WRITE_CLEAR);
         } else if (is_back(key)) {
-            return 0;
+            result = 0;
         }
     }
+    kb_close(k);
+    return result;
 }
 
 /* A number into to, which may have one already; ** makes a +. */
@@ -2646,6 +2683,42 @@ static void game_speed(void)
     }
 }
 
+/* "Writing: Deutsch" */
+static void writing_name(char *to, int size)
+{
+    Language all[KB_LANGUAGES];
+    int n = set.words[0] ? kb_languages(all) : 0, i;
+
+    for (i = 0; i < n && strcmp(all[i].file, set.words); i++) {
+    }
+    snprintf(to, size, "Writing: %s", i < n ? all[i].name : "no words");
+}
+
+/* The words that writing suggests */
+static void writing(void)
+{
+    static List l;
+    Language all[KB_LANGUAGES];
+    int n = kb_languages(all), at = 0, i;
+
+    if (!n) {
+        message("Writing", "There are no words on the memory card. They are in nglinux/words of nglinux.zip.");
+        return;
+    }
+    l.n = 0;
+    list_add(&l, "No suggestions");
+    for (i = 0; i < n; i++) {
+        list_add(&l, all[i].name);
+        if (!strcmp(all[i].file, set.words)) {
+            at = i + 1;
+        }
+    }
+    i = list_run("Writing", &l, &at, "Choose", 0);
+    if (i >= 0) {
+        strlcpy(set.words, i ? all[i - 1].file : "", sizeof set.words);
+    }
+}
+
 static void settings(void)
 {
     static List l;
@@ -2669,6 +2742,8 @@ static void settings(void)
         snprintf(b, sizeof b, "Games: %d MHz", set.mhz);
         list_add(&l, b);
         list_add(&l, set.fps ? "Games: show FPS" : "Games: no FPS");
+        writing_name(b, sizeof b);
+        list_add(&l, b);
         if (sound) {
             snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
             list_add(&l, b);
@@ -2692,6 +2767,8 @@ static void settings(void)
         } else if (i == 3) {
             set.fps = !set.fps;
         } else if (i == 4) {
+            writing();
+        } else if (i == 5) {
             ringtone();
         } else {
             volume();

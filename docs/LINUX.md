@@ -367,7 +367,8 @@ four, contents:
   centre's with the number of its bytes;
 - 0x80: the message. When it comes in: length, one byte, and the whole
   SMS-DELIVER of 3GPP TS 23.040. When it goes out: length in bytes, length in
-  characters, and only the text, in the 7-bit alphabet;
+  characters, and only the text, in the 7-bit alphabet. For other characters the
+  third byte after the 15 is 08 (TP-DCS: UCS-2), and both lengths are in bytes [HYP];
 - 0x08: `08 04 01 A7`, how long the centre may try (A7: a day).
 
 The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
