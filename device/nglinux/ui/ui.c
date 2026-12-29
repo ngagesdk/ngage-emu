@@ -560,6 +560,10 @@ static int run_with(const char *name, const char *path, const char *arg)
     return follow(place);
 }
 
+#define GAMES STORE "games" /* a folder for each, with what its own card had */
+
+static int speed_of(const Program *p) { return strstr(p->what, GAMES) ? set.mhz : 104; }
+
 /* Until the program ends, or the menu is wanted instead. With another one chosen
  * goes on with that. */
 static int follow(Program *p)
@@ -572,6 +576,7 @@ static int follow(Program *p)
         bring_back(p);
     }
     program = p->pid;
+    set_speed(speed_of(p));
     while (waitpid(p->pid, &status, WNOHANG) != p->pid) {
         if (ui_key(200) == KEY_END) {
             kill(p->pid, SIGKILL);
@@ -581,15 +586,18 @@ static int follow(Program *p)
 
             program = 0;
             chosen = NULL;
+            set_speed(104);
             if (next == MENU) { /* still without keys for those that stand still */
                 return 0;
             }
             p = next;
             bring_back(p);
             program = p->pid;
+            set_speed(speed_of(p));
         }
     }
     program = 0;
+    set_speed(104);
     gone(p);
     ioctl(ng_keys, EVIOCGRAB, 1);
     while (ui_key(0)) { /* keys that were the program's */
@@ -1922,6 +1930,27 @@ static void date_time(void)
     }
 }
 
+static void game_speed(void)
+{
+    static const int mhz[] = { 104, 130, 156 };
+    static List l;
+    int at = 0, i;
+    char b[24];
+
+    l.n = 0;
+    for (i = 0; i < 3; i++) {
+        snprintf(b, sizeof b, i ? "%d MHz" : "%d MHz (normal)", mhz[i]);
+        list_add(&l, b);
+        if (mhz[i] == set.mhz) {
+            at = i;
+        }
+    }
+    i = list_run("Speed of games", &l, &at, "Choose", 0);
+    if (i >= 0) {
+        set.mhz = mhz[i];
+    }
+}
+
 static void settings(void)
 {
     static List l;
@@ -1942,6 +1971,9 @@ static void settings(void)
         }
         snprintf(b, sizeof b, "Light: %d seconds", set.light);
         list_add(&l, b);
+        snprintf(b, sizeof b, "Games: %d MHz", set.mhz);
+        list_add(&l, b);
+        list_add(&l, set.fps ? "Games: show FPS" : "Games: no FPS");
         if (sound) {
             snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
             list_add(&l, b);
@@ -1961,6 +1993,10 @@ static void settings(void)
         } else if (i == 1) {
             light_time();
         } else if (i == 2) {
+            game_speed();
+        } else if (i == 3) {
+            set.fps = !set.fps;
+        } else if (i == 4) {
             ringtone();
         } else {
             volume();
@@ -2061,8 +2097,7 @@ static int tile_move(int key, int at, int n)
 
 /* --- games for Symbian --- */
 
-#define GAMES STORE "games" /* a folder for each, with what its own card had */
-#define MOST  64
+#define MOST 64
 
 static char game_folder[MOST][GAME]; /* sorted by name, as the list is */
 
@@ -2141,6 +2176,9 @@ static void game_start(const char *title, const char *folder)
     if (!is_there(apps_folder, l.name[i], ".app", path, sizeof path)) {
         is_there(apps_folder, l.name[i], ".exe", path, sizeof path);
     }
+    frame(title, "", "");
+    ng_text_mid(&ng_small, 0, 100, NG_W, NG_DIM, "Starting...");
+    ng_show(); /* stays until the game draws */
     if (run_with(title, "/bin/epoc", path) == NOT_YET) {
         message(title, "This game does not run on Linux yet.");
     }

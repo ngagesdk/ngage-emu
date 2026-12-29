@@ -92,6 +92,7 @@ static void libraries(void)
         say("no /dev/mem\n");
         exit(1);
     }
+    open_counter(fd);
     if (mmap((void *)ROM_HEADER, 0x1000, PROT_READ, MAP_SHARED | MAP_FIXED, fd, 0) == MAP_FAILED) {
         /* With ENOS the kernel has the ROM there, and sends the calls to ROM_CALL */
         stub = map(ROM_CALL, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);

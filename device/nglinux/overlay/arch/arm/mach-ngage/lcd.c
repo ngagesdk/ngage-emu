@@ -162,9 +162,37 @@ static void lcd_update(struct fb_info *info)
 	ngage_note(NOTE_LCD_CONTROL, readl(lcd + CONFIG));
 }
 
+/*
+ * A program can say when a picture is ready, by FBIO_NGAGE_READY. It goes to the
+ * display at once then. Else, some time after the first change: that is even
+ * only by chance for a game, whose pictures would take turns of one and two.
+ */
+#define FBIO_NGAGE_READY	_IO('N', 1)
+
+static struct fb_info *display;
+static unsigned long said;	/* when the last program did */
+
+static void lcd_work(struct work_struct *work)
+{
+	lcd_update(display);
+}
+static DECLARE_DELAYED_WORK(update, lcd_work);
+
 static void lcd_deferred(struct fb_info *info, struct list_head *pages)
 {
-	lcd_update(info);
+	bool says = said && time_before(jiffies, said + HZ / 5);
+
+	/* It may have stopped saying so, with a last picture */
+	schedule_delayed_work(&update, says ? HZ / 5 : 0);
+}
+
+static int lcd_ioctl(struct fb_info *info, unsigned int request, unsigned long value)
+{
+	if (request != FBIO_NGAGE_READY)
+		return -ENOTTY;
+	said = jiffies | 1;
+	mod_delayed_work(system_wq, &update, 0);
+	return 0;
 }
 
 static struct fb_deferred_io lcd_defio = {
@@ -197,6 +225,7 @@ static const struct fb_ops lcd_ops = {
 	.owner		= THIS_MODULE,
 	FB_DEFAULT_DEFERRED_OPS(lcd),
 	.fb_setcolreg	= lcd_setcolreg,
+	.fb_ioctl	= lcd_ioctl,
 };
 
 static int lcd_probe(struct platform_device *pdev)
@@ -260,6 +289,7 @@ static int lcd_probe(struct platform_device *pdev)
 	info->var.green.offset = 4;
 	info->var.green.length = 4;
 	info->var.blue.length = 4;
+	display = info;
 	fb_deferred_io_init(info);
 	r = register_framebuffer(info);
 	if (r) {

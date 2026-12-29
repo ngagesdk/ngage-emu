@@ -86,6 +86,7 @@ struct timer
     u64 at;     /* 0: not running */
     u32 *status;
     struct object *thread;
+    int listed; /* in running_timers */
 };
 
 struct logon
@@ -150,6 +151,9 @@ static struct
     u32 number;
     struct object *process; /* it ends with this one */
 } handles[HANDLES];
+static struct object *running_timers[OBJECTS]; /* and some that have ended since */
+static int timers_listed;
+static u64 timers_next;                                /* none is due before; 0: none runs */
 static struct object *current, *process, *main_thread; /* process: the program's own */
 static u32 turns;
 static int slice, used; /* objects up to here */
@@ -162,13 +166,55 @@ static int protect(void *at, u32 size, int how) { return my_syscall3(__NR_mprote
 static struct timespec stood; /* how long it stood still behind another program */
 static volatile int goes_on, forget_keys;
 
+/* The counter that Linux takes the time from, which goes down 26 times in a
+ * microsecond. A program here wants to know the time some 1000 times a second,
+ * and asking Linux takes much longer. 0: there is none. */
+static const volatile u32 *counter;
+
+static void open_counter(int memory)
+{
+    int fd = open("/proc/device-tree/compatible", O_RDONLY);
+    if (fd >= 0) { /* so this is the phone, not a try on a PC */
+        void *at = mmap(0, 0x1000, PROT_READ, MAP_SHARED, memory, 0x0c120000);
+        close(fd);
+        if (at != MAP_FAILED) {
+            counter = (const volatile u32 *)((u32)at + 0xa50);
+        }
+    }
+}
+
+static void read_clock(struct timespec *t)
+{
+    static u32 last, rest, seconds, part; /* rest: less than a microsecond, part: than a second */
+    u32 is, passed;
+    if (!counter) {
+        clock_gettime(CLOCK_MONOTONIC, t);
+        return;
+    }
+    is = *counter;
+    passed = last - is;
+    if (passed > 0xffffffffu - 26) {
+        passed = 0xffffffffu - 26;
+    }
+    passed += rest;
+    last = is;
+    rest = passed % 26;
+    part += passed / 26;
+    while (part >= 1000000) {
+        part -= 1000000;
+        seconds++;
+    }
+    t->tv_sec = (long)seconds;
+    t->tv_nsec = (long)(part * 1000);
+}
+
 /* The time without that, so that a game does not notice */
 static void clock_time(struct timespec *t)
 {
     static struct timespec last;
     struct timespec is;
 
-    clock_gettime(CLOCK_MONOTONIC, &is);
+    read_clock(&is);
     if (goes_on) {
         goes_on = 0;
         stood.tv_sec += is.tv_sec - last.tv_sec;
@@ -282,7 +328,9 @@ static struct object *new_object(int type, u32 *name)
     for (i = 0; i < OBJECTS; i++) {
         struct object *o = &objects[i];
         if (o->type == FREE) {
+            int listed = o->timer.listed;
             memset(o, 0, sizeof *o);
+            o->timer.listed = listed;
             if (type == THREAD || type == UNDERTAKER) {
                 o->run = new_running(o);
                 if (!o->run) {
@@ -490,6 +538,13 @@ static void set_alarm(u64 at)
 static void start_timer(struct timer *t, u64 at, u32 *status)
 {
     set_alarm(at);
+    if (!t->listed) {
+        t->listed = 1;
+        running_timers[timers_listed++] = (struct object *)((u32)t - __builtin_offsetof(struct object, timer));
+    }
+    if (!timers_next || at < timers_next) {
+        timers_next = at;
+    }
     t->at = at;
     switch_to(current);
     t->worked = current->ran;
@@ -538,12 +593,21 @@ static u64 timers(void)
         u64 time = now();
         struct object *first_one = 0;
         int i;
-        for (i = 0; i < used; i++) { /* also a thread has one, for User::After */
-            struct object *o = &objects[i];
-            if (o->type != FREE && o->timer.at && (!first_one || o->timer.at < first_one->timer.at || (o->timer.at == first_one->timer.at && o->timer.worked < first_one->timer.worked))) {
+        if (timers_next > time && !ended_one) {
+            return timers_next;
+        }
+        for (i = 0; i < timers_listed; i++) { /* also a thread has one, for User::After */
+            struct object *o = running_timers[i];
+            if (o->type == FREE || !o->timer.at) {
+                o->timer.listed = 0;
+                running_timers[i--] = running_timers[--timers_listed];
+                continue;
+            }
+            if ((!first_one || o->timer.at < first_one->timer.at || (o->timer.at == first_one->timer.at && o->timer.worked < first_one->timer.worked))) {
                 first_one = o;
             }
         }
+        timers_next = first_one ? first_one->timer.at : 0;
         if (!first_one || first_one->timer.at > time) {
             if (ended_one && running) { /* whose thread runs at once, also beside one of the same priority */
                 current->turn = ++turns;
@@ -1896,9 +1960,9 @@ static struct object *best(void)
 {
     struct object *t = 0;
     int i;
-    for (i = 0; i < used; i++) {
-        struct object *q = &objects[i];
-        if (q->type == THREAD && q->ready && !q->suspended && q->exit == EXIT_PENDING &&
+    for (i = 0; i < OBJECTS / 4 && running[i].of; i++) { /* the threads, and some that were */
+        struct object *q = running[i].of;
+        if (q->run == &running[i] && q->type == THREAD && q->ready && !q->suspended && q->exit == EXIT_PENDING &&
             (!t || rank(q) > rank(t) || (rank(q) == rank(t) && q->turn < t->turn))) {
             t = q;
         }
@@ -1943,6 +2007,7 @@ static void next(void)
 u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
 {
     static u32 calls_made;
+    static u64 keys_read;
     struct object *t = current;
     u32 r0;
     if (swi == 0x4d && t->requests > 0 && !alarm_late) { /* nothing to wait for: by far the most frequent call */
@@ -1955,8 +2020,12 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
     if (t->exit == EXIT_PENDING) {
         regs[0] = r0;
     }
-    if ((input.status || raw.status) && !(++calls_made & 15)) {
+    if ((input.status || raw.status) && !(++calls_made & 15) && now() - keys_read > 10000) {
+        keys_read = now();
         read_keys(); /* some games never wait */
+    }
+    if (display.hidden && display.at && now() - display.looked > 100000) {
+        look_at_screen(); /* some draw without a word */
     }
     if (written && now() - written > 2000000) {
         settle();

@@ -236,19 +236,111 @@ static void wait_for_keys(u32 time)
     read_keys();
 }
 
+#define SCREEN_SIZE ((WIDTH * HEIGHT * 2 + 0xfff) & ~0xfff)
+#define FRAME_TOP   48 /* lines for the status bar and the title */
+
+static struct
+{
+    u32 at;
+    int device, hidden;
+    int counts; /* pictures a second are to be shown */
+    u64 looked;
+} display;
+
+static void show_screen(void)
+{
+    map(display.at, SCREEN_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, display.device, 0);
+}
+
+/* An .app is given a screen with a status bar by Symbian's application framework,
+ * and the rest in one colour, before it draws anything. That stays hidden, and what the menu shows stays. */
+static void look_at_screen(void)
+{
+    u16 *p = (u16 *)display.at + FRAME_TOP * WIDTH, *end = (u16 *)display.at + WIDTH * HEIGHT, first = *p;
+    static u16 line[WIDTH];
+    int y;
+    display.looked = now();
+    while (p < end && *p == first) {
+        p++;
+    }
+    if (p < end) {
+        display.hidden = 0;
+        lseek(display.device, 0, SEEK_SET);
+        for (y = 0; y < HEIGHT; y++) { /* not from this memory at once: it goes with the next step */
+            memcpy(line, (u16 *)display.at + y * WIDTH, sizeof line);
+            write(display.device, line, sizeof line);
+        }
+        show_screen();
+    }
+}
+
+/* The line "fps" of the menu's settings */
+static int counts_pictures(void)
+{
+    static char b[1024];
+    int fd = open("/card/nglinux/settings.txt", O_RDONLY), n = fd < 0 ? 0 : (int)read(fd, b, sizeof b - 1);
+    char *at;
+    if (fd >= 0) {
+        close(fd);
+    }
+    b[n > 0 ? n : 0] = 0;
+    at = strstr(b, "fps\t");
+    return at && at[4] == '1';
+}
+
 /* The screen has the format of Symbian's 4096 colours, 16 bits each. The picture
  * begins 32 bytes after the address that a program gets. */
 static u32 screen(void)
 {
-    static u32 at;
-    const int size = (WIDTH * HEIGHT * 2 + 0xfff) & ~0xfff;
-    if (!at) {
-        int fd = open("/dev/fb0", O_RDWR);
-        at = (u32)map(0, (u32)size + 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) + 0x1000;
-        map(at, (u32)size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
-        close(fd);
+    if (!display.at) {
+        display.device = open("/dev/fb0", O_RDWR);
+        display.at = (u32)map(0, SCREEN_SIZE + 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) + 0x1000;
+        display.counts = counts_pictures();
+        display.hidden = with_interface;
+        if (!display.hidden) {
+            show_screen();
+        }
     }
-    return at - 32;
+    return display.at - 32;
+}
+
+/* How many pictures there were in the last second, in the upper right corner */
+static void count_picture(void)
+{
+    static const u16 digits[] = { 0x7b6f, 0x2c97, 0x73e7, 0x73cf, 0x5bc9, 0x79cf, 0x79ef, 0x7249, 0x7bef, 0x7bcf }; /* 3 x 5 */
+    static u64 since_when;
+    static u32 count, shown;
+    u64 time = now();
+    u16 *to;
+    u32 n, i, k;
+    count++;
+    if (time - since_when >= 1000000) {
+        shown = time - since_when < 2000000 ? count : 0;
+        since_when = time;
+        count = 0;
+    }
+    for (n = shown > 99 ? 99 : shown, k = 0; k < 2; k++, n /= 10) {
+        to = (u16 *)display.at + WIDTH - 10 - 8 * k;
+        for (i = 0; i < 8 * 12; i++) {
+            u32 x = i & 7, y = i >> 3;
+            int on = x < 6 && y && y < 11 && digits[n % 10] >> (14 - ((y - 1) / 2 * 3 + x / 2)) & 1;
+            to[y * WIDTH + x] = on ? 0xff0 : 0;
+        }
+    }
+}
+
+/* A program has finished a picture */
+static void picture_ready(void)
+{
+    if (display.hidden) {
+        look_at_screen();
+    }
+    if (!display.hidden && display.at) {
+        if (display.counts) {
+            count_picture();
+        }
+        ioctl(display.device, _IO('N', 1), 0); /* FBIO_NGAGE_READY of lcd.c */
+    }
 }
 
 /* The screen's driver. scdv draws into the memory itself and says then which
@@ -259,7 +351,8 @@ static int screen_driver(u32 number, u32 *a)
         say("screen driver: request %x is missing: %x\n", number, a ? a[0] : 0);
     }
     if (number == 0x2002) {
-        /* The picture is ready. On Symbian the thread waits until the display
+        picture_ready();
+        /* On Symbian the thread waits until the display
          * has it, and games count on threads of a lower priority, such as one
          * that mixes the sound, to run in that time. */
         start_timer(&current->timer, now() + 5600, 0);

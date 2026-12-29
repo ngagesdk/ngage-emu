@@ -408,7 +408,9 @@ Open:
   masks the UEM's events until ENOS runs). Linux stops where ENOS would restart
   the phone or switch it off, and notes the reason in the on-chip RAM (uem.c), which
   ngpeek can read afterwards if the phone kept its power. ngpeek has to read it at
-  0x58004300: a physical address restarts the phone [DEV];
+  0x58004300: a physical address restarts the phone [DEV]. ngboot's own
+  code goes over it when it starts Linux again, so ngboot first copies it into the
+  image's device tree, and Linux puts it into its log ("last end");
 - time: how late ENOS's interrupts may be when Linux holds them off. The SIM
   driver stands less than a character's time, 1.4 ms: with seven bytes of the
   card's answer waiting it took the end for reached too early, asked for the
@@ -583,7 +585,7 @@ screen works [ROM, DEV]:
 
 ### Commercial games
 
-Tried with V4.03, in the emulator only [EMU], FIFA 2005 and Tony Hawk's Pro Skater
+Tried with V4.03, in the emulator [EMU], FIFA 2005 and Tony Hawk's Pro Skater
 in the version with the telephone and sound as well:
 
 | Game | On Linux |
@@ -592,6 +594,12 @@ in the version with the telephone and sound as well:
 | Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
 | Tony Hawk's Pro Skater | menus and a level |
 | Glimmerati | menus and the race of its demo |
+
+On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
+Skater seemed to stand still with its loading bar full (it needs one to three
+minutes then, see "Speed" below), Glimmerati's pictures came unevenly, Pathway to
+Glory restarted the phone at its first mission, and the phone hung when a game
+was left. The last two do not happen in the emulator and are open.
 
 An `.app` is a library. As on Symbian, `AppRun.exe` from the ROM starts it, and
 the servers it wants start with it, also from the ROM: the window server
@@ -691,6 +699,29 @@ What a call costs, in the emulator, whose timing is approximate [DEV]:
 | semaphore: signal and wait | 3.9 us | 5.0 us |
 | allocate and free 40 bytes | 6.3 us | 12.2 us |
 | to another thread and back | 158 us | 19 us |
+
+**Speed.** Tony Hawk's Pro Skater asks for the time and has timers so often that
+the first version spent more on that than on the game: from the choice of a
+course to the end of the loading it took 60 to 190 s, now 43 s [EMU]. `epoc` reads the
+time from the hardware's counter (timer 2, 26 MHz) instead of asking Linux, has
+lists of the threads and of the timers that run, and looks for keys every 10 ms
+at most. In its level Linux itself still takes a quarter of the time, ENOS a
+tenth.
+
+A program that says when a picture is ready (request 0x2002 to `Lcd`) gets it on the
+display at once, by an ioctl of `lcd.c`. Before, all pictures went out 33 ms after
+the first change, so some of a game's were shown twice and others never. The
+status bar that Symbian's framework draws before a game does anything stays
+hidden until something is drawn below it.
+
+Linux is still slower than Symbian: Glimmerati's intro has 9 pictures per second
+and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. FIFA 2005's
+clock is right: a half of 2 minutes takes about that long [EMU].
+
+The menu can run games at 130 or 156 MHz (`speed.c`), with the bus still at 26 MHz so
+that nothing else has to know (PULSE.md, presets 10 and 15). Tony Hawk's level
+then has 12 pictures per second at 130 MHz and 9 at 104 [EMU]. Not tried on a
+phone with a game or with the memory card in use.
 
 Seen on Symbian on the way [DEV]: a mutex is not recursive, a second `Wait` by
 its holder waits for ever; `Suspend` counts; the process ends with its main

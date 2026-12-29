@@ -80,6 +80,11 @@ ringtone and its volume. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
 or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
 
+For games it has the processor's clock while one runs, 104 MHz as Nokia chose or
+130 or 156, and whether the upper right corner shows how many pictures the last
+second had. A phone ran short tests at these clocks, no games yet: if one stops or
+the phone restarts, go back to 104. They should also use more of the battery.
+
 The memory card is at `/card`. Contacts and text messages are kept there, in
 the folder `nglinux`, 200 of each at most. A PC can read and change both files
 while the phone is off:
@@ -88,7 +93,7 @@ while the phone is off:
 | --- | --- |
 | `contacts.txt` | name, tab, number |
 | `messages.txt` | `new`, `read` or `sent`, time, number, text, with tabs between them; the newest message first. In the text `\n` is a new line and `\\` a `\` |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 130 or 156 for games, `fps` 1 or 0, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
