@@ -180,8 +180,10 @@ jobs:
 
   # The tests on Apple silicon, which the job below cannot run. When GitHub has
   # no machine free it cancels this job before it starts; the release goes on
-  # without it then, and says so.
+  # without it then, and says so. Off for now: there rarely is a machine, and
+  # the release waited for it. To have it again, take out the "if".
   macos-arm64-tests:
+    if: false
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -418,7 +420,7 @@ jobs:
       # one that never got a machine, and so has no runner and no steps, may be
       # missing.
       - name: Check that the Apple silicon tests did not start
-        if: needs.macos-arm64-tests.result != 'success'
+        if: needs.macos-arm64-tests.result != 'success' && needs.macos-arm64-tests.result != 'skipped'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -542,7 +544,7 @@ jobs:
           esac
           untested=
           if [ "$APPLE_SILICON_TESTS" != success ]; then
-            untested='The tests on Apple silicon did not run for this build, because GitHub had no machine for them.'
+            untested='The tests on Apple silicon did not run for this build.'
           fi
           printf '%s\n' \
             '**Continuous Integration (CI) pre-release** - the latest successful build from `main`; not an official release.' \
