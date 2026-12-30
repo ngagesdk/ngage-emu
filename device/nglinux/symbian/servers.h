@@ -106,6 +106,28 @@ static int phone_state(u32 uid)
                                                              : NO;
 }
 
+/* An event of the window server for the game: the one that it is in front (11), or
+ * behind (10), with its time after the handle. On Symbian the application framework
+ * runs before any game; here it starts with it, and its windows are in front for a
+ * moment. The game learns all of that later, with its first event, and The Elder
+ * Scrolls Travels ends when it is behind. So what is older than that is nothing (0). */
+static void hide_old_focus(u32 *event)
+{
+    static u64 first;
+    u64 at;
+
+    if (*event != 10 && *event != 11) {
+        return;
+    }
+    memcpy(&at, event + 2, 8);
+    if (!first) {
+        first = utc();
+        *event = 11;
+    } else if (at < first) {
+        *event = 0;
+    }
+}
+
 static int complete(u32 number, u32 result)
 {
     struct message *m = &messages[number - 1];
@@ -117,6 +139,9 @@ static int complete(u32 number, u32 result)
         if (*state == (u32)-19) {
             *state = (u32)phone_state(m->a[0]);
         }
+    }
+    if (!result && !m->function && m->a[1] && area_of(m->thread->process) == GAME && is_text(m->server->name, m->server->length, "Windowserver") && length_of((u32 *)m->a[1]) == 40) {
+        hide_old_focus(text_of((u32 *)m->a[1]));
     }
     m->state = 0;
     if (m->status) {

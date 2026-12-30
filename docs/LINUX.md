@@ -635,6 +635,7 @@ in the version with the telephone and sound as well:
 | High Seize | menus, and it can be left |
 | Splinter Cell: Chaos Theory | menus and its training mission |
 | The Roots: Gates of Chaos | up to its menu |
+| The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
 Skater seemed to stand still with its loading bar full (it needs one to three
@@ -718,6 +719,12 @@ What games count on [EMU, unless noted]:
   SystemAgent with a request in it and then waits for that. The server answers when
   the session ends, and the kernel now passes this on; before, the game hung when
   it was left. That Symbian does so follows from the game [HYP].
+- **The game in front.** On Symbian the application framework runs before any game.
+  Here it starts with it, and its windows take the foreground for a moment. The
+  window server keeps that for the game, which reads it with its first event: in
+  front, behind, in front. The Elder Scrolls Travels ends when it is behind, so it
+  closed at once [DEV]. `hide_old_focus()` in `servers.h` drops what is older than
+  the first event.
 - **Vibration.** The games' library for it, `VIBRACTRL.DLL`, does nothing on an
   N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
   from the ROM. `vibra.h` is that driver on both, and the library no longer finds
