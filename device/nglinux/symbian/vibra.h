@@ -15,9 +15,13 @@ static int vibra_strength = 100; /* per cent, as ENOS has it at first */
 /* In "kernel" */
 static void vibrate(int on)
 {
+    static int told;
     char text[24];
     int fd, n = snprintf(text, sizeof text, "%d %d\n", on ? VIBRA_LONGEST : 0, on ? (vibra_strength * 15 + 50) / 100 : 0);
 
+    if (on && !told++) {
+        say("the motor runs, at %d %%\n", vibra_strength);
+    }
     fd = open(VIBRA_MOTOR, O_WRONLY);
     if (fd >= 0) {
         write(fd, text, (size_t)n);
