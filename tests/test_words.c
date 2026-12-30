@@ -76,7 +76,7 @@ static int make(unsigned char *d)
 }
 
 static unsigned char file[1024];
-static Words words;
+static Words words, second /* none, but for one test */;
 static OwnWords own;
 static char text[200];
 static Writer w;
@@ -101,7 +101,7 @@ static const char *type(const char *keys)
 static void start(int max, WriteMode mode)
 {
     text[0] = 0;
-    writer_begin(&w, text, max, &words, &own, mode);
+    writer_begin(&w, text, max, &words, &second, &own, mode);
 }
 
 static void test_word_file(void)
@@ -118,7 +118,7 @@ static void test_word_file(void)
         int n, k, found = 0;
 
         keys_of(list[i].word, keys);
-        n = words_hits(&words, &own, keys, NULL, hits);
+        n = words_hits(&words, &second, &own, keys, NULL, hits);
         for (k = 0; k < n; k++) {
             found |= hits[k].whole && !strcmp(hits[k].word, list[i].word);
         }
@@ -133,9 +133,66 @@ static void test_word_file(void)
         memcpy(bad, file, sizeof bad);
         bad[i] ^= 0xFF;
         if (words_open(&x, bad, size)) {
-            words_hits(&x, &own, "4663", "", hits);
-            words_hits(&x, &own, "2378", NULL, hits);
+            words_hits(&x, &second, &own, "4663", "", hits);
+            words_hits(&x, &second, &own, "2378", NULL, hits);
         }
+    }
+}
+
+/* A language of three words besides: "god" has the keys of "hoe", "zu" those of nothing here */
+static void test_two_languages(void)
+{
+    static const char *const more[] = { "hoe", "good", "\xfc\x62\x65rall" };
+    static unsigned char d[WORDS_HEAD + 64];
+    char keys[WORD_MAX];
+    Hit hits[WORDS_HITS];
+    int order[3] = { 0, 1, 2 }, i, at = WORDS_HEAD + 12, n;
+
+    memcpy(d, "NGW1", 4);
+    strcpy((char *)d + 16, "Second");
+    for (i = 0; i < 3; i++) { /* 463, 4663, 82372 55: in this order */
+        put(d + WORDS_HEAD + 4 * i, (unsigned int)at | 195u << 24);
+        strcpy((char *)d + at, more[order[i]]);
+        at += (int)strlen(more[order[i]]) + 1;
+    }
+    put(d + 4, 3);
+    put(d + 8, (unsigned int)at);
+    CHECK(words_open(&second, d, at));
+    CHECK(words_know(&words, "Home") && !words_know(&second, "home") && words_know(&second, "hoe") && !words_know(&second, "ho"));
+    n = words_hits(&words, &second, &own, "4663", NULL, hits);
+    CHECK(n >= 4 && !strcmp(hits[0].word, "good") && !strcmp(hits[1].word, "home")); /* what both have is there once */
+    n = words_hits(&words, &second, &own, "463", NULL, hits);
+    CHECK(n && !strcmp(hits[0].word, "hoe") && hits[0].whole);
+    keys_of(more[2], keys);
+    n = words_hits(&words, &second, &own, "8237", "cat", hits); /* after a word of the first language */
+    CHECK(n == 2 && hits[0].score == 1099 && hits[1].score == 195 - WORDS_OTHER);
+    n = words_hits(&words, &second, &own, "8237", "hoe", hits);
+    CHECK(n == 2 && hits[0].score == 1099 - WORDS_OTHER && hits[1].score == 195);
+    memset(&second, 0, sizeof second);
+}
+
+static void test_romanian(void)
+{
+    static const char *const utf = "\xC4\x82\xC4\x83\xC8\x98\xC8\x99\xC8\x9A\xC8\x9B"; /* the three, large and small */
+    char s[20], back[40];
+    int i;
+
+    strcpy(s, utf);
+    text_from_utf8(s);
+    CHECK(strlen(s) == 6);
+    text_to_utf8(back, s);
+    CHECK(!strcmp(back, utf));
+    for (i = 0; i < 6; i += 2) {
+        CHECK(letter_small(s[i]) == s[i + 1] && letter_capital(s[i + 1]) == s[i] && letter_small(s[i + 1]) == s[i + 1]);
+        CHECK(letter_key(s[i]) == "278"[i / 2] && letter_key(s[i + 1]) == "278"[i / 2]);
+    }
+    strcpy(back, "\xC5\xA3\xC5\xA2"); /* t with a cedilla */
+    text_from_utf8(back);
+    CHECK(back[0] == s[5] && back[1] == s[4]);
+    for (i = 1; i < 256; i++) { /* each character is there and back again */
+        unsigned int u = letter_unicode((char)i);
+
+        CHECK(i == 9 || i == 13 || (u < ' ' && u != 10) || letter_from(u) == i || (i > 0x7F && letter_from(u) == 0));
     }
 }
 
@@ -319,6 +376,8 @@ static void test_alphabet(void)
 void test_words(void)
 {
     test_word_file();
+    test_two_languages();
+    test_romanian();
     test_words_mode();
     test_own_words();
     test_letters_mode();

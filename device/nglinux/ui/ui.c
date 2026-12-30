@@ -3209,39 +3209,49 @@ static void game_speed(void)
     }
 }
 
-/* "Writing: Deutsch" */
-static void writing_name(char *to, int size)
+/* "Writing: Deutsch", "Mixed with: English" */
+static void writing_name(char *to, int size, int second)
 {
     Language all[KB_LANGUAGES];
-    int n = set.words[0] ? kb_languages(all) : 0, i;
+    const char *is = second ? set.words2 : set.words;
+    int n = is[0] ? kb_languages(all) : 0, i;
 
-    for (i = 0; i < n && strcmp(all[i].file, set.words); i++) {
+    for (i = 0; i < n && strcmp(all[i].file, is); i++) {
     }
-    snprintf(to, size, "Writing: %s", i < n ? all[i].name : "no words");
+    snprintf(to, size, second ? "Mixed with: %s" : "Writing: %s", i < n ? all[i].name : second ? "nothing"
+                                                                                               : "no words");
 }
 
-/* The words that writing suggests */
-static void writing(void)
+/* The words that writing suggests; second: of another language besides */
+static void writing(int second)
 {
     static List l;
     Language all[KB_LANGUAGES];
+    char *is = second ? set.words2 : set.words;
     int n = kb_languages(all), at = 0, i;
 
     if (!n) {
         message("Writing", "There are no words on the memory card. They are in nglinux/words of nglinux.zip.");
         return;
     }
+    if (second && !set.words[0]) {
+        message("Writing", "Choose the first language before a second one.");
+        return;
+    }
     l.n = 0;
-    list_add(&l, "No suggestions");
+    list_add(&l, second ? "Only one language" : "No suggestions");
     for (i = 0; i < n; i++) {
         list_add(&l, all[i].name);
-        if (!strcmp(all[i].file, set.words)) {
+        if (!strcmp(all[i].file, is)) {
             at = i + 1;
         }
     }
-    i = list_run("Writing", &l, &at, "Choose", 0);
+    i = list_run(second ? "Mixed with" : "Writing", &l, &at, "Choose", 0);
     if (i >= 0) {
-        strlcpy(set.words, i ? all[i - 1].file : "", sizeof set.words);
+        strlcpy(is, i ? all[i - 1].file : "", sizeof set.words);
+    }
+    if (!set.words[0] || !strcmp(set.words, set.words2)) {
+        set.words2[0] = 0;
     }
 }
 
@@ -3268,7 +3278,9 @@ static void settings(void)
         snprintf(b, sizeof b, "Games: %d MHz", set.mhz);
         list_add(&l, b);
         list_add(&l, set.fps ? "Games: show FPS" : "Games: no FPS");
-        writing_name(b, sizeof b);
+        writing_name(b, sizeof b, 0);
+        list_add(&l, b);
+        writing_name(b, sizeof b, 1);
         list_add(&l, b);
         if (sound) {
             snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
@@ -3292,9 +3304,9 @@ static void settings(void)
             game_speed();
         } else if (i == 3) {
             set.fps = !set.fps;
-        } else if (i == 4) {
-            writing();
-        } else if (i == 5) {
+        } else if (i == 4 || i == 5) {
+            writing(i == 5);
+        } else if (i == 6) {
             ringtone();
         } else {
             volume();

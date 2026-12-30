@@ -1,7 +1,7 @@
 /* What writing needs besides words.h: a language's words, nglinux/words/LANGUAGE.ngw on
  * the memory card, which are only read while something is written, and the user's own in
  * LANGUAGE.txt there: a word and the one before it on each line, "-" if that does not
- * matter. All its memory is given back when the writing ends. */
+ * matter. With a second language, both have their words, and the user's go to the first. All its memory is given back when the writing ends. */
 #ifndef KEYBOARD_H
 #define KEYBOARD_H
 
@@ -13,7 +13,7 @@
 
 typedef struct Keyboard
 {
-    Words words;
+    Words words, second;
     OwnWords own;
     Writer w;
     char path[sizeof KB_WORDS + 16];
@@ -67,12 +67,27 @@ static void kb_own_save(Keyboard *k)
     store_end(s, k->path, NULL);
 }
 
+/* The words of a language; w->n stays 0 without its file. */
+static void kb_words(Keyboard *k, Words *w, const char *language)
+{
+    int fd = language[0] && store_mounted ? open(kb_path(k->path, sizeof k->path, language, ".ngw"), O_RDONLY) : -1;
+
+    if (fd >= 0) {
+        int size = (int)lseek(fd, 0, SEEK_END);
+        void *p = size > 0 ? mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+
+        if (p != MAP_FAILED && !words_open(w, p, size)) {
+            munmap(p, size);
+        }
+        close(fd);
+    }
+}
+
 /* plain: a name for a server or a password, nothing of which is to be remembered. NULL
  * if there is no memory. */
 static Keyboard *kb_open(char *text, int max, int plain, int words)
 {
     Keyboard *k = (Keyboard *)malloc(sizeof *k + (size_t)max + 1);
-    int fd;
 
     if (!k) {
         return NULL;
@@ -80,21 +95,17 @@ static Keyboard *kb_open(char *text, int max, int plain, int words)
     memset(k, 0, sizeof *k);
     k->tail = (char *)(k + 1);
     k->tail[0] = 0;
-    fd = !plain && set.words[0] && store_mounted ? open(kb_path(k->path, sizeof k->path, set.words, ".ngw"), O_RDONLY) : -1;
-    if (fd >= 0) {
-        int size = (int)lseek(fd, 0, SEEK_END);
-        void *p = size > 0 ? mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
-
-        if (p != MAP_FAILED && !words_open(&k->words, p, size)) {
-            munmap(p, size);
-        }
-        close(fd);
+    if (!plain) {
+        kb_words(k, &k->words, set.words);
     }
     if (k->words.n) {
+        if (strcmp(set.words, set.words2)) {
+            kb_words(k, &k->second, set.words2);
+        }
         kb_path(k->path, sizeof k->path, set.words, ".txt");
         kb_own_load(k);
     }
-    writer_begin(&k->w, text, max, &k->words, &k->own, words ? WRITE_WORDS : WRITE_SMALL);
+    writer_begin(&k->w, text, max, &k->words, &k->second, &k->own, words ? WRITE_WORDS : WRITE_SMALL);
     k->w.plain = plain;
     return k;
 }
@@ -127,6 +138,9 @@ static void kb_close(Keyboard *k)
     }
     if (k->words.n) {
         munmap((void *)k->words.d, k->words.size);
+    }
+    if (k->second.n) {
+        munmap((void *)k->second.d, k->second.size);
     }
     free(k);
 }

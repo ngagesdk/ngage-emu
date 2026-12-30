@@ -5,7 +5,7 @@
  *
  * Text has one byte a character, as the font (letters.h). The file, all numbers with
  * the lowest byte first:
- *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian, 3 for Turkish; 16 bytes with the language's name; 32
+ *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian, 3 for Turkish, 4 for Romanian; 16 bytes with the language's name; 32
  *   with the marks of key 1;
  *   for each word: where it is (24 bits), how frequent (8 bits, a logarithm);
  *   the words, each with a 0 at its end, in the order of their keys. */
@@ -22,7 +22,7 @@
 typedef struct Words
 {
     const unsigned char *d;
-    int n, size, letters /* 1 Russian, 2 Ukrainian, 3 Turkish */; /* n is 0: there are none */
+    int n, size, letters /* 1 Russian, 2 Ukrainian, 3 Turkish, 4 Romanian */; /* n is 0: there are none */
 } Words;
 
 /* What the user has written. The oldest first; words by themselves have before[0] '-'. */
@@ -63,7 +63,7 @@ static int words_open(Words *w, const void *d, int size)
         return 0;
     }
     is.n = (int)n;
-    is.letters = words_get(&is, 12) & 3;
+    is.letters = words_get(&is, 12) & 7;
     *w = is;
     return 1;
 }
@@ -183,12 +183,63 @@ static int words_parts(const Words *w, const char *keys, Hit *hits, int n)
     return n;
 }
 
-/* The words for some keys, the best first: those with as many letters, then longer ones.
- * before: the word before, empty at the start of a sentence, or NULL. Returns how many. */
-static int words_hits(const Words *w, const OwnWords *own, const char *keys, const char *before, Hit *hits)
+/* Is a word one of these, with a capital or without? */
+static int words_know(const Words *w, const char *word)
 {
-    int i, n = 0, whole, end;
+    char keys[WORD_MAX];
+    int n = 0, i, whole;
+
+    for (i = 0; word[i]; i++) {
+        if (letter_key(word[i])) {
+            keys[n++] = (char)letter_key(word[i]);
+        }
+    }
+    keys[n] = 0;
+    for (i = words_from(w, keys); n && i < w->n && !words_side(words_word(w, i), keys, &whole) && whole; i++) {
+        if (words_same(words_word(w, i), word)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Adds the words of a language to the best; less is taken off how frequent they are. */
+static int words_add(const Words *w, const char *keys, int less, Hit *hits, int n)
+{
     char after[WORD_MAX];
+    int i, end, whole;
+
+    if (!w->n) {
+        return n;
+    }
+    if (!w->letters) {
+        n = words_parts(w, keys, hits, n);
+    }
+    strcpy(after, keys);
+    after[strlen(keys) - 1]++;
+    end = words_from(w, after);
+    for (i = words_from(w, keys), whole = 1; i < end; i++) {
+        int score = words_weight(w, i) - less;
+
+        if (whole) { /* those come first; words after them are only read if they can be among the best */
+            words_side(words_word(w, i), keys, &whole);
+        }
+        score += whole ? 1000 : 0;
+        if (n < WORDS_HITS || score > hits[n - 1].score) {
+            n = hit_add(hits, n, words_word(w, i), score, whole);
+        }
+    }
+    return n;
+}
+
+/* The words for some keys, the best first: those with as many letters, then longer ones.
+ * before: the word before, empty at the start of a sentence, or NULL. Those of two
+ * languages: the one that does not have the word before comes after the other. Returns
+ * how many. */
+#define WORDS_OTHER 40
+static int words_hits(const Words *w, const Words *second, const OwnWords *own, const char *keys, const char *before, Hit *hits)
+{
+    int i, n = 0, whole, less = 0;
 
     for (i = own->n - 1; i >= 0 && before; i--) { /* the newest first */
         if (own->w[i].before[0] != '-' && words_same(own->w[i].before, before) && !words_side(own->w[i].word, keys, &whole)) {
@@ -203,24 +254,11 @@ static int words_hits(const Words *w, const OwnWords *own, const char *keys, con
             n = hit_add(hits, n, own->w[i].word, 200 + (whole ? 1000 : 0), whole);
         }
     }
-    if (!w->letters) {
-        n = words_parts(w, keys, hits, n);
+    if (second->n && before && before[0]) {
+        less = words_know(w, before) - words_know(second, before);
     }
-    strcpy(after, keys);
-    after[strlen(keys) - 1]++;
-    end = words_from(w, after);
-    for (i = words_from(w, keys), whole = 1; i < end; i++) {
-        int score = words_weight(w, i);
-
-        if (whole) { /* those come first; words after them are only read if they can be among the best */
-            words_side(words_word(w, i), keys, &whole);
-        }
-        score += whole ? 1000 : 0;
-        if (n < WORDS_HITS || score > hits[n - 1].score) {
-            n = hit_add(hits, n, words_word(w, i), score, whole);
-        }
-    }
-    return n;
+    n = words_add(w, keys, less < 0 ? WORDS_OTHER : 0, hits, n);
+    return words_add(second, keys, less > 0 ? WORDS_OTHER : 0, hits, n);
 }
 
 /* before as above, or "-" for the word alone. The last one is the newest. */
@@ -271,7 +309,7 @@ typedef struct Writer
 {
     char *s; /* the text, with room for max characters and a 0 */
     int max, lines /* it may have more than one */, plain /* no capitals and spaces by themselves */;
-    const Words *words;
+    const Words *words, *second; /* of the second language, which may have none */
     OwnWords *own;
     WriteMode mode;
     char keys[WORD_MAX]; /* of the word that is being written */
@@ -337,18 +375,19 @@ static void writer_look(Writer *w)
     if (!w->keys[0] && i && w->s[i - 1] != ' ' && w->s[i - 1] != '\n') {
         return; /* a word cannot begin here */
     }
-    w->n = words_hits(w->words, w->own, w->keys, writer_before(w, i, before) ? before : NULL, w->hits);
+    w->n = words_hits(w->words, w->second, w->own, w->keys, writer_before(w, i, before) ? before : NULL, w->hits);
     for (i = 0; i < w->n && writer_starts(w); i++) {
         w->hits[i].word[0] = letter_capital(w->hits[i].word[0]);
     }
 }
 
-static void writer_begin(Writer *w, char *s, int max, const Words *words, OwnWords *own, WriteMode mode)
+static void writer_begin(Writer *w, char *s, int max, const Words *words, const Words *second, OwnWords *own, WriteMode mode)
 {
     memset(w, 0, sizeof *w);
     w->s = s;
     w->max = max;
     w->words = words;
+    w->second = second;
     w->own = own;
     w->mode = mode == WRITE_WORDS && !words->n ? WRITE_SMALL : mode;
     w->last = -1;
@@ -466,8 +505,8 @@ static int writer_take(Writer *w, int whole)
     return 1;
 }
 
-/* The characters of a key: letters, the digit, letters with accents */
-static const char *writer_characters(const Writer *w, int digit)
+/* The characters of a key in a language: letters, the digit, letters with accents */
+static const char *words_characters(const Words *w, int digit, int plain_ones)
 {
     static const char *const plain[8] = { "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
     static const char *const latin[8] = { "abc2\xe4\xe0\xe2\xe1\xe3\xe5\xe6\xe7", "def3\xe9\xe8\xea\xeb", "ghi4\xee\xef\xed\xec", "jkl5",
@@ -483,6 +522,16 @@ static const char *writer_characters(const Writer *w, int digit)
                                             "tu\xfc"
                                             "v8\xfb",
                                             "wxyz9" };
+    static const char *const romanian[8] = { "abc\xc"
+                                             "\xe2"
+                                             "2",
+                                             "def3", "ghi\xee"
+                                                     "4",
+                                             "jkl5", "mno6", "pqrs\xf"
+                                                             "7",
+                                             "tuv\x7f"
+                                             "8",
+                                             "wxyz9" };
     static const char *const russian[8] = { "\xa0\xa1\xa2\xa3"
                                             "2abc",
                                             "\xa4\xa5\xf7\xa6\xa7"
@@ -517,22 +566,38 @@ static const char *writer_characters(const Writer *w, int digit)
                                               "9wxyz" };
 
     if (digit < 2) {
-        return !digit ? " 0\n" : w->plain || !w->words->n ? ".,?!1'@-:/()&%+=*#$_"
-                                                          : (const char *)w->words->d + 32;
+        return !digit ? " 0\n" : plain_ones || !w->n ? ".,?!1'@-:/()&%+=*#$_[]"
+                                                     : (const char *)w->d + 32;
     }
-    return (w->plain ? plain : w->words->letters == 3 ? turkish
-                           : w->words->letters == 2   ? ukrainian
-                           : w->words->letters        ? russian
-                                                      : latin)[digit - 2];
+    return (plain_ones ? plain : w->letters == 4 ? romanian
+                             : w->letters == 3   ? turkish
+                             : w->letters == 2   ? ukrainian
+                             : w->letters        ? russian
+                                                 : latin)[digit - 2];
+}
+
+/* The same with those that the second language has besides, in to. */
+static void writer_characters(const Writer *w, int digit, char *to, int max)
+{
+    const char *more = words_characters(w->second->n ? w->second : w->words, digit, w->plain);
+    int n;
+
+    strcpy(to, words_characters(w->words, digit, w->plain));
+    for (n = (int)strlen(to); digit > 1 && *more && n < max - 1; more++) {
+        if (!strchr(to, *more)) {
+            to[n++] = *more;
+            to[n] = 0;
+        }
+    }
 }
 
 /* A key for one character: again and soon, it is the next one of its characters. */
 static void writer_tap(Writer *w, int key)
 {
-    const char *all = writer_characters(w, key - '0');
+    char all[40], c;
     int n = writer_length(w);
-    char c;
 
+    writer_characters(w, key - '0', all, sizeof all);
     if (key == w->last && n) {
         w->turn = all[w->turn + 1] && (all[w->turn + 1] != '\n' || w->lines) ? w->turn + 1 : 0;
         w->s[n - 1] = 0;

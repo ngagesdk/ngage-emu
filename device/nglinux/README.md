@@ -159,7 +159,10 @@ it can be, longer ones after those with as many letters:
 
 Before a word is begun the line has those that you wrote after the last one before.
 Messages and notes start with words, names of contacts with letters. Settings chooses the
-language: English, German, French, Spanish, Russian, Ukrainian and Turkish are in `nglinux.zip`. A file
+language: English, German, French, Spanish, Portuguese, Romanian, Russian, Ukrainian and Turkish
+are in `nglinux.zip`. With "Mixed with" there it suggests the words of a second one, too:
+after a word that only one of them has, those of that one come first. What you wrote is
+then kept with the first language. A file
 of another one can be made with `tools/words.py`; `nglinux/words/en.ngw` is where
 English is. The words stay on the card and are read only while something is written.
 What you wrote is in `words/en.txt` beside them, also parts of messages; delete the
@@ -189,7 +192,7 @@ while the phone is off:
 | `words/en.txt` | what was written in that language, for the suggestions: a word, a tab, and the next one; `-` before a tab: only the word is known |
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
 | `notes/1.txt` | a note or a list, see above |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has
@@ -318,7 +321,7 @@ a new PIN.
 The Messages tile lists the text messages, reads, answers, writes and deletes
 them. The title has how many characters are left: 160, or 70 with Cyrillic letters. Up to 70
 characters go out with all accents, too; a longer message without those that text
-messages do not have, such as the Turkish `ğ`, `ı` and `ş`. An envelope in the title bar
+messages do not have, such as the Turkish `ğ`, `ı` and `ş` or the Romanian `ă`, `ș` and `ț`. An envelope in the title bar
 shows that there is an unread one. When there are 200, a new one takes the
 oldest one's place. A longer message comes in its parts, and characters that
 the font does not have show as the nearest letter or `?`.

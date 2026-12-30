@@ -63,7 +63,7 @@ contacts, calls, notes and files, after a question.
 
 Messages are written with one press for each letter: left and right choose another
 suggestion, OK takes it, `#` changes a capital, or to letters and digits between words.
-Settings, Writing has the language.
+Settings has the language, and a second one to mix with it.
 
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
