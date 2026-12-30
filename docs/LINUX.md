@@ -753,6 +753,13 @@ What games count on [EMU, unless noted]:
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.
+- **The phone's identity.** The library for N-Gage Arena in Call of Duty asks the same
+  server for the phone's maker, model and serial number (request 1000 of `bscgsmcs.h`)
+  and for the number of the SIM card (2167 of `advgsmcs.h`). With "not supported" for
+  the first the game ended after half a minute without a picture. `phone.h` tells the
+  first as Symbian does; for the SIM card it has a number of a test network, not the
+  real one. Now its intro and its menu come [DEV], but about one start in five still
+  ends early, for a reason that is not known.
 - **Internet connections.** Glimmerati looks for them at its start. The first
   attempt to connect to SocketServer has to fail with -1, then the game starts
   `c32exe.exe`. That reads the access points from `Cdbv2.dat`, which `commdb.dll`

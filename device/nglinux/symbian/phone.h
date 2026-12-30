@@ -62,6 +62,37 @@ static void phone_wait_ends(u32 number)
     }
 }
 
+/* RBasicGsmPhone::GetGsmPhoneId: maker, model, revision and serial number, each in a
+ * TBuf<50>. The library for N-Gage Arena asks for it when a game starts, and Call
+ * of Duty ends without an answer. */
+static void phone_identity(u32 *to)
+{
+    static const char *const names[] = { "Nokia", "N-Gage", "" };
+    char serial[16] = "000000000000000"; /* if the kernel has no telephone */
+    u32 id[4 * 27] = { 0 };
+    int fd = open("/sys/module/uem/parameters/imei", O_RDONLY), i, k;
+
+    if (fd >= 0) {
+        char b[16];
+
+        if (read(fd, b, sizeof b) >= 15 && b[0] >= '0' && b[0] <= '9') {
+            memcpy(serial, b, 15);
+        }
+        close(fd);
+    }
+    for (i = 0; i < 4; i++) {
+        const char *text = i < 3 ? names[i] : serial;
+        u32 *d = id + i * 27;
+
+        for (k = 0; text[k]; k++) {
+            ((u16 *)(d + 2))[k] = (u8)text[k];
+        }
+        d[0] = 3u << 28 | (u32)k;
+        d[1] = 50;
+    }
+    answer(to, id, sizeof id);
+}
+
 static int phone_server(u32 number, u32 *a, u32 *status)
 {
     u32 info[0x218 / 4] = { 0 }, v = 0;
@@ -144,6 +175,23 @@ static int phone_server(u32 number, u32 *a, u32 *status)
         info[2] = 4; /* speech */
         phone_info((u32 *)a[0], info, 3, LINE_NAME);
         return 0;
+    case 1000:
+        phone_identity((u32 *)a[0]);
+        return 0;
+    case 2167:
+    { /* RAdvGsmPhone::GetSubscriberId: the SIM card's, in a TBuf<15>. It is
+       * not told: this is a number of a test network. */
+        static const char subscriber[] = "001010000000000";
+        int i;
+
+        for (i = 0; subscriber[i]; i++) {
+            ((u16 *)(info + 2))[i] = (u8)subscriber[i];
+        }
+        info[0] = 3u << 28 | 15;
+        info[1] = 15;
+        answer((u32 *)a[0], info, 0x28);
+        return 0;
+    }
     case 0x26:
         v = CALL_IDLE;
         answer((u32 *)a[0], &v, 4);
