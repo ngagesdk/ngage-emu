@@ -70,6 +70,42 @@ static int saves_walk(char *path, int base, int (*each)(const char *path, const 
     return r;
 }
 
+/* Whether there is a file below path that is the game's own. Unlike saves_walk() it
+ * reads a folder's names together, asks nothing about each file, and ends with the first
+ * one: the list of all games needs no more, and the card is slow. */
+static int saves_any(char *path, int base)
+{
+    char names[1024] __attribute__((aligned(8)));
+    int fd = open(path, O_RDONLY), n = 0, at, was, r = 0;
+
+    while (fd >= 0 && !r && (n = sys_getdents64(fd, (struct linux_dirent64 *)names, sizeof names)) > 0) {
+        for (at = 0; at < n && !r; at += ((struct linux_dirent64 *)(names + at))->d_reclen) {
+            const struct linux_dirent64 *e = (const struct linux_dirent64 *)(names + at);
+
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..") || (was = fl_add(path, e->d_name)) < 0) {
+                continue;
+            }
+            if (e->d_type != DT_DIR) {
+                r = !saves_system(path + base);
+            } else if (strlen(path) + 1 < FL_PATH) {
+                int end = (int)strlen(path);
+
+                path[end] = '/';
+                path[end + 1] = 0;
+                if (!saves_system(path + base)) {
+                    path[end] = 0;
+                    r = saves_any(path, base);
+                }
+            }
+            path[was] = 0;
+        }
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    return r;
+}
+
 /* a and b in one path; 0 if it is too long */
 static int saves_path(char *to, const char *a, const char *b)
 {
@@ -115,6 +151,13 @@ static int saves_look(const char *folder)
         saves_count(path, SAVES_EXTRA);
     }
     return sv.files;
+}
+
+static int saves_has(const char *folder)
+{
+    static char path[FL_PATH];
+
+    return (saves_path(path, folder, SAVES_C) && saves_any(path, (int)strlen(path))) || (saves_path(path, folder, SAVES_EXTRA) && saves_there(path));
 }
 
 /* A file or a folder from one place to another where nothing is */

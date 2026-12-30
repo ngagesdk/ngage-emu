@@ -17,7 +17,9 @@
 #define SYNC_NAME    32
 #define SYNC_PASS    64
 #define SYNC_FOLDER  240
-#define SYNC_APP     "/System/Apps/6RAH/"
+#define SYNC_APP     "/System/Apps/6RAH/"                   /* the game */
+#define SYNC_SAVE    "/nglinux/c/System/Apps/6RAH/save.dat" /* what it saves, on its own C: */
+#define SYNC_SALT    "/nglinux/c/System/Shareddata/101fd3dd.ini"
 
 static struct
 {
@@ -26,6 +28,7 @@ static struct
     char folder[SYNC_FOLDER];                      /* the game's */
     char imei[PK_IMEI + 1], key[PK_IMEI + 1];      /* the phone's, and what the game takes for it */
     unsigned char salt[PK_SALT];
+    int empty, no_salt; /* there is no save on the phone, or not these four bytes */
     unsigned char raw[PK_SAVE], phone[PK_SAVE], server[PK_SAVE];
     char etag[PK_ETAG + 1]; /* empty: the server has none */
     PkArchive archive;
@@ -116,13 +119,19 @@ static const char *sync_phone(void)
     if (!pk_is_imei(sync_.imei)) {
         return "The phone's serial number (IMEI) cannot be read.";
     }
-    if (access(sync_path(SYNC_APP "save.dat"), F_OK)) {
-        return "There is no save yet. Start the game, save, end it, and then try again.";
+    sync_.empty = access(sync_path(SYNC_SAVE), F_OK) != 0;
+    if (sync_.empty) { /* then the game takes what it finds later, with any four bytes */
+        strlcpy(sync_.key, sync_.imei, sizeof sync_.key);
+        sync_.no_salt = !sync_file(sync_path(SYNC_SALT), sync_.salt, PK_SALT);
+        if (sync_.no_salt) {
+            memcpy(sync_.salt, sync_.imei + PK_IMEI - PK_SALT, PK_SALT);
+        }
+        return NULL;
     }
-    if (!sync_file(sync_path(SYNC_APP "save.dat"), sync_.raw, PK_SAVE)) {
+    if (!sync_file(sync_path(SYNC_SAVE), sync_.raw, PK_SAVE)) {
         return "The phone's save has the wrong size. Nothing was changed.";
     }
-    if (sync_file(sync_path("/nglinux/c/System/Shareddata/101fd3dd.ini"), sync_.salt, PK_SALT)) {
+    if (sync_file(sync_path(SYNC_SALT), sync_.salt, PK_SALT)) {
         for (i = -1; i < 2; i++) {
             strlcpy(sync_.key, i < 0 ? sync_.imei : others[i], sizeof sync_.key);
             if (pk_decrypt(sync_.phone, sync_.raw, sync_.key, sync_.salt)) {
@@ -252,11 +261,18 @@ static const char *sync_upload(int (*step)(void))
 
 static int sync_write(const char *path, const unsigned char *d, int n, const unsigned char *more, int more_n)
 {
+    char folder[SYNC_FOLDER + 60], *p;
     Store s;
     int i;
 
     if (sync_begin(&s)) {
         return -1;
+    }
+    strlcpy(folder, path, sizeof folder);
+    for (p = strchr(folder + 1, '/'); p; p = strchr(p + 1, '/')) { /* the folders that it is in */
+        *p = 0;
+        mkdir(folder, 0755);
+        *p = '/';
     }
     for (i = 0; i < n; i++) {
         store_char(&s, (char)d[i]);
@@ -273,12 +289,11 @@ static const char *sync_download(void)
     static unsigned char save[PK_SAVE], back[PK_SAVE];
 
     pk_encrypt(save, sync_.server, sync_.key, sync_.salt);
-    if (sync_write(SYNC_BEFORE, sync_.raw, PK_SAVE, sync_.salt, PK_SALT)) {
+    if (sync_.empty ? sync_write(sync_path(SYNC_SALT), sync_.salt, PK_SALT, NULL, 0) : sync_write(SYNC_BEFORE, sync_.raw, PK_SAVE, sync_.salt, PK_SALT)) {
         return "The memory card cannot be written. Nothing was changed.";
     }
-    if (sync_write(sync_path(SYNC_APP "save.dat"), save, PK_SAVE, NULL, 0) || !sync_file(sync_path(SYNC_APP "save.dat"), back, PK_SAVE) ||
-        memcmp(save, back, PK_SAVE)) {
-        return "The save could not be written. The old one is save-before.dat in nglinux/link.";
+    if (sync_write(sync_path(SYNC_SAVE), save, PK_SAVE, NULL, 0) || !sync_file(sync_path(SYNC_SAVE), back, PK_SAVE) || memcmp(save, back, PK_SAVE)) {
+        return sync_.empty ? "The save could not be written." : "The save could not be written. The old one is save-before.dat in nglinux/link.";
     }
     sync_same(sync_.server);
     return NULL;
@@ -305,7 +320,12 @@ static const char *sync_run(PkAction *done, int (*step)(void))
     } else if (!wrong && a.status != 404) {
         wrong = "The server's answer is not known.";
     }
-    if (!wrong) {
+    if (!wrong && sync_.empty) {
+        *done = sync_.etag[0] ? PK_DOWNLOAD : PK_SAME; /* or both have none */
+        if (*done == PK_DOWNLOAD && sync_.no_salt && sync_.archive.save_n == PK_PHONE) {
+            memcpy(sync_.salt, sync_.archive.save + PK_SAVE, PK_SALT); /* it is a phone's, with its own */
+        }
+    } else if (!wrong) {
         sync_base(&base);
         *done = pk_decide(sync_.phone, sync_.etag[0] ? sync_.server : NULL, sync_.etag, &base);
         if (*done == PK_UPLOAD) {

@@ -158,6 +158,10 @@ static int follow(Program *p);
 /* It has ended. */
 static void gone(Program *p)
 {
+    char b[24];
+
+    snprintf(b, sizeof b, "/tmp/clock.%d", (int)p->pid);
+    unlink(b);
     p->pid = 0;
     free(p->picture);
     p->picture = NULL;
@@ -765,7 +769,22 @@ static int run_with(const char *name, const char *path, const char *arg)
     return follow(place);
 }
 
-static int speed_of(const Program *p) { return strstr(p->what, GAMES) ? set.mhz : 104; }
+/* A game's own choice (see symbian/clock.h) comes before the setting */
+static int speed_of(const Program *p)
+{
+    char b[24];
+    int fd, n = 0;
+
+    snprintf(b, sizeof b, "/tmp/clock.%d", (int)p->pid);
+    fd = open(b, O_RDONLY);
+    if (fd >= 0) {
+        n = (int)read(fd, b, sizeof b - 1);
+        close(fd);
+    }
+    b[n > 0 ? n : 0] = 0;
+    return n > 0 ? atoi(b) : strstr(p->what, GAMES) ? set.mhz
+                                                    : 104;
+}
 
 /* Until the program ends, or the menu is wanted instead. With another one chosen
  * goes on with that. */
@@ -2762,12 +2781,12 @@ static int kingdom_runs(void)
     return i < 8;
 }
 
-/* Whether sync_.folder has this file of the game */
+/* Whether sync_.folder has this file */
 static int sync_has(const char *name)
 {
     char path[SYNC_FOLDER + 60];
 
-    snprintf(path, sizeof path, "%s" SYNC_APP "%s", sync_.folder, name);
+    snprintf(path, sizeof path, "%s%s", sync_.folder, name);
     return !access(path, F_OK);
 }
 
@@ -2775,7 +2794,7 @@ static int sync_has(const char *name)
  * longer than those of a List. */
 static int sync_find(void)
 {
-    const char *const files[] = { "save.dat", "6rah.app" };
+    const char *const files[] = { SYNC_SAVE, SYNC_APP "6rah.app" };
     struct dirent e, *p;
     int pass, found;
     DIR *d;
@@ -2831,13 +2850,14 @@ static void sync_now(int quiet)
         }
     } else if (!quiet) {
         message("Pocket Kingdom", done == PK_UPLOAD     ? "The phone's save is at the server now."
-                                  : done == PK_DOWNLOAD ? "The server's save is on the phone now. The one before is save-before.dat in nglinux/link."
+                                  : done == PK_DOWNLOAD ? sync_.empty ? "The server's save is on the phone now." : "The server's save is on the phone now. The one before is save-before.dat in nglinux/link."
+                                  : sync_.empty         ? "There is no save yet, neither on the phone nor at the server."
                                                         : "The phone and the server have the same save.");
     }
 }
 
 /* Before the game starts and after it has ended */
-static void sync_with_game(const char *folder)
+static void sync_with_game(const char *folder, int before)
 {
     char s[32];
 
@@ -2846,7 +2866,7 @@ static void sync_with_game(const char *folder)
         return;
     }
     strlcpy(sync_.folder, folder, sizeof sync_.folder);
-    if (!access(sync_path(SYNC_APP "save.dat"), F_OK)) {
+    if (before || !access(sync_path(SYNC_SAVE), F_OK)) { /* else it ended without a save */
         sync_now(1);
     }
 }
@@ -3635,7 +3655,7 @@ static void game_start(const char *title, const char *folder)
     }
     snprintf(apps_folder, sizeof apps_folder, GAMES "/%s", folder);
     if (is_kingdom(path) && !kingdom_runs()) {
-        sync_with_game(apps_folder);
+        sync_with_game(apps_folder, 1);
     }
     frame(title, "", "");
     ng_text_mid(&ng_small, 0, 100, NG_W, NG_DIM, "Starting...");
@@ -3643,7 +3663,7 @@ static void game_start(const char *title, const char *folder)
     if (run_with(title, "/bin/epoc", path) == NOT_YET) {
         message(title, "This game does not run on Linux yet.");
     } else if (is_kingdom(path) && !kingdom_runs()) { /* it ended, and is not only in the background */
-        sync_with_game(apps_folder);
+        sync_with_game(apps_folder, 0);
     }
 }
 
@@ -3922,6 +3942,71 @@ static void saves_of(const char *title)
     }
 }
 
+/* What the games in game_folder have */
+#define SAVES_FILES  1
+#define SAVES_COPIES 2
+
+static char saves_have[MOST];
+
+static void saves_one(int i, int copies)
+{
+    static List names, dates;
+    char path[GAME + 40];
+
+    strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
+    snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+    if (saves_broken(path, 0) && !store_writable(1)) {
+        saves_broken(path, 1);
+        store_writable(0);
+    }
+    saves_have[i] = saves_has(path) ? SAVES_FILES : 0;
+    if (copies) {
+        saves_copies(&names, &dates);
+        saves_have[i] |= names.n ? SAVES_COPIES : 0;
+    }
+}
+
+/* Looks at all games once; 0 if Back ended that */
+static int saves_search(List *all)
+{
+    static char copies[MOST];
+    struct dirent e, *p;
+    unsigned int shown = 0;
+    int i;
+    DIR *d;
+
+    frame("Saves", "", "Back");
+    ng_text_mid(&ng_small, 0, 90, NG_W, NG_DIM, "Looking...");
+    ng_show();
+    games_find(all);
+    memset(copies, 0, sizeof copies);
+    d = opendir(SAVES);
+    while (d && !readdir_r(d, &e, &p) && p) {
+        for (i = 0; i < all->n; i++) {
+            copies[i] |= !strcmp(e.d_name, game_folder[i]);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+    for (i = 0; i < all->n; i++) {
+        if (is_back(ui_key(0))) {
+            return 0;
+        }
+        if (ng_ms() - shown > 300) {
+            char t[40];
+
+            shown = ng_ms();
+            snprintf(t, sizeof t, "Looking... %d of %d", i + 1, all->n);
+            frame("Saves", "", "Back");
+            ng_text_mid(&ng_small, 0, 90, NG_W, NG_DIM, t);
+            ng_show();
+        }
+        saves_one(i, copies[i]);
+    }
+    return 1;
+}
+
 /* The saves of all games that are not running */
 static void saves_all(const List *games_there)
 {
@@ -3932,13 +4017,14 @@ static void saves_all(const List *games_there)
     for (i = 0; i < games_there->n && !saves_result; i++) {
         strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
         snprintf(path, sizeof path, GAMES "/%s", saves_folder);
-        if (!saves_look(path)) {
+        if (!(saves_have[i] & SAVES_FILES) || !saves_look(path)) {
             continue;
         }
         if (saves_run()) {
             left++;
-        } else {
-            n += saves_keep();
+        } else if (saves_keep()) {
+            saves_have[i] |= SAVES_COPIES;
+            n++;
         }
     }
     if (!saves_result) {
@@ -3954,31 +4040,18 @@ static void saves(void)
     static int which[ITEMS];
     static int at;
 
+    if (!saves_search(&all)) {
+        return;
+    }
     for (;;) {
         char path[GAME + 40];
         int i, any = 0;
 
-        frame("Saves", "", "Back");
-        ng_text_mid(&ng_small, 0, 90, NG_W, NG_DIM, "Looking...");
-        ng_show();
-        games_find(&all);
         l.n = 0;
         list_add(&l, "Back up all games");
         for (i = 0; i < all.n; i++) {
-            static List names, dates;
-
-            snprintf(path, sizeof path, GAMES "/%s", game_folder[i]);
-            strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
-            if (saves_broken(path, 0) && !store_writable(1)) {
-                saves_broken(path, 1);
-                store_writable(0);
-            }
-            saves_look(path);
-            any |= sv.files;
-            if (!sv.files) {
-                saves_copies(&names, &dates);
-            }
-            if ((sv.files || names.n) && l.n < ITEMS) {
+            any |= saves_have[i] & SAVES_FILES;
+            if (saves_have[i] && l.n < ITEMS) {
                 which[l.n] = i;
                 list_add(&l, all.name[i]);
             }
@@ -3993,12 +4066,14 @@ static void saves(void)
             snprintf(path, sizeof path, GAMES "/%s", saves_folder);
             if (saves_look(path)) {
                 saves_ask_delete(l.name[at]);
+                saves_one(which[at], 1);
             }
         } else if (i == 0 && any) {
             saves_all(&all);
         } else if (i > 0) {
             strlcpy(saves_folder, game_folder[which[i]], sizeof saves_folder);
             saves_of(l.name[i]);
+            saves_one(which[i], 1);
         } else if (i < 0 && i != -3) {
             return;
         }
