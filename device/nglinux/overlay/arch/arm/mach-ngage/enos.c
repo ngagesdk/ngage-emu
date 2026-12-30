@@ -17,12 +17,17 @@
 #include <linux/irq_work.h>
 #include <linux/kernel.h>
 #include <linux/memblock.h>
+#include <linux/mm.h>
+#include <linux/moduleparam.h>
 #include <linux/string.h>
 #include <linux/workqueue.h>
 
 #include <asm/cacheflush.h>
 #include <asm/mach/map.h>
+#include <asm/pgalloc.h>
+#include <asm/proc-fns.h>
 #include <asm/ptrace.h>
+#include <asm/tlbflush.h>
 
 #include "enos.h"
 #include "notes.h"
@@ -210,6 +215,53 @@ static void __init rom_for_programs(const u32 *page)
 		stub[3] = ROM_CALL;
 		copy[i] = 0xea000000 | ((to - from) >> 2 & 0xffffff);
 	}
+}
+
+/*
+ * On Symbian the kernel's page with the vectors is at address 0, twice, and any
+ * program may read it. Worms World Party does, through null pointers, and goes on
+ * with what it finds. A program gets it there by writing to this parameter; the
+ * others keep the start of the flash, which only the kernel can read. ENOS needs
+ * that one for its call of the chip's ROM, and puts it there itself, for that
+ * time: enos_tables() gives it the program's own page table for this.
+ */
+#define VECTORS_PFN   (0x00321000 >> PAGE_SHIFT)
+#define PROGRAM_TABLE (SYM_TABLES + PAGE_SIZE)
+
+static phys_addr_t program_table; /* the processor's one, for the first MB */
+
+static int symbian_set(const char *text, const struct kernel_param *kp)
+{
+	const pgprot_t prot = __pgprot(L_PTE_PRESENT | L_PTE_YOUNG | L_PTE_USER | L_PTE_RDONLY | L_PTE_MT_UNCACHED);
+	const pgprot_t kernel = __pgprot(L_PTE_PRESENT | L_PTE_YOUNG | L_PTE_DIRTY | L_PTE_XN | L_PTE_MT_UNCACHED);
+	pmd_t *pmd = pmd_off(current->mm, 0);
+	pte_t *pte = pte_offset_kernel(pmd, 0);
+	phys_addr_t table = __pa(pte) + PTE_HWTABLE_OFF;
+	unsigned long flags;
+
+	local_irq_save(flags);
+	set_pte_ext(pte, pfn_pte(VECTORS_PFN, prot), 0);
+	set_pte_ext(pte + 1, pfn_pte(VECTORS_PFN, prot), 0);
+	set_pte_ext(pte_offset_kernel(pmd_off_k(PROGRAM_TABLE), PROGRAM_TABLE),
+	            pfn_pte(__phys_to_pfn(table), kernel), 0);
+	program_table = table;
+	flush_cache_all(); /* the flash may be in there */
+	local_flush_tlb_all();
+	local_irq_restore(flags);
+	return 0;
+}
+
+static const struct kernel_param_ops symbian_ops = { .set = symbian_set };
+module_param_cb(symbian, &symbian_ops, NULL, 0200);
+
+/* Before a task of ENOS's runs, with interrupts off: which table is number.. */
+static void enos_tables(void)
+{
+	u32 table = pmd_val(*(pmd_t *)cpu_get_pgd()) & ~0x3ff, number = 0;
+
+	if (program_table && table == program_table)
+		number = (PROGRAM_TABLE - SYM_TABLES + offset_in_page(table)) >> 10;
+	((u16 *)SYM_TABLE_INFO)[1] = number;
 }
 
 void __init enos_map_io(void)
@@ -673,6 +725,7 @@ asmlinkage void enos_irq_leave(void)
 	enos_calls();
 	if (!running || enos_in_mode(KERN_HOOK_LEAVE, NULL, IRQ_MODE) != 1)
 		return;
+	enos_tables();
 	if (inside) {
 		/* Comes back when ENOS goes on with that task, maybe much later. */
 		KERN_HOOK_SCHED();

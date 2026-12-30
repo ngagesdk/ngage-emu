@@ -428,15 +428,14 @@ static struct object *start(u32 at, const u16 *file, int length, const u16 *comm
     t->length = 4;
     t->refs = 1;
     t->size = (h[ROM_STACK] + 0x5fff) & ~0xfffu; /* Linux's signals take some of it, too */
-    t->base = place(area_of(p), t->size, PROT_READ | PROT_WRITE);
-    protect((void *)t->base, 0x1000, PROT_NONE);
     t->exit = EXIT_PENDING;
     t->priority = NORMAL;
     t->suspended = 1;
     t->ready = 1;
     t->function = h[ROM_ENTRY];
     t->heap_min = h[ROM_HEAP_MIN];
-    t->heap_max = h[ROM_HEAP_MAX];
+    t->heap_max = h[ROM_HEAP_MAX] < HEAP_MOST ? h[ROM_HEAP_MAX] : HEAP_MOST;
+    place_stack(t, area_of(p));
     begin_at(t);
     return t;
 }

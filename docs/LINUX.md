@@ -241,7 +241,11 @@ interface works as before; over a minute of phone time without an error.
   again, so Linux has no console there.
 - Shows the first page of the flash at address 0. ENOS reads through null
   pointers before it checks them (0x516A6E72), and it maps that page itself, in
-  Symbian's page tables, for a call of the chip's boot ROM (0x514BEE50).
+  Symbian's page tables, for a call of the chip's boot ROM (0x514BEE50). A Symbian
+  program has Symbian's page with the vectors there instead (see "Commercial games"),
+  so before a task of ENOS's runs, `enos_tables()` gives it the program's own page
+  table for that call. In the emulator, which has no boot ROM to read, this only
+  shows that nothing else breaks [EMU]; not yet tried on a phone.
 - Sets up 0x58004720 to 0x58004747 in the on-chip RAM. Symbian's driver for the bus
   to the UEM keeps copies there of the registers that cannot be read, and ngboot's
   list of pages goes over them once the image is larger than 1.7 MB. ENOS changes
@@ -397,8 +401,11 @@ asks with 0x26 for the next 1024 samples and says for which buffer (0 or 1), 0x2
 says that they are at its start, 0x2A closes. The buffers have to be where the DSP sees the
 SDRAM, from 0x0A060000 to 0x0A3FFFFF: below that it has its own memory at the same
 place [IMG]. The kernel's variables are in that range. The DSP waits for the
-answer to 0x26 about 4 ms, then there is a gap; Symbian takes 3 ms, Linux 2 to 4
-[EMU].
+answer to 0x26 about 4 ms, then there is a gap. ENOS's calls and the answer have a
+real-time thread of their own, `enos`. Without it a game got ahead of them: in FIFA 2005
+52 of 833 answers came too late, up to 10.6 ms; now none of 1,150, at most 1.8 ms [EMU].
+0x27 also says how many samples there are. If fewer than 1024 are queued the DSP gets
+those, at least 512, and asks again sooner; before, it got 64 ms of silence.
 
 Around it, channel 5 (object 0x4E) has ENOS's audio server (resource 0x0B) and its
 tones (0x1F). All messages to these are Symbian's, byte by byte [HYP: what is in
@@ -563,6 +570,16 @@ sound ran dry, or with the first buffer after a stop. `sound.h` does the same [E
 Games decide by it when to write more: while it always said 0, FIFA 2005 wrote two
 buffers of silence and nothing after that.
 
+In a match FIFA 2005 writes by a clock of its own, though, 1 or 2 % less than is played,
+so what is ahead became nothing about every half a second. `play()` therefore asks the
+device how much is left (`SNDCTL_DSP_GETODELAY`), and with less than 48 ms each sample
+lasts up to a sixteenth longer. Then there are over 200 blocks in a row without a gap;
+some are left where the game loads [EMU].
+
+`Stop()` gives the buffers back with -39, and that the sound is over the game hears
+later as a call of its own [ROM]. With -3 at once, inside `Stop()`, The King of Fighters
+deleted its player twice and ended when a fight began [DEV].
+
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
 [DEV]. `threads.cpp` is for step 1 below: it prints 69 lines about threads,
@@ -635,7 +652,10 @@ in the version with the telephone and sound as well:
 | High Seize | menus, and it can be left |
 | Crash Nitro Kart | its main menu [DEV] |
 | Splinter Cell: Chaos Theory | menus and its training mission |
-| The Roots: Gates of Chaos | up to its menu |
+| The Roots: Gates of Chaos | up to its menu, options, and it can be left |
+| The King of Fighters Extreme | menus and a fight |
+| Colin McRae Rally 2005 | menus; not yet a race |
+| Pandemonium! | menus, a new game up to its first level's loading |
 | The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
@@ -656,10 +676,38 @@ threads of one Linux process, and Symbian's processes exist by name only.
 What games count on [EMU, unless noted]:
 
 - **Places in memory.** Symbian gives each program its variables at 0x400000, its
-  stack and heap at 0x500000, and each further chunk the next free 1 MB from
-  there on. Tony Hawk's Pro Skater keeps such addresses in 24 bits. `place()`
-  does the same for the game; the servers, which on Symbian have an address space
-  of their own, come after 0x04000000.
+  stack at 0x500000 (at 0x400000 without variables), and each further chunk the next
+  free 1 MB from there on. Tony Hawk's Pro Skater keeps such addresses in 24 bits.
+  `place()` does the same for the game; the servers, which on Symbian have an address
+  space of their own, come after 0x04000000. The heap is right behind the stack, in
+  the same chunk, and The Sims counts on that: `place_stack()`. For games
+  `AppRun.exe` asks for 32 MB of addresses for the heap. The variables of its
+  libraries come after them, and Tomb Raider finds its own again only below
+  0x02000000. A heap gets 12 MB of addresses here, more than a program can fill.
+- **What is at address 0.** Any program may read 0 to 0x1FFF on Symbian, where the
+  kernel's page with the vectors is, twice [EMU, on Symbian]. Worms World Party does,
+  through null pointers, and goes on with what it finds. `enos.c` puts that page
+  there for the program that asks for it.
+- **What is below the stack pointer.** Symbian's kernel has a stack of its own. A
+  routine of Worms World Party that copies pictures keeps seven registers below the
+  stack pointer, and Linux put those of an interrupted thread there. They are
+  farther down now, and those of a kernel call are not on the program's stack at all.
+- **What a TRAP leaves.** The kernel links each `TTrap` to the one around it, at
+  0x40. Ghost Recon unpacks its files with a size that it never sets. On Symbian
+  this link happens to stand there, an address and so large enough; with 0 there it
+  ended at its first file. Found by stopping both at the same place [EMU].
+- **A slow view server.** Symbian's gives a program ten seconds to answer and then
+  ends it (ViewSrv 11). X-Men Legends takes longer at its first start, when the
+  phone's inbox is made as well, so this one panic is not carried out.
+- **Keys from the program itself.** System Rush sends some to the window server with
+  `UserSvr::AddEvent`, and so does Colin McRae Rally 2005 after its first logo.
+- **The processor's clock.** Some games set it, with the driver `NGCLK.LDD` and its
+  device "PLD01"; its interface is in the source of ngagesdk/gta3. `clock.h` is that
+  driver. While the game runs its wish counts, not the menu's.
+- **Is somebody connected?** About 30 games ask at their start or end whether there is a
+  Bluetooth connection, with `L2CAP` of the socket server. Symbian's Bluetooth does not
+  run here, so without a bridge `network.h` answers itself: none. The Roots ended with
+  "System Error" without it [DEV].
 - **The phone's state.** Before each sound Pathway to Glory asks the SystemAgent
   (`Sysagx.exe`, which starts from the ROM as well) if there is a call. On Symbian
   the phone's own programs tell it, and with nobody to do so it says "unknown",
@@ -752,14 +800,18 @@ What games count on [EMU, unless noted]:
   the first event.
 - **Vibration.** The games' library for it, `VIBRACTRL.DLL`, does nothing on an
   N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
-  from the ROM. `vibra.h` is that driver on both, and the library no longer finds
-  the model that it leaves out. It ends each vibration after 15 s; the kernel does so
-  after 16, and when the game ends. A game may leave out its vibration by itself,
-  too: `GAMEUTILS.DLL` tells it the model's name, "GD101" for the first. If a game
-  has both libraries, this one now says "GD102" there [ROM]. Mile High Pinball then
-  has "Vibration" in its options. It vibrates for a second or two at some events of
-  a table; with its own call moved to every hit, the values arrive in the UEM's
-  register, on and off again [EMU]. No phone has vibrated with it yet.
+  from the ROM. `vibra.h` is that driver on both. It ends each vibration after 15 s;
+  the kernel does so after 16, and when the game ends. The library asks `HAL::Get`
+  for the phone's model, and so do games that leave their vibration out by
+  themselves: SSX Out of Bounds in its own code, Mile High Pinball through
+  `GAMEUTILS.DLL`, where the first model is "GD101" [ROM]. For a game that has the
+  library, `modules.h` answers with a later model there. These call the library: Mile
+  High Pinball, SSX, The Roots, WWE Aftershock and Worms World Party. Call of Duty,
+  Habbo Islands and Xanadu Next bring it along and never use it, and Rifts has none.
+  In Pinball it vibrates for a second or two at some events of a table; with its own
+  call moved to every hit, the values arrive in the UEM's register, on and off again
+  [EMU]. The motor of a NEM-4 runs when the driver is asked to [DEV]; no game has
+  been felt to do it yet.
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.
@@ -953,7 +1005,13 @@ at 26 MHz (PULSE.md, preset 10). The other two cannot be divided to that. With
 dividers of 5 and 6 the bus has 24.7 and 24.56 MHz, never more than usual, and
 `timer.c` converts: Linux's clock was right to 0.1 % over 11 s [EMU]. ENOS's own timer
 is not converted and runs 5 % slower. 156 MHz gave Tony Hawk's level 19 pictures
-per second [EMU] but was not stable in games on a phone [DEV], so it is gone.
+per second [EMU] but was not stable in games on a phone [DEV], so it is gone from the
+menu. A game that sets the clock itself gets the speeds of Symbian's driver, 156 as well.
+
+At 130 MHz Mile High Pinball restarted a phone after some seconds to minutes: "irq 1",
+the event timer's interrupt came without an end [DEV]. The cause is open. `timer.c` looks
+twice at a time that is far ahead of the last one, as one wrong value would do this, and
+`irq.c` starts the timer anew after 2000 rounds and says so in the log.
 
 Seen on Symbian on the way [DEV]: a mutex is not recursive, a second `Wait` by
 its holder waits for ever; `Suspend` counts; the process ends with its main

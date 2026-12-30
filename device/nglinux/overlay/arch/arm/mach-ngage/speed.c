@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The processor's clock, in /sys/module/speed/parameters/mhz: 104, as Nokia has
- * it, 123 (123.5), 130 or 147 (147.33). SDRAM and flash follow it. The bus for
- * timers and devices has a divider, with which it stays at 26 MHz at 104 and 130.
- * At the others it is about 5 % slower, for which timer.c makes up. ENOS's own
- * timer runs slower by as much. 156 was not stable in games on a phone.
+ * it, 123 (123.5), 130 or 147 (147.33) from the menu. The others are here for games
+ * that set the clock themselves: these are the speeds of the driver that they use
+ * on Symbian. SDRAM and flash follow the clock. The bus for timers and devices has
+ * a divider that keeps it at 26 MHz or, by up to 13 %, below; timer.c makes up for
+ * that. ENOS's own timer runs slower by as much. 156 was not stable in games on a
+ * phone.
  *
  * The QD's bus runs at a third of 104 MHz, and here never faster than that. A QD
- * held these clocks in ngbench, 147 with the bus at a quarter for longer.
+ * held 123, 130 and 147 in ngbench, 147 with the bus at a quarter for longer.
  */
 #include <linux/delay.h>
 #include <linux/init.h>
@@ -30,16 +32,28 @@ struct speed {
 
 static const struct speed nem4_speeds[] = {
 	{ 104, 104000, 0x2210, 3 << 15, 26000000 },
+	{ 117, 117000, 0x2970, 4 << 15, 23400000 },
+	{ 121, 121333, 0x2750, 4 << 15, 24266667 },
 	{ 123, 123500, 0x29f0, 4 << 15, 24700000 },
 	{ 130, 130000, 0x2a70, 4 << 15, 26000000 },
+	{ 136, 136500, 0x2af0, 5 << 15, 22750000 },
+	{ 143, 143000, 0x2b70, 5 << 15, 23833333 },
 	{ 147, 147333, 0x28d0, 5 << 15, 24555556 },
+	{ 149, 149500, 0x2bf0, 5 << 15, 24916667 },
+	{ 156, 156000, 0x2c70, 5 << 15, 26000000 },
 };
 
 static const struct speed qd_speeds[] = {
 	{ 104, 104000, 0x2210, 2 << 15, 34666667 },
+	{ 117, 117000, 0x2970, 3 << 15, 29250000 },
+	{ 121, 121333, 0x2750, 3 << 15, 30333333 },
 	{ 123, 123500, 0x29f0, 3 << 15, 30875000 },
 	{ 130, 130000, 0x2a70, 4 << 15, 26000000 },
+	{ 136, 136500, 0x2af0, 4 << 15, 27300000 },
+	{ 143, 143000, 0x2b70, 4 << 15, 28600000 },
 	{ 147, 147333, 0x28d0, 4 << 15, 29466667 },
+	{ 149, 149500, 0x2bf0, 4 << 15, 29900000 },
+	{ 156, 156000, 0x2c70, 4 << 15, 31200000 },
 };
 #define SPEEDS ARRAY_SIZE(nem4_speeds)
 static_assert(ARRAY_SIZE(qd_speeds) == SPEEDS);

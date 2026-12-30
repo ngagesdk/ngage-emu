@@ -114,6 +114,12 @@ static void libraries(void)
         stub[0] = 0xe51ff004; /* ldr pc, entered */
         stub[1] = (u32)entered;
         flush(ROM_CALL, ROM_CALL + 8);
+        /* And it puts there what Symbian has at address 0, for null pointers */
+        i = (u32)open("/sys/module/enos/parameters/symbian", O_WRONLY);
+        if ((int)i < 0 || write((int)i, "1", 1) != 1) {
+            say("nothing at address 0\n");
+        }
+        close((int)i);
         known_rom();
         return;
     }
@@ -203,27 +209,45 @@ static void own_card(const char *path)
     }
 }
 
-/* An .app with an .exe beside it */
-static int is_starter(const char *path)
+/* A program of its own in the folder: .exe, or .nax as some games call it */
+static int has_program(const char *folder)
 {
-    char folder[300];
     struct dirent entry, *e;
     int found = 0, n;
     char *p;
-    DIR *d;
+    DIR *d = opendir(folder);
 
-    strlcpy(folder, path, sizeof folder);
-    *strrchr(folder, '/') = 0;
-    d = opendir(folder);
     while (d && !found && !readdir_r(d, &entry, &e) && e) {
         n = (int)strlen(e->d_name);
         p = e->d_name + n - 4;
-        found = n > 4 && p[0] == '.' && upper((u8)p[1]) == 'E' && upper((u8)p[2]) == 'X' && upper((u8)p[3]) == 'E';
+        if (n > 4 && p[0] == '.') {
+            found = (upper((u8)p[1]) == 'E' && upper((u8)p[2]) == 'X' && upper((u8)p[3]) == 'E') ||
+                    (upper((u8)p[1]) == 'N' && upper((u8)p[2]) == 'A' && upper((u8)p[3]) == 'X');
+        }
     }
     if (d) {
         closedir(d);
     }
     return found;
+}
+
+/* An .app with such a program beside it. Colin McRae Rally's is in 6r66_1 and starts
+ * the one in 6r66. */
+static int is_starter(const char *path)
+{
+    char folder[300], *p;
+
+    strlcpy(folder, path, sizeof folder);
+    *strrchr(folder, '/') = 0;
+    if (has_program(folder)) {
+        return 1;
+    }
+    p = strrchr(folder, '_');
+    if (!p || strchr(p, '/')) {
+        return 0;
+    }
+    *p = 0;
+    return has_program(folder);
 }
 
 int main(int argc, char **argv)

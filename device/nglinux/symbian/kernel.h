@@ -56,7 +56,6 @@ enum
 #define OBJECTS   512
 #define PROCESSES 32
 #define HANDLES   1024
-#define TRAPS     64
 #define TLS       16
 #define NORMAL    700         /* a thread's priority, see absolute() */
 #define TICK      20000       /* so often is it looked at whether another thread that waits has a turn, in microseconds */
@@ -108,7 +107,6 @@ static struct running
         u32 trap_no, error_code, oldmask, r[16], cpsr, fault;
     } context, before; /* before: an exception that another thread raised */
     u16 category[16];
-    u32 trap[TRAPS];
     struct
     {
         u32 library, value;
@@ -135,16 +133,18 @@ struct object
     int late;             /* for how long it could not run, in 10 ms, see hurry() */
     u32 turn;             /* of those with the same priority, the lowest is next */
     int requests;
-    u32 sp;    /* where its registers are, if it called the kernel */
-    int whole; /* or it was interrupted, and this is all of them */
+    u32 kept[15]; /* r0-r12, sp and lr, if it called the kernel */
+    int whole;    /* or it was interrupted, and context is all of them */
     struct running *run;
     int category_length;
     u32 function, parameter, heap, heap_min, heap_max;
+    u32 room;             /* addresses behind the stack, kept for the heap */
     int is_network;       /* the first thread of Symbian's program for connections */
     u32 handler, handles; /* a function of its own for its crashes, and for which (KException..) */
     int is_card;          /* a connection to the card's driver, not to the screen's */
+    int is_clock;         /* or to the clock's */
     u32 trap_handler, scheduler;
-    int traps;
+    u32 trap; /* the innermost TTrap; each has the next one out at 0x40 */
 };
 
 static struct object objects[OBJECTS];
@@ -508,6 +508,7 @@ static void signal_mutex(struct object *m)
 
 /* Counts the time of the current thread. */
 static u32 since;
+static u32 *kept_now __attribute__((used)); /* current's, whenever the program runs */
 static void switch_to(struct object *t)
 {
     u32 time = (u32)now();
@@ -748,6 +749,29 @@ static struct
     int error;
 } asked;
 
+static u32 upper(u32 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+
+/* What only starts the game may end once the game runs (Grand Theft Auto III): from
+ * then on the game is what counts. */
+static int hand_over(void)
+{
+    static const char apps[] = "E:\\SYSTEM\\APPS\\";
+    int i, k;
+
+    for (i = 0; only_starts && i < used; i++) {
+        const struct object *o = &objects[i];
+        if (o->type == PROCESS && o->program != programs && o->owner && o->owner->exit == EXIT_PENDING) {
+            for (k = 0; apps[k] && upper(o->program->file[k]) == apps[k]; k++) {
+            }
+            if (!apps[k]) {
+                main_thread = o->owner;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 static void end_thread(struct object *t, int type, int reason, const u16 *category, int length)
 {
     int i, k;
@@ -765,7 +789,7 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
             say("its request %x failed with %d\n", asked.number, asked.error);
         }
     }
-    if (t == main_thread) {
+    if (t == main_thread && !hand_over()) {
         ended(reason);
     }
     if (t->waits && t->waits != t) {
@@ -822,7 +846,7 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
             close_handle(handles[i].number);
         }
     }
-    munmap((void *)t->base, t->size);
+    munmap((void *)t->base, t->size + t->room);
     if (t->process && t->process->owner == t) { /* the first thread's end is the process's */
         struct object *p = t->process;
         for (i = 0; i < used; i++) {
@@ -888,7 +912,6 @@ static void __attribute__((used)) begin(struct object *t)
 }
 
 static int same(const u16 *a, const u16 *b, int n);
-static u32 upper(u32 c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
 /* Memory where Symbian would have it. There each program has the lowest addresses
  * for itself: its variables at 400000, its stack and heap at 500000, more of it
@@ -933,6 +956,16 @@ static int area_of(const struct object *process)
     return (process->program == programs && !only_starts) || upper(process->program->file[0]) == 'E' ? GAME : PHONE;
 }
 
+#define HEAP_MOST 0xc00000 /* more than is ever free */
+/* Its stack, and right behind it the place for its heap, as on Symbian: The Sims
+ * copies more from the end of the stack than there is. */
+static int place_stack(struct object *t, int area)
+{
+    t->room = t->heap ? 0 : ((t->size + t->heap_max + 0xfffff) & ~0xfffffu) - t->size;
+    t->base = place(area, t->size + t->room, PROT_NONE);
+    return t->base && !protect((void *)(t->base + 0x1000), t->size - 0x1000, PROT_READ | PROT_WRITE);
+}
+
 static void begin_at(struct object *t)
 {
     t->whole = 1;
@@ -956,20 +989,18 @@ static int new_thread(u32 *a, u32 request)
         return E_NO_MEMORY;
     }
     t->size = (d[1] + 0x1fff) & ~0xfffu; /* with a page that nothing may touch */
-    t->base = place(area_of(current->process), t->size, PROT_READ | PROT_WRITE);
-    if (!t->base) {
+    t->heap = d[2];
+    t->heap_min = d[3];
+    t->heap_max = d[4];
+    if (!place_stack(t, area_of(current->process))) {
         t->type = FREE;
         return E_NO_MEMORY;
     }
-    protect((void *)t->base, 0x1000, PROT_NONE);
     t->exit = EXIT_PENDING;
     t->priority = NORMAL;
     t->suspended = 1;
     t->ready = 1;
     t->function = d[0];
-    t->heap = d[2];
-    t->heap_min = d[3];
-    t->heap_max = d[4];
     t->parameter = d[5];
     if (t->heap) {
         ((u32 *)t->heap)[4]++;
@@ -977,7 +1008,7 @@ static int new_thread(u32 *a, u32 request)
     begin_at(t);
     r = give(t, (u32 *)a[0], request);
     if (r) {
-        munmap((void *)t->base, t->size);
+        munmap((void *)t->base, t->size + t->room);
         t->type = FREE;
     }
     return r;
@@ -1093,7 +1124,13 @@ static int new_chunk(u32 *a, u32 *name, u32 request)
     c->max = (d[1] + 0xfffff) & ~0xfffffu;
     /* RChunk::CreateLocalCode: next to the programs, as on Symbian. Glimmerati jumps
      * from there into its own code, which reaches 32 MB. */
-    c->base = place(d[2] == 1 ? CODE : area_of(current->process), c->max + before, PROT_NONE);
+    if (current->room && !current->heap) { /* its heap: begin() */
+        c->base = current->base + current->size;
+        c->max = current->room;
+        current->room = 0;
+    } else {
+        c->base = place(d[2] == 1 ? CODE : area_of(current->process), c->max + before, PROT_NONE);
+    }
     if (!c->base) {
         c->type = FREE;
         return E_NO_MEMORY;
@@ -1180,6 +1217,7 @@ static void panic(const char *what, int reason)
 #include "screen.h"
 
 #include "card.h"
+#include "clock.h"
 
 #include "link.h"
 #include "modules.h"
@@ -1224,12 +1262,10 @@ static u32 raise_in(struct object *t, u32 type)
         end_thread(t, EXIT_PANIC, 3, what, 9);
         return 0;
     }
-    if (!t->whole) { /* in a call: its registers are on its stack, see go_on */
-        const u32 *kept = (const u32 *)t->sp;
-        memcpy(c->r, kept, 13 * 4);
-        c->r[13] = t->sp + 14 * 4;
-        c->r[14] = c->r[15] = kept[13];
-        c->cpsr = kept[13] & 1 ? 0x30 : 0x10;
+    if (!t->whole) { /* in a call: see "entered" */
+        memcpy(c->r, t->kept, sizeof t->kept);
+        c->r[15] = c->r[14];
+        c->cpsr = c->r[14] & 1 ? 0x30 : 0x10;
         c->r[15] &= ~1u;
         t->whole = 1;
     }
@@ -1318,6 +1354,17 @@ static int request(u32 number, u32 *a)
     case 0x06:
     case 0x08:
         return 0;
+    case 0x07: /* RDevice::Open() */
+        if (!is_name((u32 *)a[1], "PLD01")) {
+            say("no device ");
+            text16(text_of((u32 *)a[1]), length_of((u32 *)a[1]));
+            return E_NOT_FOUND;
+        }
+        o = new_object(CHANNEL, 0);
+        if (o) {
+            o->is_clock = 1;
+        }
+        return o ? give(o, (u32 *)a[0], number) : E_NO_MEMORY;
     case 0x0a: /* a connection to one: the screen's or the card's */
         i = is_name((u32 *)a[1], "MMCIF");
         if (!i && !is_name((u32 *)a[1], "LCD")) {
@@ -1429,6 +1476,7 @@ static int request(u32 number, u32 *a)
 
 static int thread_request(u32 number, struct object *t, u32 *a)
 {
+    static const u16 views[] = { 'V', 'i', 'e', 'w', 'S', 'r', 'v' };
     int i;
 
     switch (number) {
@@ -1445,6 +1493,12 @@ static int thread_request(u32 number, struct object *t, u32 *a)
         kill_thread(t, EXIT_TERMINATE, (int)a[1]);
         return 0;
     case 0x2f:
+        /* The view server ends a program that does not answer within 10 seconds. X-Men
+         * Legends shows its logos for almost as long, and may be slower here. */
+        if (t == main_thread && a[1] == 11 && length_of((u32 *)a[2]) == 7 && same(text_of((u32 *)a[2]), views, 7)) {
+            say("the game is too busy for the view server\n");
+            return 0;
+        }
         end_thread(t, EXIT_PANIC, (int)a[1], text_of((u32 *)a[2]), length_of((u32 *)a[2]));
         return 0;
     case 0x30:
@@ -1580,6 +1634,7 @@ static u32 call(u32 *r, u32 swi)
     if (types[n]) {
         o = object(r[0], types[n]);
         if (!o) {
+            say("kernel call %x with handle %x, from %x\n", swi, r[0], r[14]);
             panic("KERN-EXEC", 0);
             return 0;
         }
@@ -1860,15 +1915,18 @@ static u32 call(u32 *r, u32 swi)
         catch_up();
         return ticks();
     case 0x72: /* TRAP, and its end or a leave */
-        if (current->traps == TRAPS) {
-            panic("KERN-EXEC", 3);
-            return 0;
-        }
-        current->run->trap[current->traps++] = r[0];
+        /* Ghost Recon unpacks its files into as much room as an unset variable
+         * says, and what stands there is this link. */
+        ((u32 *)r[0])[0x40 / 4] = current->trap;
         ((u32 *)r[0])[0x48 / 4] = current->trap_handler;
+        current->trap = r[0];
         return 0;
     case 0x73:
-        return current->traps ? current->run->trap[--current->traps] : 0;
+        old = current->trap;
+        if (old) {
+            current->trap = ((u32 *)old)[0x40 / 4];
+        }
+        return old;
     case 0x74:
         return current->scheduler;
     case 0x75:
@@ -1890,6 +1948,12 @@ static u32 call(u32 *r, u32 swi)
     case 0x8000c9: /* the light stays on */
         return 0;
     case 0x8000b7: /* the state of a driver that may be on a card */
+        return 0;
+    case 0x800007: /* RDevice::GetCaps() */
+        o = object(r[1], CHANNEL);
+        if (o && o->is_clock) {
+            clock_driver((u32 *)r[0]);
+        }
         return 0;
     case 0xc0000e: /* RBusLogicalChannel::DoControl() */
         o = object(r[3], CHANNEL);
@@ -2130,6 +2194,13 @@ static u32 call(u32 *r, u32 swi)
         read_keys();
         give_raw_event();
         return 0;
+    case 0xc0007b: /* UserSvr::AddEvent: the program is the keyboard */
+        if (raw.last - raw.first == 32) {
+            return (u32)E_OVERFLOW;
+        }
+        memcpy(&raw.event[raw.last++ % 32], (void *)r[0], sizeof raw.event[0]);
+        give_raw_event();
+        return 0;
     case 0xc0007a:
         if (raw.status) {
             u32 *status = raw.status;
@@ -2345,26 +2416,30 @@ static void set_alarms(void)
 
 /* Goes on with a thread that was interrupted, unless it was in Thumb code: an
  * LDM does not go back there. Everything is on the thread's own stack first, as it
- * may be interrupted again on the way. */
+ * may be interrupted again on the way. It is not right below what the thread has
+ * there: Symbian leaves that alone, and a routine of Worms World Party keeps seven
+ * registers below its stack pointer. */
+#define BELOW 64 /* words */
 static void go_on_whole(void)
 {
     const u32 *from = current->run->context.r;
-    u32 *to = (u32 *)from[13] - 15;
+    u32 *to = (u32 *)from[13] - BELOW - 16;
     if (current->run->context.cpsr & 0x20 || (from[13] & 3) || (u32)to < current->base + 0x1000 || from[13] > current->base + current->size) {
         return;
     }
     memcpy(to, from, 13 * 4);
-    to[13] = from[14];
-    to[14] = from[15];
+    to[13] = from[13];
+    to[14] = from[14];
+    to[15] = from[15];
     __asm__ volatile("msr cpsr_f, %1\n"
                      "str %2, [%3]\n"
                      "mov sp, %0\n"
-                     ".inst 0xe8bddfff" /* ldmfd sp!, {r0-r12, lr, pc} */
+                     ".inst 0xe89dffff" /* ldm sp, {r0-r12, sp, lr, pc} */
                      : : "r"(to), "r"(current->run->context.cpsr), "r"(0), "r"(&in_kernel) : "memory");
     __builtin_unreachable();
 }
 
-/* From "entered": regs is the caller's stack, with r0-r12 and lr. Returns the
+/* From "entered": regs is the caller's "kept", with r0-r12, sp and lr. Returns the
  * same of the thread that goes on. */
 u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
 {
@@ -2376,7 +2451,6 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
         t->requests--;
         return (u32)regs;
     }
-    t->sp = (u32)regs;
     t->whole = 0;
     r0 = call(regs, swi);
     if (t->exit == EXIT_PENDING) {
@@ -2409,21 +2483,27 @@ u32 __attribute__((used)) kernel(u32 *regs, u32 swi)
         }
     } while (alarm_late);
     set_alarms(); /* only now: while all wait none is needed */
+    kept_now = current->kept;
     if (current->whole) {
         static int own;
         go_on_whole();
         own = own ? own : getpid();
         my_syscall2(__NR_kill, own, SIGUSR1); /* does not come back */
     }
-    return current->sp;
+    return (u32)kept_now;
 }
+/* A program's registers go to its thread and not on its stack: Symbian's kernel has
+ * a stack of its own, and what is below the program's stays as it was. Some games
+ * use variables that they never set. Only the call's number is put there for a
+ * moment, farther down, as there is no register for it. */
 asm(".globl entered\nentered:\n"
-    " push {r0-r12,lr}\n mov r0,sp\n mov r1,r12\n"
+    " str r12,[sp,#-128]\n ldr r12,=kept_now\n ldr r12,[r12]\n stmia r12,{r0-r14}\n"
+    " mov r0,r12\n ldr r1,[sp,#-128]\n str r1,[r12,#48]\n"
     " ldr r2,=in_kernel\n mov r3,#1\n str r3,[r2]\n"
     " ldr sp,=kernel_stack+16384\n bl kernel\n"
     ".globl go_on\ngo_on:\n"
-    " mov sp,r0\n ldr r2,=in_kernel\n mov r3,#0\n str r3,[r2]\n"
-    " pop {r0-r12,lr}\n bx lr\n.ltorg\n");
+    " ldr sp,[r0,#52]\n ldr r2,=in_kernel\n mov r3,#0\n str r3,[r2]\n"
+    " ldmia r0,{r0-r14}\n bx lr\n.ltorg\n");
 extern void entered(void), go_on(void);
 
 struct context_arm
@@ -2497,11 +2577,12 @@ static void on_signal(int n, void *info, struct context_arm *u)
         in_kernel = 1;
         next();
     }
+    kept_now = current->kept;
     if (current->whole) {
         u->c = current->run->context;
         in_kernel = 0;
     } else {
-        u->c.r[0] = current->sp;
+        u->c.r[0] = (u32)current->kept;
         u->c.r[13] = (u32)(kernel_stack + 4096);
         u->c.r[15] = (u32)go_on;
         u->c.cpsr = 0x10;
@@ -2547,11 +2628,13 @@ static void run(const char *name, u32 entry, u32 stack, u32 heap_min, u32 heap_m
     current->exit = EXIT_PENDING;
     current->priority = NORMAL;
     current->size = (stack + 0x1fff) & ~0xfffu;
-    current->base = place(area_of(process), current->size, PROT_READ | PROT_WRITE);
-    protect((void *)current->base, 0x1000, PROT_NONE);
     current->function = entry;
     current->heap_min = heap_min;
-    current->heap_max = heap_max;
+    /* AppRun.exe asks for 32 MB of addresses, more than the phone has memory. Tomb
+     * Raider's variables come after them, and it finds them again only below 0x2000000:
+     * it keeps 24 bits of an address and may add 16 MB. */
+    current->heap_max = heap_max < HEAP_MOST ? heap_max : HEAP_MOST;
+    place_stack(current, area_of(process));
     begin_at(current);
     slice = SLICE;
     my_syscall2(__NR_sigaltstack, &alternate, 0);

@@ -631,10 +631,44 @@ typedef int (*net_f4)(u32 *, u32, u32, u32);
 typedef int (*net_f5)(u32 *, u32, u32, u32, u32);
 typedef int (*net_f6)(u32 *, u32, u32, u32, u32, u32);
 
+/* Many games ask whether the phone has a Bluetooth connection: they look for the
+ * protocol L2CAP, open a socket of it and ask for the number of connections. Symbian's
+ * Bluetooth does not start here, and The Roots could not be left for the error. There is
+ * none, and to say so needs no server. */
+#define NET_BLUETOOTH 0x101u
+#define NET_L2CAP     0x100u
+#define NET_NO_LINKS  0x4c324341u /* such a socket */
+
+static int network_bridge; /* there is one, else only these questions are answered here */
+
+static int net_find_protocol(u32 *server, u32 *name, u32 *about)
+{
+    if (!is_name(name, "L2CAP")) {
+        return NET_SYMBIAN(net_f3, 62)(server, (u32)name, (u32)about);
+    }
+    about[18] = NET_BLUETOOTH; /* after its name: the family, the type, the protocol */
+    about[19] = 5;
+    about[20] = NET_L2CAP;
+    return 0;
+}
+
+static int net_get_option(u32 *socket, u32 option, u32 level, u32 *value)
+{
+    if (socket[0] != NET_NO_LINKS) {
+        return NET_SYMBIAN(net_f4, 87)(socket, option, level, (u32)value);
+    }
+    memset(text_of(value), 0, (u32)length_of(value));
+    return 0;
+}
+
 static int net_open(u32 *socket, u32 server, u32 family, u32 type, u32 protocol)
 {
     int i;
-    if (family != AF_INET_SYMBIAN) {
+    if (family == NET_BLUETOOTH && protocol == NET_L2CAP) {
+        socket[0] = NET_NO_LINKS;
+        return 0;
+    }
+    if (family != AF_INET_SYMBIAN || !network_bridge) {
         return NET_SYMBIAN(net_f5, 129)(socket, server, family, type, protocol);
     }
     i = type == STREAM || type == DATAGRAM ? (int)net_ask(NET_OPEN, type, 0, 0, 0, 0, 0) : E_NOT_SUPPORTED;
@@ -794,6 +828,10 @@ static void net_cancel_all(u32 *socket)
 }
 static void net_close(u32 *socket)
 {
+    if (socket[0] == NET_NO_LINKS) {
+        socket[0] = 0;
+        return;
+    }
     if (net_is_ours(socket)) {
         net_cancel_all(socket);
         net_ask(NET_CLOSE, NET_OWN(socket), 0, 0, 0, 0, 0);
@@ -997,8 +1035,10 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
         { 0x10003d3f, 42, (void *)net_close_resolver },
         { 0x10003d3f, 45, (void *)net_close },
         { 0x10003d3f, 49, (void *)net_connect },
+        { 0x10003d3f, 62, (void *)net_find_protocol },
         { 0x10003d3f, 78, (void *)net_get_by_name_now },
         { 0x10003d3f, 79, (void *)net_get_by_name },
+        { 0x10003d3f, 87, (void *)net_get_option },
         { 0x10003d3f, 88, (void *)net_option },
         { 0x10003d3f, 106, (void *)net_listen },
         { 0x10003d3f, 109, (void *)net_local_port },
@@ -1053,11 +1093,15 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
 
     for (i = 0; i < sizeof functions / sizeof functions[0] && functions[i].uid != uid; i++) {
     }
-    if (i == sizeof functions / sizeof functions[0] || !link_bridge(address, &channel)) {
+    if (i == sizeof functions / sizeof functions[0]) {
         return 0;
     }
     if (uid == 0x10003d3f) {
         network_library = library;
+    }
+    network_bridge = link_bridge(address, &channel);
+    if (!network_bridge && (uid != 0x10003d3f || (ordinal != 45 && ordinal != 62 && ordinal != 87 && ordinal != 129))) {
+        return 0;
     }
     for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
         if (functions[i].uid == uid && functions[i].ordinal == ordinal) {
