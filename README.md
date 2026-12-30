@@ -72,11 +72,12 @@ See the [Build guide](docs/BUILD.md) for Visual Studio, faster Windows builds wi
 
 [![Screenshot Linux](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png?raw=true "Screenshot Linux")
 
-[nglinux](device/nglinux/README.md) is Linux for the N-Gage (NEM-4), with a user interface of its own. The goal is to replace Symbian with a Linux system that you can use as your everyday phone. It starts from the memory card (MMC), so the phone does not have to be flashed, and takes Symbian's place: Symbian does not stay in memory and does not run beneath it, so Linux has the whole phone to itself. Nothing in the phone's flash is changed, and without the card the phone starts Symbian as before. On a real phone the display, its light, the keys, the memory card and Bluetooth work so far, the last for [ngage-link](https://github.com/ngagesdk/ngage-toolchain). With firmware V4.03 it also uses the phone software in the flash, and on a real phone finds the network, receives text messages and takes calls, with speech; calling somebody and sending messages have run in the emulator only. The released `nglinux.zip` has this version. The one that the emulator starts without a firmware has no Phone and Messages. Some Symbian programs run on it, on a real phone still with problems, among them four commercial N-Gage games: FIFA 2005, Glimmerati, Pathway to Glory: Ikusa Islands and Tony Hawk's Pro Skater.
+nglinux is Linux for the N-Gage (NEM-4), with its own user interface, made to replace Symbian for everyday use. It starts from the memory card and changes nothing in the phone: without the card, Symbian starts as before.
 
-For a phone, extract `nglinux.zip` from the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) to the root of a memory card; its [manual](device/nglinux/CARD.md) says how it starts and how to get back to Symbian.
+- **On a phone:** extract `nglinux.zip` from the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) to the root of a memory card and follow its [manual](device/nglinux/CARD.md).
+- **In the emulator:** choose Linux on the Launch tab of `ngage-emu-gui`.
 
-In the emulator, to start it with a firmware installed, choose Linux on the Launch tab of `ngage-emu-gui`, or use `ngage-emu run --linux <image>`. See [Linux on the N-Gage](docs/LINUX.md) for how it works and what is missing.
+It takes calls, receives messages and runs many N-Gage games; calling and sending are so far tried in the emulator only. [Linux on the N-Gage](docs/LINUX.md) says what works, what is missing and how it is done, and [its own page](device/nglinux/README.md) how to build it.
 
 ## Documentation
 
