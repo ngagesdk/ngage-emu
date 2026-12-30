@@ -1503,6 +1503,11 @@ static u32 find_folded(u32 *in, const void *what, int n, int wide)
 }
 
 #define KERNEL_KEEPS 160 /* KB: 128 that it does not give away, and for page tables */
+/* So much more than there is a program is told of when it asks. The Elder Scrolls
+ * Travels ends by itself with 6568 KB and goes on with 7032, where a phone had 5532;
+ * 3 MB of those are still free in its intro [DEV]. What is not there it does
+ * not get: memory_there says no. */
+#define SPARE_TOLD 0x180000
 /* The memory that programs can still get, in bytes: what is free, and what only
  * holds files for the next time they are read. Linux' own estimate leaves half of
  * these files out. Some stays with the kernel. */
@@ -1871,7 +1876,7 @@ static u32 call(u32 *r, u32 swi)
             set_length((u32 *)r[1], sizeof machine);
         } else if (r[0] == 1) { /* memory: RAM, ROM, free */
             u32 memory[] = { 0x1000000, 0x11c0000, 0, 0, 0, 1 };
-            memory[2] = memory[3] = memory_free(memory[0]);
+            memory[2] = memory[3] = memory_free(memory[0] - SPARE_TOLD) + SPARE_TOLD;
             memcpy(text_of((u32 *)r[1]), memory, sizeof memory);
             set_length((u32 *)r[1], sizeof memory);
         } else if (r[0] == 8 || r[0] == 10) { /* the size of a page, the length of a tick */

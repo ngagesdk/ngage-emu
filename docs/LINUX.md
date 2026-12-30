@@ -722,6 +722,10 @@ What games count on [EMU, unless noted]:
   once, without a word about memory. Habbo Islands then uses 2.3 MB of it and Crash
   Nitro Kart, with its menu, 5.5 MB. So such a piece may be up to 1 MB larger than
   what is free [DEV].
+- **Free memory that is told.** The Elder Scrolls Travels asks for it, waits for a
+  second and ends by itself with 6568 KB; with 7032 it goes on. A phone had 5532, and in
+  its intro 3 MB of those are still free. So the HAL's answer is 1.5 MB more than
+  there is [DEV]. A program that asks for memory that is not there gets none, as before.
 - **The Bluetooth server.** Splinter Cell: Chaos Theory connects to `BTServer`.
   Its library, `BTSrvClient.dll`, starts `BTServer.exe` if it does not find it, and
   waits for a signal that this program never sends [ROM]; on a phone it runs from
@@ -852,6 +856,25 @@ course to the end of the loading it took 60 to 190 s, now 43 s [EMU]. `epoc` rea
 time from the hardware's counter (timer 2, 26 MHz) instead of asking Linux, has
 lists of the threads and of the timers that run. In its level Linux itself still takes a quarter of the time, ENOS a
 tenth.
+
+The Elder Scrolls Travels showed nothing for its first minute on a phone, and two
+things took most of that [DEV]:
+
+- To load a program took 10 s. For each library it needs, `library_in_rom()` went
+  through the whole flash; now it looks through the ROM's folder for libraries. For
+  the imports of all 55 games on a card the result is the same. This was so at the
+  start of every game: Catan's is over 10 s shorter [EMU].
+- The game lists its folder of more than a thousand files three times, 8.5 s each.
+  With sizes and dates Linux looks up each name, and its FAT driver does so from the
+  start of the folder. It now goes on after the last name it found, and
+  begins at the start if that fails (`tools/edit.py`). The first list of 1200 files takes
+  2.0 s instead of 40.7 [EMU]. After 900 files made, renamed and deleted there at random,
+  all were found and the folder was in order.
+
+The kernel is made for its size (`-Os`). All of it for speed gives 4 % more pictures in
+High Seize and takes 338 KB more memory; ten files, for the scheduler, timers,
+interrupts and work queues, give 2.5 % for some 15 KB [EMU]. What did not help: not to
+clear the stack in each function (`INIT_STACK_NONE`).
 
 A program that says when a picture is ready (request 0x2002 to `Lcd`) gets it on the
 display at once, by an ioctl of `lcd.c`. Before, all pictures went out 33 ms after

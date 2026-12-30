@@ -59,6 +59,36 @@ edit(sys.argv[1] + "/kernel/printk/printk.c", [("#define PRB_AVGBITS 5	", "#defi
        "			local_irq_disable();\n			preempt_enable_no_resched();\n"
        "		} else {\n			con->write(con, outbuf, pmsg.outbuf_len);\n		}\n"
        "		printk_legacy_allow_spinlock_exit();\n")])
+# A name in a folder is looked for from its start, so to list 1,200 files with their
+# sizes takes 1,200 times half of it: over 8 s on a phone, and The Elder Scrolls does
+# that three times before its first picture. Most names are asked for in the folder's
+# order. So the search goes on after the last one, and begins at the start when it
+# does not find it. What changes the folder forgets that place.
+t = sys.argv[1] + "/fs/fat/"
+edit(t + "fat.h", [("	loff_t i_pos;		/* on-disk position of directory entry or 0 */\n",
+                    "	loff_t i_pos;		/* on-disk position of directory entry or 0 */\n"
+                    "	loff_t i_found;		/* NGAGE: of a folder, after the last entry found */\n")])
+edit(t + "inode.c", [("	ei->i_pos = 0;\n	ei->i_crtime.tv_sec = 0;\n", "	ei->i_pos = 0;\n	ei->i_found = 0; /* NGAGE */\n	ei->i_crtime.tv_sec = 0;\n")])
+edit(t + "dir.c", [
+    ("	loff_t cpos = 0;\n	int err, len;\n\n	err = -ENOENT;\n	while (1) {\n		if (fat_get_entry_eod(inode, &cpos, &bh, &de) == -1)\n			goto end_of_dir;\n",
+     "	loff_t from = MSDOS_I(inode)->i_found, cpos = from; /* NGAGE */\n	bool again = false;\n	int err, len;\n\n	err = -ENOENT;\n	while (1) {\n"
+     "		if (again && cpos >= from) {\n			brelse(bh);\n			goto end_of_dir;\n		}\n"
+     "		if (fat_get_entry_eod(inode, &cpos, &bh, &de) == -1) {\nend_of_part:\n			if (again || !from)\n				goto end_of_dir;\n"
+     "			again = true;\n			cpos = 0;\n			bh = NULL;\n			continue;\n		}\n"),
+    ("			else if (status == PARSE_EOF)\n				goto end_of_dir;\n		}\n\n		/* Never prepend",
+     "			else if (status == PARSE_EOF)\n				goto end_of_part;\n		}\n\n		/* Never prepend"),
+    ("	nr_slots++;	/* include the de */\n	sinfo->slot_off = cpos", "	MSDOS_I(inode)->i_found = cpos;\n	nr_slots++;	/* include the de */\n	sinfo->slot_off = cpos"),
+    ("	int err = 0, orig_slots;\n\n", "	int err = 0, orig_slots;\n\n	MSDOS_I(dir)->i_found = 0; /* NGAGE */\n"),
+    ("	/* First stage: search free directory entries */\n", "	MSDOS_I(dir)->i_found = 0; /* NGAGE */\n	/* First stage: search free directory entries */\n")])
+# The kernel is made for its size. All of it for speed takes 338 KB more memory; these
+# few files are where a game spends most of the kernel's time
+for f, names in (("kernel/sched/Makefile", ("core", "fair")), ("kernel/irq/Makefile", ("handle", "chip", "irqdesc")),
+                 ("kernel/time/Makefile", ("timekeeping", "hrtimer", "timer")), ("kernel/Makefile", ("workqueue", "softirq"))):
+    with open(sys.argv[1] + "/" + f) as g:
+        s = g.read()
+    if "NGAGE" not in s:
+        with open(sys.argv[1] + "/" + f, "a") as g:
+            g.write("# NGAGE\n" + "".join("CFLAGS_%s.o += -O2\n" % n for n in names))
 t = sys.argv[1] + "/arch/arm/"
 edit(t + "Makefile", [("machine-$(CONFIG_ARCH_NOMADIK)", "machine-$(CONFIG_ARCH_NGAGE)\t\t+= ngage\nmachine-$(CONFIG_ARCH_NOMADIK)")])
 edit(t + "Kconfig", [('source "arch/arm/mach-nomadik/Kconfig"', 'source "arch/arm/mach-ngage/Kconfig"\n\nsource "arch/arm/mach-nomadik/Kconfig"')])

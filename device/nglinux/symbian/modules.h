@@ -114,14 +114,22 @@ static int symbian_name(u16 *to, const char *path)
     return i + 2;
 }
 
-/* A library in the flash, by the number in an import's name: "WS32[10003b21].DLL" */
+/* A library in the flash, by the number in an import's name: "WS32[10003b21].DLL".
+ * All that games ask for are in this folder. To look through the flash itself took a
+ * phone a second for each library that is not there. */
 static u32 library_in_rom(u32 uid)
 {
-    u32 a;
-    for (a = ROM; uid && a < ROM_END; a += 16) { /* its header is right before its code */
-        u32 *h = (u32 *)a;
-        if (h[0] == UID_LIBRARY && h[2] == uid && h[5] == a + 100) {
-            return a;
+    u32 folder = rom_path("system/libs"), at, end;
+
+    if (!uid || !folder) {
+        return 0;
+    }
+    end = folder + 4 + *(u32 *)folder;
+    for (at = folder + 4; at < end; at += (10u + ((u8 *)at)[9] * 2u + 3u) & ~3u) {
+        const u32 *h = (const u32 *)((u32 *)at)[1]; /* its header is right before its code */
+
+        if (!(((u8 *)at)[8] & 0x10) && h && !((u32)h & 3) && h[0] == UID_LIBRARY && h[2] == uid && h[5] == (u32)h + 100) {
+            return (u32)h;
         }
     }
     return 0;
