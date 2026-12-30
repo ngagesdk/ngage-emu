@@ -656,6 +656,9 @@ in the version with the telephone and sound as well:
 | The King of Fighters Extreme | menus and a fight |
 | Colin McRae Rally 2005 | menus; not yet a race |
 | Pandemonium! | menus, a new game up to its first level's loading |
+| Requiem of Hell | menus, and it can be left |
+| Spider-Man 2 | menus, a new game, up to the end of its first flight's loading |
+| Pathway to Glory | menus, N-Gage Arena up to its login |
 | The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
@@ -856,10 +859,29 @@ What games count on [EMU, unless noted]:
   the server counts messages there. With a server that sends the part's number it goes
   on to the battle's lobby. Tony Hawk's Pro Skater runs out of memory when its own
   N-Gage Arena starts. Not tried: a battle, other games, a phone.
+  Six games have an Arena library that does not fit their own texts: the page for
+  the access point has a list, element 0x406 in the English files (in some the French,
+  too), as later games count, and the library knows a list as 0x405. The German,
+  Spanish and Italian files say 0x405. So the page stayed empty in Pathway to Glory, Pocket
+  Kingdom, Call of Duty, Glimmerati, Chaos Theory and Xanadu Next. `modules.h` lets
+  such a library read 0x405 for it. Pathway to Glory then shows the access point,
+  connects and asks for the account [EMU]; the others were not tried.
   What stands for the access points has to cover all that a game asks them:
   Habbo Islands goes through the list of them (`CApSelect`), and the ROM's own list
   got the stand-in for the settings as its database. The game ended with "DBMS" 2,
   only with a bridge chosen, so never in the emulator [DEV].
+
+- **Calls to the bridge.** Most ended with an error of Linux's Bluetooth and not of
+  the bridge: see HARDWARE.md, "Bluetooth module". `bt.c` asks again for what the module
+  refuses while it changes roles, and resets the module when it takes no calls any
+  more, unless there is another connection. In a test on a phone none of 30 calls in a
+  row arrived before, and all four after that, within 0.3 to 1.4 s [DEV]. Link's own
+  connection for Pocket Kingdom's save also tries again for 20 s now, as games do.
+
+- **An exception from another thread.** Requiem of Hell ends its sound's thread with
+  `RThread::RaiseException`, whose handler says when it is done. That thread mostly
+  waits, and Symbian interrupts a wait for it; here the handler ran only when the
+  thread went on by itself, so the game froze when it was left.
 
 - **Pocket Kingdom's save.** Link compares it with the one at PhantomLink's server,
   which PhantomKingdom uses too, and copies the newer one (`ui/sync.h`). The game's `save.dat`

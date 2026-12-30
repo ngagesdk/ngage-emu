@@ -247,13 +247,46 @@ static void relocate(const u8 *file, u32 at, u32 section, const u32 *h, u32 code
 }
 
 /* Loads this file, or finds it if it is there already. Returns where its header is. */
+/* The N-Gage Arena in six games, Pathway to Glory and Pocket Kingdom among them, has
+ * a library that knows a list as element 0x405 and texts that call it 0x406, as later
+ * games do: the English ones, and French ones, too. Without its list the page for the
+ * access point stays empty. So such a library reads 0x405 for it. */
+#define LIST_OLD    0x405u
+#define LIST_NEW    0x406u
+#define READ_NUMBER 103 /* TResourceReader::ReadInt32() in BAFL.DLL */
+
+static u32 read_number;
+
+static u32 read_number_for_lists(void *reader)
+{
+    u32 n = ((u32 (*)(void *))read_number)(reader);
+
+    return n == LIST_NEW ? LIST_OLD : n;
+}
+
+static int has_old_lists(const char *path, const u32 *code, u32 size)
+{
+    u32 i, old = 0;
+
+    if (!same_path(strrchr(path, '/') + 1, "ncuiutil.dll")) {
+        return 0;
+    }
+    for (i = 0; i < size / 4; i++) {
+        if (code[i] == LIST_NEW) {
+            return 0;
+        }
+        old |= code[i] == LIST_OLD;
+    }
+    return (int)old;
+}
+
 static u32 load_module(const char *path, int *error)
 {
     struct module *m;
     u32 h[E32_WORDS], size, code, data, i, k, n, *list, *slot;
     const u32 *p;
     const u8 *file;
-    int fd, length;
+    int fd, length, old_lists;
 
     *error = 0;
     for (m = modules; m < modules + 64 && m->path[0]; m++) {
@@ -325,6 +358,7 @@ static u32 load_module(const char *path, int *error)
     if (h[E32_UID1 + 2] == VIBRA_LIBRARY) {
         has_vibration = 1;
     }
+    old_lists = has_old_lists(path, (u32 *)code, h[E32_CODE]);
     slot = (u32 *)(code + h[E32_TEXT]);
     p = (const u32 *)(file + h[E32_IMPORT_AT] + 4);
     say("%s at %x\n", strrchr(path, '/') + 1, code);
@@ -339,6 +373,10 @@ static u32 load_module(const char *path, int *error)
         }
         for (k = 0; k < n; k++) {
             *slot++ = imported(library, p[k], !strncmp(path, LINK_FOLDER, sizeof LINK_FOLDER - 1));
+            if (old_lists && p[k] == READ_NUMBER && !strncmp(name, "BAFL", 4)) {
+                read_number = slot[-1];
+                slot[-1] = (u32)read_number_for_lists;
+            }
         }
         p += n;
     }

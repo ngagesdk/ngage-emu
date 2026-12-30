@@ -105,7 +105,8 @@ static struct running
     struct sigcontext_arm
     {
         u32 trap_no, error_code, oldmask, r[16], cpsr, fault;
-    } context, before; /* before: an exception that another thread raised */
+    } context, before;     /* before: an exception that another thread raised */
+    struct object *waited; /* for what it waited then */
     u16 category[16];
     struct
     {
@@ -1028,9 +1029,10 @@ static u32 memory_free(u32 most);
  * Pinball's heap of 6768 KB 4 MB are not touched in its menu. Such a piece stays
  * empty, as Linux gives the memory only once it is written. So it may also be
  * larger than what is free, by SPARE: Habbo Islands wants 7000 KB and Crash Nitro
- * Kart 6704 KB, a phone had 50 to 120 KB less, and they ended [DEV]. */
+ * Kart 6704 KB, a phone had 50 to 120 KB less, and they ended [DEV]; Spider-Man 2
+ * wants 6988 KB for its flights, 2264 KB more than were free [DEV]. */
 #define LARGE_PIECE 0x100000
-#define SPARE       0x100000
+#define SPARE       0x260000
 /* Atari Masterpieces Vol. 2 asks for 96 pieces of 50 KB, only to see whether it gets
  * them, and says that the memory is full if not; 2.6 MB were missing [DEV]. So pieces
  * from 32 KB on stay empty, too, once less than ROOMY would be left, and may be so
@@ -1268,6 +1270,16 @@ static u32 raise_in(struct object *t, u32 type)
         c->cpsr = c->r[14] & 1 ? 0x30 : 0x10;
         c->r[15] &= ~1u;
         t->whole = 1;
+    }
+    /* Requiem of Hell ends its sound so, whose thread only waits for sound */
+    if (t->waits) {
+        t->run->waited = t->waits;
+        if (t->waits == t) {
+            t->requests++;
+        } else {
+            t->waits->count++;
+        }
+        make_ready(t);
     }
     t->run->before = *c;
     c->r[0] = type;
@@ -2259,6 +2271,13 @@ static u32 call(u32 *r, u32 swi)
     case 0xc000ff: /* not Symbian's: the handler of raise_in() has returned */
         current->run->context = current->run->before;
         current->whole = 1;
+        o = current->run->waited;
+        current->run->waited = 0;
+        if (o && (o == current ? current->requests-- : o->count--) <= 0) {
+            wait_for(o);
+        } else if (o && o->type == MUTEX) {
+            o->owner = current;
+        }
         return 0;
     case 0xc000a0:
         o = object(r[2], THREAD);
