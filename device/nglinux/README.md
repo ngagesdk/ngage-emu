@@ -98,7 +98,8 @@ others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 Notes has notes and lists of things to do. The pencil key opens it, too, from the home
 screen, Apps and every list. In a list OK ticks off what is done; its left softkey has
 the rest: add, change, move, delete, and remove all that is done; C deletes the list. A note opens to be
-read, and OK changes it. Each is a text file in `nglinux/notes` on the card, with the
+read, and OK changes it; its left softkey can make it a list, with a box before every
+line but the first. Each is a text file in `nglinux/notes` on the card, with the
 title in its first line, so a PC can write them as well; a line that begins with `[ ]`
 or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
 knows the lines, checked by `tests/test_notes.c`.

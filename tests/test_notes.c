@@ -38,6 +38,13 @@ void test_notes(void)
     CHECK(note_add(s, "c") && !strcmp(s, "[X] b\n[ ] a\n[ ] c\n"));
     CHECK(!note_box("[") && !note_box("[ ") && !note_box("[ ]") && !note_box("[y] a") && !note_box(""));
 
+    strcpy(s, "Buy\nmilk\n\n[x] tea\nbread");
+    CHECK(note_to_list(s) && !strcmp(s, "Buy\n[ ] milk\n\n[x] tea\n[ ] bread") && !note_to_list(s));
+    strcpy(s, "milk");
+    CHECK(note_to_list(s) && !strcmp(s, "[ ] milk"));
+    memset(s, 'a', NOTE_ITEM + 1);
+    s[NOTE_ITEM + 1] = 0;
+    CHECK(!note_to_list(s) && s[0] == 'a');
     for (i = 0, s[0] = 0; note_add(s, "0123456789"); i++) {
         CHECK(strlen(s) <= NOTE_MAX);
     }

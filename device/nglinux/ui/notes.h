@@ -108,6 +108,36 @@ static int note_add(char *s, const char *what)
     return note_insert(s, s + strlen(s), line);
 }
 
+/* A box before each line but the title, or before that if there is no other. 0, and nothing
+ * changed, if a line is too long for that or there is no room. */
+static int note_to_list(char *s)
+{
+    char *line, *first = *note_next(s) ? note_next(s) : s;
+    int more = 0;
+
+    for (line = first; *line; line = note_next(line)) {
+        int n = 0;
+
+        while (line[n] && line[n] != '\n') {
+            n++;
+        }
+        if (n > NOTE_ITEM) {
+            return 0;
+        }
+        more += *line != '\n' && !note_box(line) ? 4 : 0;
+    }
+    if ((int)strlen(s) + more > NOTE_MAX) {
+        return 0;
+    }
+    for (line = first; *line; line = note_next(line)) {
+        if (*line != '\n' && !note_box(line)) {
+            memmove(line + 4, line, strlen(line) + 1);
+            memcpy(line, "[ ] ", 4);
+        }
+    }
+    return more > 0;
+}
+
 /* Another text for a line, whose box stays. 0 if there is no room. */
 static int note_change(char *s, char *line, const char *what)
 {

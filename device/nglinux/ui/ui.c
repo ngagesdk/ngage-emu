@@ -4127,10 +4127,20 @@ static void list_page(Notes *notes, const char *file)
     }
 }
 
-/* A note: OK changes it. */
-static void note_page(Notes *notes, const char *file)
+static void note_write(Notes *notes, const char *file)
 {
-    int top = 0;
+    if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT)) {
+        note_save(notes, file);
+    } else {
+        note_load(notes, file); /* as it was */
+    }
+}
+
+/* A note: OK changes it. 1 if it is a list now. */
+static int note_page(Notes *notes, const char *file)
+{
+    static List l;
+    int top = 0, at;
 
     for (;;) {
         const char *p = notes->b, *start = p;
@@ -4143,7 +4153,7 @@ static void note_page(Notes *notes, const char *file)
         }
         start = top ? start : notes->b;
         note_line(title, sizeof title, notes->b);
-        frame(title, "Delete", "Back");
+        frame(title, "Options", "Back");
         for (y = TOP + 2; *start && y + LINE <= NG_H_PX - BOTTOM; y += LINE) {
             p = text_line(start, &n);
             text_draw(y, NG_TEXT, start, n);
@@ -4155,18 +4165,39 @@ static void note_page(Notes *notes, const char *file)
             top -= key == KEY_UP ? 1 : LINES - 1;
         } else if (key == KEY_DOWN || key == KEY_RIGHT) {
             top += key == KEY_DOWN ? 1 : LINES - 1;
-        } else if (key == NG_LSOFT || key == NG_CLEAR) {
+        } else if (key == NG_LSOFT) {
+            at = l.n = 0;
+            list_add(&l, "Change");
+            list_add(&l, "Make it a list");
+            list_add(&l, "Delete");
+            switch (list_run_clear(title, &l, &at, "Choose", 0)) {
+            case 0:
+                note_write(notes, file);
+                break;
+            case 1:
+                if (note_to_list(notes->b)) {
+                    note_save(notes, file);
+                    return 1;
+                }
+                message("Notes", "A line is too long for a list, or there is too much text.");
+                break;
+            case 2:
+            case -3:
+                if (note_delete(file, "Delete note?")) {
+                    return 0;
+                }
+                break;
+            default:
+                break;
+            }
+        } else if (key == NG_CLEAR) {
             if (note_delete(file, "Delete note?")) {
-                return;
+                return 0;
             }
         } else if (is_ok(key)) {
-            if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT)) {
-                note_save(notes, file);
-            } else {
-                note_load(notes, file); /* as it was */
-            }
+            note_write(notes, file);
         } else if (is_back(key)) {
-            return;
+            return 0;
         }
         top = top > lines - LINES + 1 ? lines - LINES + 1 : top;
         top = top < 0 ? 0 : top;
@@ -4225,10 +4256,8 @@ static void notes_app(void)
                 continue;
             }
         }
-        if (i == 1 || note_count(notes->b, &done)) {
+        if (i == 1 || note_count(notes->b, &done) || (i && note_page(notes, file))) {
             list_page(notes, file);
-        } else if (i) {
-            note_page(notes, file);
         }
         notes->at = 2; /* the last one is the first now */
     }
