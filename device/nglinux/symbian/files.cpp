@@ -70,6 +70,26 @@ static void Paths()
     fs->SessionPath(n);
     Text("a bad one", n, r);
     fs->SetSessionPath(KRoot);
+    {
+        RFs later;
+        TFileName was;
+        fs->DefaultPath(was);
+        Text("default path", was);
+        r = fs->SetDefaultPath(KRoot);
+        fs->SessionPath(n);
+        Text("session path after a new default", n, r);
+        fs->SetSessionPath(_L("C:\\"));
+        fs->DefaultPath(n);
+        Text("default path after a new session path", n);
+        later.Connect();
+        later.SessionPath(n);
+        Text("session path of a later session", n);
+        later.Close();
+        r = fs->SetDefaultPath(was);
+        fs->DefaultPath(n);
+        Text("default path again", n, r);
+        fs->SetSessionPath(KRoot);
+    }
 
     static const char *const names[] = { "file.txt", "a\\file.txt", "\\file", "D:file", "C:\\x\\y.z", "", "*.*", "a?b", "a<b", "a/b", "a:b", "..\\x", ".", "a.", "a b", "x\\\\y", "C:", "C:\\", "\\\\", "a|b", "a\"b", ".x", "a.b.c" };
     for (TUint i = 0; i < sizeof names / sizeof names[0]; i++) {

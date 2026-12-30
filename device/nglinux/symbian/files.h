@@ -1198,6 +1198,10 @@ static int temporary(struct session *s, u32 *a)
 
 /* --- Drives --- */
 
+/* RFs::SetDefaultPath: where every new session begins, also when the one that set it has ended */
+static u16 first_path[MAX_NAME] = { 'C', ':', '\\' };
+static int first_length = 3;
+
 static const struct drive *drive_number(struct session *s, u32 n) { return drive_of(n == 0x7fffffff ? s->path[0] : 'A' + n); }
 
 static int volume(struct session *s, u32 *d, u32 number)
@@ -1295,10 +1299,8 @@ static int new_session(struct object *o)
     }
     first_profile();
     s->object = o;
-    s->path[0] = 'C';
-    s->path[1] = ':';
-    s->path[2] = '\\';
-    s->length = 3;
+    memcpy(s->path, first_path, sizeof s->path);
+    s->length = first_length;
     return 0;
 }
 
@@ -1469,6 +1471,8 @@ static int file_server(struct object *object, u32 number, u32 *a)
         set_length((u32 *)a[0], 0);
         return 0;
     case 0x0c:
+        write16((u32 *)a[0], first_path, first_length);
+        return 0;
     case 0x0e:
         write16((u32 *)a[0], s->path, s->length);
         return 0;
@@ -1481,6 +1485,10 @@ static int file_server(struct object *object, u32 number, u32 *a)
         if (!r) {
             memcpy(s->path, p.name, sizeof s->path);
             s->length = p.length;
+            if (number == 0x0d) {
+                memcpy(first_path, p.name, sizeof first_path);
+                first_length = p.length;
+            }
         }
         return r;
     case 0x10:

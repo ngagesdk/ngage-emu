@@ -570,7 +570,7 @@ priorities, semaphores, mutexes, chunks, timers, active objects, panics and
 crashes. Symbian and Linux, both in the emulator with V4.03, print the same 69
 [DEV]; it makes 43 different calls. Emulator only, not on a phone.
 
-`files.cpp` is for step 2: 283 lines about names, wildcards, folders, sorted
+`files.cpp` is for step 2: 287 lines about names, wildcards, folders, sorted
 lists, reading, writing, sharing, attributes, times, renaming and drives, again
 the same on both [DEV].
 
