@@ -101,6 +101,10 @@ static void open_keys(void)
 {
     if (!input.keys) {
         input.keys = open("/dev/input/event0", O_RDONLY | O_NONBLOCK);
+        if (input.keys > 0) { /* it gets a signal for each key, and need not look */
+            my_syscall3(__NR_fcntl64, input.keys, F_SETOWN, getpid());
+            my_syscall3(__NR_fcntl64, input.keys, F_SETFL, O_RDONLY | O_NONBLOCK | FASYNC);
+        }
     }
 }
 
@@ -181,8 +185,11 @@ static void read_keys(void)
         int value;
     } e;
     u32 i, scan, code;
+    int is;
 
-    while (input.keys > 0 && read(input.keys, &e, sizeof e) == sizeof e) {
+    is = keys_there;
+    keys_there = 0;
+    while (is && input.keys > 0 && read(input.keys, &e, sizeof e) == sizeof e) {
         if (e.type != EV_KEY || e.value > (forget_keys ? 0 : 1)) {
             continue;
         }
@@ -231,7 +238,7 @@ static void wait_for_keys(u32 time)
     if (input.keys <= 0 || time < 2000) {
         usleep(time);
     } else {
-        poll(&p, 1, (int)((time * 65) >> 16)); /* rather less than a 1000th */
+        keys_there |= poll(&p, 1, (int)((time * 65) >> 16)) > 0; /* rather less than a 1000th */
     }
     read_keys();
 }
@@ -248,8 +255,52 @@ static struct
     u64 looked, ready;
 } display;
 
+/* After a picture, a program waits as on Symbian until the display has it. That is
+ * only needed if it draws on the next one in that time. Most games have their own
+ * memory for that, and copy it when it is done. So now and then the screen may not
+ * be written to, which tells when the program does. */
+#define DISPLAY_TIME 5600 /* microseconds */
+static struct
+{
+    int armed, pictures, later; /* later: so often in a row was it long after */
+} touch;
+
+static void let_touch(void)
+{
+    if (touch.armed) {
+        touch.armed = 0;
+        protect((void *)display.at, SCREEN_SIZE, PROT_READ | PROT_WRITE);
+    }
+}
+
+static int screen_touched(u32 at)
+{
+    if (!touch.armed || at - display.at >= SCREEN_SIZE) {
+        return 0;
+    }
+    let_touch();
+    touch.later = now() - display.ready > DISPLAY_TIME + 10000 ? touch.later + 1 : 0;
+    return 1;
+}
+
+/* Another picture is ready: is there no need to wait? */
+static int no_touch(void)
+{
+    if (!display.plain) {
+        touch.later = 0;
+        return 0;
+    }
+    if (!(touch.pictures++ & 15) && !touch.armed) {
+        touch.armed = 1;
+        protect((void *)display.at, SCREEN_SIZE, PROT_READ);
+        return 0;
+    }
+    return touch.later > 1 && !touch.armed;
+}
+
 static void show_screen(int plain)
 {
+    touch.armed = 0;
     display.plain = plain;
     map(display.at, SCREEN_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, display.device, plain ? 0x100000 : 0);
 }
@@ -370,7 +421,8 @@ static int screen_driver(u32 number, u32 *a)
         /* On Symbian the thread waits until the display
          * has it, and games count on threads of a lower priority, such as one
          * that mixes the sound, to run in that time. */
-        start_timer(&current->timer, now() + 5600, 0);
+        start_timer(&current->timer, now() + DISPLAY_TIME, 0);
+        current->timer.early = no_touch() ? now() : 0; /* at once if nobody else runs */
         wait_for(0);
     }
     return 0;

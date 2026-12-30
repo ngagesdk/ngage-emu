@@ -821,9 +821,8 @@ processor (`-cpu arm926`).
 All threads of a program are in one Linux thread, and `kernel.h` switches
 between them with Symbian's rule: the ready thread with the highest priority
 runs. Linux's own threads would run in another order, which programs notice, and
-one cannot stop or end another. A signal every 10 ms of CPU time ends a time
-slice and a timer that is due, so a timer may be up to 10 ms late while the
-program computes. A wait ends on a tick of 1/64 s, the one after the time asked for,
+one cannot stop or end another. While a program computes, one signal (SIGALRM)
+comes when a timer is due, or when another thread that is ready may have its turn. A wait ends on a tick of 1/64 s, the one after the time asked for,
 and the clock moves by ticks, too, as on Symbian (`waits.cpp`) [DEV]. A thread of low
 priority that has been ready for 30 ms gets a turn; [HYP] on Symbian it gets
 those while others wait for the screen.
@@ -842,8 +841,7 @@ What a call costs, in the emulator, whose timing is approximate [DEV]:
 the first version spent more on that than on the game: from the choice of a
 course to the end of the loading it took 60 to 190 s, now 43 s [EMU]. `epoc` reads the
 time from the hardware's counter (timer 2, 26 MHz) instead of asking Linux, has
-lists of the threads and of the timers that run, and looks for keys every 10 ms
-at most. In its level Linux itself still takes a quarter of the time, ENOS a
+lists of the threads and of the timers that run. In its level Linux itself still takes a quarter of the time, ENOS a
 tenth.
 
 A program that says when a picture is ready (request 0x2002 to `Lcd`) gets it on the
@@ -861,8 +859,42 @@ signal waits in `epoc` for ever, because this kernel (SLUB_TINY) else takes and 
 a page for each of the 100 a second. Tony Hawk's level has 10 to 13 pictures per
 second with this, before 9 to 10, its menu 18 instead of 14 to 15 [EMU].
 
-Linux is still slower than Symbian: Glimmerati's intro has 9 pictures per second
-and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. FIFA 2005's
+**What a signal costs.** Some 20,000 cycles: Linux's way through its scheduler and
+timers fills the 16 KB instruction cache, which the game then has to load again.
+Three scenes lost 8 to 40% of the time in waits and 11 to 16% in Linux [EMU]. So:
+
+- `epoc` had a signal every 10 ms of computing, and now none unless a timer or
+  another thread needs it. It is told of a key (SIGIO) instead of looking, takes
+  the date from the hardware's counter, and goes on with an interrupted thread by
+  itself, without a signal to itself, unless that was in Thumb code.
+- The menu, which waits behind the game, is woken only for its own three keys, and a
+  key that is held repeats 4 times a second instead of 30: a game does that itself.
+  `keypad.c` looks at held keys in a timer, not in a task of its own.
+- A wait ends before its tick if no thread has anything to do, but not before the
+  time asked for, nor after fewer ticks than on Symbian since the wait before
+  (`soon()`). A game that needs 20 ms for a picture and then waits a moment for
+  the next tick no longer loses 11 ms.
+- After a picture, a program waits 5.6 ms on Symbian, until the display has it.
+  That is needed only if it draws on the screen in that time. Every 16th picture
+  the screen is locked against writing, which tells when the program does. If that
+  is more than 10 ms after the wait, twice in a row, there is none (`no_touch()`).
+
+Pictures per second at 104 MHz, before and after [EMU]:
+
+| Scene | before | after |
+|---|---|---|
+| Splinter Cell: Chaos Theory, walking in its mission | 9.4 | 11.4 to 11.7 |
+| High Seize, the museum in its intro | 14.3 | 20.9 |
+| SSX Out of Bounds, choosing a rider | 21.5 | 20.8 to 21.5 |
+
+SSX has a timer of three ticks for each picture there, so it has no more than 21.3
+on Symbian either. What did not pay: a faster `memcpy` (the ROM's is at the limit
+of the memory, some 110 cycles for 32 bytes), and the most used pages of the ROM
+in RAM (1% at best).
+
+Before that, Linux was slower than Symbian: Glimmerati's intro had 9 pictures per second
+and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. It was not
+measured again since. FIFA 2005's
 clock is right: a half of 2 minutes takes about that long [EMU]. It goes by the time
 and not by the pictures: 21 seconds of the match in one with 11 pictures at 104
 MHz, 23.4 with 16 pictures at 156, where 22.5 are due.

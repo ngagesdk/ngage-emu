@@ -195,11 +195,41 @@ static Program *in_front(void)
     return program && i < 8 ? &programs[i] : NULL;
 }
 
+#define GAMES STORE "games" /* a folder for each, with what its own card had */
+
+/* While a program runs the menu is not woken for keys that only the program wants:
+ * each time costs it the caches. */
+static void hear_all(int all)
+{
+    static int is = 1;
+    static unsigned char bits[0x300 / 8]; /* for all of Linux's keys */
+    const Program *p = in_front();
+    int game = !all && p && strstr(p->what, GAMES);
+    unsigned int repeat[2] = { 250, game ? 250 : 33 }; /* a game repeats them itself */
+    struct
+    {
+        unsigned int type, size;
+        unsigned long long bits;
+    } mask = { EV_KEY, sizeof bits, (unsigned int)bits }; /* input_mask, for EVIOCSMASK */
+
+    if (is == all + 2 * game) {
+        return;
+    }
+    is = all + 2 * game;
+    memset(bits, all ? 0xff : 0, sizeof bits);
+    bits[KEY_MENU / 8] |= 1 << KEY_MENU % 8;
+    bits[KEY_END / 8] |= 1 << KEY_END % 8;
+    bits[KEY_POWER / 8] |= 1 << KEY_POWER % 8;
+    ioctl(ng_keys, 0x40104593, &mask);
+    ioctl(ng_keys, 0x40084503, repeat); /* EVIOCSREP */
+}
+
 /* As ng_key. */
 static int wait_key(int ms)
 {
     unsigned int start = ng_ms();
 
+    hear_all(!program || calling);
     if (ph.fd < 0) {
         return ng_key(ms);
     }
@@ -687,8 +717,6 @@ static int run_with(const char *name, const char *path, const char *arg)
     program = pid;
     return follow(place);
 }
-
-#define GAMES STORE "games" /* a folder for each, with what its own card had */
 
 static int speed_of(const Program *p) { return strstr(p->what, GAMES) ? set.mhz : 104; }
 

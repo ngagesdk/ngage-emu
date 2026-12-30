@@ -70,8 +70,9 @@ static void play(struct stream *s, u32 *data)
     const short *in = text_of(data);
     int n = length_of(data) / 2, i, k = 0;
 
-    if (fd <= 0) { /* a sound before may still be ending */
+    if (fd <= 0 && fd != -ENOENT) { /* a sound before may still be ending */
         fd = open("/dev/sound", O_WRONLY | O_NONBLOCK);
+        fd = fd < 0 ? -errno : fd;
     }
     for (i = 0; fd > 0 && i + s->channels <= n; i += s->channels) {
         int now = s->channels == 2 ? (in[i] + in[i + 1]) >> 1 : in[i];

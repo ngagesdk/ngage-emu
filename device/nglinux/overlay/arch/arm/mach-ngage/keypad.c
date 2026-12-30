@@ -92,7 +92,8 @@ struct keypad {
 	int cols, rockers, keys;
 	u16 rocker_events;
 	struct input_dev *input;
-	struct delayed_work work, power;
+	struct delayed_work power;
+	struct timer_list poll;
 	u64 last, reported;
 	bool waiting; /* for the interrupt */
 	int enos_starts;
@@ -148,9 +149,11 @@ static void keypad_quiet(struct keypad *k)
 	writew(k->rocker_events, k->enables + G_DISABLE(3));
 }
 
-static void keypad_poll(struct work_struct *work)
+/* A timer and not a work: while a key is held it comes 50 times a second, and a
+ * change to another task and back costs a game its caches. */
+static void keypad_poll(struct timer_list *t)
 {
-	struct keypad *k = container_of(work, struct keypad, work.work);
+	struct keypad *k = container_of(t, struct keypad, poll);
 	u64 keys = keypad_scan(k), changed = keys ^ k->reported;
 	bool light = !light_key;
 	int i;
@@ -176,7 +179,7 @@ static void keypad_poll(struct work_struct *work)
 			return;
 		keypad_quiet(k); /* pressed before the interrupt was on */
 	}
-	schedule_delayed_work(&k->work, POLL);
+	mod_timer(&k->poll, jiffies + POLL);
 }
 
 /*
@@ -255,7 +258,7 @@ static irqreturn_t keypad_irq(int irq, void *data)
 	     !(readw(k->pending + G_PENDING(3)) & k->rocker_events)))
 		return IRQ_NONE;
 	keypad_quiet(k);
-	schedule_delayed_work(&k->work, 0);
+	mod_timer(&k->poll, jiffies);
 	return IRQ_HANDLED;
 }
 
@@ -303,7 +306,7 @@ static int keypad_probe(struct platform_device *pdev)
 		if (k->codes[i])
 			input_set_capability(k->input, EV_KEY, k->codes[i]);
 	input_set_capability(k->input, EV_KEY, KEY_POWER);
-	INIT_DELAYED_WORK(&k->work, keypad_poll);
+	timer_setup(&k->poll, keypad_poll, 0);
 	INIT_DELAYED_WORK(&k->power, power_poll);
 
 	/* Symbian left the groups on for its own drivers. */
@@ -321,7 +324,7 @@ static int keypad_probe(struct platform_device *pdev)
 	err = input_register_device(k->input);
 	if (err)
 		return err;
-	schedule_delayed_work(&k->work, 0);
+	mod_timer(&k->poll, jiffies);
 
 	/*
 	 * Symbian leaves its events on, and one can be there already, such as the

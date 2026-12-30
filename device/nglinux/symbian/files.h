@@ -770,11 +770,17 @@ static int size_of(struct open *o)
     return n < 0 ? 0 : n;
 }
 
+static long read_at(int fd, void *to, u32 n, int position)
+{
+    return __sysret(my_syscall6(__NR_pread64, fd, to, n, 0, position, 0));
+}
+
 /* From or to a descriptor, at a position; from the ROM if the file is there. Bytes,
  * or an error. */
 static int transfer(int fd, u32 rom, int write_it, u8 *at, int n, int position)
 {
     int got = 0, k;
+    let_touch(); /* Linux itself may not write there either */
     if (rom) {
         k = (int)lseek(fd, 0, SEEK_END) - position;
         n = n < k ? n : k < 0 ? 0
@@ -782,10 +788,10 @@ static int transfer(int fd, u32 rom, int write_it, u8 *at, int n, int position)
         memcpy(at, (void *)(rom + (u32)position), (u32)n);
         return n;
     }
-    if (lseek(fd, position, SEEK_SET) < 0) {
+    if (write_it && lseek(fd, position, SEEK_SET) < 0) {
         return E_GENERAL;
     }
-    while (got < n && (k = (int)(write_it ? put(fd, at + got, (u32)(n - got)) : read(fd, at + got, (u32)(n - got)))) != 0) {
+    while (got < n && (k = (int)(write_it ? put(fd, at + got, (u32)(n - got)) : read_at(fd, at + got, (u32)(n - got), position + got))) != 0) {
         if (k < 0) {
             return errno == ENOSPC ? E_DISK_FULL : E_GENERAL;
         }
@@ -797,7 +803,7 @@ static int transfer(int fd, u32 rom, int write_it, u8 *at, int n, int position)
 static int read_or_write(struct open *o, int write_it, u32 *a)
 {
     u32 *d = (u32 *)a[0];
-    int n = (int)a[1], size = size_of(o), at = a[2] == HERE ? o->position : (int)a[2], room = write_it ? length_of(d) : (int)d[1];
+    int n = (int)a[1], at = a[2] == HERE ? o->position : (int)a[2], room = write_it ? length_of(d) : (int)d[1];
 
     if (write_it && !o->writes) {
         return E_ACCESS_DENIED;
@@ -808,8 +814,9 @@ static int read_or_write(struct open *o, int write_it, u32 *a)
     if (n > room) {
         n = room;
     }
-    if (at > size) {
-        at = size;
+    if (write_it || at < 0) {
+        int size = size_of(o);
+        at = at > size ? size : at;
     }
     n = transfer(o->fd, o->rom, write_it, text_of(d), n, at);
     if (!write_it) {
@@ -818,7 +825,8 @@ static int read_or_write(struct open *o, int write_it, u32 *a)
     if (n < 0) {
         return n;
     }
-    o->position = at + n;
+    o->position = n || write_it || !at ? at + n : at > size_of(o) ? size_of(o)
+                                                                  : at;
     return 0;
 }
 
