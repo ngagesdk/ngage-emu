@@ -143,6 +143,21 @@ static int complete(u32 number, u32 result)
     if (!result && !m->function && m->a[1] && area_of(m->thread->process) == GAME && is_text(m->server->name, m->server->length, "Windowserver") && length_of((u32 *)m->a[1]) == 40) {
         hide_old_focus(text_of((u32 *)m->a[1]));
     }
+    /* News about messages. With a game's empty C:, the phone's MailInit.exe makes its
+     * accounts now, and not when the phone was new. Rayman 3 takes them for a message,
+     * says so and ends. Accounts are in the root, where no message is. */
+    if (!result && m->function == 0xb && m->a[0] && area_of(m->thread->process) == GAME && is_text(m->server->name, m->server->length, "MsvServer")) {
+        enum
+        {
+            CREATED = 1,
+            CHANGED = 2,
+            ROOT = 0x1000
+        };
+        u32 *news = text_of((u32 *)m->a[0]);
+        if (news[0] == CREATED && news[1] == ROOT) {
+            news[0] = CHANGED;
+        }
+    }
     m->state = 0;
     if (m->status) {
         done(m->thread, m->status, result);

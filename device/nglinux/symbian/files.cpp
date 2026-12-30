@@ -184,8 +184,16 @@ static void Contents()
     Say("create it again", f.Create(*fs, _L("ONE.TXT"), EFileWrite));
     Say("two readers", f.Open(*fs, _L("one.txt"), EFileShareReadersOnly), g.Open(*fs, _L("one.txt"), EFileShareReadersOnly), Size(g));
     Say("write to one for reading", f.Write(_L8("no")), f.SetSize(1));
+    Say("flush one for reading", f.Flush());
     g.Close();
     Say("another way", g.Open(*fs, _L("one.txt"), EFileShareAny), g.Open(*fs, _L("one.txt"), EFileShareExclusive), g.Open(*fs, _L("one.txt"), EFileShareReadersOnly | EFileWrite));
+    f.Close();
+    g.Close();
+    r = f.Open(*fs, _L("one.txt"), EFileRead);
+    Say("flush it, exclusive", r, f.Flush());
+    f.Close();
+    r = f.Open(*fs, _L("one.txt"), EFileShareAny);
+    Say("flush it, for all", r, f.Flush());
     f.Close();
     Say("any and any", f.Open(*fs, _L("one.txt"), EFileShareAny | EFileWrite), g.Open(*fs, _L("one.txt"), EFileShareAny | EFileWrite));
     f.Write(0, _L8("from f"));

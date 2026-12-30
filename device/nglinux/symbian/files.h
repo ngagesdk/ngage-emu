@@ -1349,8 +1349,7 @@ static int file_request(struct session *s, struct open *o, u32 number, u32 *a)
     case 0x23:
         return seek(o, a);
     case 0x24:
-        return !o->writes ? E_ACCESS_DENIED : my_syscall1(__NR_fsync, o->fd) ? E_GENERAL
-                                                                             : 0;
+        return o->writes && my_syscall1(__NR_fsync, o->fd) ? E_GENERAL : 0;
     case 0x25:
         r = size_of(o);
         answer((u32 *)a[0], &r, 4);
