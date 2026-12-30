@@ -16,6 +16,7 @@
 #include "notes.h"
 
 #define BANKS   3
+#define TIMER   1
 #define GROUPS  25 /* interrupt groups 2 to 6: ENOS has some, Linux others */
 #define BANK(n) ((n) * 0x40)
 #define FIQ     0xc0
@@ -104,7 +105,25 @@ static void intc_stuck(u32 source)
 		for (; g < last; g++)
 			n += scnprintf(text + n, sizeof(text) - n, " %x/%x",
 			               readw(events + EVENTS_PENDING(g)), readw(events + EVENTS_OFF(g) + 2));
+	if (source == TIMER)
+		ngage_timer_state(text + n, sizeof(text) - n);
 	panic("%s", text);
+}
+
+/*
+ * The event timer did this on a phone, at 130 MHz in a game: "irq 1". It gets
+ * another start before that, and the log its state.
+ */
+#define TIMER_ROUNDS 2000
+static void timer_stuck(void)
+{
+	static unsigned int times;
+	char text[64];
+
+	ngage_timer_state(text, sizeof(text));
+	ngage_timer_again();
+	if (times++ < 10)
+		pr_warn("irq: the timer again,%s\n", text);
 }
 
 static void __exception_irq_entry intc_handle(struct pt_regs *regs)
@@ -123,6 +142,8 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 					intc_stuck(b * 32 + n - 1);
 				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && rounds == MBUS_ROUNDS)
 					mbus_off();
+				if (rounds % TIMER_ROUNDS == 0 && b * 32 + n - 1 == TIMER)
+					timer_stuck();
 				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && b * 32 + n - 1 == GROUPS)
 					ngage_power_irq();
 				if (enos_irqs[b] & BIT(n - 1))

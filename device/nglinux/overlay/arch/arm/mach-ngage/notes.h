@@ -11,6 +11,8 @@
 #define NOTE_LCD_CONTROL  2 /* the configuration, as last read */
 
 void ngage_note(unsigned int n, u32 value);
+int ngage_timer_state(char *text, int size);
+void ngage_timer_again(void);
 
 /* The N-Gage QD (RH-29); else it is the first N-Gage (NEM-4) */
 static inline bool ngage_qd(void)

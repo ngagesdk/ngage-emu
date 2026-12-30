@@ -19,6 +19,7 @@
 #define TIMERS    6
 #define TIMER(n)  ((n) * 0x20)
 #define MODE      0x04 /* 0 stopped, 1 down through 0 and on, 2 with reload */
+#define SERVED    0x08 /* it has expired; the interrupt follows it */
 #define PRESCALER 0x0c
 #define COUNTER   0x10 /* a write while it runs also ends the interrupt */
 
@@ -32,8 +33,16 @@ static void __iomem *timers;
 static u32 full_hz;
 static u32 to_full;  /* full_hz / the bus' << SHIFT; 0: they are the same */
 static u32 count_raw, count_full, count_rest;
+static u32 count_wrong; /* reads that cannot have been right */
+static u32 event_delta; /* what the event timer got last */
 
-/* The time in ticks of full_hz: counts on from the last call. */
+/*
+ * The time in ticks of full_hz: counts on from the last call, which is less than
+ * half of the counter's range ago (max_idle_ns). One wrong value would be enough to
+ * throw the time ahead; it would stand still from the next one on, and an event
+ * that is due and does not come nearer would be asked for without an end.
+ */
+#define LONG_AGO 0x100000 /* 40 ms: seldom, so that a second look costs nothing */
 static u32 notrace count_on(void)
 {
 	unsigned long flags;
@@ -42,6 +51,16 @@ static u32 notrace count_on(void)
 
 	raw_local_irq_save(flags);
 	raw = ~readl_relaxed(timers + SOURCE + COUNTER);
+	if (unlikely(raw - count_raw > LONG_AGO)) {
+		now = ~readl_relaxed(timers + SOURCE + COUNTER);
+		if (now - raw > LONG_AGO)
+			count_wrong++;
+		raw = now;
+		if ((s32)(raw - count_raw) < 0) {
+			count_wrong++;
+			raw = count_raw;
+		}
+	}
 	if (to_full) {
 		more = (u64)(raw - count_raw) * to_full + count_rest;
 		count_rest = more & ((1 << SHIFT) - 1);
@@ -84,6 +103,7 @@ static int event_next(unsigned long delta, struct clock_event_device *evt)
 {
 	if (to_full)
 		delta = div_u64((u64)delta << SHIFT, to_full);
+	event_delta = delta;
 	writel(delta, timers + EVENT + COUNTER);
 	return 0;
 }
@@ -109,6 +129,27 @@ static irqreturn_t event_irq(int irq, void *data)
 	writel(FAR_AWAY, timers + EVENT + COUNTER);
 	evt->event_handler(evt);
 	return IRQ_HANDLED;
+}
+
+/*
+ * From irq.c, when the interrupt comes over and over: says how the timer is, and
+ * starts it anew with the next event in a millisecond. For a phone; the emulator
+ * has not shown it.
+ */
+int ngage_timer_state(char *text, int size)
+{
+	return scnprintf(text, size, " %x %x %x %x %u", readl(timers + EVENT + MODE),
+	                 readl(timers + EVENT + SERVED), readl(timers + EVENT + COUNTER),
+	                 event_delta, count_wrong);
+}
+
+void ngage_timer_again(void)
+{
+	writel(0, timers + EVENT + MODE);
+	writel(0, timers + EVENT + PRESCALER);
+	writel(full_hz / 1000, timers + EVENT + COUNTER);
+	writel(1, timers + EVENT + MODE);
+	writel(full_hz / 1000, timers + EVENT + COUNTER); /* ends the interrupt */
 }
 
 static struct clock_event_device event = {
