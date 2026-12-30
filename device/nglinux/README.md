@@ -60,8 +60,9 @@ Symbian, and rename `image.old` back.
 
 ## The user interface
 
-The rocker moves, select or 5 opens, the right softkey or C goes back (where a
-number is typed, C deletes its last digit and does not go back); in lists
+The rocker moves, select or 5 opens, the right softkey goes back, and so does C where
+there is nothing to delete. While something is written C only deletes characters, and
+the right softkey asks before a text that is not kept is lost. In lists
 the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
 Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them

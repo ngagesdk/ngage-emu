@@ -444,6 +444,7 @@ static void list_add(List *l, const char *s)
 static int clear_ends;        /* C does not leave the list, which gives -3 */
 static int list_calls;        /* the green key gives -5 */
 static const char *list_left; /* what the left softkey does instead of opening: -4 */
+static int asking;            /* no notes on top of a question */
 
 static void notes_key(void);
 
@@ -492,7 +493,7 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return -3;
         } else if (key == KEY_SEND && list_calls && l->n) {
             return -5;
-        } else if (key == NG_PENCIL) {
+        } else if (key == NG_PENCIL && !asking) {
             notes_key();
         } else if (is_back(key)) {
             return -1;
@@ -504,6 +505,27 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return *at;
         }
     }
+}
+
+/* Asks before something is lost: 1 for yes. No is chosen until the user moves to the other. */
+static int sure(const char *title, const char *no, const char *yes)
+{
+    static List l;
+    const char *left = list_left;
+    int at = 0, clear = clear_ends, calls = list_calls, r;
+
+    l.n = 0;
+    list_add(&l, no);
+    list_add(&l, yes);
+    list_left = NULL;
+    clear_ends = list_calls = 0;
+    asking++;
+    r = list_run(title, &l, &at, "Choose", 0) == 1;
+    asking--;
+    list_left = left;
+    clear_ends = clear;
+    list_calls = calls;
+    return r;
 }
 
 /* --- text viewer --- */
@@ -1060,13 +1082,14 @@ static void phone(void)
  * each letter; the suggestions are above the softkeys. Else each press of the same key
  * takes the next of its characters, until another key or a second. # changes between
  * words, small letters, capitals and digits. At most max characters. Returns 1 for the
- * left softkey, 0 if it was given up. */
+ * left softkey, 0 if it was given up, which it asks about if something would be lost. */
 enum
 {
     TEXT_LINES = 1, /* it can have more than one */
     TEXT_WORDS = 2, /* begins with words, not letters */
     TEXT_PLAIN = 4, /* a name or a password for a server: no words at all */
-    TEXT_SMS = 8
+    TEXT_SMS = 8,
+    TEXT_KEPT = 16 /* what is there at the start is kept somewhere */
 };
 static const char *write_what; /* a line that says what to write */
 
@@ -1101,11 +1124,21 @@ static void show_hits(const Writer *w)
     }
 }
 
+static unsigned int text_sum(const char *s, unsigned int sum)
+{
+    while (*s) {
+        sum = sum * 31 + (unsigned char)*s++;
+    }
+    return sum;
+}
+
+static int discard(void) { return sure("Discard it?", "No, go on writing", "Yes, discard it"); }
+
 static int write_text(char *s, const char *ok, int max, int kind)
 {
     static const char *const modes[] = { "Words", "abc", "ABC", "123" };
     Keyboard *k = kb_open(s, max, kind & TEXT_PLAIN, kind & TEXT_WORDS);
-    unsigned int since = 0;
+    unsigned int since = 0, sum = text_sum(s, 0);
     int result = -1;
     Writer *w;
 
@@ -1133,7 +1166,7 @@ static int write_text(char *s, const char *ok, int max, int kind)
         writer_shown(w, word);
         snprintf(t, sizeof t, "%s %d", w->mode == WRITE_SMALL && !w->plain && writer_starts(w) ? "Abc" : modes[w->mode], room - (int)strlen(word));
         all += w->keys[0] != 0;
-        frame(t, all && room >= 0 ? ok : "", all ? "Clear" : "Back");
+        frame(t, all && room >= 0 ? ok : "", "Back");
         strcpy(text, s);
         strlcat(text, word, sizeof text);
         n = (int)strlen(text);
@@ -1176,13 +1209,12 @@ static int write_text(char *s, const char *ok, int max, int kind)
         } else if ((key == NG_LSOFT || key == NG_OK) && all) {
             writer_key(w, WRITE_END);
             result = w->spelling || room < 0 ? -1 : 1;
-        } else if (all && (key == NG_RSOFT || key == NG_CLEAR)) {
+        } else if (key == NG_CLEAR) { /* never leaves, as it may be held for too long */
             writer_key(w, WRITE_CLEAR);
-            if (!s[0] && !w->keys[0] && key == NG_RSOFT && !n) { /* at the start, with text after it */
-                kb_cursor(k, all);
-            }
         } else if (is_back(key)) {
-            result = 0;
+            int lost = kind & TEXT_KEPT ? w->keys[0] || text_sum(k->tail, text_sum(s, 0)) != sum : all;
+
+            result = lost && !discard() ? -1 : 0;
         }
     }
     kb_cursor(k, max);
@@ -1460,7 +1492,7 @@ static void show_contact(int i)
             write_to(c.number);
             break;
         case 2:
-            if (!write_text(c.name, "Save", CONTACT_NAME, 0)) {
+            if (!write_text(c.name, "Save", CONTACT_NAME, TEXT_KEPT)) {
                 break;
             }
             contact_delete(i);
@@ -1470,7 +1502,9 @@ static void show_contact(int i)
             }
             break;
         case 3:
-            if (!ask_number(c.number, c.name, "Save", 0) || !is_number(c.number)) {
+            while (!(k = ask_number(c.number, c.name, "Save", 0)) && strcmp(c.number, contacts.c[i].number) && !discard()) {
+            }
+            if (!k || !is_number(c.number)) {
                 break;
             }
             contacts.c[i] = c;
@@ -2454,7 +2488,7 @@ static int sync_account(void)
 
     strlcpy(name, sync_.name, sizeof name);
     write_what = "Name of the Arena account";
-    while (write_text(name, "Next", SYNC_NAME, TEXT_PLAIN)) {
+    while (write_text(name, "Next", SYNC_NAME, TEXT_PLAIN | TEXT_KEPT)) {
         if (strchr(name, ':')) {
             message("Link", "A name with a colon does not work here.");
             continue;
@@ -3762,7 +3796,7 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
         if (note_box(notes->b)) { /* it has none so far */
             what[0] = 0;
         }
-        if (write_text(what, "Save", NAME - 1, TEXT_WORDS) && !(note_box(notes->b) ? note_insert(notes->b, notes->b, what) : note_change(notes->b, notes->b, what))) {
+        if (write_text(what, "Save", NAME - 1, TEXT_WORDS | TEXT_KEPT) && !(note_box(notes->b) ? note_insert(notes->b, notes->b, what) : note_change(notes->b, notes->b, what))) {
             message("Notes", "This list is full.");
         }
         break;
@@ -3773,7 +3807,7 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
         break;
     case 4:
         note_line(what, sizeof what, item);
-        if (write_text(what, "Save", NOTE_ITEM, TEXT_WORDS) && !note_change(notes->b, item, what)) {
+        if (write_text(what, "Save", NOTE_ITEM, TEXT_WORDS | TEXT_KEPT) && !note_change(notes->b, item, what)) {
             message("Notes", "This list is full.");
         }
         break;
@@ -3900,7 +3934,7 @@ static void note_page(Notes *notes, const char *file)
                 return;
             }
         } else if (is_ok(key)) {
-            if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS)) {
+            if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT)) {
                 note_save(notes, file);
             } else {
                 note_load(notes, file); /* as it was */
