@@ -478,6 +478,9 @@ static struct
     /* The network's: a thread that a game's library starts itself, in the process
      * for communication. On Symbian that one runs from the start. */
     { "SocketServer", "system/libs/c32exe.exe", 0 },
+    /* Its library starts it itself if it is not there, and then waits for a word
+     * from it that it never sends: it runs from the start on a phone, too */
+    { "BTServer", "system/programs/btserver.exe", 0 },
 };
 #define SOCKETS       2
 #define PHONE_SERVERS ((int)(sizeof phone_servers / sizeof phone_servers[0]))

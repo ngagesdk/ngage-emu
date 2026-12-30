@@ -633,6 +633,8 @@ in the version with the telephone and sound as well:
 | Civilization | menus, a new game, its map and first dialog |
 | Mile High Pinball | menus and a table |
 | High Seize | menus, and it can be left |
+| Splinter Cell: Chaos Theory | menus and its training mission |
+| The Roots: Gates of Chaos | up to its menu |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
 Skater seemed to stand still with its loading bar full (it needs one to three
@@ -708,6 +710,10 @@ What games count on [EMU, unless noted]:
   SharedDataServer if the active profile allows it, and ends the game when nobody
   has said so. On Symbian the phone's own programs copy these settings
   (`100058fa.ini`) to C: when a new phone starts; `first_profile()` writes them.
+- **The Bluetooth server.** Splinter Cell: Chaos Theory connects to `BTServer`.
+  Its library, `BTSrvClient.dll`, starts `BTServer.exe` if it does not find it, and
+  waits for a signal that this program never sends [ROM]; on a phone it runs from
+  the start. Here a program always finds it, and it starts with the first session.
 - **Requests of a closed session.** High Seize closes its connection to the
   SystemAgent with a request in it and then waits for that. The server answers when
   the session ends, and the kernel now passes this on; before, the game hung when

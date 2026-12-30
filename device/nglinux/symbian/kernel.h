@@ -1935,12 +1935,18 @@ static u32 call(u32 *r, u32 swi)
             return (u32)E_NOT_FOUND;
         }
         /* The server for serial ports is not there, but a program that does not
-         * find it starts it, and the C library ends if that fails */
+         * find it starts it, and the C library ends if that fails. The one for
+         * Bluetooth starts with the first session: see phone_servers. */
         static const u16 ports[] = { 'C', 'o', 'm', 'm', 'S', 'e', 'r', 'v', 'e', 'r' };
-        if (*place <= (u32)used && match(text_of(wild), length_of(wild), ports, 10, 1)) {
-            *place = (u32)used + 1;
-            write16((u32 *)r[0], ports, 10);
-            return 0;
+        static const u16 bluetooth[] = { 'B', 'T', 'S', 'e', 'r', 'v', 'e', 'r' };
+        for (i = 0; i < 2 && *place <= (u32)used; i++) {
+            const u16 *name = i ? bluetooth : ports;
+            int length = i ? 8 : 10;
+            if (match(text_of(wild), length_of(wild), name, length, 1)) {
+                *place = (u32)used + 1;
+                write16((u32 *)r[0], name, length);
+                return 0;
+            }
         }
         say("no server found for ");
         text16(text_of(wild), length_of(wild));
