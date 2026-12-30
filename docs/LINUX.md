@@ -629,6 +629,10 @@ in the version with the telephone and sound as well:
 | Tony Hawk's Pro Skater | menus and a level |
 | Glimmerati | menus and the race of its demo |
 | Habbo Islands | menus, saves its profile, its first mission starts |
+| SSX Out of Bounds | menus, a new profile, up to the start of a race |
+| Civilization | menus, a new game, its map and first dialog |
+| Mile High Pinball | menus and a table |
+| High Seize | menus, and it can be left |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
 Skater seemed to stand still with its loading bar full (it needs one to three
@@ -704,6 +708,10 @@ What games count on [EMU, unless noted]:
   SharedDataServer if the active profile allows it, and ends the game when nobody
   has said so. On Symbian the phone's own programs copy these settings
   (`100058fa.ini`) to C: when a new phone starts; `first_profile()` writes them.
+- **Requests of a closed session.** High Seize closes its connection to the
+  SystemAgent with a request in it and then waits for that. The server answers when
+  the session ends, and the kernel now passes this on; before, the game hung when
+  it was left. That Symbian does so follows from the game [HYP].
 - **Vibration.** The games' library for it, `VIBRACTRL.DLL`, does nothing on an
   N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
   from the ROM. `vibra.h` is that driver on both, and the library no longer finds

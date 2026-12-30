@@ -135,8 +135,7 @@ static void end_own_session(struct object *session)
         if (m->state == 1 && m->session == session) {
             m->state = 0;
         } else if (m->session == session) {
-            m->session = 0;
-            m->status = 0;
+            m->session = 0; /* its answer still comes: High Seize waits for that */
         }
     }
     if (its && session->owner->type == SERVER) {
