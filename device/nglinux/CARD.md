@@ -65,6 +65,9 @@ Messages are written with one press for each letter: left and right choose anoth
 suggestion, OK takes it, `#` changes a capital, or to letters and digits between words.
 Settings has the language, and a second one to mix with it.
 
+Contacts of another phone or a PC: copy them as a `.vcf` file to the memory card, outside
+of all folders, then choose Contacts, VCF files.
+
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
 a bridge, such as PhantomLink's app on an Android phone, and that to a server.

@@ -1,8 +1,9 @@
 /* Writing with the number keys in the Linux user interface (device/nglinux/ui/words.h), and
- * the alphabet of its text messages (gsm7.h). The words here are made up for this. */
+ * the alphabet of its text messages (gsm7.h) and contacts in files (vcard.h). The words here are made up for this. */
 #include "test.h"
 
 #include "../device/nglinux/ui/gsm7.h"
+#include "../device/nglinux/ui/vcard.h"
 #include "../device/nglinux/ui/words.h"
 
 #include <stdio.h>
@@ -196,6 +197,62 @@ static void test_romanian(void)
     }
 }
 
+static int cards(const char *file, VCard *all, int max)
+{
+    VCard v;
+    int n = 0;
+
+    memset(&v, 0, sizeof v);
+    for (; *file; file++) {
+        if (vc_char(&v, (unsigned char)*file) && n < max) {
+            all[n++] = v;
+        }
+    }
+    if (vc_char(&v, -1) && n < max) {
+        all[n++] = v;
+    }
+    return n;
+}
+
+static void test_vcard(void)
+{
+    static VCard v[4];
+    static char big[4000];
+    char t[VC_TEXT], name[VC_NAME];
+    int i;
+
+    /* 2.1 with a soft line end, as old phones write it; no line end after the last */
+    CHECK(cards("BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:M=C3=BC=\r\nller;J=C3=B6rg\r\n"
+                "TEL;CELL;PREF:+49 30/123-456\r\nTEL;WORK;VOICE:0301\r\nTEL;WORK;FAX:0302\r\nEMAIL:a@b.c\r\nEND:VCARD",
+                v, 4) == 1);
+    CHECK(!strcmp(v[0].name, "J\xF6rg M\xFCller") && v[0].n == 3 && !strcmp(v[0].tel[0].number, "+4930123456"));
+    vc_name_of(&v[0], 0, name);
+    CHECK(!strcmp(name, "J\xF6rg M\xFCller"));
+    vc_name_of(&v[0], 2, name);
+    CHECK(!strcmp(name, "J\xF6rg M\xFCller fax"));
+    /* 3.0: folded, a group, protected characters, FN before and after N; 4.0: a tel: address */
+    CHECK(cards("begin:vcard\nFN:Doe\\, Ja\n ne\nN:Doe;Jane;;;\nitem1.TEL;type=HOME:(030) 99\nEND:VCARD\n\n"
+                "BEGIN:VCARD\nN:Roe;Rick;;;\nFN:Rick R.\nTEL;TYPE=\"cell,voice\";VALUE=uri:tel:+1-555;ext=5\nEND:VCARD\n",
+                v, 4) == 2);
+    CHECK(!strcmp(v[0].name, "Doe, Jane") && v[0].n == 1 && !strcmp(v[0].tel[0].number, "03099") && !strcmp(v[0].tel[0].kind, "home"));
+    CHECK(!strcmp(v[1].name, "Rick R.") && !strcmp(v[1].tel[0].number, "+1555"));
+    /* a picture, which is longer than a line can be here, and a name that is too long */
+    strcpy(big, "BEGIN:VCARD\nPHOTO;ENCODING=b:");
+    memset(big + strlen(big), 'A', 3000);
+    strcat(big, "==\nFN:A name that has more characters than fit\nTEL:1p2\nTEL:x\nEND:VCARD\nEND:VCARD\n");
+    CHECK(cards(big, v, 4) == 1 && strlen(v[0].name) == VC_NAME - 1 && v[0].n == 1 && !strcmp(v[0].tel[0].number, "1"));
+    vc_name_of(&v[0], 0, name);
+    CHECK(strlen(name) == VC_NAME - 1);
+    /* what is written can be read, whatever is in the name */
+    for (i = 0; i < 3; i++) {
+        static const char *const names[] = { "Mum", "a;b\\=\xFC \x81\x0F", "\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97" };
+
+        vcard_text(t, names[i], "+49*1#");
+        CHECK(strlen(t) < sizeof t && cards(t, v, 4) == 1);
+        CHECK(!strcmp(v[0].name, names[i]) && v[0].n == 1 && !strcmp(v[0].tel[0].number, "+49*1#"));
+    }
+}
+
 static void test_words_mode(void)
 {
     char shown[WORD_MAX];
@@ -378,6 +435,7 @@ void test_words(void)
     test_word_file();
     test_two_languages();
     test_romanian();
+    test_vcard();
     test_words_mode();
     test_own_words();
     test_letters_mode();

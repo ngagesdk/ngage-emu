@@ -16,6 +16,7 @@
 #include "ring.h"
 #include "sync.h"
 #include "term.h"
+#include "vcard.h"
 #include <ctype.h>
 #include <linux/reboot.h>
 #include <sys/utsname.h>
@@ -36,7 +37,7 @@
 #define LINES  (AREA / LINE)
 #define CHARS  (NG_W / 6)
 
-#define ITEMS    201 /* 200 messages or contacts, and one to add another */
+#define ITEMS    202 /* 200 messages or contacts, and what is before them */
 #define NAME     40
 #define GAME     200 /* of a game's folder */
 #define TEXT_MAX 32768
@@ -1564,14 +1565,143 @@ static void show_contact(int i)
     }
 }
 
+/* Puts a card's numbers among the contacts; counts them in n: new ones, those that were
+ * there, and those without room. */
+static void contact_card(const VCard *v, int *n)
+{
+    int i, k;
+
+    for (i = 0; i < v->n; i++) {
+        Contact c;
+
+        vc_name_of(v, i, c.name);
+        strlcpy(c.number, v->tel[i].number, sizeof c.number);
+        if (!v->name[0]) {
+            strlcpy(c.name, c.number, sizeof c.name);
+        }
+        if (!is_number(v->tel[i].number)) {
+            continue;
+        }
+        for (k = 0; k < contacts.n && !(same_number(contacts.c[k].number, c.number) && !name_order(contacts.c[k].name, c.name)); k++) {
+        }
+        n[k < contacts.n ? 1 : contact_add(&c) < 0 ? 2
+                                                   : 0]++;
+    }
+}
+
+static void contacts_import(const char *path)
+{
+    static VCard v;
+    char b[512], t[160], more[40] = "";
+    int fd = open(path, O_RDONLY), n[3] = { 0, 0, 0 }, size, i;
+
+    memset(&v, 0, sizeof v);
+    while (fd >= 0 && (size = (int)read(fd, b, sizeof b)) > 0) {
+        for (i = 0; i < size; i++) {
+            if (vc_char(&v, (unsigned char)b[i])) {
+                contact_card(&v, n);
+            }
+        }
+    }
+    if (vc_char(&v, -1)) {
+        contact_card(&v, n);
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    if (n[0] && contacts_save()) {
+        not_kept();
+        return;
+    }
+    if (n[2]) {
+        snprintf(more, sizeof more, " There is no room for %d.", n[2]);
+    }
+    snprintf(t, sizeof t, n[0] + n[1] + n[2] ? "%d added. %d were there already.%s" : "There is no telephone number in this file.", n[0], n[1], more);
+    message("Contacts", t);
+}
+
+#define CONTACTS_VCF "/card/contacts.vcf"
+
+static void contacts_export(void)
+{
+    static Store s;
+    char t[VC_TEXT];
+    int i;
+
+    if (!access(CONTACTS_VCF, F_OK) && !sure("Replace file?", "No, keep it", "Yes, replace it")) {
+        return;
+    }
+    if (store_begin(&s)) {
+        message("Contacts", "The memory card cannot be written.");
+        return;
+    }
+    for (i = 0; i < contacts.n; i++) {
+        vcard_text(t, contacts.c[i].name, contacts.c[i].number);
+        store_text(&s, t);
+    }
+    if (store_end(&s, CONTACTS_VCF, NULL)) {
+        message("Contacts", "The memory card is full, or cannot be written.");
+        return;
+    }
+    snprintf(t, sizeof t, "%d contacts are in contacts.vcf now, on the memory card outside of all folders.", contacts.n);
+    message("Contacts", t);
+}
+
+static int is_vcf(const char *name)
+{
+    int n = (int)strlen(name);
+
+    return n > 4 && name[n - 4] == '.' && tolower((unsigned char)name[n - 3]) == 'v' && tolower((unsigned char)name[n - 2]) == 'c' && tolower((unsigned char)name[n - 1]) == 'f';
+}
+
+/* Import and export: the files are where they are easy to find from a PC */
+static void contacts_files(void)
+{
+    static List l;
+    DIR *d;
+    struct dirent e, *p;
+    int at = 0, i;
+
+    for (;;) {
+        l.n = 0;
+        list_add(&l, "Save as contacts.vcf");
+        d = opendir("/card");
+        while (d && !readdir_r(d, &e, &p) && p) {
+            if (is_vcf(e.d_name) && strlen(e.d_name) < NAME) {
+                list_add(&l, e.d_name);
+            }
+        }
+        if (d) {
+            closedir(d);
+        }
+        if (l.n == 1) {
+            list_add(&l, "(no .vcf file to add)");
+        }
+        i = list_run("Contacts", &l, &at, "Choose", 0);
+        if (i < 0) {
+            return;
+        } else if (!i) {
+            contacts_export();
+        } else if (is_vcf(l.name[i])) {
+            char path[8 + NAME];
+
+            snprintf(path, sizeof path, "/card/%s", l.name[i]);
+            if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
+                contacts_import(path);
+            }
+        }
+    }
+}
+
 static void contact_list(void)
 {
     static List l;
-    int at = contacts.n ? 1 : 0, i;
+    int at = contacts.n ? 2 : 0, i;
 
     for (;;) {
         l.n = 0;
         list_add(&l, "Add a contact");
+        list_add(&l, "VCF files");
         for (i = 0; i < contacts.n; i++) {
             list_add(&l, contacts.c[i].name);
         }
@@ -1579,17 +1709,19 @@ static void contact_list(void)
         i = list_run_clear("Contacts", &l, &at, "Open", 0);
         list_calls = 0;
         if (i == -5) {
-            if (at) {
-                call_number(contacts.c[at - 1].number);
+            if (at > 1) {
+                call_number(contacts.c[at - 2].number);
             }
         } else if (i == -3) {
-            if (at) {
-                contact_ask_delete(at - 1);
+            if (at > 1) {
+                contact_ask_delete(at - 2);
             }
         } else if (i < 0) {
             return;
+        } else if (i > 1) {
+            show_contact(i - 2);
         } else if (i) {
-            show_contact(i - 1);
+            contacts_files();
         } else {
             Contact c = { "", "" };
 
@@ -2172,6 +2304,10 @@ static void files(void)
             run_with(l.name[i], path, NULL);
         } else if (S_ISREG(st.st_mode) && is_picture(path)) {
             picture_view(path, l.name[i], 0);
+        } else if (S_ISREG(st.st_mode) && is_vcf(path)) {
+            if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
+                contacts_import(path);
+            }
         } else if (S_ISREG(st.st_mode)) {
             if (read_file(path, text, sizeof text) < 0) {
                 strlcpy(text, "This file cannot be read.", sizeof text);

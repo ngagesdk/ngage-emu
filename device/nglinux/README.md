@@ -289,7 +289,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `apps/` | programs that are part of the system, if any |
 
@@ -328,7 +328,12 @@ the font does not have show as the nearest letter or `?`.
 
 Contacts show with their names in calls and messages, also if one of the two
 numbers has the country's code and the other a 0. Up or down chooses one where
-a number is asked for, and `*` in a message adds its sender.
+a number is asked for, and `*` in a message adds its sender. VCF files in Contacts adds
+the contacts of a `.vcf` file that lies on the memory card outside of all folders (Files
+does that for one in any folder), and saves all in `contacts.vcf` there. A contact with
+several numbers becomes one for each, with "work" and so on after its name; pictures,
+addresses and the like are left out. `ui/vcard.h` reads vCard 2.1, 3.0 and 4.0, checked
+by `tests/test_words.c`.
 
 The Send key calls the chosen contact at once. On the home screen, or on the Phone
 tile while no number is typed, it opens the list of the last calls (`<` came in, `>`
