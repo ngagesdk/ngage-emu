@@ -993,6 +993,14 @@ static int relative(int p) { return !p ? -30 : p > NORMAL + 30 || p < NORMAL - 3
 
 static u32 memory_free(u32 most);
 
+/* A game may take all it could ever need at once and use little: of Mile High
+ * Pinball's heap of 6768 KB 4 MB are not touched in its menu. Such a piece stays
+ * empty, as Linux gives the memory only once it is written. So it may also be
+ * larger than what is free, by SPARE: Habbo Islands wants 7000 KB and Crash Nitro
+ * Kart 6704 KB, a phone had 50 to 120 KB less, and they ended [DEV]. */
+#define LARGE_PIECE 0x100000
+#define SPARE       0x100000
+
 /* Linux gives memory away before it is there, and ends the program when it is not.
  * Symbian says no. So this looks what is free, for small pieces not each time. */
 static int memory_there(u32 size)
@@ -1001,18 +1009,13 @@ static int memory_there(u32 size)
     if (size >= 0x10000 || left < size + 0x40000) {
         left = memory_free(0x1000000);
     }
-    if (left < size) {
+    if (left + (size >= LARGE_PIECE ? SPARE : 0) < size) {
         say("no memory for %u KB, %u KB are free\n", size >> 10, left >> 10);
         return 0;
     }
-    left -= size;
+    left -= left < size ? left : size;
     return 1;
 }
-
-/* A game may take all it could ever need at once and use little: of Mile High
- * Pinball's heap of 6768 KB 4 MB are not touched in its menu. Such a piece stays
- * empty, as Linux gives the memory only once it is written. */
-#define LARGE_PIECE 0x100000
 
 static int adjust(struct object *c, u32 size)
 {

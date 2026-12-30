@@ -965,6 +965,18 @@ static const void *net_no_long_text(void)
     return cell + 1;
 }
 static int net_no_number(u32 *item, u32 member, u32 *number) { return (void)item, (void)member, *number = 0, 0; }
+/* CApSelect, a list of them, and CApUtils: Habbo Islands looks through it */
+static int net_one(void) { return 1; }
+static int net_none(void) { return 0; }
+static const void *net_list_name(void)
+{
+    static const struct
+    {
+        u32 length; /* a TBufC */
+        u16 text[11];
+    } name = { 11, { 'P', 'h', 'a', 'n', 't', 'o', 'm', 'L', 'i', 'n', 'k' } };
+    return &name;
+}
 
 /* What stands for a function of a library that a game uses, 0: its own */
 static u32 network_function(u32 library, u32 uid, u32 ordinal)
@@ -1028,6 +1040,13 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
         { 0x10008d3a, 70, (void *)net_no_text },
         { 0x10008d3a, 72, (void *)net_no_number },
         { 0x10008d3a, 120, (void *)net_yes }, /* has read it */
+        { 0x10008d3a, 33, (void *)net_one },  /* the number of its settings for the Internet */
+        { 0x10008d3a, 48, (void *)net_none }, /* the list: the next one */
+        { 0x10008d3a, 50, (void *)net_one },  /* the first one */
+        { 0x10008d3a, 53, (void *)net_list_name },
+        { 0x10008d3a, 60, (void *)net_new_on_stack },
+        { 0x10008d3a, 61, (void *)net_new_on_stack },
+        { 0x10008d3a, 91, (void *)net_one }, /* its number */
     };
     u32 i;
     u8 address[6], channel;

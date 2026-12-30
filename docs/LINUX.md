@@ -628,11 +628,12 @@ in the version with the telephone and sound as well:
 | Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
 | Tony Hawk's Pro Skater | menus and a level |
 | Glimmerati | menus and the race of its demo |
-| Habbo Islands | menus, saves its profile, its first mission starts |
+| Habbo Islands | menus, saves its profile, its first mission starts; its menu with a bridge chosen [DEV] |
 | SSX Out of Bounds | menus, a new profile, up to the start of a race |
 | Civilization | menus, a new game, its map and first dialog |
 | Mile High Pinball | menus and a table |
 | High Seize | menus, and it can be left |
+| Crash Nitro Kart | its main menu [DEV] |
 | Splinter Cell: Chaos Theory | menus and its training mission |
 | The Roots: Gates of Chaos | up to its menu |
 | The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
@@ -716,7 +717,11 @@ What games count on [EMU, unless noted]:
   most free memory on Symbian has it, so all of it was gone; on a phone with the
   telephone the game closed at its title, with 40 KB left. Pieces of 1 MB and more
   stay empty now, and 3.7 to 6.8 MB are left [DEV]. If a game does write to all of
-  it later and there is not enough, Linux ends it.
+  it later and there is not enough, Linux ends it. Habbo Islands wants 7000 KB in
+  one piece and had 6952, Crash Nitro Kart 6704 KB and had 6580: both ended at
+  once, without a word about memory. Habbo Islands then uses 2.3 MB of it and Crash
+  Nitro Kart, with its menu, 5.5 MB. So such a piece may be up to 1 MB larger than
+  what is free [DEV].
 - **The Bluetooth server.** Splinter Cell: Chaos Theory connects to `BTServer`.
   Its library, `BTSrvClient.dll`, starts `BTServer.exe` if it does not find it, and
   waits for a signal that this program never sends [ROM]; on a phone it runs from
@@ -778,6 +783,10 @@ What games count on [EMU, unless noted]:
   the server counts messages there. With a server that sends the part's number it goes
   on to the battle's lobby. Tony Hawk's Pro Skater runs out of memory when its own
   N-Gage Arena starts. Not tried: a battle, other games, a phone.
+  What stands for the access points has to cover all that a game asks them:
+  Habbo Islands goes through the list of them (`CApSelect`), and the ROM's own list
+  got the stand-in for the settings as its database. The game ended with "DBMS" 2,
+  only with a bridge chosen, so never in the emulator [DEV].
 
 - **Pocket Kingdom's save.** Link compares it with the one at PhantomLink's server,
   which PhantomKingdom uses too, and copies the newer one (`ui/sync.h`). The game's `save.dat`
