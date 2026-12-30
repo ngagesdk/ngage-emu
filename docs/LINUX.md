@@ -304,6 +304,13 @@ writes the channel's number as one byte, then the message (media, receiver,
 sender, resource, 16-bit length, receiver's and sender's object, contents), and
 reads messages in the same form. The number alone opens a channel.
 
+Behind each channel ENOS has a ring for 125 messages (`ENOS_PROXY`), and it stops
+the phone when the next one is still full [ROM]. So a channel that ENOS uses must
+be read, also when nobody wants to know: 9, Symbian's SystemAgent, had 22 messages
+40 s after the start [EMU], and five times in a night a phone stopped after
+one to two and a half hours with "Sys_agent_proxy.c LINE: 550" [DEV]. The kernel
+reads 9, 13 (self tests) and 22 (the audio DSP) itself and throws them away.
+
 The radio goes on with resource 0x15 on channel 10, as Symbian sends it:
 
 ```

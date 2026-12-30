@@ -27,6 +27,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/unaligned.h>
+#include <linux/workqueue.h>
 
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
@@ -65,8 +66,22 @@
 #define MAX_SEND    520
 #define MAX_PACKETS 2  /* it says 4, but with 4 on their way it fell silent */
 
+/*
+ * The module can fall silent for good. So the driver looks at it now and then,
+ * and soon after it sent something, before Linux gives up on a command. If
+ * nothing came for a while it asks something, sooner while a packet waits.
+ * Without an answer Linux calls bt_reset().
+ */
+#define LOOK  (4 * HZ)
+#define SOON  (HZ / 2)
+#define QUIET (60 * HZ)
+#define STUCK (8 * HZ)
+
 struct bt {
 	struct hci_dev *hdev;
+	struct delayed_work watch;
+	unsigned long heard; /* when something came last */
+	bool busy;      /* the interrupt's thread is to run */
 	void __iomem *enables, *pending;
 	struct completion awake;
 	struct sk_buff_head queue;
@@ -156,6 +171,7 @@ static void bt_message(struct bt *b)
 			b->message[i + 1] = v;
 		}
 	}
+	b->heard = jiffies;
 	if (n > MAX_MESSAGE) {
 		b->hdev->stat.err_rx++;
 		return;
@@ -188,13 +204,12 @@ static void bt_message(struct bt *b)
 	}
 }
 
-static irqreturn_t bt_thread(int irq, void *data)
+/* With the lock */
+static void bt_events(struct bt *b)
 {
-	struct bt *b = data;
 	int tries;
 	u16 status;
 
-	mutex_lock(&b->lock);
 	for (tries = 0; tries < 50; tries++) {
 		writew(EVENT, b->pending);
 		status = ngage_bus_read(R_STATUS);
@@ -223,6 +238,15 @@ static irqreturn_t bt_thread(int irq, void *data)
 			break;
 		}
 	}
+}
+
+static irqreturn_t bt_thread(int irq, void *data)
+{
+	struct bt *b = data;
+
+	mutex_lock(&b->lock);
+	bt_events(b);
+	b->busy = false;
 	mutex_unlock(&b->lock);
 	writew(EVENT, b->enables + G_ENABLE);
 	return IRQ_HANDLED;
@@ -235,7 +259,44 @@ static irqreturn_t bt_irq(int irq, void *data)
 	if (!(readw(b->pending) & EVENT))
 		return IRQ_NONE;
 	writew(EVENT, b->enables + G_DISABLE);
+	b->busy = true;
 	return IRQ_WAKE_THREAD;
+}
+
+static void bt_watch(struct work_struct *w)
+{
+	struct bt *b = container_of(to_delayed_work(w), struct bt, watch);
+	bool ask = false, on;
+
+	mutex_lock(&b->lock);
+	on = b->ready;
+	if (on && !b->busy) {
+		bt_look(b);
+		if (b->seen) {
+			bt_dev_warn(b->hdev, "no interrupt for %02x", b->seen);
+			bt_events(b);
+		}
+		ask = time_after(jiffies, b->heard + (b->sending ? STUCK : QUIET));
+		if (ask)
+			b->heard = jiffies;
+	}
+	mutex_unlock(&b->lock);
+	if (ask) /* anything that has an answer */
+		hci_send_cmd(b->hdev, HCI_OP_READ_BD_ADDR, 0, NULL);
+	if (on)
+		mod_delayed_work(system_wq, &b->watch, ask ? SOON : LOOK);
+}
+
+/* Linux had no answer to a command. */
+static void bt_reset(struct hci_dev *hdev)
+{
+	struct bt *b = hci_get_drvdata(hdev);
+
+	if (test_bit(HCI_INIT, &hdev->flags))
+		return; /* has its own end */
+	bt_dev_err(hdev, "the module is silent: status %02x, reason %x, %s", ngage_bus_read(R_STATUS),
+	           ngage_bus_read(R_REASON), b->sending ? "a packet waits" : "nothing waits");
+	hci_reset_dev(hdev);
 }
 
 static int bt_open(struct hci_dev *hdev)
@@ -251,8 +312,11 @@ static int bt_open(struct hci_dev *hdev)
 	writew(EVENT, b->pending);
 	writew(EVENT, b->enables + G_ENABLE);
 	ngage_bus_write(R_STATUS, 1);
-	if (wait_for_completion_timeout(&b->awake, 3 * HZ))
+	if (wait_for_completion_timeout(&b->awake, 3 * HZ)) {
+		b->heard = jiffies;
+		schedule_delayed_work(&b->watch, LOOK);
 		return 0;
+	}
 	bt_dev_err(hdev, "the module does not start, status %04x", ngage_bus_read(R_STATUS));
 	writew(EVENT, b->enables + G_DISABLE);
 	ngage_bus_write(R_STATUS, 0);
@@ -279,6 +343,7 @@ static int bt_close(struct hci_dev *hdev)
 	kfree_skb(b->sending);
 	b->sending = NULL;
 	mutex_unlock(&b->lock);
+	cancel_delayed_work_sync(&b->watch);
 	return 0;
 }
 
@@ -295,6 +360,8 @@ static int bt_send(struct hci_dev *hdev, struct sk_buff *skb)
 	skb_queue_tail(&b->queue, skb);
 	mutex_lock(&b->lock);
 	bt_next(b);
+	if (b->ready)
+		mod_delayed_work(system_wq, &b->watch, SOON);
 	mutex_unlock(&b->lock);
 	return 0;
 }
@@ -326,6 +393,7 @@ static int bt_probe(struct platform_device *pdev)
 	init_completion(&b->awake);
 	skb_queue_head_init(&b->queue);
 	mutex_init(&b->lock);
+	INIT_DELAYED_WORK(&b->watch, bt_watch);
 
 	hdev = hci_alloc_dev();
 	if (!hdev)
@@ -338,6 +406,7 @@ static int bt_probe(struct platform_device *pdev)
 	hdev->close = bt_close;
 	hdev->flush = bt_flush;
 	hdev->send = bt_send;
+	hdev->reset = bt_reset;
 	/* It is reset when opened; Symbian sends no HCI reset after that. */
 	hci_set_quirk(hdev, HCI_QUIRK_RESET_ON_CLOSE);
 

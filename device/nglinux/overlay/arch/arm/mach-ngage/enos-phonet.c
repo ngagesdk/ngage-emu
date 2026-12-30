@@ -38,6 +38,13 @@
 #define LONGEST      1024
 #define WAITING      256 /* messages, then the oldest go */
 
+/*
+ * Nobody here wants what these say, but ENOS has room for 125 messages of each
+ * and stops the phone when one more comes: Symbian's SystemAgent (9), which
+ * hears of the battery and the network, the self tests (13) and the audio DSP (22).
+ */
+static const u8 unwanted[] = { 9, 13, 22 };
+
 struct handle {
 	u8 channel;
 	void *vtable;
@@ -138,7 +145,7 @@ void enos_complete(struct client *client, u32 what, int error)
 		enos_sound_message(c->data, c->got);
 	} else if (error) {
 		pr_warn("phonet: channel %u: error %d\n", c->number, error);
-	} else {
+	} else if (!memchr(unwanted, c->number, sizeof(unwanted))) {
 		if (c->number == ENOS_AUDIO)
 			enos_sound_path(c->data, c->got);
 		m = kmalloc(sizeof(*m) + 1 + c->got, GFP_KERNEL);
@@ -271,5 +278,9 @@ static struct miscdevice phonet_dev = {
 
 int __init enos_phonet_init(void)
 {
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(unwanted); i++)
+		enos_send(unwanted[i], NULL, 0);
 	return misc_register(&phonet_dev);
 }

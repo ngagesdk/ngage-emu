@@ -103,6 +103,7 @@ enum
     PIN_REPLY = 0x16,
     EV_DONE = 1,
     EV_STATUS = 2,
+    EV_SETTINGS = 6,
     EV_NEW_KEY = 9,
     EV_PIN = 0x0E
 };
@@ -113,7 +114,9 @@ typedef struct Key
 } Key;
 
 static int mgmt = -1;
-static int usable; /* the module is on, and paired computers can connect */
+static int usable;    /* the module is on, and paired computers can connect */
+static u32 off_since; /* the kernel restarts a silent module, which can fail; 0: it is on */
+#define OFF_MS 10000
 static Key keys[MAX_KEYS];
 static int key_n;
 static unsigned int pair_end; /* 0: not pairing */
@@ -296,6 +299,8 @@ static void mgmt_event(void)
         } else {
             mgmt_send(PIN_REPLY + 1, r, 7);
         }
+    } else if (event == EV_SETTINGS && n >= 6 + 4) {
+        off_since = d[0] & 1 ? 0 : ng_ms() | 1;
     } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9 && !d[2]) {
         if ((d[0] | d[1] << 8) == SET_POWERED) {
             usable = 1;
@@ -1112,6 +1117,10 @@ int main(void)
         }
         if (p[5].revents) {
             bridge_ready(p[5].revents);
+        }
+        if (usable && off_since && ng_ms() - off_since >= OFF_MS) {
+            off_since = ng_ms() | 1;
+            mgmt_set(SET_POWERED, 1);
         }
         if (usable) {
             bridge_look();
