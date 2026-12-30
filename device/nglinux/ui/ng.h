@@ -203,7 +203,7 @@ static int ng_repeats(int key) /* while held; a digit of a PIN had better not */
 static __attribute__((unused)) int ng_key(int ms)
 {
     struct pollfd p = { ng_keys, POLLIN, 0 };
-    static unsigned int menu; /* when it was pressed, or 0 */
+    static unsigned int menu; /* when it was pressed, or 0; by the events' own time, as a game can delay the reading */
     NgEvent e;
 
     while (poll(&p, 1, ms) > 0) {
@@ -211,12 +211,14 @@ static __attribute__((unused)) int ng_key(int ms)
             return 0;
         }
         if (e.type == EV_KEY && e.code == KEY_MENU) {
-            if (e.value == 2 && menu && ng_ms() - menu >= NG_HOLD) {
+            unsigned int time = e.sec * 1000u + e.usec / 1000u;
+
+            if (e.value == 2 && menu && time - menu >= NG_HOLD) {
                 menu = 0;
                 return NG_TASKS;
             }
-            menu = e.value == 1 ? ng_ms() | 1 : e.value ? menu
-                                                        : 0;
+            menu = e.value == 1 ? time | 1 : e.value ? menu
+                                                     : 0;
         } else if (e.type == EV_KEY && (e.value == 1 || (e.value && ng_repeats(e.code)))) {
             return e.code;
         }
