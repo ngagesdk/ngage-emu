@@ -528,6 +528,19 @@ static int sure(const char *title, const char *no, const char *yes)
     return r;
 }
 
+static int sure_delete(const char *title) { return sure(title, "No, keep it", "Yes, delete it"); }
+
+/* As list_run, but C asks for what is chosen to be deleted: -3 */
+static int list_run_clear(const char *title, const List *l, int *at, const char *ok, int ms)
+{
+    int r;
+
+    clear_ends = 1;
+    r = list_run(title, l, at, ok, ms);
+    clear_ends = 0;
+    return r;
+}
+
 /* --- text viewer --- */
 
 static char text[TEXT_MAX];
@@ -1339,6 +1352,19 @@ static void new_message(const char *to)
     ui_key(1500);
 }
 
+/* m is a copy: another message may have come in and moved them. */
+static void message_delete(const Sms *m)
+{
+    int i;
+
+    for (i = 0; i < sms.n && memcmp(&m->number, &sms.box[i].number, sizeof *m - 2); i++) {
+    }
+    if (i < sms.n) {
+        sms_delete(i);
+        sms_save();
+    }
+}
+
 /* One message. It is copied: another may come in and move them. */
 static void show_message(int i)
 {
@@ -1368,12 +1394,7 @@ static void show_message(int i)
         ng_show();
         key = ui_key(-1);
         if (is_ok(key) && asked) {
-            for (i = 0; i < sms.n && memcmp(&m.number, &sms.box[i].number, sizeof m - 2); i++) {
-            }
-            if (i < sms.n) {
-                sms_delete(i);
-                sms_save();
-            }
+            message_delete(&m);
             return;
         } else if (is_ok(key)) {
             new_message(m.number);
@@ -1423,12 +1444,18 @@ static void messages(void)
             }
             list_add(&l, t);
         }
-        i = list_run("Messages", &l, &at, "Open", 1000);
+        i = list_run_clear("Messages", &l, &at, "Open", 1000);
         if (at && sms.n > n) {
             at += sms.n - n; /* stay on the same one */
         }
         if (i == -1) {
             return;
+        } else if (i == -3 && at) {
+            Sms m = sms.box[at - 1];
+
+            if (sure_delete("Delete message?")) {
+                message_delete(&m);
+            }
         } else if (!i) {
             new_message("");
         } else if (i > 0) {
@@ -1464,6 +1491,19 @@ static void write_to(const char *number)
     }
 }
 
+/* 1 if it is gone */
+static int contact_ask_delete(int i)
+{
+    if (!sure_delete("Delete contact?")) {
+        return 0;
+    }
+    contact_delete(i);
+    if (contacts_save()) {
+        not_kept();
+    }
+    return 1;
+}
+
 static void show_contact(int i)
 {
     static List l;
@@ -1481,7 +1521,7 @@ static void show_contact(int i)
         list_add(&l, "Change the number");
         list_add(&l, "Delete");
         list_calls = 1;
-        k = list_run(c.name, &l, &at, "Choose", 0);
+        k = list_run_clear(c.name, &l, &at, "Choose", 0);
         list_calls = 0;
         switch (k) {
         case -5:
@@ -1512,19 +1552,11 @@ static void show_contact(int i)
                 not_kept();
             }
             break;
+        case -3:
         case 4:
-            l.n = 0;
-            list_add(&l, "No, keep it");
-            list_add(&l, "Yes, delete it");
-            at = 0;
-            if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
-                contact_delete(i);
-                if (contacts_save()) {
-                    not_kept();
-                }
+            if (contact_ask_delete(i)) {
                 return;
             }
-            at = 4;
             break;
         default:
             return;
@@ -1544,11 +1576,15 @@ static void contact_list(void)
             list_add(&l, contacts.c[i].name);
         }
         list_calls = 1;
-        i = list_run("Contacts", &l, &at, "Open", 0);
+        i = list_run_clear("Contacts", &l, &at, "Open", 0);
         list_calls = 0;
         if (i == -5) {
             if (at) {
                 call_number(contacts.c[at - 1].number);
+            }
+        } else if (i == -3) {
+            if (at) {
+                contact_ask_delete(at - 1);
             }
         } else if (i < 0) {
             return;
@@ -1564,12 +1600,38 @@ static void contact_list(void)
 
 /* --- the last calls --- */
 
+/* c is a copy, as another call may have come in. 1 if it is gone. */
+static int call_ask_delete(const Call *c)
+{
+    int i;
+
+    if (!sure_delete("Delete call?")) {
+        return 0;
+    }
+    for (i = 0; i < calls.n && (c->kind != calls.c[i].kind || strcmp(c->time, calls.c[i].time) || strcmp(c->number, calls.c[i].number)); i++) {
+    }
+    if (i < calls.n) {
+        memmove(calls.c + i, calls.c + i + 1, (size_t)(--calls.n - i) * sizeof calls.c[0]);
+        calls_save();
+    }
+    return 1;
+}
+
 /* What can be done with the one at i; 1 if the list is empty now. */
 static int show_call(int i)
 {
+    enum
+    {
+        CALL,
+        WRITE,
+        ADD,
+        DELETE,
+        DELETE_ALL,
+        NOTHING
+    } what[NOTHING + 1];
     static List l;
     Call c = calls.c[i];
-    int at = 0, k, known = contact_name(c.number) != NULL, some = c.number[0] != 0;
+    int at = 0, k, some = c.number[0] != 0;
     char t[NAME], title[NAME];
 
     snprintf(title, sizeof title, "%s", c.kind == CALL_IN ? "Came in" : c.kind == CALL_OUT ? "Went out"
@@ -1578,41 +1640,61 @@ static int show_call(int i)
         l.n = 0;
         if (some) {
             snprintf(t, sizeof t, "Call %s", c.number);
+            what[l.n] = CALL;
             list_add(&l, t);
+            what[l.n] = WRITE;
             list_add(&l, "Write a message");
+            if (!contact_name(c.number)) {
+                what[l.n] = ADD;
+                list_add(&l, "Add to contacts");
+            }
         }
-        if (some && !known) {
-            list_add(&l, "Add to contacts");
-        }
+        what[l.n] = DELETE;
+        list_add(&l, "Delete this call");
+        what[l.n] = DELETE_ALL;
         list_add(&l, "Delete all calls");
         if (c.time[0]) {
             snprintf(t, sizeof t, "(%s)", c.time);
+            what[l.n] = NOTHING;
             list_add(&l, t);
         }
         list_calls = some;
-        k = list_run(title, &l, &at, "Choose", 0);
+        k = list_run_clear(title, &l, &at, "Choose", 0);
         list_calls = 0;
         if (k == -1) {
             return 0;
         }
-        k += k >= 0 && !some ? 3 : k > 1 && known ? 1
-                                                  : 0;
-        if (k == -5 || !k) {
+        switch (k == -5 ? CALL : k == -3 ? DELETE
+                                         : what[k]) {
+        case CALL:
             call_number(c.number);
             return 0; /* it is the first in the list now */
-        } else if (k == 1) {
+        case WRITE:
             write_to(c.number);
-        } else if (k == 2) {
+            break;
+        case ADD:
+        {
             Contact new = { "", "" };
 
             strlcpy(new.number, c.number, sizeof new.number);
             new_contact(&new);
-            known = contact_name(c.number) != NULL;
             at = 0;
-        } else if (k == 3) {
-            calls.n = 0;
-            calls_save();
-            return 1;
+            break;
+        }
+        case DELETE:
+            if (call_ask_delete(&c)) {
+                return !calls.n;
+            }
+            break;
+        case DELETE_ALL:
+            if (sure("Delete all?", "No, keep them", "Yes, delete them")) {
+                calls.n = 0;
+                calls_save();
+                return 1;
+            }
+            break;
+        default:
+            break;
         }
     }
 }
@@ -1632,13 +1714,17 @@ static void call_list(void)
             list_add(&l, t);
         }
         list_calls = 1;
-        i = list_run("Calls", &l, &at, "Open", 1000);
+        i = list_run_clear("Calls", &l, &at, "Open", 1000);
         list_calls = 0;
         if (i == -1 || (i >= 0 && show_call(i))) {
             return;
         } else if (i == -5 && calls.c[at].number[0]) {
             call_number(calls.c[at].number);
             at = 0;
+        } else if (i == -3 && at < calls.n) {
+            Call c = calls.c[at + (calls.n > n ? calls.n - n : 0)];
+
+            call_ask_delete(&c);
         } else if (calls.n > n) {
             at = 0;
         }
@@ -1730,13 +1816,7 @@ static int files_delete(int unused)
 /* Deletes the file or folder at path, if that is meant. */
 static void files_ask_delete(const char *path)
 {
-    static List l;
-    int at = 0;
-
-    l.n = 0;
-    list_add(&l, "No, keep it");
-    list_add(&l, "Yes, delete it");
-    if (list_run("Delete?", &l, &at, "Choose", 0) == 1) {
+    if (sure_delete(strrchr(path, '/') + 1)) {
         strlcpy(fl.from, path, sizeof fl.from);
         files_do("Delete", files_delete, 0);
     }
@@ -2283,17 +2363,17 @@ static void processes(void)
                 list_add(&l, s);
             }
         }
-        i = list_run("Processes", &l, &at, "End", 2000);
+        i = list_run_clear("Processes", &l, &at, "End", 2000);
         if (i == -1) {
             no_tasks--;
             return;
         }
-        if (i >= 0) {
-            int pid = atoi(l.name[i]);
+        if ((i >= 0 || i == -3) && at < l.n) { /* C, too */
+            int pid = atoi(l.name[at]);
 
             if (pid == 1 || pid == getpid()) {
                 message("Processes", "The system needs this one.");
-            } else {
+            } else if (sure(l.name[at], "No, let it run", "Yes, end it")) {
                 kill(pid, SIGKILL);
             }
         }
@@ -3740,13 +3820,7 @@ static void notes_look(Notes *notes)
 /* 1 if it is gone */
 static int note_delete(const char *file, const char *title)
 {
-    static List l;
-    int at = 0;
-
-    l.n = 0;
-    list_add(&l, "No, keep it");
-    list_add(&l, "Yes, delete it");
-    if (list_run(title, &l, &at, "Choose", 0) != 1 || store_writable(1)) {
+    if (!sure_delete(title) || store_writable(1)) {
         return 0;
     }
     unlink(note_path(file));
@@ -3801,7 +3875,7 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
         }
         break;
     case 2:
-        return note_delete(file, "Delete the list?");
+        return note_delete(file, "Delete list?");
     case 3:
         note_remove_done(notes->b);
         break;
@@ -3889,6 +3963,10 @@ static void list_page(Notes *notes, const char *file)
             }
         } else if (is_ok(key) && n) {
             note_toggle(note_item(notes->b, at));
+        } else if (key == NG_CLEAR) {
+            if (note_delete(file, "Delete list?")) {
+                return;
+            }
         } else if (is_back(key) || (!key && now)) { /* also when nothing was pressed for some time */
             if (now) {
                 note_save(notes, file);
@@ -3929,8 +4007,8 @@ static void note_page(Notes *notes, const char *file)
             top -= key == KEY_UP ? 1 : LINES - 1;
         } else if (key == KEY_DOWN || key == KEY_RIGHT) {
             top += key == KEY_DOWN ? 1 : LINES - 1;
-        } else if (key == NG_LSOFT) {
-            if (note_delete(file, "Delete the note?")) {
+        } else if (key == NG_LSOFT || key == NG_CLEAR) {
+            if (note_delete(file, "Delete note?")) {
                 return;
             }
         } else if (is_ok(key)) {
@@ -3968,7 +4046,13 @@ static void notes_app(void)
         for (i = 0; i < notes->n; i++) {
             list_add(&notes->l, notes->f[i].title);
         }
-        i = list_run("Notes", &notes->l, &notes->at, "Open", 0);
+        i = list_run_clear("Notes", &notes->l, &notes->at, "Open", 0);
+        if (i == -3) {
+            if (notes->at >= 2) {
+                note_delete(notes->f[notes->at - 2].file, notes->f[notes->at - 2].title);
+            }
+            continue;
+        }
         if (i < 0) {
             break;
         }

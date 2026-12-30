@@ -60,8 +60,9 @@ Symbian, and rename `image.old` back.
 
 ## The user interface
 
-The rocker moves, select or 5 opens, the right softkey goes back, and so does C where
-there is nothing to delete. While something is written C only deletes characters, and
+The rocker moves, select or 5 opens, the right softkey goes back. C asks
+whether to delete what is chosen or open: a message, a contact, a call, a note, a file
+or folder on the memory card, or whether to end a process; elsewhere it goes back. While something is written C only deletes characters, and
 the right softkey asks before a text that is not kept is lost. In lists
 the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
 Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
@@ -71,8 +72,7 @@ each game with what the game's own card had. Some commercial games run.
 Apps has Calc, Notes, Pictures, Terminal, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
-or Move, go to the new place and press it again, or C to leave it. C alone asks
-whether to delete what is chosen.
+or Move, go to the new place and press it again, or C to leave it.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
 red for the last one; System has the voltage, too. A bolt before it means that the
@@ -97,7 +97,7 @@ others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 
 Notes has notes and lists of things to do. The pencil key opens it, too, from the home
 screen, Apps and every list. In a list OK ticks off what is done; its left softkey has
-the rest: add, change, move, delete, and remove all that is done. A note opens to be
+the rest: add, change, move, delete, and remove all that is done; C deletes the list. A note opens to be
 read, and OK changes it. Each is a text file in `nglinux/notes` on the card, with the
 title in its first line, so a PC can write them as well; a line that begins with `[ ]`
 or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
