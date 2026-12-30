@@ -1000,20 +1000,54 @@ static u32 memory_free(u32 most);
  * Kart 6704 KB, a phone had 50 to 120 KB less, and they ended [DEV]. */
 #define LARGE_PIECE 0x100000
 #define SPARE       0x100000
+/* Atari Masterpieces Vol. 2 asks for 96 pieces of 50 KB, only to see whether it gets
+ * them, and says that the memory is full if not; 2.6 MB were missing [DEV]. So pieces
+ * from 32 KB on stay empty, too, once less than ROOMY would be left, and may be so
+ * much more than what is free, PROMISED, together. */
+#define PIECE    0x8000
+#define ROOMY    0x280000
+#define PROMISED 0x300000
+
+/* What the program has, but has not written to yet: no page of it exists */
+static u32 memory_empty(void)
+{
+    char text[96], *p = text;
+    u32 n[7] = { 0 }, i; /* in pages: size, resident, shared, code, 0, data, 0 */
+    int fd = open("/proc/self/statm", O_RDONLY), length = fd < 0 ? 0 : (int)read(fd, text, sizeof text - 1);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+    text[length > 0 ? length : 0] = 0;
+    for (i = 0; i < 7 && *p; i++) {
+        n[i] = (u32)strtoul(p, &p, 10);
+    }
+    return n[5] + n[2] > n[1] ? (n[5] + n[2] - n[1]) << 12 : 0;
+}
 
 /* Linux gives memory away before it is there, and ends the program when it is not.
- * Symbian says no. So this looks what is free, for small pieces not each time. */
-static int memory_there(u32 size)
+ * Symbian says no. So this looks what is free, for small pieces not each time. *fill
+ * is 0 for a piece that is to stay empty. */
+static int memory_there(u32 size, int *fill)
 {
     static u32 left;
-    if (size >= 0x10000 || left < size + 0x40000) {
+    u32 empty = 0;
+    if (size >= PIECE || left < size + 0x40000) {
         left = memory_free(0x1000000);
     }
-    if (left + (size >= LARGE_PIECE ? SPARE : 0) < size) {
+    *fill = size < PIECE || (size < LARGE_PIECE && left > size + ROOMY);
+    if (!*fill && size < LARGE_PIECE) {
+        empty = memory_empty();
+    }
+    if (left + (size >= LARGE_PIECE ? SPARE : *fill ? 0
+                                                    : PROMISED) <
+        size + empty) {
         say("no memory for %u KB, %u KB are free\n", size >> 10, left >> 10);
         return 0;
     }
-    left -= left < size ? left : size;
+    if (*fill) {
+        left -= left < size ? left : size;
+    }
     return 1;
 }
 
@@ -1025,10 +1059,11 @@ static int adjust(struct object *c, u32 size)
     }
     if (size > c->size) {
         void *p = (void *)(c->base + c->size);
-        if (!memory_there(size - c->size) || protect(p, size - c->size, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+        int fill;
+        if (!memory_there(size - c->size, &fill) || protect(p, size - c->size, PROT_READ | PROT_WRITE | PROT_EXEC)) {
             return E_NO_MEMORY;
         }
-        if (size - c->size < LARGE_PIECE) {
+        if (fill) {
             memset(p, 0x29, size - c->size); /* like most free memory on Symbian */
         }
     } else if (size < c->size) {
@@ -1943,7 +1978,11 @@ static u32 call(u32 *r, u32 swi)
             o->refs = 1;
             return (u32)(o - objects);
         case 1:
-            start_timer(&o->timer, now() + r[2], (u32 *)r[3]);
+            if (r[2]) {
+                start_timer(&o->timer, now() + r[2], (u32 *)r[3]);
+            } else { /* at once: a game that has a moment for its sound writes all it may */
+                done(current, (u32 *)r[3], 0);
+            }
             return 0;
         case 2:
             stop_timer(&o->timer, E_CANCEL);

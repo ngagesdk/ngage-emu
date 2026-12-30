@@ -722,6 +722,16 @@ What games count on [EMU, unless noted]:
   once, without a word about memory. Habbo Islands then uses 2.3 MB of it and Crash
   Nitro Kart, with its menu, 5.5 MB. So such a piece may be up to 1 MB larger than
   what is free [DEV].
+  Atari Masterpieces Vol. 2 only looks: besides its 3 MB it asks for 96 pieces of
+  50 KB, gives them back, and says that the memory is full if it did not get all of
+  them. 2.6 MB were missing. So pieces from 32 KB on stay empty as well once little is
+  left, and may be up to 3 MB more than what is free; its menu and a game run [DEV].
+- **Gaps in the sound.** The same game keeps three buffers of 40 ms ahead, counted by
+  the position that it asks for, and sometimes comes back after 140 ms only. When a
+  stream runs dry in the middle, it may be one buffer further ahead from then on, up to
+  250 ms, and the position it is told is as much further. In 100 seconds with its menu
+  and a demo the sound ran dry five times, all in the first three seconds; before, each
+  slow stretch had such gaps [DEV, from the times of the buffers; nobody has listened yet].
 - **Free memory that is told.** The Elder Scrolls Travels asks for it, waits for a
   second and ends by itself with 6568 KB; with 7032 it goes on. A phone had 5532, and in
   its intro 3 MB of those are still free. So the HAL's answer is 1.5 MB more than

@@ -26,6 +26,13 @@ enum
 
 #define BUFFERS 32
 #define AHEAD   3 /* so many buffers does the phone take before their time, as long as they may be [position.cpp in the emulator] */
+/* A game that comes too late with the next one may write more of them ahead from then
+ * on, as long as that is not too late for what happens in it: Atari Masterpieces Vol. 2
+ * has buffers of 40 ms and sometimes writes none for 140 ms, so three were not enough
+ * and there were gaps [DEV]. It writes by the position, so that goes ahead, too. */
+#define AHEAD_MOST 8
+#define AHEAD_TIME 250000 /* microseconds */
+#define LATE_MOST  500000 /* after this the game had nothing to say */
 
 struct stream;
 struct active /* CActive */
@@ -55,7 +62,8 @@ static struct stream
         u32 start, length;
     } heard[64];     /* the last buffers: when each plays, and how long */
     u32 first, next; /* that does not play yet; the number of the next one */
-    int stopped;
+    int stopped, ahead;
+    u32 early; /* so much too far is the position that the game is told, for the same */
 } streams[4];
 
 /* On the kernel's stack: to /dev/sound, which wants 16000 samples a second. What
@@ -209,7 +217,7 @@ static u32 *stream_position(struct stream *s)
 {
     u32 time = ask_kernel(TIME, 0, 0, 0);
 
-    while (s->first != s->next && (int)(time - s->heard[s->first & 63].start) >= 0) {
+    while (s->first != s->next && (int)(time + s->early - s->heard[s->first & 63].start) >= 0) {
         u32 length = s->heard[s->first++ & 63].length;
         s->position[0] += length;
         s->position[1] += s->position[0] < length;
@@ -219,7 +227,7 @@ static u32 *stream_position(struct stream *s)
 
 static void stream_write(struct stream *s, u32 *data)
 {
-    u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels;
+    u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels, late = time - s->end;
     if (s->count == BUFFERS) {
         return;
     }
@@ -228,12 +236,16 @@ static void stream_write(struct stream *s, u32 *data)
         s->stopped = 0;
         s->position[0] = s->position[1] = 0;
     }
+    if (s->end && late < LATE_MOST && s->ahead < AHEAD_MOST && (u32)(s->ahead + 1) * (samples * (u32)s->rate >> 8) <= AHEAD_TIME) {
+        s->ahead++;
+        s->early += samples * (u32)s->rate >> 8;
+    }
     if (!s->end || (int)(s->end - time) < 0) { /* it ran dry */
         s->end = time | 1;
     }
     ask_kernel(PLAY, 0, (u32)s, (u32)data);
     s->buffer[s->count].data = data;
-    s->buffer[s->count++].start = s->next < AHEAD || (int)(s->heard[(s->next - AHEAD) & 63].start - time) < 0 ? time : s->heard[(s->next - AHEAD) & 63].start;
+    s->buffer[s->count++].start = s->next < (u32)s->ahead || (int)(s->heard[(s->next - (u32)s->ahead) & 63].start - time) < 0 ? time : s->heard[(s->next - (u32)s->ahead) & 63].start;
     s->heard[s->next & 63].start = s->end;
     s->heard[s->next++ & 63].length = samples * (u32)s->rate >> 8;
     s->end = (s->end + (samples * (u32)s->rate >> 8)) | 1;
@@ -260,6 +272,7 @@ static u32 stream_new_for_games(u32 *callback)
     s->rate = 32000;
     s->step = 0x8000;
     s->channels = 1;
+    s->ahead = AHEAD;
     s->volume = 9;
     s->timer = ask_kernel(NEW_TIMER, 0, 0, 0);
     s->active.table = active_table;
