@@ -711,6 +711,12 @@ What games count on [EMU, unless noted]:
   SharedDataServer if the active profile allows it, and ends the game when nobody
   has said so. On Symbian the phone's own programs copy these settings
   (`100058fa.ini`) to C: when a new phone starts; `first_profile()` writes them.
+- **Memory that is only reserved.** Mile High Pinball enlarges its heap by 6.7 MB
+  at once and uses little of it. The kernel filled new memory with a pattern, as
+  most free memory on Symbian has it, so all of it was gone; on a phone with the
+  telephone the game closed at its title, with 40 KB left. Pieces of 1 MB and more
+  stay empty now, and 3.7 to 6.8 MB are left [DEV]. If a game does write to all of
+  it later and there is not enough, Linux ends it.
 - **The Bluetooth server.** Splinter Cell: Chaos Theory connects to `BTServer`.
   Its library, `BTSrvClient.dll`, starts `BTServer.exe` if it does not find it, and
   waits for a signal that this program never sends [ROM]; on a phone it runs from

@@ -976,6 +976,11 @@ static int memory_there(u32 size)
     return 1;
 }
 
+/* A game may take all it could ever need at once and use little: of Mile High
+ * Pinball's heap of 6768 KB 4 MB are not touched in its menu. Such a piece stays
+ * empty, as Linux gives the memory only once it is written. */
+#define LARGE_PIECE 0x100000
+
 static int adjust(struct object *c, u32 size)
 {
     size = (size + 0xfff) & ~0xfffu;
@@ -987,7 +992,9 @@ static int adjust(struct object *c, u32 size)
         if (!memory_there(size - c->size) || protect(p, size - c->size, PROT_READ | PROT_WRITE | PROT_EXEC)) {
             return E_NO_MEMORY;
         }
-        memset(p, 0x29, size - c->size); /* like most free memory on Symbian */
+        if (size - c->size < LARGE_PIECE) {
+            memset(p, 0x29, size - c->size); /* like most free memory on Symbian */
+        }
     } else if (size < c->size) {
         mmap((void *)(c->base + size), c->size - size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE, -1, 0);
     }
