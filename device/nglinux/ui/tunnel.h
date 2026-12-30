@@ -17,6 +17,11 @@
 #endif
 #define TUNNEL_CONNECT  25000 /* ms, for Bluetooth */
 #define TUNNEL_PATIENCE 30000 /* for the server */
+/* A bridge takes one connection, and needs a moment to notice that a game's is over:
+ * until then it refuses the next one, or ends it at once. And it may only now look for
+ * the server. So it is asked again. */
+#define TUNNEL_AGAIN 1500  /* ms between two attempts */
+#define TUNNEL_TRIES 20000 /* no new one after that */
 
 enum
 {
@@ -237,28 +242,42 @@ static void tunnel_close(void)
 static int tunnel_open(int (*step)(void))
 {
     gc_link_ops ops = { tunnel_write, tunnel_message, tunnel_state, 0, 0 };
-    unsigned int start = ng_ms();
+    unsigned int first = ng_ms(), start = first, again = first;
     gc_link_cfg cfg;
-    int r = 0;
+    int r = 0, up;
 
-    tunnel.up = tunnel.result = tunnel.registered = tunnel.waits = 0;
-    tunnel.fd = tunnel_dial();
-    if (tunnel.fd < 0) {
-        return TUNNEL_NO_BRIDGE;
-    }
     gc_link_default_cfg(&cfg, GC_ROLE_DEVICE, 1);
     cfg.rto_ms = 1000; /* as the bridge has it for Bluetooth */
     cfg.ka_ms = 5000;
     cfg.dead_ms = 20000;
     cfg.hello_ms = 2000;
-    gc_link_init(&tunnel.link, &cfg, &ops, 0);
+    tunnel.up = tunnel.registered = 0;
     while (!r && !tunnel.registered) {
-        int up = tunnel.up;
-
-        r = tunnel_turn(step);
-        start = up == tunnel.up ? start : ng_ms();
-        if (!r && ng_ms() - start > (tunnel.up ? TUNNEL_PATIENCE : TUNNEL_CONNECT)) {
-            r = tunnel.up ? TUNNEL_NO_SERVER : TUNNEL_NO_BRIDGE;
+        if (tunnel.fd < 0) {
+            if ((int)(ng_ms() - again) >= 0) {
+                tunnel.up = tunnel.result = tunnel.waits = 0;
+                gc_link_init(&tunnel.link, &cfg, &ops, 0);
+                tunnel.fd = tunnel_dial();
+                start = ng_ms();
+                r = tunnel.fd < 0 ? TUNNEL_NO_BRIDGE : 0;
+            } else if (!step()) {
+                r = TUNNEL_STOPPED;
+            }
+        } else {
+            up = tunnel.up;
+            r = tunnel_turn(step);
+            start = up == tunnel.up ? start : ng_ms();
+            if (!r && ng_ms() - start > (tunnel.up ? TUNNEL_PATIENCE : TUNNEL_CONNECT)) {
+                r = tunnel.up ? TUNNEL_NO_SERVER : TUNNEL_NO_BRIDGE;
+            }
+        }
+        if (r == TUNNEL_NO_BRIDGE || r == TUNNEL_CUT || r == TUNNEL_NO_SERVER) {
+            tunnel_close();
+            if (ng_ms() - first > TUNNEL_TRIES) {
+                return r == TUNNEL_CUT ? TUNNEL_NO_BRIDGE : r;
+            }
+            r = 0;
+            again = ng_ms() + TUNNEL_AGAIN;
         }
     }
     if (r) {

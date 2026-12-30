@@ -2271,6 +2271,8 @@ those of serial bus device 5:
 | Status, register 6 | bits 2 and 3 awake, 4 message, 5 going to sleep, 6 header, 7 reset over, 8 waking |
 | Sleep | with page or inquiry scan on it wakes every 1.28 s: 0100h, 9 ms later 010Ch, then 0024h, and 0000h asleep. It goes on only when the phone has read the status again at 0100h (Symbian after 9 ms) and at 0024h (after 1 ms); a driver that reads once does not hear from it again. Writing 0 and then 2 to register 6 wakes it |
 | ACL data | Read_Buffer_Size says four buffers of 512 bytes. Once, with four packets on their way, it fell silent for good; with two at most, 100 KB each way went through [HYP: that the fourth was the cause] |
+| A call to a computer | the other side becomes the master first (Role_Change), then Connection_Complete comes. A Read_Remote_Supported_Features at once after that gets status 0Ch, "command disallowed", more often than not; asked again 0.1 s later it works. Linux hangs up when that command fails, so few calls arrived [DEV, 2026-12-30] |
+| Stuck | after some connections that were closed within milliseconds the module takes a Create_Connection and never says how it ended, nor that the time for it is over (5.12 s). From then on each Create_Connection gets status 1Fh, "unspecified error", until the module reports a hardware error by itself or is reset [DEV, the same day] |
 
 The LRB-2 module (N430) runs its own firmware, block 0x25 of the MCU file.
 `ngage-emu btfw nem440.3c1` runs it on an ARM core of its own (btcpu.c);

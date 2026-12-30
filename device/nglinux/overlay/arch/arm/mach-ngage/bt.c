@@ -77,6 +77,22 @@
 #define QUIET (60 * HZ)
 #define STUCK (8 * HZ)
 
+/*
+ * Linux asks for the other side's features as soon as there is a connection. If
+ * the other side becomes the master first, as a PC does, the module still has that
+ * to do and says "not now", for which Linux hangs up: three of four calls to a
+ * bridge ended so. So the driver asks again and keeps it to itself.
+ */
+#define AGAIN    (HZ / 10)
+#define AGAINS   10 /* Linux waits for 2 s */
+/*
+ * After some connections that ended at once the module takes a call and never says
+ * what became of it, and then refuses all others. Only a reset helps. It ends other
+ * connections, too, so not while there is one. A call has 5 s by itself.
+ */
+#define CALL     (9 * HZ)
+#define REFUSALS 2
+
 struct bt {
 	struct hci_dev *hdev;
 	struct delayed_work watch;
@@ -89,6 +105,11 @@ struct bt {
 	bool ready;
 	bool at_once;   /* does not answer H_ASK */
 	bool sleeps;   /* it has said that it does */
+	struct delayed_work again;
+	u8 ask[5];     /* the command to be sent again */
+	u8 agains;     /* how often it was */
+	u8 refusals;   /* of calls, in a row */
+	unsigned long called; /* when a call was taken, 0: none is on its way */
 	u16 seen;   /* events read outside of the interrupt */
 	struct mutex lock;  /* all from here up, and the module */
 	u8 message[MAX_MESSAGE];
@@ -157,6 +178,39 @@ static void bt_header(struct bt *b, u16 header)
 	}
 }
 
+/* Only a reset helps; not while there is another connection than the one called. */
+static void bt_stuck(struct bt *b)
+{
+	b->called = 0;
+	b->refusals = 0;
+	if (b->hdev->conn_hash.acl_num > 1)
+		return;
+	bt_dev_warn(b->hdev, "the module takes no calls");
+	hci_reset_dev(b->hdev);
+}
+
+/* An event, before Linux gets it; false if it is not to. */
+static bool bt_event(struct bt *b, const u8 *e, unsigned int size)
+{
+	u16 command;
+
+	if (e[0] == HCI_EV_CONN_COMPLETE)
+		b->called = 0;
+	if (e[0] != HCI_EV_CMD_STATUS || size < 6)
+		return true;
+	command = get_unaligned_le16(e + 4);
+	if (command == HCI_OP_CREATE_CONN) {
+		b->called = e[2] ? 0 : jiffies | 1;
+		b->refusals = e[2] == HCI_ERROR_UNSPECIFIED ? b->refusals + 1 : 0;
+	} else if (command == HCI_OP_READ_REMOTE_FEATURES && e[2] == HCI_ERROR_COMMAND_DISALLOWED &&
+	           b->agains < AGAINS) {
+		b->agains++;
+		schedule_delayed_work(&b->again, AGAIN);
+		return false;
+	}
+	return true;
+}
+
 static void bt_message(struct bt *b)
 {
 	unsigned int n = ngage_bus_read(R_LENGTH), i, size, at = 0;
@@ -193,6 +247,10 @@ static void bt_message(struct bt *b)
 			b->hdev->stat.err_rx++;
 			return;
 		}
+		if (type == HCI_EVENT_PKT && !bt_event(b, b->message + at, size)) {
+			at += size;
+			continue;
+		}
 		skb = bt_skb_alloc(size, GFP_KERNEL);
 		if (!skb)
 			return;
@@ -202,6 +260,8 @@ static void bt_message(struct bt *b)
 		hci_recv_frame(b->hdev, skb);
 		at += size;
 	}
+	if (b->refusals >= REFUSALS)
+		bt_stuck(b);
 }
 
 /* With the lock */
@@ -276,6 +336,8 @@ static void bt_watch(struct work_struct *w)
 			bt_dev_warn(b->hdev, "no interrupt for %02x", b->seen);
 			bt_events(b);
 		}
+		if (b->called && time_after(jiffies, b->called + CALL))
+			bt_stuck(b);
 		ask = time_after(jiffies, b->heard + (b->sending ? STUCK : QUIET));
 		if (ask)
 			b->heard = jiffies;
@@ -285,6 +347,35 @@ static void bt_watch(struct work_struct *w)
 		hci_send_cmd(b->hdev, HCI_OP_READ_BD_ADDR, 0, NULL);
 	if (on)
 		mod_delayed_work(system_wq, &b->watch, ask ? SOON : LOOK);
+}
+
+/* With the lock. The packet has room for the two bytes before it. */
+static void bt_queue(struct bt *b, struct sk_buff *skb, u8 type)
+{
+	*(u8 *)skb_push(skb, 1) = 0;
+	*(u8 *)skb_push(skb, 1) = type;
+	b->hdev->stat.byte_tx += skb->len;
+	skb_queue_tail(&b->queue, skb);
+	bt_next(b);
+	if (b->ready)
+		mod_delayed_work(system_wq, &b->watch, SOON);
+}
+
+static void bt_again(struct work_struct *w)
+{
+	struct bt *b = container_of(to_delayed_work(w), struct bt, again);
+	struct sk_buff *skb = bt_skb_alloc(sizeof(b->ask), GFP_KERNEL);
+
+	if (!skb)
+		return;
+	mutex_lock(&b->lock);
+	if (b->ready) {
+		skb_put_data(skb, b->ask, sizeof(b->ask));
+		bt_queue(b, skb, HCI_COMMAND_PKT);
+		skb = NULL;
+	}
+	mutex_unlock(&b->lock);
+	kfree_skb(skb);
 }
 
 /* Linux had no answer to a command. */
@@ -306,6 +397,8 @@ static int bt_open(struct hci_dev *hdev)
 	b->ready = false;
 	b->sleeps = false;
 	b->seen = 0;
+	b->called = 0;
+	b->refusals = 0;
 	reinit_completion(&b->awake);
 	ngage_bus_write(R_STATUS, 0);
 	msleep(20);
@@ -344,6 +437,7 @@ static int bt_close(struct hci_dev *hdev)
 	b->sending = NULL;
 	mutex_unlock(&b->lock);
 	cancel_delayed_work_sync(&b->watch);
+	cancel_delayed_work_sync(&b->again);
 	return 0;
 }
 
@@ -354,14 +448,13 @@ static int bt_send(struct hci_dev *hdev, struct sk_buff *skb)
 
 	if (skb_cow_head(skb, 2))
 		return -ENOMEM;
-	*(u8 *)skb_push(skb, 1) = 0;
-	*(u8 *)skb_push(skb, 1) = type;
-	hdev->stat.byte_tx += skb->len;
-	skb_queue_tail(&b->queue, skb);
 	mutex_lock(&b->lock);
-	bt_next(b);
-	if (b->ready)
-		mod_delayed_work(system_wq, &b->watch, SOON);
+	if (type == HCI_COMMAND_PKT && skb->len == sizeof(b->ask) &&
+	    get_unaligned_le16(skb->data) == HCI_OP_READ_REMOTE_FEATURES) {
+		memcpy(b->ask, skb->data, sizeof(b->ask));
+		b->agains = 0;
+	}
+	bt_queue(b, skb, type);
 	mutex_unlock(&b->lock);
 	return 0;
 }
@@ -394,6 +487,7 @@ static int bt_probe(struct platform_device *pdev)
 	skb_queue_head_init(&b->queue);
 	mutex_init(&b->lock);
 	INIT_DELAYED_WORK(&b->watch, bt_watch);
+	INIT_DELAYED_WORK(&b->again, bt_again);
 
 	hdev = hci_alloc_dev();
 	if (!hdev)
