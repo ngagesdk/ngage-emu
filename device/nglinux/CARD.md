@@ -33,15 +33,13 @@ Linux starts by itself after some seconds, before the usual start is over.
 ## A newer version
 
 Extract the new `nglinux.zip` over the old one. Or leave the card in the phone:
-pair the computer with it once (Bluetooth, Pair) and run
 
-```
-python update.py --device ADDRESS
-```
+1. Pair the computer with the phone, once: Bluetooth, then Pair.
+2. On Windows, double-click `update.bat` in the zip's folder `nglinux`. Elsewhere
+   run `python3 update.py` there. Both need [Python](https://www.python.org/downloads/).
 
-`update.py` is in `nglinux` in the zip, and the phone's Bluetooth page shows the
-address. It gets the newest version, sends what changed and offers to restart the
-phone. Your games, saves, settings, notes and contacts stay.
+It finds the phone, gets the newest version, sends what changed and offers to
+restart the phone. Your games, saves, settings, notes and contacts stay.
 
 ## Back to Symbian
 

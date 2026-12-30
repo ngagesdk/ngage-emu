@@ -53,9 +53,10 @@ contacts are not touched.
 `update.py nglinux.zip` sends a downloaded one, `update.py image.bin` only a system
 that you built with `nglinux.py --telephone --build image.bin`. `--check` only says
 what would be sent. The computer has to be paired with the phone, see "ngage-link"
-below, whose protocol this is; the phone is the one that `ngage-link setup` found,
-or `--device` says its address. It needs Python 3.9 on Windows or Linux and nothing
-else. If a new system does not start: hold C while the phone starts, which gives
+below, whose protocol this is. The phone is the one that `ngage-link setup` found,
+else the N-Gage among the paired devices, or `--device` says its address. It needs
+Python 3.9 on Windows or Linux and nothing else; `update.bat` starts it with a double
+click. If a new system does not start: hold C while the phone starts, which gives
 Symbian, and rename `image.old` back.
 
 ## The user interface
@@ -114,10 +115,10 @@ computers. ngage-link's channel stays free.
 Saves has the games that have saved something: back up, restore, delete, each asked
 before something is lost, and its first line backs up all of them. C deletes a game's
 saves. A game's saves are its C:, the folder `nglinux/c` in its own, so its settings go
-with them; of Pocket Kingdom also `save.dat`, which is beside its files. Each backup is a
-folder with its date in `nglinux/saves/GAME` on the card, which a PC can copy as well.
-Files that Symbian makes there for every game stay when the saves are deleted. A game that
-runs has to be ended first. `ui/saves.h` does it, tried in the emulator.
+with them. Each backup is a folder with its date in `nglinux/saves/GAME` on the card,
+which a PC can copy as well. Files that Symbian makes there for every game stay when the
+saves are deleted. A game that runs has to be ended first. `ui/saves.h` does it, tried
+in the emulator.
 
 Pictures lists the BMP, JPEG and PNG files on the card, but not those in `System` and
 in the games' folders; Files opens each of them, too. Left and right, or star and hash, go to
@@ -298,7 +299,7 @@ folder `nglinux/c` on it.
 | Path | What |
 | --- | --- |
 | `nglinux.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
-| `update.py` | brings a phone up to date over Bluetooth |
+| `update.py`, `update.bat` | bring a phone up to date over Bluetooth |
 | `examples/` | a program to start from |
 | `symbian/` | starts a Symbian program, among them some commercial games |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |

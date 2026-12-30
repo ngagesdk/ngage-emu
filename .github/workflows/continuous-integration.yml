@@ -58,7 +58,7 @@ jobs:
           cp ~/ngage-linux/busybox-*/LICENSE dist/nglinux/licenses/BusyBox.txt
           cp ~/ngage-linux/musl-*/COPYRIGHT dist/nglinux/licenses/musl.txt
           cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
-          cp device/nglinux/update.py device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
+          cp device/nglinux/update.py device/nglinux/update.bat device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
             "commit: $GITHUB_SHA" \
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \

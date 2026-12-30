@@ -10,10 +10,11 @@ the old one when it is there completely and its checksum is right, so a lost
 connection harms nothing: start again. Games, saves, settings, notes and contacts
 stay as they are.
 
+On Windows a double click on update.bat does the first one.
+
 The phone runs Linux, or Symbian with ngage-link's program, and is paired with this
-computer: "Pair" in Linux's Bluetooth menu. This speaks ngage-link's protocol itself
-and takes the phone that "ngage-link setup" has found; without that give its address
-with --device.
+computer: "Pair" in Linux's Bluetooth menu. It is found among the paired devices; if
+there is more than one, this asks. --device takes a certain one.
 """
 import argparse
 import io
@@ -21,6 +22,7 @@ import os
 import re
 import socket
 import struct
+import subprocess
 import sys
 import time
 import urllib.request
@@ -172,12 +174,75 @@ def set_up_device():
         return None
 
 
+def paired_windows():
+    """[(address, name, is it a phone)] of what is paired with this computer."""
+    import ctypes
+    from ctypes import wintypes as w
+
+    class Info(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("address", ctypes.c_ulonglong), ("kind", w.ULONG), ("flags", w.BOOL * 3),
+                    ("times", w.WORD * 16), ("name", w.WCHAR * 248)]
+
+    class Search(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("authenticated", w.BOOL), ("remembered", w.BOOL), ("unknown", w.BOOL),
+                    ("connected", w.BOOL), ("inquiry", w.BOOL), ("timeout", ctypes.c_ubyte), ("radio", w.HANDLE)]
+
+    lib = ctypes.WinDLL("bthprops.cpl")
+    lib.BluetoothFindFirstDevice.restype = w.HANDLE
+    lib.BluetoothFindFirstDevice.argtypes = [ctypes.POINTER(Search), ctypes.POINTER(Info)]
+    lib.BluetoothFindNextDevice.argtypes = [w.HANDLE, ctypes.POINTER(Info)]
+    lib.BluetoothFindDeviceClose.argtypes = [w.HANDLE]
+    found, info = [], Info(size=ctypes.sizeof(Info))
+    handle = lib.BluetoothFindFirstDevice(Search(ctypes.sizeof(Search), 1, 0, 0, 0, 0, 0, None), info)
+    more = bool(handle)
+    while more:
+        address = ":".join("%02X" % (info.address >> n & 255) for n in range(40, -8, -8))
+        found.append((address, info.name, info.kind >> 8 & 31 == 2))
+        more = lib.BluetoothFindNextDevice(handle, info)
+    if handle:
+        lib.BluetoothFindDeviceClose(handle)
+    return found
+
+
+def paired_linux():
+    out = ""
+    for ask in ("devices", "Paired"), ("paired-devices",):  # new and old versions
+        out = subprocess.run(["bluetoothctl", *ask], capture_output=True, text=True, timeout=20).stdout
+        if "Device " in out:
+            break
+    return [(m[1], m[2], True) for m in re.finditer(r"Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2}) (.*)", out)]
+
+
+def find_device():
+    """The N-Gage among the paired devices, or None."""
+    try:
+        paired = paired_windows() if os.name == "nt" else paired_linux()
+    except (OSError, AttributeError, subprocess.SubprocessError):
+        return None
+    phones = [d for d in paired if re.search("n-?gage", d[1], re.I)] or [d for d in paired if d[2]]
+    if len(phones) < 2 or not sys.stdin.isatty():
+        if len(phones) == 1:
+            print("Phone: %s" % phones[0][1])
+            return phones[0][0]
+        return None
+    print("Which phone?")
+    for i, d in enumerate(phones):
+        print("  %d  %s  %s" % (i + 1, d[1], d[0]))
+    try:
+        n = input("Its number: ").strip()
+    except EOFError:
+        return None
+    return phones[int(n) - 1][0] if n.isdecimal() and 0 < int(n) <= len(phones) else None
+
+
 def connector(a):
     if a.emulator:
         return lambda: socket.create_connection(("127.0.0.1", 20044), 20)
-    address = a.device or set_up_device()
+    address = a.device or set_up_device() or find_device()
     if not address:
-        sys.exit("Which phone? Give its address with --device, or run \"ngage-link setup\" once.\nLinux shows it in its Bluetooth menu.")
+        sys.exit("No N-Gage is paired with this computer. On the phone choose Bluetooth, then Pair, and\n"
+                 "add it in the computer's Bluetooth settings. Then start this again. Or give its\n"
+                 "address with --device; the phone's Bluetooth page shows it.")
     if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
         sys.exit("%s is no Bluetooth address" % address)
     if not hasattr(socket, "AF_BLUETOOTH"):
@@ -236,7 +301,10 @@ def main():
     a = p.parse_args()
 
     connect = connector(a)
-    files = files_of(a.source)
+    try:
+        files = files_of(a.source)
+    except OSError as e:  # no such file, or no internet
+        sys.exit("No update: %s" % e)
     print("Comparing with the phone ...")
     link, sent = update(connect, files, a.check)
     if a.check or not sent:
