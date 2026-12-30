@@ -2471,25 +2471,40 @@ static int kingdom_runs(void)
     return i < 8;
 }
 
-/* The game's folder: where its save is, or else where the game is. */
+/* Whether sync_.folder has this file of the game */
+static int sync_has(const char *name)
+{
+    char path[SYNC_FOLDER + 60];
+
+    snprintf(path, sizeof path, "%s" SYNC_APP "%s", sync_.folder, name);
+    return !access(path, F_OK);
+}
+
+/* The game's folder: where its save is, or else where the game is. The names are
+ * longer than those of a List. */
 static int sync_find(void)
 {
-    static List all;
-    char path[SYNC_FOLDER + 40];
-    int pass, i;
+    const char *const files[] = { "save.dat", "6rah.app" };
+    struct dirent e, *p;
+    int pass, found;
+    DIR *d;
 
-    list_dir("/card/nglinux/games", &all);
     for (pass = 0; pass < 2; pass++) {
-        for (i = -1; i < all.n; i++) {
-            if (i < 0) {
-                strlcpy(sync_.folder, "/card", sizeof sync_.folder);
-            } else {
-                snprintf(sync_.folder, sizeof sync_.folder, "/card/nglinux/games/%s", all.name[i]);
+        strlcpy(sync_.folder, "/card", sizeof sync_.folder);
+        found = sync_has(files[pass]);
+        d = opendir(GAMES);
+        while (d && !found && !readdir_r(d, &e, &p) && p) {
+            if (e.d_name[0] != '.' && strlen(e.d_name) < GAME) {
+                strlcpy(sync_.folder, GAMES "/", sizeof sync_.folder);
+                strlcat(sync_.folder, e.d_name, sizeof sync_.folder);
+                found = sync_has(files[pass]);
             }
-            snprintf(path, sizeof path, "%s" SYNC_APP "%s", sync_.folder, pass ? "6rah.app" : "save.dat");
-            if (!access(path, F_OK)) {
-                return 1;
-            }
+        }
+        if (d) {
+            closedir(d);
+        }
+        if (found) {
+            return 1;
         }
     }
     return 0;
