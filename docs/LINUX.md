@@ -659,6 +659,7 @@ in the version with the telephone and sound as well:
 | Requiem of Hell | menus, and it can be left |
 | Spider-Man 2 | menus, a new game, up to the end of its first flight's loading |
 | Pathway to Glory | menus, N-Gage Arena up to its login |
+| Call of Duty | menus, a new game up to its first mission's loading |
 | The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
@@ -823,14 +824,21 @@ What games count on [EMU, unless noted]:
   and for the number of the SIM card (2167 of `advgsmcs.h`). With "not supported" for
   the first the game ended after half a minute without a picture. `phone.h` tells the
   first as Symbian does; for the SIM card it has a number of a test network, not the
-  real one. Now its intro and its menu come [DEV], but about one start in five still
-  ends early, for a reason that is not known.
+  real one. Now its intro and its menu come [DEV].
+- **The folder for messages.** That library also writes a text message when the game
+  starts. With a game's empty C: Symbian's `MailInit.exe` makes its accounts at that
+  time, on a phone it did so when the phone was new, and it locks the folder for 3
+  seconds. The game's request was refused, a note "System error" came in front, and
+  the game ends when it is behind before it is ready: one start in five on a phone,
+  all in the emulator. Such a request now waits until the folder is free.
 - **Internet connections.** Glimmerati looks for them at its start. The first
   attempt to connect to SocketServer has to fail with -1, then the game starts
   `c32exe.exe`. That reads the access points from `Cdbv2.dat`, which `commdb.dll`
   copies from the ROM if it is not there, but it wants to know the database's
   kind, noted there by the first program that opens it with one. On Symbian one
-  of the phone's own programs has done so; here `first_settings()` does.
+  of the phone's own programs has done so; here `first_settings()` does. It also
+  enters a modem, whose driver Call of Duty reads: without one it ended with
+  "DBMS-server 3" if no bridge was chosen.
   Games have no connection to the Internet but the one for N-Gage Arena, below.
 
 - **Several players.** Games play over Bluetooth by a library they bring along,
@@ -875,7 +883,7 @@ What games count on [EMU, unless noted]:
   the bridge: see HARDWARE.md, "Bluetooth module". `bt.c` asks again for what the module
   refuses while it changes roles, and resets the module when it takes no calls any
   more, unless there is another connection. In a test on a phone none of 30 calls in a
-  row arrived before, and all four after that, within 0.3 to 1.4 s [DEV]. Link's own
+  row arrived before, and 15 of 15 after that, within 0.2 to 2.4 s [DEV]. Link's own
   connection for Pocket Kingdom's save also tries again for 20 s now, as games do.
 
 - **An exception from another thread.** Requiem of Hell ends its sound's thread with

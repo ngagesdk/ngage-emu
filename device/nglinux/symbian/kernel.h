@@ -874,6 +874,31 @@ static void kill_thread(struct object *t, int type, int reason)
 static u32 export(u32 header, u32 ordinal);
 static u32 rom_path(const char *path);
 
+/* A phone enters itself as a modem. Call of Duty's library for the Arena reads the
+ * name of its driver, whether there is one or not. Returns an error, or 0. */
+static int __attribute__((noinline)) first_modem(u32 commdb, u32 *settings)
+{
+    static const struct
+    {
+        u32 length;
+        u16 text[14];
+    } modem = { 5, u"Modem" }, name = { 4, u"Name" }, driver = { 7, u"TSYName" }, own = { 12, u"phonetsy.tsy" };
+    u32 *table = ((u32 * (*)(u32 *, const void *)) export(commdb, 31))(settings, &modem); /* OpenTableLC */
+    int error = ((int (*)(u32 *)) export(commdb, 18))(table);                             /* GotoFirstRecord */
+    u32 id;
+    if (error == E_NOT_FOUND) {
+        error = ((int (*)(u32 *, u32 *)) export(commdb, 22))(table, &id); /* InsertRecord */
+        if (!error) {
+            void (*write)(u32 *, const void *, const void *) = (void (*)(u32 *, const void *, const void *)) export(commdb, 76);
+            write(table, &name, &own);
+            write(table, &driver, &own);
+            error = ((int (*)(u32 *, int, int)) export(commdb, 37))(table, 0, 0); /* PutRecordChanges */
+        }
+    }
+    ((void (*)(void)) export(EUSER, 824))(); /* CleanupStack::PopAndDestroy */
+    return error;
+}
+
 /* A new phone's telephone program is the first that opens the settings for the
  * Internet (CCommsDatabase), with 1 for their kind: that copies them from the ROM and
  * notes the kind in them. Those who open them without one, as Symbian's network
@@ -881,15 +906,17 @@ static u32 rom_path(const char *path);
 static void __attribute__((noinline)) first_settings(void)
 {
     u32 commdb = rom_path("system/libs/commdb.dll"), cleanup, trap[64];
-    int error = 0;
+    int error = 0, modem;
     if (!commdb) {
         return;
     }
     cleanup = ((u32 (*)(void)) export(EUSER, 746))();                   /* CTrapCleanup::New */
     if (!((int (*)(u32 *, int *)) export(EUSER, 1148))(trap, &error)) { /* TTrap::Trap */
         u32 *settings = ((u32 * (*)(int)) export(commdb, 27))(1);       /* CCommsDatabase::NewL */
-        ((void (*)(void)) export(EUSER, 1164))();                       /* TTrap::UnTrap */
+        modem = first_modem(commdb, settings);
+        ((void (*)(void)) export(EUSER, 1164))(); /* TTrap::UnTrap */
         ((void (*)(u32 *, int))((u32 *)*settings)[2])(settings, 3);
+        error = modem;
     }
     if (error) {
         say("settings for the Internet: error %d\n", error);

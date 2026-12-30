@@ -16,11 +16,12 @@ enum
  * thread, what it gave for the session, and the message's number. */
 static struct message
 {
-    int state; /* 0: free, 1: waits for the server, 2: the server has it */
+    int state; /* 0: free, 1: waits for the server, 2: the server has it, 3: later once more */
     struct object *server, *session, *thread;
     u32 *status; /* 0: nobody waits for the answer */
     u32 function, a[4], order;
 } messages[64];
+static u32 messages_sent;
 
 static void deliver(struct object *server)
 {
@@ -51,7 +52,6 @@ static void deliver(struct object *server)
 
 static int send(struct object *server, struct object *session, u32 function, u32 *a, u32 *status)
 {
-    static u32 order;
     struct message *m;
 
     if (server->type != SERVER) {
@@ -69,7 +69,7 @@ static int send(struct object *server, struct object *session, u32 function, u32
     m->thread = current;
     m->status = status;
     m->function = function;
-    m->order = order++;
+    m->order = messages_sent++;
     if (a) {
         memcpy(m->a, a, 16);
     }
@@ -128,6 +128,41 @@ static void hide_old_focus(u32 *event)
     }
 }
 
+/* With a game's empty C: the phone's MailInit.exe makes its accounts now, and locks
+ * the folder for new messages for some seconds. Call of Duty's library for the Arena
+ * writes a message there when the game starts, was refused, and the game ended. So a
+ * game's request that is refused then comes once more after that. Returns whether
+ * it does. */
+static int mail_is_locked(struct message *m, int result)
+{
+    enum
+    {
+        LOCK = 14,
+        UNLOCK = 15
+    };
+    static int locked;
+    struct message *w;
+
+    if (area_of(m->thread->process) == GAME) {
+        if (locked && result == E_ACCESS_DENIED) {
+            m->state = 3;
+        }
+        return m->state == 3;
+    }
+    if (m->function == LOCK && !result) {
+        locked = 1;
+    } else if (locked && (m->function == UNLOCK || m->function == (u32)DISCONNECT)) {
+        locked = 0;
+        for (w = messages; w < messages + 64; w++) {
+            if (w->state == 3) {
+                w->state = 1;
+                w->order = messages_sent++;
+            }
+        }
+    }
+    return 0;
+}
+
 static int complete(u32 number, u32 result)
 {
     struct message *m = &messages[number - 1];
@@ -158,6 +193,9 @@ static int complete(u32 number, u32 result)
             news[0] = CHANGED;
         }
     }
+    if (is_text(m->server->name, m->server->length, "MsvServer") && mail_is_locked(m, (int)result)) {
+        return 0;
+    }
     m->state = 0;
     if (m->status) {
         done(m->thread, m->status, result);
@@ -172,7 +210,7 @@ static void end_own_session(struct object *session)
     u32 its = session->base;
 
     for (m = messages; m < messages + 64; m++) {
-        if (m->state == 1 && m->session == session) {
+        if ((m->state == 1 || m->state == 3) && m->session == session) {
             m->state = 0;
         } else if (m->session == session) {
             m->session = 0; /* its answer still comes: High Seize waits for that */
