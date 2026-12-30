@@ -197,14 +197,14 @@ static void test_romanian(void)
     }
 }
 
-static int cards(const char *file, VCard *all, int max)
+static int cards(const char *vcf, VCard *all, int max)
 {
     VCard v;
     int n = 0;
 
     memset(&v, 0, sizeof v);
-    for (; *file; file++) {
-        if (vc_char(&v, (unsigned char)*file) && n < max) {
+    for (; *vcf; vcf++) {
+        if (vc_char(&v, (unsigned char)*vcf) && n < max) {
             all[n++] = v;
         }
     }

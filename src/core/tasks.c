@@ -375,7 +375,7 @@ static void switched(ArmCpu *cpu, void *ctx)
 int ng_task_times_start(NgTaskTimes *t, ArmCpu *cpu)
 {
     List processes, threads, chunks;
-    Linux l;
+    Linux l = { 0 };
     u32 current, at;
     int os = NG_TASKS_NONE;
     if (symbian(cpu, &processes, &threads, &chunks, &current)) {

@@ -1015,7 +1015,7 @@ void ng_cell_start(NgCell *c)
 {
     NgGprsIpSend *ip = c->gprs.ip;
     void *ip_ctx = c->gprs.ip_ctx;
-    static const u8 none[3];
+    static const u8 none[3] = { 0, 0, 0 };
     u8 plmn[3];
     s8 level = c->level;
     u8 real = c->real;
