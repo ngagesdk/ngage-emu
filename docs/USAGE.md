@@ -748,8 +748,8 @@ keys, over Bluetooth on Windows and Linux:
 2. On the phone, open Apps, Controller.
 3. `ngage-emu run --controller auto` takes the first paired phone called "N-Gage ..."
    (Windows). `--controller 00:60:57:12:34:56` takes the one with that address, which the
-   phone's Bluetooth page shows. In ngage-emu's own window, the field is Launch, Phone,
-   Controller.
+   phone's Bluetooth page shows. In `ngage-emu-gui` it is "N-Gage as controller", under
+   Launch, Window and controller.
 
 The order does not matter: the emulator goes on trying until the phone is there, and
 again after it was gone. Keyboard and gamepad work beside it. To leave the app on the

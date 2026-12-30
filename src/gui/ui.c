@@ -219,6 +219,31 @@ static void card_and_app(GuiApp *a, int arg)
     checks(ctx, two, 2);
 }
 
+/* A real N-Gage as the controller: --controller auto or its address. */
+static void controller_option(struct nk_context *ctx, char *where, size_t cap)
+{
+    enum
+    {
+        NONE,
+        PAIRED,
+        ADDRESS
+    };
+    static const char *const phones[] = { "None", "The paired one (Windows)", "The one with this Bluetooth address:" };
+    static int by_address; /* the field is there while it is empty, too */
+    int is = !SDL_strcmp(where, "auto") ? PAIRED : where[0] || by_address ? ADDRESS
+                                                                          : NONE;
+    int now = is;
+    choice_row(ctx, "N-Gage as controller", phones, (int)SDL_arraysize(phones), &now,
+               "Play with the keys of a real N-Gage that runs nglinux: open Controller there, under Apps, and start here.");
+    if (now != is) {
+        SDL_strlcpy(where, now == PAIRED ? "auto" : "", cap);
+    }
+    by_address = now == ADDRESS;
+    if (by_address) {
+        text_row(ctx, "Its address", where, cap, "Such as 00:60:57:12:34:56. nglinux shows it on its Bluetooth page.");
+    }
+}
+
 static void window_options(GuiApp *a, int arg)
 {
     static const char *const screens[] = { "The phone, with its keys around the screen", "Only the phone's screen",
@@ -234,6 +259,7 @@ static void window_options(GuiApp *a, int arg)
     choice_row(ctx, "Show", screens, (int)SDL_arraysize(screens), &o->screen, NULL);
     gui_row_short(ctx, "Size", "Times 640 x 480 pixels.");
     nk_property_int(ctx, "#Times", 1, &o->scale, 8, 1, 0.05f);
+    controller_option(ctx, o->controller, sizeof o->controller);
     checks(ctx, two, 2);
     text_row(ctx, "Stop after", o->cycles, sizeof o->cycles, "CPU cycles, 104000000 to a second at the usual CPU speed. Empty: no limit.");
     if (o->headless) {
@@ -258,8 +284,6 @@ static void phone_options(GuiApp *a, int arg)
     text_row(ctx, "GSM modem", o->modem, sizeof o->modem, "auto, off or a serial port, for this run. Empty: as kept.");
     text_row(ctx, "Bluetooth", o->bluetooth, sizeof o->bluetooth,
              "The host's controller for this run, as ngage-emu bluetooth takes it: off, module, usb, wsl and so on. Empty: as kept.");
-    text_row(ctx, "Controller", o->controller, sizeof o->controller,
-             "A real N-Gage with nglinux as the controller, by its app of this name: auto for a paired one (Windows), or its Bluetooth address. Empty: none.");
     choice_row(ctx, "Network", nets, (int)SDL_arraysize(nets), &o->network,
                "Does the phone's data connection reach this computer's network and the Internet?");
     text_row(ctx, "CPU speed", o->cpu_mhz, sizeof o->cpu_mhz,
@@ -319,7 +343,7 @@ static void launch_tab(GuiApp *a)
         { "Firmware or Linux", NK_MAXIMIZED, 160, gui_firmware_card, 0 },
         { "Card and application", NK_MAXIMIZED, 160, card_and_app, 0 },
         { "Phone", NK_MAXIMIZED, 328, phone_options, 0 },
-        { "Window", NK_MAXIMIZED, 160, window_options, 0 },
+        { "Window and controller", NK_MAXIMIZED, 188, window_options, 0 },
         { "Debugging and logging", NK_MAXIMIZED, 220, debug_options, 0 },
         { "Files", NK_MAXIMIZED, 160, file_options, 0 },
     };
