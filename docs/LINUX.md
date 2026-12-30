@@ -716,8 +716,12 @@ What games count on [EMU, unless noted]:
   N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
   from the ROM. `vibra.h` is that driver on both, and the library no longer finds
   the model that it leaves out. It ends each vibration after 15 s; the kernel does so
-  after 16, and when the game ends. In the emulator the values arrive in the
-  UEM's register [EMU]; no phone has vibrated with it yet.
+  after 16, and when the game ends. A game may leave out its vibration by itself,
+  too: `GAMEUTILS.DLL` tells it the model's name, "GD101" for the first. If a game
+  has both libraries, this one now says "GD102" there [ROM]. Mile High Pinball then
+  has "Vibration" in its options. It vibrates for a second or two at some events of
+  a table; with its own call moved to every hit, the values arrive in the UEM's
+  register, on and off again [EMU]. No phone has vibrated with it yet.
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.

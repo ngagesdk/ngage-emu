@@ -61,9 +61,43 @@ static struct module
 
 static u32 stream_new_for_games(u32 *callback);
 
-/* The library for vibration, and the model that it does nothing on: see vibra.h */
+/* The library for vibration does nothing on the first model, see vibra.h, and games
+ * that have it do not even ask it there: GAMEUTILS.DLL tells them the model's name.
+ * If both are there, that is the name of a later one. */
 #define VIBRA_LIBRARY 0x101fb429u
+#define GAMEUTILS     0x101fb6f5u
 #define NGAGE         0x101f8c19u
+#define LATER_NGAGE   0x101fb2b0u /* "GD102" there */
+
+static void other_number(u32 code, u32 size, u32 was, u32 is)
+{
+    u32 i;
+
+    for (i = 0; i < size; i += 4) {
+        if (*(u32 *)(code + i) == was) {
+            *(u32 *)(code + i) = is;
+        }
+    }
+    flush(code, code + size);
+}
+
+static void vibration_on_all(u32 library, u32 code, u32 size)
+{
+    static u32 names, names_size, has_vibration;
+
+    if (library == GAMEUTILS) {
+        names = code;
+        names_size = size;
+    } else if (library == VIBRA_LIBRARY) {
+        other_number(code, size, NGAGE, 0);
+        has_vibration = 1;
+    }
+    if (names && has_vibration) {
+        other_number(names, names_size, NGAGE, 0);
+        other_number(names, names_size, LATER_NGAGE, NGAGE);
+        names = 0;
+    }
+}
 
 /* The name of a file as Symbian would write it */
 static int symbian_name(u16 *to, const char *path)
@@ -292,11 +326,7 @@ static u32 load_module(const char *path, int *error)
     for (i = 0; i < h[E32_EXPORTS]; i++) {
         list[i] += code;
     }
-    for (i = 0; h[E32_UID1 + 2] == VIBRA_LIBRARY && i < h[E32_TEXT]; i += 4) {
-        if (*(u32 *)(code + i) == NGAGE) {
-            *(u32 *)(code + i) = 0;
-        }
-    }
+    vibration_on_all(h[E32_UID1 + 2], code, h[E32_TEXT]);
     slot = (u32 *)(code + h[E32_TEXT]);
     p = (const u32 *)(file + h[E32_IMPORT_AT] + 4);
     say("%s at %x\n", strrchr(path, '/') + 1, code);
