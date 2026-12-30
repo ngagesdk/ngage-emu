@@ -95,6 +95,10 @@ only, and not with the game itself.
   with a save from Symbian, copy `C:\System\Shareddata\101fd3dd.ini` from there
   into `nglinux\c\System\Shareddata` in the game's folder, beside its `System`.
 
+**Saves** (Apps) backs up the games' saves and settings, restores and deletes them. The
+backups are in `nglinux\saves` on the card, one folder for each game and date: copy them
+to a PC, too, because a lost or broken card takes them with it.
+
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
 the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
 what is on the card, so take care.

@@ -69,7 +69,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Notes, Pictures, Terminal, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Pictures, Terminal, Saves, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
@@ -103,6 +103,14 @@ line but the first. Each is a text file in `nglinux/notes` on the card, with the
 title in its first line, so a PC can write them as well; a line that begins with `[ ]`
 or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
 knows the lines, checked by `tests/test_notes.c`.
+
+Saves has the games that have saved something: back up, restore, delete, each asked
+before something is lost, and its first line backs up all of them. C deletes a game's
+saves. A game's saves are its C:, the folder `nglinux/c` in its own, so its settings go
+with them; of Pocket Kingdom also `save.dat`, which is beside its files. Each backup is a
+folder with its date in `nglinux/saves/GAME` on the card, which a PC can copy as well.
+Files that Symbian makes there for every game stay when the saves are deleted. A game that
+runs has to be ended first. `ui/saves.h` does it, tried in the emulator.
 
 Pictures lists the BMP, JPEG and PNG files on the card, but not those in `System` and
 in the games' folders; Files opens each of them, too. Left and right, or star and hash, go to
@@ -193,6 +201,7 @@ while the phone is off:
 | `words/en.txt` | what was written in that language, for the suggestions: a word, a tab, and the next one; `-` before a tab: only the word is known |
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
 | `notes/1.txt` | a note or a list, see above |
+| `saves/GAME/DATE` | a backup of a game's saves, see above |
 | `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new

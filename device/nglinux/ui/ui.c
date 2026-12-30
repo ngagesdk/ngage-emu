@@ -14,6 +14,7 @@
 #include "notes.h"
 #include "phone.h"
 #include "ring.h"
+#include "saves.h"
 #include "sync.h"
 #include "term.h"
 #include "vcard.h"
@@ -3636,38 +3637,46 @@ static void game_start(const char *title, const char *folder)
     }
 }
 
+/* Fills game_folder, and the list with their titles */
+static void games_find(List *l)
+{
+    DIR *d;
+    struct dirent e, *p;
+    int i, n = 0;
+
+    card_look();
+    d = opendir(GAMES);
+    while (d && n < MOST && !readdir_r(d, &e, &p) && p) {
+        if (e.d_name[0] == '.' || strlen(e.d_name) >= GAME) {
+            continue;
+        }
+        for (i = n++; i && later(game_folder[i - 1], e.d_name); i--) {
+            strlcpy(game_folder[i], game_folder[i - 1], GAME);
+        }
+        strlcpy(game_folder[i], e.d_name, GAME);
+    }
+    if (d) {
+        closedir(d);
+    }
+    l->n = 0;
+    for (i = 0; i < n; i++) {
+        char title[NAME];
+
+        game_title(title, game_folder[i]);
+        list_add(l, title);
+    }
+}
+
 static void games(void)
 {
     static List l;
     static int at;
 
     for (;;) {
-        DIR *d;
-        struct dirent e, *p;
-        int i, n = 0;
+        int i;
 
-        card_look();
-        d = opendir(GAMES);
-        while (d && n < MOST && !readdir_r(d, &e, &p) && p) {
-            if (e.d_name[0] == '.' || strlen(e.d_name) >= GAME) {
-                continue;
-            }
-            for (i = n++; i && later(game_folder[i - 1], e.d_name); i--) {
-                strlcpy(game_folder[i], game_folder[i - 1], GAME);
-            }
-            strlcpy(game_folder[i], e.d_name, GAME);
-        }
-        if (d) {
-            closedir(d);
-        }
-        l.n = 0;
-        for (i = 0; i < n; i++) {
-            char title[NAME];
-
-            game_title(title, game_folder[i]);
-            list_add(&l, title);
-        }
-        if (!n) {
+        games_find(&l);
+        if (!l.n) {
             message("Games", "Put each game's folder into nglinux/games on the memory card.");
             return;
         }
@@ -3676,6 +3685,258 @@ static void games(void)
             return;
         }
         game_start(l.name[i], game_folder[i]);
+    }
+}
+
+/* --- saves: saves.h copies them --- */
+
+#define SAVES      STORE "saves" /* a folder for each game, in there one for each copy */
+#define SAVES_DATE 20            /* "2026-12-30 15.04.05", the copy's name */
+
+static char saves_folder[GAME]; /* the game's */
+
+static int saves_run(void)
+{
+    char what[GAME + 40];
+    int i;
+
+    snprintf(what, sizeof what, GAMES "/%s/", saves_folder);
+    for (i = 0; i < 8 && !(programs[i].pid && !strncmp(programs[i].what, what, strlen(what))); i++) {
+    }
+    return i < 8;
+}
+
+/* The dates of the copies, the newest first, as they are called and as to be read */
+static void saves_copies(List *names, List *l)
+{
+    static List all;
+    char path[GAME + 40];
+    int i, k;
+
+    snprintf(path, sizeof path, SAVES "/%s", saves_folder);
+    list_dir(path, &all);
+    names->n = l->n = 0;
+    for (i = 0; i < all.n; i++) {
+        if (strlen(all.name[i]) != SAVES_DATE - 1) { /* one that was not finished */
+            continue;
+        }
+        for (k = names->n; k && strcmp(names->name[k - 1], all.name[i]) < 0; k--) {
+            strcpy(names->name[k], names->name[k - 1]);
+        }
+        strcpy(names->name[k], all.name[i]);
+        names->n++;
+    }
+    for (i = 0; i < names->n; i++) {
+        const char *s = names->name[i];
+        char t[NAME];
+
+        snprintf(t, sizeof t, "%c%c.%c%c.%c%c%c%c %c%c:%c%c:%c%c", s[8], s[9], s[5], s[6], s[0], s[1], s[2], s[3], s[11], s[12], s[14], s[15], s[17], s[18]);
+        list_add(l, t);
+    }
+}
+
+static int saves_result;
+
+static int saves_do_backup(int unused) { return (void)unused, saves_result = saves_backup(); }
+static int saves_do_restore(int unused) { return (void)unused, saves_result = saves_restore(); }
+static int saves_do_delete(int unused) { return (void)unused, saves_result = saves_delete(); }
+static int saves_do_clear(int unused) { return (void)unused, saves_result = fl_delete(); }
+
+/* Copies what saves_look() has found: 1 if it worked */
+static int saves_keep(void)
+{
+    char date[SAVES_DATE];
+    Date d;
+
+    clock_now(&d);
+    date_put(date, d.year, 4);
+    date_put(date + 5, d.month, 2);
+    date_put(date + 8, d.day, 2);
+    date_put(date + 11, d.hour, 2);
+    date_put(date + 14, d.minute, 2);
+    date_put(date + 17, d.second, 2);
+    date[4] = date[7] = '-';
+    date[10] = ' ';
+    date[13] = date[16] = '.';
+    date[19] = 0;
+    snprintf(sv.copy, sizeof sv.copy, SAVES "/%s/%s", saves_folder, date);
+    files_do("Back up", saves_do_backup, 0);
+    return !saves_result;
+}
+
+/* Which of the copies; its path is in sv.copy then */
+static int saves_choose(const char *title, const char *ok)
+{
+    static List names, l;
+    int at = 0;
+
+    saves_copies(&names, &l);
+    at = list_run(title, &l, &at, ok, 0);
+    if (at < 0) {
+        return 0;
+    }
+    snprintf(sv.copy, sizeof sv.copy, SAVES "/%s/%s", saves_folder, names.name[at]);
+    return 1;
+}
+
+static int saves_free(const char *title)
+{
+    if (saves_run()) {
+        message(title, "This game is running. End it first: hold the menu key.");
+        return 0;
+    }
+    return 1;
+}
+
+static void saves_ask_delete(const char *title)
+{
+    if (saves_free(title) && sure_delete("Delete saves?")) {
+        files_do("Delete", saves_do_delete, 0);
+    }
+}
+
+static void saves_of(const char *title)
+{
+    static List l, names, dates;
+    int at = 0, before = 0;
+
+    for (;;) {
+        char path[GAME + 40], t[NAME];
+        int have, copies;
+
+        snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+        have = saves_look(path);
+        saves_copies(&names, &dates);
+        copies = names.n;
+        if (!have && !copies) {
+            return;
+        }
+        l.n = 0;
+        if (have) {
+            snprintf(t, sizeof t, have == 1 ? "Back up (%d file, %d KB)" : "Back up (%d files, %d KB)", have, sv.kb);
+            list_add(&l, t);
+            list_add(&l, "Delete the saves");
+        }
+        if (copies) {
+            snprintf(t, sizeof t, copies == 1 ? "Restore (%d backup)" : "Restore (%d backups)", copies);
+            list_add(&l, t);
+            list_add(&l, "Delete a backup");
+        }
+        if (l.n != before) { /* not on another line than it was */
+            at = 0;
+            before = l.n;
+        }
+        at = list_run(title, &l, &at, "Choose", 0);
+        if (at < 0) {
+            return;
+        }
+        switch (at + (have ? 0 : 2)) {
+        case 0:
+            if (saves_free(title) && saves_keep()) {
+                message(title, "Backed up. On the memory card it is in nglinux/saves.");
+            }
+            break;
+        case 1:
+            saves_ask_delete(title);
+            break;
+        case 2:
+            if (saves_free(title) && saves_choose("Restore", "Restore") && sure(have ? "Replace saves?" : "Restore?", have ? "No, keep them" : "No", have ? "Yes, replace them" : "Yes, restore them")) {
+                files_do("Restore", saves_do_restore, 0);
+                if (!saves_result) {
+                    message(title, "The saves are as they were in this backup.");
+                }
+            }
+            break;
+        default:
+            if (saves_choose("Delete a backup", "Delete") && sure_delete("Delete backup?")) {
+                strlcpy(fl.from, sv.copy, sizeof fl.from);
+                files_do("Delete", saves_do_clear, 0);
+            }
+            break;
+        }
+    }
+}
+
+/* The saves of all games that are not running */
+static void saves_all(const List *games_there)
+{
+    int i, n = 0, left = 0;
+    char path[GAME + 40], t[80];
+
+    saves_result = FL_OK;
+    for (i = 0; i < games_there->n && !saves_result; i++) {
+        strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
+        snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+        if (!saves_look(path)) {
+            continue;
+        }
+        if (saves_run()) {
+            left++;
+        } else {
+            n += saves_keep();
+        }
+    }
+    if (!saves_result) {
+        snprintf(t, sizeof t, left ? "%d games backed up. One that is running was left out." : "%d games backed up.", n);
+        message("Saves", t);
+    }
+}
+
+/* The games that have saves, or copies of some */
+static void saves(void)
+{
+    static List all, l;
+    static int which[ITEMS];
+    static int at;
+
+    for (;;) {
+        char path[GAME + 40];
+        int i, any = 0;
+
+        frame("Saves", "", "Back");
+        ng_text_mid(&ng_small, 0, 90, NG_W, NG_DIM, "Looking...");
+        ng_show();
+        games_find(&all);
+        l.n = 0;
+        list_add(&l, "Back up all games");
+        for (i = 0; i < all.n; i++) {
+            static List names, dates;
+
+            snprintf(path, sizeof path, GAMES "/%s", game_folder[i]);
+            strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
+            if (saves_broken(path, 0) && !store_writable(1)) {
+                saves_broken(path, 1);
+                store_writable(0);
+            }
+            saves_look(path);
+            any |= sv.files;
+            if (!sv.files) {
+                saves_copies(&names, &dates);
+            }
+            if ((sv.files || names.n) && l.n < ITEMS) {
+                which[l.n] = i;
+                list_add(&l, all.name[i]);
+            }
+        }
+        if (l.n == 1) {
+            message("Saves", "No game has saved anything yet.");
+            return;
+        }
+        i = list_run_clear("Saves", &l, &at, "Open", 0);
+        if (i == -3 && at) {
+            strlcpy(saves_folder, game_folder[which[at]], sizeof saves_folder);
+            snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+            if (saves_look(path)) {
+                saves_ask_delete(l.name[at]);
+            }
+        } else if (i == 0 && any) {
+            saves_all(&all);
+        } else if (i > 0) {
+            strlcpy(saves_folder, game_folder[which[i]], sizeof saves_folder);
+            saves_of(l.name[i]);
+        } else if (i < 0 && i != -3) {
+            return;
+        }
     }
 }
 
@@ -4646,7 +4907,7 @@ static void terminal(void)
 }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  6 /* that are part of this program */
+#define OWN_APPS  7 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
@@ -4656,6 +4917,7 @@ static void apps(void)
         { "Notes", notes_key, ng_icon_notebook_pen },
         { "Pictures", pictures, ng_icon_image },
         { "Terminal", terminal, ng_icon_square_terminal },
+        { "Saves", saves, ng_icon_save },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };
