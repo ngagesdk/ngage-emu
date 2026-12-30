@@ -30,6 +30,19 @@ switches the radio on, also if Symbian is in its offline mode.
 
 Linux starts by itself after some seconds, before the usual start is over.
 
+## A newer version
+
+Extract the new `nglinux.zip` over the old one. Or leave the card in the phone:
+pair the computer with it once (Bluetooth, Pair) and run
+
+```
+python update.py --device ADDRESS
+```
+
+`update.py` is in `nglinux` in the zip, and the phone's Bluetooth page shows the
+address. It gets the newest version, sends what changed and offers to restart the
+phone. Your games, saves, settings, notes and contacts stay.
+
 ## Back to Symbian
 
 - **Once:** choose Power, then Symbian. Or hold C from switching on until

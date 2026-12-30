@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""Brings Linux on an N-Gage up to date over Bluetooth, without a card reader.
+
+    python update.py                 the newest build from GitHub
+    python update.py nglinux.zip     a downloaded one
+    python update.py image.bin       only a system that you have built
+
+Only files that changed are sent, and the new system last. It takes the place of
+the old one when it is there completely and its checksum is right, so a lost
+connection harms nothing: start again. Games, saves, settings, notes and contacts
+stay as they are.
+
+The phone runs Linux, or Symbian with ngage-link's program, and is paired with this
+computer: "Pair" in Linux's Bluetooth menu. This speaks ngage-link's protocol itself
+and takes the phone that "ngage-link setup" has found; without that give its address
+with --device.
+"""
+import argparse
+import io
+import os
+import re
+import socket
+import struct
+import sys
+import time
+import urllib.request
+import zipfile
+import zlib
+
+NEWEST = "https://github.com/ngagesdk/ngage-emu/releases/download/continuous-integration/nglinux.zip"
+IMAGE = "ngboot/image.bin"
+FOLDERS = ("System/", "ngboot/", "nglinux/")  # all that nglinux.zip has
+CONTROL, FILES, PROGRAMS = 0, 1, 2
+HELLO, BYE = 1, 3
+STAT, PUT, DATA, END, MKDIR = 1, 2, 3, 4, 6
+START = 1
+CHUNK, WINDOW = 8192, 4
+NOT_FOUND = (-1, -12)
+ERRORS = {-1: "not found", -5: "not supported", -12: "not found", -14: "in use", -20: "damaged on the way", -21: "the card is read-only", -26: "the card is full"}
+
+
+class Link:
+    """One connection to ngage-link's program on the phone (its PROTOCOL.md)."""
+
+    def __init__(self, connect):
+        self.number = 0
+        self.socket = connect()
+        self.socket.settimeout(60)
+        self.ask(CONTROL, HELLO, struct.pack("<H", 1))
+
+    def read(self, n):
+        data = b""
+        while len(data) < n:
+            part = self.socket.recv(n - len(data))
+            if not part:
+                raise OSError("the phone closed the connection")
+            data += part
+        return data
+
+    def send(self, channel, what, data=b""):
+        self.number = self.number % 0xFFFF + 1
+        self.socket.sendall(b"NL" + struct.pack("<BBHI", channel, what, self.number, len(data)) + data)
+
+    def answer(self):
+        while True:
+            head = self.read(10)
+            number, length = struct.unpack("<HI", head[4:])
+            if head[:2] != b"NL" or length > 0x10000:
+                raise OSError("that is not ngage-link")
+            data = self.read(length)
+            if number:  # the others are events, of programs that end
+                return struct.unpack("<i", data[:4])[0], data[4:]
+
+    def ask(self, channel, what, data=b""):
+        self.send(channel, what, data)
+        return self.answer()
+
+    def close(self):
+        try:
+            self.ask(CONTROL, BYE)
+        except OSError:
+            pass
+        self.socket.close()
+
+
+def text(s):
+    return struct.pack("<H", len(s)) + s.encode("utf-16-le")
+
+
+def phone_path(name):
+    return "E:\\" + name.replace("/", "\\")
+
+
+def check(error, name):
+    if error:
+        sys.exit("%s: %s" % (name, ERRORS.get(error, "error %d" % error)))
+
+
+def is_there(link, name, data):
+    error, answer = link.ask(FILES, STAT, text(phone_path(name)))
+    if error in NOT_FOUND:
+        return False
+    check(error, name)
+    return struct.unpack("<II", answer[:8]) == (len(data), zlib.crc32(data))
+
+
+def folders(link, name):
+    parts = name.split("/")[:-1]
+    for i in range(1, len(parts) + 1):
+        link.ask(FILES, MKDIR, text(phone_path("/".join(parts[:i]))))  # most are there
+
+
+def put(link, name, data):
+    begin = text(phone_path(name)) + struct.pack("<II", len(data), zlib.crc32(data))
+    error = link.ask(FILES, PUT, begin)[0]
+    if error in NOT_FOUND:
+        folders(link, name)
+        error = link.ask(FILES, PUT, begin)[0]
+    check(error, name)
+    at = waiting = 0
+    while at < len(data) or waiting:
+        if at < len(data) and waiting < WINDOW:
+            link.send(FILES, DATA, data[at:at + CHUNK])
+            at += CHUNK
+            waiting += 1
+            continue
+        check(link.answer()[0], name)
+        waiting -= 1
+        done = min(at, len(data)) * 100 // max(len(data), 1)
+        print("\r  %s  %d %%  " % (name, done), end="", flush=True)
+    check(link.ask(FILES, END)[0], name)
+    print("\r  %s  %d KB   " % (name, (len(data) + 1023) // 1024))
+
+
+def files_of(source):
+    """What belongs on the card: [(name, contents)], the system last."""
+    if source and not zipfile.is_zipfile(source):
+        with open(source, "rb") as f:
+            data = f.read()
+        # a compressed ARM kernel has this at +0x24
+        if data[0x24:0x28] != b"\x18\x28\x6f\x01":
+            sys.exit("%s is neither nglinux.zip nor a system" % source)
+        return [(IMAGE, data)]
+    if source:
+        print("From %s" % source)
+        with open(source, "rb") as f:
+            data = f.read()
+    else:
+        print("Getting the newest build ...")
+        with urllib.request.urlopen(NEWEST, timeout=60) as answer:
+            data = answer.read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        names = [n for n in z.namelist() if not n.endswith("/")]
+        wrong = [n for n in names if not n.startswith(FOLDERS) or ".." in n or "\\" in n]
+        if wrong or IMAGE not in names:
+            sys.exit("This is not nglinux.zip%s" % (": " + wrong[0] if wrong else ""))
+        for name in names:
+            if name.endswith("BUILD-INFO.txt"):
+                print("  " + "\n  ".join(z.read(name).decode("utf-8", "replace").strip().splitlines()[:4]))
+        return [(n, z.read(n)) for n in sorted(names, key=lambda n: (n == IMAGE, n))]
+
+
+def set_up_device():
+    """The address that "ngage-link setup" keeps."""
+    if os.environ.get("NGAGE_DEVICE"):
+        return os.environ["NGAGE_DEVICE"]
+    folder = os.environ.get("APPDATA") if os.name == "nt" else os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        with open(os.path.join(folder or ".", "ngage-link", "device"), encoding="utf-8", errors="replace") as f:
+            return re.search(r"^address=(\S+)", f.read(), re.M).group(1)
+    except (OSError, AttributeError):
+        return None
+
+
+def connector(a):
+    if a.emulator:
+        return lambda: socket.create_connection(("127.0.0.1", 20044), 20)
+    address = a.device or set_up_device()
+    if not address:
+        sys.exit("Which phone? Give its address with --device, or run \"ngage-link setup\" once.\nLinux shows it in its Bluetooth menu.")
+    if not re.fullmatch(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", address):
+        sys.exit("%s is no Bluetooth address" % address)
+    if not hasattr(socket, "AF_BLUETOOTH"):
+        sys.exit("This Python has no Bluetooth. Windows needs Python 3.9 or newer.")
+
+    def connect():
+        s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        s.settimeout(30)
+        try:
+            s.connect((address, 1))
+        except OSError:
+            s.close()
+            raise
+        return s
+    return connect
+
+
+def update(connect, files, only_look):
+    """Sends what changed; the names of that. A lost connection is made again."""
+    sent, checked, tries = [], set(), 0
+    link = None
+    while True:
+        try:
+            if not link:
+                link = Link(connect)
+            for name, data in files:
+                if name in checked:
+                    continue
+                if not is_there(link, name, data):
+                    if only_look:
+                        print("  %s  %d KB" % (name, (len(data) + 1023) // 1024))
+                    else:
+                        put(link, name, data)
+                    sent.append(name)
+                checked.add(name)
+                tries = 0
+            return link, sent
+        except OSError as e:
+            if link:
+                link.socket.close()
+            link = None
+            tries += 1
+            if tries == 6:
+                sys.exit("\nNo connection: %s\nIs the phone on, near, and paired with this computer? Start again: what is there already stays." % e)
+            print("\n  no connection (%s), again ..." % e)
+            time.sleep(4)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("source", nargs="?", help="nglinux.zip or image.bin; without it the newest build")
+    p.add_argument("--device", metavar="ADDR", help="the phone's Bluetooth address")
+    p.add_argument("--emulator", action="store_true", help="ngage-emu on this computer instead of a phone")
+    p.add_argument("--check", action="store_true", help="only say what would be sent")
+    p.add_argument("--restart", action="store_true", help="restart the phone afterwards without asking")
+    a = p.parse_args()
+
+    connect = connector(a)
+    files = files_of(a.source)
+    print("Comparing with the phone ...")
+    link, sent = update(connect, files, a.check)
+    if a.check or not sent:
+        print("Nothing has changed." if not sent else "%d of %d files differ." % (len(sent), len(files)))
+        link.close()
+        return
+    print("Done: %d of %d files were new." % (len(sent), len(files)))
+    if IMAGE not in sent and not a.restart:
+        link.close()
+        return
+    if not a.restart and sys.stdin.isatty():
+        try:
+            a.restart = input("Restart the phone now? A program that runs there ends. [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:  # nobody is there
+            print()
+    if not a.restart:
+        print("The new system starts with the next restart.")
+        link.close()
+        return
+    try:
+        error = link.ask(PROGRAMS, START, text("C:\\reboot") + text(""))[0]
+    except OSError:
+        error = 0  # it may be gone before the answer
+    print("The phone restarts." if not error else "Restart the phone yourself: Symbian does not do it for ngage-link.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("\nStopped. What the phone has already stays, start again for the rest.")

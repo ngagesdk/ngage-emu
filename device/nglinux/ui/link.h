@@ -2,9 +2,10 @@
 #ifndef LINK_H
 #define LINK_H
 
-#define LINK_STATUS "/link"      /* none, ready, pairing, "pin 123456", paired or connected */
-#define LINK_PAIR   "/link.pair" /* made to allow pairing for two minutes */
-#define LINK_PIN    6
+#define LINK_STATUS  "/link" /* none, ready, pairing, "pin 123456", paired or connected */
+#define LINK_ADDRESS "/link.address"
+#define LINK_PAIR    "/link.pair" /* made to allow pairing for two minutes */
+#define LINK_PIN     6
 
 /* PhantomLink's bridge, see bridge.h. A device is a line: address, blank, name. */
 #define LINK_FIND   "/link.find"                    /* made to look for devices */

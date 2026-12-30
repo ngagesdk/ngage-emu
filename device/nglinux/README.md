@@ -36,6 +36,28 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 | `--kernel 6.18.N` | another release of the 6.18 series, checked against the checksums on kernel.org |
 | `--work DIR` | where source and build are kept, on Linux; `~/ngage-linux` |
 
+### Over Bluetooth
+
+```
+python device/nglinux/update.py
+```
+
+This brings a phone that has Linux already up to date without taking the card out.
+It gets the newest `nglinux.zip` from GitHub, compares each file with the one on
+the phone and sends what changed, the system (about 1.7 MB, one to two minutes)
+last. A file takes its place only when it has arrived completely, and the system
+before it stays as `image.old`. If the connection breaks, it goes on from there.
+At the end it offers to restart the phone. Games, saves, settings, notes and
+contacts are not touched.
+
+`update.py nglinux.zip` sends a downloaded one, `update.py image.bin` only a system
+that you built with `nglinux.py --telephone --build image.bin`. `--check` only says
+what would be sent. The computer has to be paired with the phone, see "ngage-link"
+below, whose protocol this is; the phone is the one that `ngage-link setup` found,
+or `--device` says its address. It needs Python 3.9 on Windows or Linux and nothing
+else. If a new system does not start: hold C while the phone starts, which gives
+Symbian, and rename `image.old` back.
+
 ## The user interface
 
 The rocker moves, select or 5 opens, the right softkey or C goes back (where a
@@ -255,6 +277,7 @@ folder `nglinux/c` on it.
 | Path | What |
 | --- | --- |
 | `nglinux.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
+| `update.py` | brings a phone up to date over Bluetooth |
 | `examples/` | a program to start from |
 | `symbian/` | starts a Symbian program, among them some commercial games |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |

@@ -2269,7 +2269,7 @@ static void processes(void)
 /* What link.c is doing, and the way to pair a computer. */
 static void bluetooth(void)
 {
-    char was[32] = "", s[32];
+    char was[32] = "", s[32], address[20];
 
     for (;;) {
         const char *text = "Starting ...", *more = "";
@@ -2306,6 +2306,8 @@ static void bluetooth(void)
         ng_text_mid(&ng_small, 0, 102, NG_W, NG_TEXT, more);
         if (!strncmp(s, "pin ", 4)) {
             ng_text_mid(&ng_large, 0, 122, NG_W, NG_ACCENT, s + 4);
+        } else if (usable && read_file(LINK_ADDRESS, address, sizeof address) > 0) {
+            ng_text_mid(&ng_small, 0, 170, NG_W, NG_TEXT, address);
         }
         ng_show();
         key = ui_key(1000);

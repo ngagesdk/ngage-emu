@@ -93,6 +93,7 @@ static void status(const char *s)
 
 enum
 {
+    READ_INFO = 4,
     SET_POWERED = 5,
     SET_DISCOVERABLE = 6,
     SET_CONNECTABLE = 7,
@@ -305,6 +306,20 @@ static void mgmt_event(void)
         if ((d[0] | d[1] << 8) == SET_POWERED) {
             usable = 1;
             status("ready");
+            mgmt_send(READ_INFO, "", 0);
+        } else if ((d[0] | d[1] << 8) == READ_INFO && n >= 9 + 6) {
+            char text[18];
+            int i, fd = open(LINK_ADDRESS, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+            for (i = 0; i < 6; i++) { /* the last byte first; nolibc has no %02x */
+                text[i * 3] = "0123456789ABCDEF"[d[8 - i] >> 4];
+                text[i * 3 + 1] = "0123456789ABCDEF"[d[8 - i] & 15];
+                text[i * 3 + 2] = ':';
+            }
+            if (fd >= 0) {
+                write(fd, text, sizeof text - 1);
+                close(fd);
+            }
         }
     } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9) {
         if (!usable) {
@@ -829,9 +844,11 @@ static int do_put_data(int n)
     return answer(0, 0);
 }
 
+#define OLD_SYSTEM "/card/ngboot/image.old"
+
 static int do_put_end(void)
 {
-    int error = 0;
+    int error = 0, system;
 
     if (put_fd < 0) {
         return answer(ERR_ARGUMENT, 0);
@@ -842,9 +859,16 @@ static int do_put_end(void)
     }
     close(put_fd);
     put_fd = -1;
+    system = put_card && !strcmp(put_path, "/card/ngboot/image.bin");
+    if (system) { /* the one before stays, as nglinux.py keeps it */
+        syscall(__NR_rename, put_path, OLD_SYSTEM);
+    }
     if (syscall(__NR_rename, put_tmp, put_path)) {
         error = from_errno();
         unlink(put_tmp);
+        if (system) {
+            syscall(__NR_rename, OLD_SYSTEM, put_path);
+        }
     }
     if (put_card) {
         store_writable(0);
