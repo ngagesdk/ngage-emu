@@ -656,7 +656,7 @@ static void end_session(struct object *o);
 static void end_own_session(struct object *o);
 static void end_server(struct object *o);
 struct stream;
-static void play(struct stream *s, u32 *data);
+static u32 play(struct stream *s, u32 *data);
 static u32 link_call(u32 what, u32 *a);
 static void link_look(void);
 static int link_waits(void);
@@ -2055,8 +2055,7 @@ static u32 call(u32 *r, u32 swi)
             let_go(o);
             return 0;
         case 5:
-            play((struct stream *)r[2], (u32 *)r[3]);
-            return 0;
+            return play((struct stream *)r[2], (u32 *)r[3]);
         case 6:
             return link_call(r[1], (u32 *)r[2]);
         case 7:

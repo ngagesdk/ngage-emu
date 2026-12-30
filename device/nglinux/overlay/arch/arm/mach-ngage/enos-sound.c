@@ -5,18 +5,21 @@
  * channel 20 as for Symbian's ring tones. See docs/LINUX.md in ngage-emu.
  *
  * A write waits while more than half a second is queued. A close waits for
- * the end of the sound, unless the program was killed.
+ * the end of the sound, unless the program was killed. SNDCTL_DSP_GETODELAY says
+ * how many bytes are still to be heard, as OSS has it.
  */
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/kfifo.h>
+#include <linux/kthread.h>
+#include <linux/ktime.h>
 #include <linux/miscdevice.h>
 #include <linux/mutex.h>
 #include <linux/poll.h>
 #include <linux/sched.h>
+#include <linux/soundcard.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
-#include <linux/workqueue.h>
 
 #include <asm/cacheflush.h>
 #include <asm/memory.h>
@@ -26,6 +29,9 @@
 #define AUDIO  5 /* channels */
 #define STREAM 20
 #define BLOCK  (1024 * 2) /* bytes the DSP gets at a time, 64 ms */
+#define SHORT  (512 * 2)  /* and when there are fewer, at least so many */
+#define EARLY  4000       /* microseconds, so long before their time it asks for them */
+#define US(n)  ((n) * 125 / 4) /* how long so many bytes last, in microseconds */
 #define ANSWER msecs_to_jiffies(1000)
 
 /* The second byte of the DSP's messages; its answers are one higher */
@@ -49,6 +55,7 @@ static DECLARE_WAIT_QUEUE_HEAD(changed);
 static unsigned long in_use;
 static bool opened, wanted, closed, ending, stopped;
 static u8 which;
+static ktime_t asked, end; /* when the DSP asked, and until when it has samples */
 
 static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n)
 {
@@ -85,31 +92,34 @@ void enos_sound_path(const u8 *m, u32 n)
 	wake_up(&changed);
 }
 
-static void sound_fill(struct work_struct *w)
+static void sound_fill(struct kthread_work *w)
 {
-	static const u8 filled[] = { 0, FILLED, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
+	u8 filled[] = { 0, FILLED, 0, 2, 0, 0 };
+	u32 n, length;
 	u8 *to;
-	u32 n;
 
 	mutex_lock(&lock);
 	if (wanted && opened && !(ending && kfifo_is_empty(&queue))) {
 		wanted = false;
 		to = buffer[which];
 		/* Without an answer the DSP plays what is still there, over and
-		 * over: so silence, until there is enough again */
-		n = 0;
-		if (kfifo_len(&queue) >= BLOCK || ending)
-			n = kfifo_out(&queue, to, BLOCK);
-		memset(to + n, 0, BLOCK - n);
-		__cpuc_flush_dcache_area(to, BLOCK);
+		 * over. With less than a block it gets that, and asks again
+		 * sooner; only when that is hardly anything silence follows */
+		n = kfifo_out(&queue, to, BLOCK);
+		length = max(n, (u32)SHORT);
+		memset(to + n, 0, length - n);
+		__cpuc_flush_dcache_area(to, length);
+		filled[4] = length / 2 >> 8;
+		filled[5] = length / 2 & 0xff;
+		end = ktime_add_us(asked, EARLY + US(length));
 		sound_send(STREAM, 0xe8, 0x4c, filled, sizeof(filled));
 	}
 	mutex_unlock(&lock);
 	wake_up(&changed);
 }
-static DECLARE_WORK(fill_work, sound_fill);
+static DEFINE_KTHREAD_WORK(fill_work, sound_fill);
 
-static void sound_started(struct work_struct *w)
+static void sound_started(struct kthread_work *w)
 {
 	static const u8 start[] = { 0, START, 0, 2, BLOCK / 2 >> 8, BLOCK / 2 & 0xff };
 	/* 9 is all of it, as Symbian has it for games */
@@ -122,7 +132,7 @@ static void sound_started(struct work_struct *w)
 	}
 	mutex_unlock(&lock);
 }
-static DECLARE_WORK(start_work, sound_started);
+static DEFINE_KTHREAD_WORK(start_work, sound_started);
 
 /* A message on channel 20, while ENOS delivers it: nothing is sent from here. */
 void enos_sound_message(const u8 *m, u32 n)
@@ -131,12 +141,13 @@ void enos_sound_message(const u8 *m, u32 n)
 		return;
 	switch (m[9]) {
 	case OPEN + 1:
-		queue_work(system_highpri_wq, &start_work);
+		kthread_queue_work(enos_worker, &start_work);
 		break;
 	case WANTED:
 		which = n > 11 && m[11] == 1;
 		wanted = true;
-		queue_work(system_highpri_wq, &fill_work); /* the DSP waits 4 ms at most */
+		asked = ktime_get();
+		kthread_queue_work(enos_worker, &fill_work); /* the DSP waits 4 ms at most */
 		break;
 	case CLOSE + 1:
 		stopped = true;
@@ -158,9 +169,10 @@ static int sound_begin(void)
 	u8 volume2[] = { 0, 0x14, 0, 4, 0xff, 0xff, 0xff, 1, 3, 8, 0, 0, 0, 1, 0xff, 0xff };
 	u32 at = __pa(buffer[0]), next = __pa(buffer[1]);
 	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
-		      at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
+	              at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
 
 	wanted = closed = false;
+	end = ktime_add_us(ktime_get(), US(BLOCK));
 	memset(buffer, 0, sizeof(buffer)); /* the first one is played before it is asked for */
 	__cpuc_flush_dcache_area(buffer, sizeof(buffer));
 	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
@@ -202,7 +214,7 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 		if (r)
 			return done ? done : r;
 		done += copied;
-		schedule_work(&fill_work);
+		kthread_queue_work(enos_worker, &fill_work);
 		if (done == n)
 			break;
 		if (f->f_flags & O_NONBLOCK)
@@ -219,6 +231,23 @@ static __poll_t sound_poll(struct file *f, poll_table *wait)
 {
 	poll_wait(f, &changed, wait);
 	return kfifo_is_full(&queue) ? 0 : EPOLLOUT;
+}
+
+/* How long until a sample that is written now is heard, in bytes */
+static long sound_ioctl(struct file *f, unsigned int what, unsigned long to)
+{
+	s64 left;
+	int n;
+
+	if (what != SNDCTL_DSP_GETODELAY)
+		return -ENOTTY;
+	mutex_lock(&lock);
+	left = ktime_us_delta(end, ktime_get());
+	n = kfifo_len(&queue);
+	mutex_unlock(&lock);
+	if (left > 0)
+		n += min_t(s64, left, 1000000) * 4 / 125 & ~1;
+	return put_user(n, (int __user *)to);
 }
 
 static int sound_release(struct inode *i, struct file *f)
@@ -238,15 +267,15 @@ static int sound_release(struct inode *i, struct file *f)
 
 	if (opened && !(current->flags & PF_EXITING)) {
 		ending = true;
-		schedule_work(&fill_work);
+		kthread_queue_work(enos_worker, &fill_work);
 		/* Until the DSP asks for more than there is */
 		while (!closed && !(wanted && kfifo_is_empty(&queue)) &&
 		       wait_event_interruptible_timeout(changed,
 		                                        closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
 			;
 	}
-	cancel_work_sync(&start_work);
-	cancel_work_sync(&fill_work);
+	kthread_cancel_work_sync(&start_work);
+	kthread_cancel_work_sync(&fill_work);
 	mutex_lock(&lock);
 	if (opened) {
 		stopped = false;
@@ -270,6 +299,7 @@ static const struct file_operations sound_ops = {
 	.open = sound_open,
 	.write = sound_write,
 	.poll = sound_poll,
+	.unlocked_ioctl = sound_ioctl,
 	.release = sound_release,
 };
 

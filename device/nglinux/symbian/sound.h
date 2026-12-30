@@ -63,12 +63,21 @@ static struct stream
     } heard[64];     /* the last buffers: when each plays, and how long */
     u32 first, next; /* that does not play yet; the number of the next one */
     int stopped, ahead;
-    u32 early; /* so much too far is the position that the game is told, for the same */
+    int cancelled; /* the program is still to be told that a stop was the end */
+    u32 early;     /* so much too far is the position that the game is told, for the same */
 } streams[4];
 
+#define SOUND_DELAY 0x80045017u /* SNDCTL_DSP_GETODELAY: the bytes that are still to be heard */
+#define SOUND_SPARE 20000       /* microseconds: it has to be there so long before */
+/* FIFA 2005 writes 46 ms every 46 ms by a clock of its own, whatever the position says,
+ * and that is 1 or 2 % less than the DSP plays: there was a gap every half a second
+ * [EMU]. So with less than this ahead the samples last longer, a sixteenth at most */
+#define SOUND_LOW 48000
+
 /* On the kernel's stack: to /dev/sound, which wants 16000 samples a second. What
- * it has no room for is lost. */
-static void play(struct stream *s, u32 *data)
+ * it has no room for is lost. Returns in how many microseconds the last one will
+ * have been heard, 0 if that is not known. */
+static u32 play(struct stream *s, u32 *data)
 {
     static int fd;
     static short out[1024];
@@ -77,14 +86,19 @@ static void play(struct stream *s, u32 *data)
     static const short loud[10] = { 0, 34, 68, 136, 272, 384, 543, 768, 1086, 1536 };
     const short *in = text_of(data);
     int n = length_of(data) / 2, i, k = 0;
+    u32 step = s->step, left;
 
     if (fd <= 0 && fd != -ENOENT) { /* a sound before may still be ending */
         fd = open("/dev/sound", O_WRONLY | O_NONBLOCK);
         fd = fd < 0 ? -errno : fd;
     }
+    if (fd > 0 && !ioctl(fd, SOUND_DELAY, &k) && (left = (u32)k * 125 / 4) < SOUND_LOW) {
+        step -= step / 16 * ((SOUND_LOW - left) >> 8) / (SOUND_LOW >> 8);
+    }
+    k = 0;
     for (i = 0; fd > 0 && i + s->channels <= n; i += s->channels) {
         int now = s->channels == 2 ? (in[i] + in[i + 1]) >> 1 : in[i];
-        for (; s->place < 0x10000; s->place += s->step) {
+        for (; s->place < 0x10000; s->place += step) {
             int v = s->last + (((now - s->last) * (s->place >> 4)) >> 12);
             v = (v * loud[s->volume]) >> 10;
             out[k++] = (short)(v > 32767 ? 32767 : v < -32768 ? -32768
@@ -101,6 +115,7 @@ static void play(struct stream *s, u32 *data)
         close(fd); /* the DSP has ended it: from the start again */
         fd = 0;
     }
+    return fd > 0 && !ioctl(fd, SOUND_DELAY, &k) ? (u32)k * 125 / 4 : 0;
 }
 
 #define CALLBACK(s, n) ((void (*)(u32 *, int, u32 *))((u32 *)(s)->callback[0])[2 + (n)])
@@ -108,10 +123,10 @@ static void play(struct stream *s, u32 *data)
 static void stream_wait(struct stream *s)
 {
     int left;
-    if (s->active.active || !(s->opening || s->count || s->end)) {
+    if (s->active.active || !(s->opening || s->count || s->end || s->cancelled)) {
         return;
     }
-    left = s->opening ? 0 : (int)((s->count ? s->buffer[0].start : s->end) - ask_kernel(TIME, 0, 0, 0));
+    left = s->opening || s->cancelled ? 0 : (int)((s->count ? s->buffer[0].start : s->end) - ask_kernel(TIME, 0, 0, 0));
     s->active.status = 0x80000001u;
     s->active.active = 1;
     ask_kernel(SET_TIMER, s->timer, left > 0 ? (u32)left : 0, (u32)&s->active.status);
@@ -124,6 +139,10 @@ static void stream_run(struct active *a)
         s->opening = 0;
         CALLBACK(s, 0)
         (s->callback, 0, 0);
+    } else if (s->cancelled) {
+        s->cancelled = 0;
+        CALLBACK(s, 2)
+        (s->callback, -3, 0);
     } else if (s->count) {
         u32 *data = s->buffer[0].data;
         int i;
@@ -148,9 +167,12 @@ static void stream_cancel(struct active *a) { ask_kernel(STOP_TIMER, a->stream->
 static int stream_error(struct active *a, int e) { return (void)a, e; }
 static void stream_delete_active(struct active *a, int how) { (void)a, (void)how; }
 
+/* The buffers come back with -39, and that it is over the program hears later, not from
+ * within this [ROM]. The King of Fighters deletes its player when it hears that, and so
+ * did it twice: KERN-EXEC 0 at the start of a fight [DEV] */
 static void stream_stop(struct stream *s)
 {
-    int count = s->count, i;
+    int count = s->count, i, played = count || s->end;
     u32 *data[BUFFERS];
 
     ((void (*)(struct active *)) export(EUSER, 152))(&s->active); /* CActive::Cancel */
@@ -160,14 +182,14 @@ static void stream_stop(struct stream *s)
     s->count = 0;
     s->first = s->next = 0;
     s->stopped = 1;
+    s->end = 0;
     for (i = 0; i < count; i++) {
         CALLBACK(s, 1)
-        (s->callback, -3, data[i]);
+        (s->callback, -39, data[i]);
     }
-    if (count || s->end) {
-        s->end = 0;
-        CALLBACK(s, 2)
-        (s->callback, -3, 0);
+    if (played && !s->count) {
+        s->cancelled = 1;
+        stream_wait(s);
     }
 }
 static void stream_delete(struct stream *s, int how)
@@ -227,28 +249,37 @@ static u32 *stream_position(struct stream *s)
 
 static void stream_write(struct stream *s, u32 *data)
 {
-    u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels, late = time - s->end;
+    u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels, late = time + SOUND_SPARE - s->end;
+    u32 lasts = samples * (u32)s->rate >> 8, left, start;
     if (s->count == BUFFERS) {
         return;
     }
     stream_position(s); /* for a program that never asks: no more than 64 wait */
     if (s->stopped) {
-        s->stopped = 0;
+        s->stopped = s->cancelled = 0;
         s->position[0] = s->position[1] = 0;
     }
-    if (s->end && late < LATE_MOST && s->ahead < AHEAD_MOST && (u32)(s->ahead + 1) * (samples * (u32)s->rate >> 8) <= AHEAD_TIME) {
+    if (s->end && late < LATE_MOST && s->ahead < AHEAD_MOST && (u32)(s->ahead + 1) * lasts <= AHEAD_TIME) {
         s->ahead++;
-        s->early += samples * (u32)s->rate >> 8;
+        s->early += lasts;
     }
     if (!s->end || (int)(s->end - time) < 0) { /* it ran dry */
         s->end = time | 1;
     }
-    ask_kernel(PLAY, 0, (u32)s, (u32)data);
+    /* The DSP has a clock of its own, and what came too late moves all that follows. By
+     * this one alone nothing was left ahead after a while, and the sound had a gap about
+     * twice a second [EMU] */
+    left = ask_kernel(PLAY, 0, (u32)s, (u32)data);
+    start = s->end;
+    if (left) {
+        start = time + left - lasts - SOUND_SPARE; /* in the past if it is late: so the next one comes sooner */
+        s->end = time + left - lasts;
+    }
     s->buffer[s->count].data = data;
     s->buffer[s->count++].start = s->next < (u32)s->ahead || (int)(s->heard[(s->next - (u32)s->ahead) & 63].start - time) < 0 ? time : s->heard[(s->next - (u32)s->ahead) & 63].start;
-    s->heard[s->next & 63].start = s->end;
-    s->heard[s->next++ & 63].length = samples * (u32)s->rate >> 8;
-    s->end = (s->end + (samples * (u32)s->rate >> 8)) | 1;
+    s->heard[s->next & 63].start = start;
+    s->heard[s->next++ & 63].length = lasts;
+    s->end = (s->end + lasts) | 1;
     if (s->active.active && s->count == 1) { /* it waits for the end of the sound */
         ((void (*)(struct active *)) export(EUSER, 152))(&s->active);
     }

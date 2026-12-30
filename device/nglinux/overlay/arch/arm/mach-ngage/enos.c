@@ -16,11 +16,12 @@
 #include <linux/io.h>
 #include <linux/irq_work.h>
 #include <linux/kernel.h>
+#include <linux/kthread.h>
 #include <linux/memblock.h>
 #include <linux/mm.h>
 #include <linux/moduleparam.h>
+#include <linux/sched.h>
 #include <linux/string.h>
-#include <linux/workqueue.h>
 
 #include <asm/cacheflush.h>
 #include <asm/mach/map.h>
@@ -757,7 +758,7 @@ struct enos_dfc {
 
 static struct enos_dfc *dfcs, **dfcs_end = &dfcs;
 
-static void enos_run_dfcs(struct work_struct *w)
+static void enos_run_dfcs(struct kthread_work *w)
 {
 	struct enos_dfc *d;
 	unsigned long flags;
@@ -779,17 +780,34 @@ static void enos_run_dfcs(struct work_struct *w)
 		preempt_enable();
 	}
 }
-static DECLARE_WORK(dfc_work, enos_run_dfcs);
+static DEFINE_KTHREAD_WORK(dfc_work, enos_run_dfcs);
 
 /*
  * At the end of an interrupt, where most of them come from: the irq_work below
- * waits for the next tick, but the DSP wants its next samples within 4 ms.
+ * waits for the next tick, but the DSP wants its next samples within 4 ms. A
+ * thread that comes before all programs: in a work queue it was later than that
+ * for one block of 16 while a game ran, and each time there was a gap.
  */
+struct kthread_worker *enos_worker;
+
 static void enos_calls(void)
 {
-	if (dfcs)
-		queue_work(system_highpri_wq, &dfc_work);
+	if (dfcs && enos_worker)
+		kthread_queue_work(enos_worker, &dfc_work);
 }
+
+static int __init enos_worker_init(void)
+{
+	struct kthread_worker *w = kthread_run_worker(0, "enos");
+
+	if (IS_ERR(w))
+		return PTR_ERR(w);
+	sched_set_fifo(w->task);
+	enos_worker = w;
+	enos_calls(); /* what there is from before */
+	return 0;
+}
+core_initcall(enos_worker_init);
 
 static void enos_kick_dfcs(struct irq_work *w)
 {
