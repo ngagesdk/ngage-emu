@@ -40,6 +40,7 @@ static const Field fields[] = {
     TEXT(cid),
     TEXT(modem),
     TEXT(bluetooth),
+    TEXT(controller),
     TEXT(wav),
     TEXT(screenshot),
     TEXT(cycles),
@@ -413,6 +414,7 @@ char **gui_args(const GuiOptions *o, int mon_port, char *err, int errlen)
     add_text(&a, "--cid", o->cid);
     add_text(&a, "--modem", o->modem);
     add_text(&a, "--bluetooth", o->bluetooth);
+    add_text(&a, "--controller", o->controller);
     if (o->network != GUI_NET_KEPT) {
         add_text(&a, "--network", o->network == GUI_NET_ON ? "on" : "off");
     }

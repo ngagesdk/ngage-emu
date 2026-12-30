@@ -44,7 +44,7 @@ typedef struct GuiOptions
     int run_linux;              /* Linux instead of a firmware */
     char linux_image[GUI_PATH]; /* its image; empty: the one next to the program */
     char card[GUI_PATH], app[GUI_PATH], recognizer[GUI_PATH];
-    char imei[32], cid[48], modem[64], bluetooth[GUI_PATH];
+    char imei[32], cid[48], modem[64], bluetooth[GUI_PATH], controller[128];
     char wav[GUI_PATH], screenshot[GUI_PATH];
     char cycles[32], trace_from[32];
     char cpu_mhz[16];       /* empty: the phone's own clock */

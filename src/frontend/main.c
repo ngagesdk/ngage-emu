@@ -31,6 +31,7 @@
 #include "monnet.h"
 #include "netgw.h"
 #include "nokiadat.h"
+#include "pad.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -167,6 +168,8 @@ static void usage(void)
             "                   run only (see ngage-emu modem)\n"
             "  --bluetooth WHERE  the host's Bluetooth controller for this run only (see\n"
             "                   ngage-emu bluetooth)\n"
+            "  --controller WHERE  a real N-Gage with nglinux's app Controller sends its keys:\n"
+            "                   its Bluetooth address, or auto (Windows) for a paired one\n"
             "  --network on|off  connect the phone to this computer's network, or not, for\n"
             "                   this run only (see ngage-emu network)\n"
             "  --cid CID        use this memory card CID for this run only (otherwise an\n"
@@ -2262,7 +2265,7 @@ static int run_phone(int argc, char **argv)
     char modem_port[64] = "";
     NgModemInfo modem;
     int modem_baud = 0;
-    const char *bt_arg = NULL, *firmware = NULL, *linux_arg = NULL;
+    const char *bt_arg = NULL, *pad_arg = NULL, *firmware = NULL, *linux_arg = NULL;
     u8 *linux_image = NULL; /* it runs instead of a firmware */
     size_t linux_size = 0;
     NgBtHostLink *bt_link = NULL;
@@ -2421,6 +2424,8 @@ static int run_phone(int argc, char **argv)
             modem_arg = argv[++i];
         } else if (!strcmp(argv[i], "--bluetooth") && i + 1 < argc) {
             bt_arg = argv[++i];
+        } else if (!strcmp(argv[i], "--controller") && i + 1 < argc) {
+            pad_arg = argv[++i];
         } else if (!strcmp(argv[i], "--network") && i + 1 < argc && on_off(argv[i + 1]) >= 0) {
             net_on = on_off(argv[++i]);
         } else if (!strcmp(argv[i], "--cid") && i + 1 < argc) {
@@ -2845,6 +2850,12 @@ static int run_phone(int argc, char **argv)
             ng_log(NG_LOG_WARN, "GSM modem: the phone's calls do not go through it: %s", err);
         }
     }
+    if (pad_arg) {
+        opt.pad = ng_pad_open(pad_arg, err, (int)sizeof err);
+        if (!opt.pad) {
+            ng_log(NG_LOG_WARN, "--controller: %s", err);
+        }
+    }
     for (i = 0; i < faults && ng_fault_add(m, fault[i], err, (int)sizeof err); i++) {
     }
     if (i < faults) {
@@ -2876,6 +2887,7 @@ static int run_phone(int argc, char **argv)
     m->asic.cell.gprs.ip = NULL;
     ng_netgw_close(opt.net);
     ng_modemnet_close(opt.modem);
+    ng_pad_close(opt.pad);
     ng_bt_attach(&m->asic.bt, NULL);
     ng_bt_attach_firmware(&m->asic.bt, NULL);
     ng_bthost_close(bt_link);

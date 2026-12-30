@@ -12,6 +12,7 @@
 #include "link.h"
 #include "ngversion.h"
 #include "notes.h"
+#include "pad.h"
 #include "phone.h"
 #include "ring.h"
 #include "saves.h"
@@ -226,6 +227,26 @@ static void hear_all(int all)
     ioctl(ng_keys, 0x40084503, repeat); /* EVIOCSREP */
 }
 
+/* The network has sent something: 1 if the page is to be drawn again */
+static int phone_says(void)
+{
+    if (!ph_read()) {
+        return 0;
+    }
+    if (sms.came) {
+        sms.came = 0;
+        sms_save();
+        if (ph.call == PH_NONE) {
+            ring_message();
+        }
+    }
+    if (ph.call == PH_INCOMING && !calling) {
+        ring_stop();
+        take_call();
+    }
+    return 1;
+}
+
 /* As ng_key. */
 static int wait_key(int ms)
 {
@@ -251,18 +272,7 @@ static int wait_key(int ms)
                 return key;
             }
         }
-        if (p[1].revents && ph_read()) {
-            if (sms.came) {
-                sms.came = 0;
-                sms_save();
-                if (ph.call == PH_NONE) {
-                    ring_message();
-                }
-            }
-            if (ph.call == PH_INCOMING && !calling) {
-                ring_stop();
-                take_call();
-            }
+        if (p[1].revents && phone_says()) {
             return UI_REDRAW;
         }
     }
@@ -3688,6 +3698,61 @@ static void games(void)
     }
 }
 
+/* --- controller: pad.h sends the keys --- */
+
+static void controller(void)
+{
+    int draw = 1, was = -1;
+
+    if (pad_open()) {
+        message("Controller", "Bluetooth does not start.");
+        return;
+    }
+    hear_all(1);
+    while (!pad_leaves()) {
+        struct pollfd p[4] = { { ng_keys, POLLIN, 0 }, { pad.wait, POLLIN, 0 }, { pad.computer, POLLIN, 0 }, { ph.fd, POLLIN, 0 } };
+        char b[16];
+
+        if (draw || was != (pad.computer >= 0)) {
+            was = pad.computer >= 0;
+            draw = 0;
+            frame("Controller", "", "");
+            ng_icon((NG_W - 24) / 2, 40, ng_icon_gamepad, was ? NG_ACCENT : NG_DIM);
+            ng_text_mid(&ng_small, 0, 76, NG_W, NG_TEXT, was ? "The keys go to ngage-emu." : "Waiting for ngage-emu on");
+            ng_text_mid(&ng_small, 0, 90, NG_W, NG_TEXT, was ? "" : "a paired computer ...");
+            ng_rect(8, 126, NG_W - 16, 44, NG_PANEL);
+            ng_text_mid(&ng_small, 0, 132, NG_W, NG_ACCENT, "To leave:");
+            ng_text_mid(&ng_small, 0, 144, NG_W, NG_TEXT, "hold both softkeys");
+            ng_text_mid(&ng_small, 0, 156, NG_W, NG_TEXT, "for a second");
+            ng_show();
+        }
+        poll(p, 4, pad.leaves ? 50 : PAD_BEAT);
+        if (p[0].revents) {
+            NgEvent e;
+
+            if (read(ng_keys, &e, sizeof e) == sizeof e) {
+                pad_event(&e);
+            }
+        }
+        if (p[1].revents) {
+            pad_come();
+        }
+        if (p[2].revents && pad.computer == p[2].fd && read(pad.computer, b, sizeof b) <= 0) {
+            pad_lost();
+        }
+        if (p[3].revents && phone_says()) {
+            pad.keys = pad.leaves = 0; /* a call had the keys */
+            draw = 1;
+        }
+        if (ng_ms() - pad.sent >= PAD_BEAT) {
+            pad_send();
+        }
+    }
+    pad_close();
+    while (ng_key(300)) { /* the softkeys are let go, which nothing else is to see */
+    }
+}
+
 /* --- saves: saves.h copies them --- */
 
 #define SAVES      STORE "saves" /* a folder for each game, in there one for each copy */
@@ -4907,7 +4972,7 @@ static void terminal(void)
 }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  7 /* that are part of this program */
+#define OWN_APPS  8 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
@@ -4918,6 +4983,7 @@ static void apps(void)
         { "Pictures", pictures, ng_icon_image },
         { "Terminal", terminal, ng_icon_square_terminal },
         { "Saves", saves, ng_icon_save },
+        { "Controller", controller, ng_icon_gamepad },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };

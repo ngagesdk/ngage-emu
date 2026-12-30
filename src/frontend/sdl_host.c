@@ -7,6 +7,7 @@
 #include "modemnet.h"
 #include "monnet.h"
 #include "netgw.h"
+#include "pad.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -832,7 +833,7 @@ int ng_host_run(NgMachine *m, const NgHostOptions *opt)
         }
         /* Keys are sampled once per host frame (~16 ms), far finer than
          * the phone's own keypad scan. */
-        SDL_SetAtomicU32(&sh->keys, ng_input_keys(&input));
+        SDL_SetAtomicU32(&sh->keys, ng_input_keys(&input) | ng_pad_keys(opt->pad));
         SDL_LockMutex(sh->lock);
         if (sh->fb_new) {
             SDL_UpdateTexture(tex, NULL, sh->fb, NG_LCD_W * 2);

@@ -27,6 +27,7 @@ typedef struct NgHostOptions
     int fbus_port;            /* serve the phone's FBUS port on this TCP port; 0 = no */
     int mon_port;             /* serve the monitor on this port (monnet.h); 0 = no */
     struct NgNetGw *net;      /* the phone's way to the host's network; NULL: none */
+    struct NgPad *pad;        /* a real N-Gage as the controller (pad.h); NULL: none */
     struct NgModemNet *modem; /* a real GSM modem, whose calls and messages the phone gets; NULL: none */
 } NgHostOptions;
 

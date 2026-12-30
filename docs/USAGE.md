@@ -248,6 +248,7 @@ Common options include:
 --fault SPEC
 --keep-damage
 --modem auto|off|PORT
+--controller auto|ADDRESS
 --network on|off
 --sim-pin PIN
 --cid CID
@@ -737,6 +738,23 @@ Press F11 to toggle fullscreen. The window uses the largest whole-number integer
 | Green / red | F3 / F4, Escape | |
 | Menu, C, pencil | Tab, Backspace, Shift | Guide, Back |
 | Power | F12 | |
+
+### A real N-Gage as the controller
+
+A phone with [nglinux](../device/nglinux/README.md) can be the controller, with all its
+keys, over Bluetooth on Windows and Linux:
+
+1. Pair the computer with the phone once: Bluetooth, Pair on the phone.
+2. On the phone, open Apps, Controller.
+3. `ngage-emu run --controller auto` takes the first paired phone called "N-Gage ..."
+   (Windows). `--controller 00:60:57:12:34:56` takes the one with that address, which the
+   phone's Bluetooth page shows. In ngage-emu's own window, the field is Launch, Phone,
+   Controller.
+
+The order does not matter: the emulator goes on trying until the phone is there, and
+again after it was gone. Keyboard and gamepad work beside it. To leave the app on the
+phone, hold both softkeys for a second. The emulated phone gets both keys, too, for
+that time.
 
 ## Flash and state
 

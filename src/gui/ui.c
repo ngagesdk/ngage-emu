@@ -258,6 +258,8 @@ static void phone_options(GuiApp *a, int arg)
     text_row(ctx, "GSM modem", o->modem, sizeof o->modem, "auto, off or a serial port, for this run. Empty: as kept.");
     text_row(ctx, "Bluetooth", o->bluetooth, sizeof o->bluetooth,
              "The host's controller for this run, as ngage-emu bluetooth takes it: off, module, usb, wsl and so on. Empty: as kept.");
+    text_row(ctx, "Controller", o->controller, sizeof o->controller,
+             "A real N-Gage with nglinux as the controller, by its app of this name: auto for a paired one (Windows), or its Bluetooth address. Empty: none.");
     choice_row(ctx, "Network", nets, (int)SDL_arraysize(nets), &o->network,
                "Does the phone's data connection reach this computer's network and the Internet?");
     text_row(ctx, "CPU speed", o->cpu_mhz, sizeof o->cpu_mhz,
@@ -316,7 +318,7 @@ static void launch_tab(GuiApp *a)
     static const GuiCard cards[] = {
         { "Firmware or Linux", NK_MAXIMIZED, 160, gui_firmware_card, 0 },
         { "Card and application", NK_MAXIMIZED, 160, card_and_app, 0 },
-        { "Phone", NK_MAXIMIZED, 298, phone_options, 0 },
+        { "Phone", NK_MAXIMIZED, 328, phone_options, 0 },
         { "Window", NK_MAXIMIZED, 160, window_options, 0 },
         { "Debugging and logging", NK_MAXIMIZED, 220, debug_options, 0 },
         { "Files", NK_MAXIMIZED, 160, file_options, 0 },
