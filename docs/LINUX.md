@@ -1214,7 +1214,8 @@ byte. gzip cannot promise that, and `ui/pack.h` does: the build gives it to the 
 as `KGZIP`, and the phone uses the same source. It looks at fewer
 places than gzip -9, as that took the phone two minutes, and the kernel is 1.3 % larger
 (1684310 bytes to zlib's 1662356). [EMU] An update takes the phone 42 s now: 14 to unpack
-the old system, 28 to pack the new one. Whoever changes what it writes makes the next update a whole
+the old system, 28 to pack the new one. [DEV] A NEM-4 was updated by `update.py` with a
+patch in 50 s, all but the restart, and runs the system that it made. Whoever changes what it writes makes the next update a whole
 one, once.
 
 CI makes the patches, from the systems of the last ten builds (`tools/patches.py`), and
