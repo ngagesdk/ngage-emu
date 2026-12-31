@@ -192,6 +192,7 @@ static void bmp_packed(Image *m, int bits, const unsigned char *colors, unsigned
         if (!n && v < 3) {
             if (v == 2) { /* go right and down */
                 x += image_byte(m);
+                x = x < m->width ? x : m->width;
                 down = image_byte(m);
             } else {
                 down = v ? m->height : 1;

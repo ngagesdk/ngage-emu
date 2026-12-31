@@ -290,7 +290,7 @@ static const char *sync_download(void)
 
     pk_encrypt(save, sync_.server, sync_.key, sync_.salt);
     if (sync_.empty ? sync_write(sync_path(SYNC_SALT), sync_.salt, PK_SALT, NULL, 0) : sync_write(SYNC_BEFORE, sync_.raw, PK_SAVE, sync_.salt, PK_SALT)) {
-        return "The memory card cannot be written. Nothing was changed.";
+        return "The memory card cannot be written to. Nothing was changed.";
     }
     if (sync_write(sync_path(SYNC_SAVE), save, PK_SAVE, NULL, 0) || !sync_file(sync_path(SYNC_SAVE), back, PK_SAVE) || memcmp(save, back, PK_SAVE)) {
         return sync_.empty ? "The save could not be written." : "The save could not be written. The old one is save-before.dat in nglinux/link.";

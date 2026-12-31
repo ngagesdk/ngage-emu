@@ -33,6 +33,7 @@ static struct
 {
     int n;
     Sms box[SMS_BOX]; /* the newest first */
+    int all;          /* so many have been put there: tells how far the others moved */
     int came;         /* some that nobody was told of yet */
     SmsState state;
     unsigned char tx;         /* of the one being sent */
@@ -43,6 +44,7 @@ static Sms *sms_new(void)
 {
     memmove(sms.box + 1, sms.box, (SMS_BOX - 1) * sizeof sms.box[0]);
     memset(sms.box, 0, sizeof sms.box[0]);
+    sms.all++;
     if (sms.n < SMS_BOX) {
         sms.n++;
     }
@@ -157,7 +159,8 @@ static void sms_digits(char *to, const unsigned char *p, int n, int plus)
 /* An SMS-DELIVER of n bytes. */
 static void sms_deliver(const unsigned char *p, int n)
 {
-    int digits = p[1], at = 3 + (digits + 1) / 2, dcs, len, i, k = 0, skip = 0, escaped = 0;
+    int digits = n < 4 ? 0 : p[1], at = 3 + (digits + 1) / 2, dcs, len, i, k = 0, skip = 0, escaped = 0;
+    int header = n > 0 && p[0] & 0x40; /* one part of a longer message, which it says first */
     const unsigned char *t;
     Sms *s;
 
@@ -167,10 +170,15 @@ static void sms_deliver(const unsigned char *p, int n)
     s = sms_new();
     if ((p[2] & 0x70) == 0x50) { /* a name, in the 7-bit alphabet */
         for (i = 0; i < digits * 4 / 7 && i <= PH_DIGITS; i++) {
-            s->number[i] = gsm_char(sms_septet(p + 3, i), 0);
+            char c = gsm_char(sms_septet(p + 3, i), 0);
+
+            s->number[i] = c == '\n' ? ' ' : c; /* it has one line in the file */
         }
     } else {
         sms_digits(s->number, p + 3, digits, (p[2] & 0x70) == 0x10);
+    }
+    if (!s->number[0]) {
+        strcpy(s->number, "?");
     }
     dcs = p[at + 1];
     t = p + at + 2;
@@ -181,7 +189,7 @@ static void sms_deliver(const unsigned char *p, int n)
     if ((dcs & 0xCC) == 0x08 || (dcs & 0xCC) == 0x04) { /* two bytes a character, or one */
         int w = dcs & 8 ? 2 : 1;
 
-        for (i = s->text[0] = 0; i + w <= len && i + w <= n && k < SMS_TEXT; i += w) {
+        for (i = len && n > 0 && header ? p[0] + 1 : 0; i + w <= len && i + w <= n && k < SMS_TEXT; i += w) {
             int c = letter_from(w == 2 ? (unsigned int)(p[i] << 8 | p[i + 1]) : p[i]);
 
             s->text[k++] = (char)(c ? c : '?');
@@ -190,7 +198,7 @@ static void sms_deliver(const unsigned char *p, int n)
             }
         }
     } else if ((len * 7 + 7) / 8 <= n && len <= SMS_TEXT) {
-        if (p[-(at + 10)] & 0x40) { /* a header first: one part of a longer message */
+        if (len && header) {
             skip = ((p[0] + 1) * 8 + 6) / 7;
         }
         for (i = skip; i < len; i++) {
@@ -230,6 +238,11 @@ static int sms_send(const char *number, const char *s)
     int plus = *number == '+', digits = (int)strlen(number + plus), len, bytes, n = 15, i;
     GsmText t;
 
+    for (i = 0; i < digits; i++) { /* a name, as some that write have, is no number */
+        if (!strchr("0123456789*#", number[plus + i])) {
+            return -1;
+        }
+    }
     gsm_text(&t, s);
     len = t.wide ? 2 * t.n : t.n;
     bytes = t.wide ? len : (len * 7 + 7) / 8;

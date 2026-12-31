@@ -228,7 +228,7 @@ static int saves_backup(void)
 static int saves_restore(void)
 {
     static char c[FL_PATH], c_new[FL_PATH], c_old[FL_PATH], x[FL_PATH], x_new[FL_PATH], from[FL_PATH];
-    int r, extra;
+    int r, extra, some;
 
     fl.files = 0;
     fl.kb = 0;
@@ -245,13 +245,14 @@ static int saves_restore(void)
         r = saves_copy(from, x_new);
     }
     saves_path(from, sv.copy, "/c");
-    if (!r) {
+    some = saves_there(from); /* the game may have had save.dat only */
+    if (!r && some) {
         r = saves_copy(from, c_new);
     }
     if (!r && saves_there(c) && fl_rename(c, c_old)) {
         r = FL_FAILED;
     }
-    if (!r && fl_rename(c_new, c)) {
+    if (!r && some && fl_rename(c_new, c)) {
         fl_rename(c_old, c);
         r = FL_FAILED;
     }

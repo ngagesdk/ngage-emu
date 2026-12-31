@@ -104,11 +104,22 @@ static int store_writable(int on)
     return mount("none", "/card", NULL, MS_REMOUNT | MS_NOATIME | (on ? 0 : MS_RDONLY), NULL);
 }
 
+/* Gives a file its place; 0 if that worked. A game or the Bluetooth link may have ended
+ * the writing meanwhile. */
+__attribute__((unused)) static int store_rename(const char *from, const char *to)
+{
+    if (!syscall(__NR_rename, from, to)) {
+        return 0;
+    }
+    return errno != EROFS || store_writable(1) || syscall(__NR_rename, from, to);
+}
+
 /* 0, or -1 without the file. */
 __attribute__((unused)) static int store_read(Store *s, const char *path)
 {
     s->n = s->at = 0;
     s->fd = store_mounted ? open(path, O_RDONLY) : -1;
+    store_broken |= store_mounted && s->fd < 0 && errno != ENOENT; /* it is there, so it must not be replaced */
     return s->fd < 0 ? -1 : 0;
 }
 
@@ -170,6 +181,9 @@ __attribute__((unused)) static int store_begin(Store *s)
     }
     mkdir("/card/nglinux", 0755);
     s->fd = open(STORE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (s->fd < 0 && errno == EROFS && !store_writable(1)) { /* somebody else ended it just then */
+        s->fd = open(STORE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
     if (s->fd < 0) {
         store_writable(0);
         return -1;
@@ -211,9 +225,9 @@ __attribute__((unused)) static int store_end(Store *s, const char *path, const c
         unlink(STORE_NEW);
     } else {
         if (keep) {
-            syscall(__NR_rename, path, keep);
+            store_rename(path, keep);
         }
-        s->bad = syscall(__NR_rename, STORE_NEW, path) != 0;
+        s->bad = store_rename(STORE_NEW, path) != 0;
     }
     store_writable(0); /* writes what is left, too */
     return s->bad ? -1 : 0;

@@ -69,6 +69,30 @@ static int update_number(const char **p, unsigned int base, unsigned int *v)
 }
 
 /* Only what nglinux.zip has, wherever the index comes from */
+/* What the user has made: no update has a say in that */
+static int update_owned(const char *name)
+{
+    static const char *const own[] = { "notes/", "saves/", "games/", "arena/" };
+    const char *p = name + 8;
+    char start[8];
+    unsigned int i, k;
+
+    if (strncmp(name, "nglinux/", 8)) {
+        return 0;
+    }
+    for (i = 0; i < sizeof start - 1 && p[i]; i++) { /* the card makes no difference between them */
+        start[i] = (char)tolower((unsigned char)p[i]);
+    }
+    start[i] = 0;
+    for (k = 0; k < 4 && strncmp(start, own[k], strlen(own[k])); k++) {
+    }
+    if (k == 4 && (!strchr(p, '/') || !strncmp(start, "link/", 5))) { /* contacts, messages, settings, Bluetooth's keys, the account */
+        i = (unsigned int)strlen(p);
+        return i > 4 && p[i - 4] == '.' && (p[i - 3] | 32) == 't' && (p[i - 2] | 32) == 'x' && (p[i - 1] | 32) == 't';
+    }
+    return k < 4;
+}
+
 static int update_allowed(const char *name)
 {
     static const char *const folders[] = { "System/", "ngboot/", "nglinux/" };
@@ -81,7 +105,7 @@ static int update_allowed(const char *name)
         }
     }
     for (i = 0; i < 3; i++) {
-        if (!strncmp(name, folders[i], strlen(folders[i]))) {
+        if (!strncmp(name, folders[i], strlen(folders[i])) && !update_owned(name)) {
             return p[-1] != '/' && strlen(name) < UPDATE_NAME - 6;
         }
     }
@@ -260,12 +284,12 @@ static const char *update_fetch(unsigned int crc, int size, int (*step)(void))
     int at = 0, n, tries = 0, k, fd, ok;
 
     if (store_writable(1)) { /* a message that came in ended that */
-        return "The memory card cannot be written.";
+        return "The memory card cannot be written to.";
     }
     mkdir("/card/ngboot", 0755);
     fd = open(UPDATE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
-        return "The memory card cannot be written.";
+        return "The memory card cannot be written to.";
     }
     while (at < size) {
         k = size - at < UPDATE_PIECE ? size - at : UPDATE_PIECE;
@@ -368,7 +392,7 @@ static const char *update_file(int i, int (*step)(void))
         if (system) {
             syscall(__NR_rename, SYSTEM_OLD, SYSTEM_NAME);
         }
-        return "The memory card cannot be written.";
+        return "The memory card cannot be written to.";
     }
     return NULL;
 }
@@ -380,7 +404,7 @@ static const char *update_run(int (*step)(void))
     int i;
 
     if (!store_mounted || store_broken) {
-        return "The memory card cannot be written.";
+        return "The memory card cannot be written to.";
     }
     for (i = 0; i < update.n && !wrong; i++) {
         wrong = update_file(i, step);

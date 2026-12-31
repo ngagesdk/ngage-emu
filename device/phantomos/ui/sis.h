@@ -14,9 +14,11 @@
 #define SIS_NOTE  "nglinux/sis.txt" /* in the folder: that it came from here (symbian/files.h) */
 #define SIS_NAME  60
 #define SIS_BUF   4096
-#define SIS_DEEP  16    /* conditions in conditions, and in each */
-#define SIS_MOST  20000 /* records */
-#define SIS_INNER 3     /* SIS files in SIS files */
+#define SIS_NODES 4096   /* in one condition: a crafted one would take for ever */
+#define SIS_FRESH ".new" /* added to a file's name until all of it is there */
+#define SIS_DEEP  16     /* conditions in conditions, and in each */
+#define SIS_MOST  20000  /* records */
+#define SIS_INNER 3      /* SIS files in SIS files */
 #define SIS_TEXTS 16384
 
 enum
@@ -63,7 +65,8 @@ typedef struct Sis
     unsigned int options;         /* how many so far */
     unsigned char *work;          /* SIS_BUF, and twice PK_WINDOW */
     int out;                      /* the file that is written, or -1 */
-    unsigned int left, wrote, a, b;
+    unsigned int left, wrote, whole, a, b;
+    int nodes;  /* of a condition, so far */
     char *into; /* or it goes here, of into_n bytes */
     int into_n, error;
     char path[FL_PATH];
@@ -136,6 +139,10 @@ static int sis_put(Sis *s, const unsigned char *p, unsigned int n)
             s->b %= 65521;
         }
     }
+    if (!s->into && n > s->whole - s->wrote) { /* more than it says: before the card is full of it */
+        s->error = SIS_BROKEN;
+        return 0;
+    }
     if (s->into) {
         if (s->wrote + n >= (unsigned int)s->into_n) {
             n = (unsigned int)s->into_n - 1 - s->wrote; /* a long text is cut */
@@ -174,6 +181,7 @@ static int sis_unpack(Sis *s, unsigned int at, unsigned int packed, unsigned int
     unsigned char h[4];
     PkBits b;
 
+    s->whole = whole;
     s->wrote = s->b = 0;
     s->a = 1;
     if (at > s->size || packed > s->size - at) {
@@ -287,7 +295,8 @@ static SisValue sis_value(Sis *s, unsigned int *at, int deep)
     int c;
 
     *at += 4;
-    if (deep > SIS_DEEP || kind > 14) {
+    s->nodes = deep ? s->nodes + 1 : 0;
+    if (deep > SIS_DEEP || kind > 14 || s->nodes > SIS_NODES) {
         s->error = SIS_BROKEN;
     }
     if (s->error) {
@@ -457,6 +466,11 @@ static int sis_file(Sis *s, unsigned int at, int *skip)
         return kind == SIS_FILE ? s->error = SIS_BROKEN : 0;
     }
     sis_folders(s, (int)strlen(s->folder) + 1);
+    l = (unsigned int)strlen(s->path);
+    if (l + sizeof SIS_FRESH > sizeof s->path) {
+        return s->error = SIS_BROKEN;
+    }
+    strcpy(s->path + l, SIS_FRESH); /* one that is there stays until this one is whole */
     s->out = open(s->path, O_RDWR | O_CREAT | O_TRUNC, 0755);
     if (s->out < 0) {
         return s->error = SIS_FAILED;
@@ -483,11 +497,22 @@ static int sis_file(Sis *s, unsigned int at, int *skip)
             }
         }
         sis_place(s, name);
+        strcpy(s->path + l, SIS_FRESH);
         close(s->out);
         unlink(s->path);
         return s->error;
     }
     close(s->out);
+    if (!s->error) {
+        char from[sizeof s->path];
+
+        strcpy(from, s->path);
+        s->path[l] = 0;
+        if (syscall(__NR_rename, from, s->path)) {
+            s->error = SIS_FAILED;
+        }
+        strcpy(s->path, from);
+    }
     if (s->error) {
         unlink(s->path); /* a part of one is worse than none */
     }
