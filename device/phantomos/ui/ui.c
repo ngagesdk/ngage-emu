@@ -277,7 +277,7 @@ static int phone_says(void)
         sms.came = 0;
         sms_save();
         if (ph.call == PH_NONE) {
-            ring_message();
+            ring_message(RING_SMS);
         }
     }
     if (ph.call == PH_INCOMING && !calling) {
@@ -344,7 +344,7 @@ static int arena_look(void)
             news.waits = 1;
         }
         if (ph.call == PH_NONE) {
-            ring_message();
+            ring_message(RING_ARENA);
         }
     } else if (arena.went) {
         snprintf(news.line[0], sizeof news.line[0], arena.became == MAIL_FAILED ? "Not sent to %s" : "Sent to %s", shown_name(arena.from));
@@ -3641,8 +3641,11 @@ static void unread_sign(int x, int y, int n)
     int w;
 
     snprintf(t, sizeof t, "%d", n > 99 ? 99 : n);
-    ng_rect(x, y, (int)strlen(t) * 6 + 3, 11, NG_RED);
-    ng_text(&ng_small, x + 2, y + 1, 20, NG_TEXT, t);
+    w = (int)strlen(t) * 6 + 5; /* a digit has 5 pixels, and one after it */
+    ng_rect(x + 2, y, w - 4, 11, NG_RED);
+    ng_rect(x + 1, y + 1, w - 2, 9, NG_RED);
+    ng_rect(x, y + 2, w, 7, NG_RED);
+    ng_text(&ng_small, x + 3, y + 1, 20, NG_TEXT, t);
 }
 
 /* The title with a dot before it, in this colour, and the softkeys */
@@ -4485,10 +4488,10 @@ static void ringtone(void)
     ring_stop();
 }
 
-static void volume(void)
+static void volume(int message)
 {
     static List l;
-    int at = set.volume, i;
+    int *is = message ? &set.message : &set.volume, at = *is, i;
     char b[4];
 
     l.n = 0;
@@ -4497,11 +4500,24 @@ static void volume(void)
         snprintf(b, sizeof b, "%d", i);
         list_add(&l, b);
     }
-    while ((i = list_run("Volume", &l, &at, "Choose", 0)) >= 0) {
-        set.volume = i;
-        ring_try();
+    while ((i = list_run(message ? "Message volume" : "Ringtone volume", &l, &at, "Choose", 0)) >= 0) {
+        *is = i;
+        if (message) {
+            ring_message(RING_SMS);
+        } else {
+            ring_try();
+        }
     }
     ring_stop();
+}
+
+static void volume_name(char *to, int size, const char *what, int n)
+{
+    if (n) {
+        snprintf(to, (size_t)size, "%s: %d", what, n);
+    } else {
+        snprintf(to, (size_t)size, "%s: off", what);
+    }
 }
 
 static const char *vibration_name(int n)
@@ -4772,11 +4788,9 @@ static void settings(void)
         if (sound) {
             snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
             list_add(&l, b);
-            if (set.volume) {
-                snprintf(b, sizeof b, "Volume: %d", set.volume);
-            } else {
-                strlcpy(b, "Volume: off", sizeof b);
-            }
+            volume_name(b, sizeof b, "Ringtone volume", set.volume);
+            list_add(&l, b);
+            volume_name(b, sizeof b, "Message volume", set.message);
             list_add(&l, b);
         }
         i = list_run("Settings", &l, &at, "Change", 0);
@@ -4804,7 +4818,7 @@ static void settings(void)
         } else if (i == 10) {
             ringtone();
         } else {
-            volume();
+            volume(i == 12);
         }
         if (memcmp(was, &set, sizeof set) || change != clock_change) {
             set_save();

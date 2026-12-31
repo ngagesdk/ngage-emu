@@ -26,7 +26,7 @@ static struct
     int lock;            /* minutes without a key until the keypad locks; 0: never */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
     int vibration;       /* of games, 0 (off) to VIBRATION_MOST; symbian/vibra.h reads this one */
-} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL };
+} set = { "", SET_LOUDEST, SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -116,7 +116,9 @@ static void set_load(void)
         if (!strcmp(name, "ringtone")) {
             strlcpy(set.tune, value, sizeof set.tune);
         } else if (!strcmp(name, "volume") && n >= 0 && n <= SET_LOUDEST) {
-            set.volume = n;
+            set.volume = set.message = n; /* a file from before there were two has only this one */
+        } else if (!strcmp(name, "messages") && n >= 0 && n <= SET_LOUDEST) {
+            set.message = n;
         } else if (!strcmp(name, "light") && n >= 5 && n <= 600) {
             set_light(n);
         } else if (!strcmp(name, "bright") && n >= 1 && n <= 5) {
@@ -158,7 +160,7 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
-    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

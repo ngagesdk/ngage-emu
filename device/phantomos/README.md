@@ -262,7 +262,7 @@ file to forget it. Names and passwords for servers are not kept there.
 A key turns the light on, and so does a charger when it is plugged in.
 Settings has how long it stays on (3 seconds while the keys are
 locked), and with a telephone (below) the
-ringtone and its volume. A tone plays when it is chosen. Four are built in; for
+ringtone and its volume, and that of a message's sound. A tone plays when it is chosen. Four are built in; for
 others, copy WAV files to `nglinux/tones` on the card: PCM, 8 or 16 bits, mono
 or stereo, 4 to 48 kHz. MP3 and MIDI files do not play.
 
@@ -284,7 +284,7 @@ while the phone is off:
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
 | `notes/1.txt` | a note or a list, see above |
 | `saves/GAME/DATE` | a backup of a game's saves, see above |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `vibration` of games, 0 (off) to 3 (strong), `words` the language to write in, `words2` the one it is mixed with, `t9` 1 if writing begins with T9, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `messages` the same for a message's sound, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `vibration` of games, 0 (off) to 3 (strong), `words` the language to write in, `words2` the one it is mixed with, `t9` 1 if writing begins with T9, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has

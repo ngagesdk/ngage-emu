@@ -29,6 +29,7 @@ static const RingTune ring_tunes[] = {
 #define RING_TUNES ((int)(sizeof ring_tunes / sizeof ring_tunes[0]))
 
 static int ring_process;
+static int ring_volume; /* of the sound that plays: 0 to SET_LOUDEST */
 
 /* Nearly a sine wave, out of parabolas; 2^32 is a turn. */
 static int ring_wave(unsigned int phase)
@@ -44,7 +45,7 @@ static int ring_write(int fd, short *b)
     int i;
 
     for (i = 0; i < RING_BLOCK; i++) { /* half as loud as games at most, as on Symbian */
-        b[i] = (short)(set.volume ? b[i] >> (SET_LOUDEST + 1 - set.volume) : 0);
+        b[i] = (short)(ring_volume ? b[i] >> (SET_LOUDEST + 1 - ring_volume) : 0);
     }
     return write(fd, b, RING_BLOCK * 2) < 0;
 }
@@ -73,6 +74,55 @@ static void ring_play(int fd, const RingTune *t, int notes)
         }
         i = i + 1 < t->n ? i + 1 : 0;
     }
+}
+
+/* Two syllables with a falling voice, "uh-oh", for a message in Arena. A voice is a row of
+ * clicks as fast as its pitch, and a mouth that rings at two frequencies for each vowel:
+ * two filters, one after the other. */
+static void ring_uh_oh(int fd)
+{
+    static const struct
+    {
+        int samples, high, low; /* the pitch in hertz, at the start and the end */
+        int click;              /* how strong, for both to be as loud */
+        int ring[2][2];         /* the filters, 16384 is 1 */
+    } parts[] = {
+        { 1900, 330, 345, 400, { { 31119, 15815 }, { 28573, 15691 } } },
+        { 1300, 0, 0, 0, { { 0, 0 }, { 0, 0 } } },
+        { 4800, 285, 205, 200, { { 31709, 15877 }, { 30399, 15753 } } },
+    };
+    static short b[RING_BLOCK];
+    int part, i, k, n = 0;
+
+    for (part = 0; part < 3; part++) {
+        int all = parts[part].samples, was[2][2] = { { 0, 0 }, { 0, 0 } };
+        unsigned int phase = 0;
+
+        for (i = 0; i < all; i++) {
+            unsigned int before = phase;
+            int v, loud = i < 160 ? i : i > all - 800 ? (all - i) / 5
+                                                      : 160;
+
+            phase += (unsigned int)(parts[part].high + (parts[part].low - parts[part].high) * i / all) * RING_STEP;
+            v = phase < before ? parts[part].click : 0;
+            for (k = 0; k < 2; k++) {
+                v += (parts[part].ring[k][0] * was[k][0] - parts[part].ring[k][1] * was[k][1]) >> 14;
+                was[k][1] = was[k][0];
+                was[k][0] = v;
+            }
+            v = v * loud / 160;
+            b[n++] = (short)(v > 32767 ? 32767 : v < -32767 ? -32767
+                                                            : v);
+            if (n == RING_BLOCK) {
+                n = 0;
+                if (ring_write(fd, b)) {
+                    return;
+                }
+            }
+        }
+    }
+    memset(b + n, 0, (size_t)(RING_BLOCK - n) * 2);
+    ring_write(fd, b);
 }
 
 /* --- WAV files --- */
@@ -216,20 +266,33 @@ static void ring_stop(void)
     ring_process = 0;
 }
 
-/* The tone chosen, for ever or once; with notes, only so many of the first. */
-static void ring_run(int forever, int notes)
+enum
+{
+    RING_CALL, /* the tone chosen, for ever */
+    RING_ONCE,
+    RING_SMS,  /* the first notes of the first one */
+    RING_ARENA /* for its messages */
+};
+
+static void ring_run(int what)
 {
     static short silence[RING_BLOCK];
     const RingTune *t = ring_tunes;
     char path[sizeof RING_DIR + SET_NAME];
-    int fd, i;
+    int fd, i, forever = what == RING_CALL, notes = what == RING_SMS ? 5 : 0;
 
+    ring_volume = what == RING_SMS || what == RING_ARENA ? set.message : set.volume;
     ring_process = fork();
     if (ring_process) {
         return;
     }
     fd = open("/dev/sound", O_WRONLY);
     if (fd < 0) {
+        _exit(0);
+    }
+    if (what == RING_ARENA) {
+        ring_uh_oh(fd);
+        close(fd);
         _exit(0);
     }
     if (!notes) {
@@ -258,23 +321,23 @@ static void ring_start(void)
 {
     ng_light();
     if (ring_process <= 0) {
-        ring_run(1, 0);
+        ring_run(RING_CALL);
     }
 }
 
-/* Four notes, for a text message. */
-static void ring_message(void)
+/* For a text message, or one in Arena: RING_SMS, RING_ARENA */
+static void ring_message(int what)
 {
     ng_light();
     ring_stop();
-    ring_run(0, 5);
+    ring_run(what);
 }
 
 /* The tone chosen, once, to hear what it is like. */
 static void ring_try(void)
 {
     ring_stop();
-    ring_run(0, 0);
+    ring_run(RING_ONCE);
 }
 
 #endif
