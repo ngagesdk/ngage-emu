@@ -5604,7 +5604,7 @@ static void lock(void)
             asked = 0;
             continue;
         }
-        key = ui_key(1000);
+        key = ui_key(10000 - (int)((unsigned int)time(NULL) % 10) * 1000); /* the minute changes then; seldom, as the phone lies like this for hours */
         asked = key == NG_LSOFT;
     }
 }

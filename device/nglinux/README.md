@@ -361,8 +361,8 @@ folder `nglinux/c` on it.
 | `update.py`, `update.bat` | bring a phone up to date over Bluetooth |
 | `examples/` | a program to start from |
 | `symbian/` | starts a Symbian program, among them some commercial games |
-| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth) and the device tree |
-| `tools/edit.py` | the lines changed in the tree: build files, start of memory, and the cache cleaning of `proc-arm925.S` |
+| `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth), the device tree, and `smp-none.c` and `ethtool/none.c` in place of two parts that are not needed |
+| `tools/edit.py` | the lines changed in the tree: build files, start of memory, the cache cleaning of `proc-arm925.S`, what the scheduler does for several processors, and other savings of memory and time |
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |

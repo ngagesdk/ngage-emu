@@ -30,6 +30,21 @@ def edit(path, changes):
             f.write(s)
 
 
+# The module has no Bluetooth Low Energy. Its pairing (smp.c) is the only one to need the
+# kernel's elliptic curves, ciphers and random numbers.
+t = sys.argv[1] + "/net/bluetooth/"
+edit(t + "Makefile", [("bluetooth-y := af_bluetooth.o hci_core.o hci_conn.o hci_event.o mgmt.o \\\n	hci_sock.o hci_sysfs.o l2cap_core.o l2cap_sock.o smp.o lib.o \\\n	ecdh_helper.o mgmt_util.o",
+                       "bluetooth-$(CONFIG_BT_LE) += smp.o ecdh_helper.o\nifndef CONFIG_BT_LE # NGAGE\nbluetooth-y += smp-none.o\nendif\n"
+                       "bluetooth-y += af_bluetooth.o hci_core.o hci_conn.o hci_event.o mgmt.o \\\n	hci_sock.o hci_sysfs.o l2cap_core.o l2cap_sock.o lib.o \\\n	mgmt_util.o")])
+edit(t + "Kconfig", [("	select CRYPTO\n	select CRYPTO_SKCIPHER\n	select CRYPTO_LIB_AES\n	imply CRYPTO_AES\n	select CRYPTO_CMAC\n	select CRYPTO_ECB\n	select CRYPTO_SHA256\n	select CRYPTO_ECDH\n",
+                      "	select CRYPTO_LIB_UTILS # NGAGE\n" + "".join("	%s if BT_LE\n" % x for x in ("select CRYPTO", "select CRYPTO_SKCIPHER", "select CRYPTO_LIB_AES",
+                      "imply CRYPTO_AES", "select CRYPTO_CMAC", "select CRYPTO_ECB", "select CRYPTO_SHA256", "select CRYPTO_ECDH")))])
+# Settings of Ethernet cards
+edit(sys.argv[1] + "/net/ethtool/Makefile", [("obj-y				+= ioctl.o common.o\n", "obj-y				+= none.o # NGAGE\n")])
+# The tables that say who called whom, for the list of callers after a crash: 80 KB. There
+# would be numbers only, as the kernel's names are not in it; the registers and the stack
+# are still shown.
+edit(sys.argv[1] + "/arch/arm/Kconfig.debug", [("	select ARM_UNWIND\n", "	select ARM_UNWIND if !ARCH_NGAGE\n")])
 # Each has a device with files in /sys, some 5 KB; one for messages is enough
 edit(sys.argv[1] + "/include/uapi/linux/vt.h", [("#define MAX_NR_CONSOLES	63	", "#define MAX_NR_CONSOLES	2	/* NGAGE */	")])
 # Freed pages may wait in a list that does not count as free memory, here up to an
@@ -80,6 +95,22 @@ edit(t + "dir.c", [
     ("	nr_slots++;	/* include the de */\n	sinfo->slot_off = cpos", "	MSDOS_I(inode)->i_found = cpos;\n	nr_slots++;	/* include the de */\n	sinfo->slot_off = cpos"),
     ("	int err = 0, orig_slots;\n\n", "	int err = 0, orig_slots;\n\n	MSDOS_I(dir)->i_found = 0; /* NGAGE */\n"),
     ("	/* First stage: search free directory entries */\n", "	MSDOS_I(dir)->i_found = 0; /* NGAGE */\n	/* First stage: search free directory entries */\n")])
+# Without CONFIG_SMP Linux had none of this until 6.17: how busy each task and queue was
+# lately, to move tasks to other processors, the search for tasks to take from those, and a
+# deadline task that lets others run beside real-time ones, of which ENOS is the only one.
+# In games they took nearly 3 % of all the time.
+t = sys.argv[1] + "/kernel/sched/"
+UP = "	if (!IS_ENABLED(CONFIG_SMP)) /* NGAGE */\n		return%s;\n\n"
+edit(t + "fair.c", [("static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)\n{\n	u64 now = cfs_rq_clock_pelt(cfs_rq);\n	int decayed;\n\n",
+                     "static inline void update_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)\n{\n	u64 now = cfs_rq_clock_pelt(cfs_rq);\n	int decayed;\n\n" + UP % ""),
+                    ("	int pulled_task = 0;\n\n	update_misfit_status(NULL, this_rq);\n", "	int pulled_task = 0;\n\n" + UP % " 0" + "	update_misfit_status(NULL, this_rq);\n")])
+edit(t + "pelt.c", [("int update_%s_rq_load_avg(u64 now, struct rq *rq, int running)\n{\n" % x, "int update_%s_rq_load_avg(u64 now, struct rq *rq, int running)\n{\n" % x + UP % " 0") for x in ("rt", "dl")])
+edit(t + "deadline.c", [("	struct rq *rq = dl_se->rq;\n\n	dl_se->dl_defer_idle = 0;\n", "	struct rq *rq = dl_se->rq;\n\n" + UP % "" + "	dl_se->dl_defer_idle = 0;\n")])
+# Each interrupt's time goes into the random numbers. Once those can be used, every
+# 16th is enough.
+edit(sys.argv[1] + "/drivers/char/random.c", [("	enum { MIX_INFLIGHT = 1U << 31 };\n	unsigned long entropy = random_get_entropy();\n	struct fast_pool *fast_pool = this_cpu_ptr(&irq_randomness);\n	struct pt_regs *regs = get_irq_regs();\n	unsigned int new_count;\n\n",
+      "	enum { MIX_INFLIGHT = 1U << 31 };\n	static u8 skipped; /* NGAGE */\n	unsigned long entropy;\n	struct fast_pool *fast_pool;\n	struct pt_regs *regs = get_irq_regs();\n	unsigned int new_count;\n\n"
+      "	if (crng_ready() && ++skipped & 15)\n		return;\n	entropy = random_get_entropy();\n	fast_pool = this_cpu_ptr(&irq_randomness);\n")])
 # The kernel is made for its size. All of it for speed takes 338 KB more memory; these
 # few files are where a game spends most of the kernel's time
 for f, names in (("kernel/sched/Makefile", ("core", "fair")), ("kernel/irq/Makefile", ("handle", "chip", "irqdesc")),

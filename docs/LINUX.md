@@ -498,6 +498,14 @@ once the kernel is in, 11028 free and 10360 available to programs; before it was
 | names of its functions, parts no program here uses (asynchronous I/O, namespaces, core dumps and others) | 3656 to 3317 KB |
 | what nothing refers to (`LD_DEAD_CODE_DATA_ELIMINATION`), 61 of 63 virtual consoles | to 2737 KB |
 
+In December 2026 another 256 KB went to programs, measured in `/proc/meminfo` of the
+telephone's build: 12296 KB are left once the kernel is in, before 12040. Left out are the
+pairing of Bluetooth Low Energy, which the module does not have, with the elliptic curves,
+ciphers and random numbers that only it used; the settings of Ethernet cards; and the
+tables for the list of callers after a crash, which were addresses only
+(`device/nglinux/tools/edit.py`). `/sys` would be another 60 KB, but battery, light,
+clock and vibration go through it.
+
 The rest is in tables that now start small (`BASE_SMALL`, `SLUB_TINY`). Without
 the names, a crash in the log has addresses only; System.map of the build has
 the names. Largest in what is left: network with Bluetooth 0.9 MB, the
@@ -1017,7 +1025,15 @@ things took most of that [DEV]:
 The kernel is made for its size (`-Os`). All of it for speed gives 4 % more pictures in
 High Seize and takes 338 KB more memory; ten files, for the scheduler, timers,
 interrupts and work queues, give 2.5 % for some 15 KB [EMU]. What did not help: not to
-clear the stack in each function (`INIT_STACK_NONE`).
+clear the stack in each function (`INIT_STACK_NONE`), the 295 most used functions side by
+side, and nine more files for speed (interval timers, signals, `mach-ngage`).
+
+Since 6.17 Linux has one scheduler for one processor and for many. It works out how busy
+each task was lately, looks for tasks to take from other processors, and has a deadline
+task beside ENOS's real-time ones. `tools/edit.py` leaves this out again, as it was before.
+In 91 scenes of the first 20 games, with the telephone, Linux without ENOS took 19.4 % of
+all the time instead of 22.1, less in 84 of them. The games got 1.5 of these points, the
+rest is time in which nothing has to be done [EMU]. ENOS takes 11 % as before.
 
 A program that says when a picture is ready (request 0x2002 to `Lcd`) gets it on the
 display at once, by an ioctl of `lcd.c`. Before, all pictures went out 33 ms after

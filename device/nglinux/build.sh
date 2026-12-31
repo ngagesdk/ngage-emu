@@ -21,7 +21,9 @@ done
 python3 "$here/tools/edit.py" "$tree"
 mk() { make -C "$tree" O="$out/k" ARCH=arm LLVM=1 -s -j"${JOBS:-$(nproc)}" "$@"; }
 
-{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; echo "$NGLINUX_CONFIG"; } > "$out/fragment"
+{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; echo "$NGLINUX_CONFIG"
+	# which can change what there is to configure
+	echo "# edit.py $(tr -d '\r' < "$here/tools/edit.py" | cksum)"; } > "$out/fragment"
 if ! cmp -s "$out/fragment" "$out/fragment.used"; then
 	mk KCONFIG_ALLCONFIG="$out/fragment" allnoconfig
 	cp "$out/fragment" "$out/fragment.used"
