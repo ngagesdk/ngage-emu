@@ -51,8 +51,8 @@
 /* What Symbian writes for a key, and 15 s later: it dims first, and without
  * that a phone's light stays on. */
 #define UEM_LIGHT_LEVEL 0x2f /* the low four bits dim the display */
-#define LIGHT_FULL      0xff
 #define LIGHT_NONE      0xf0
+#define LIGHT_MOST      15
 #define DIM_EVERY       (HZ / 33)
 #define UEM_LIGHT_MODE  0x33
 #define LIGHT_MODE      0x80
@@ -164,7 +164,40 @@ static DEFINE_TIMER(feeder, feed);
 
 static unsigned int light_seconds = 15;
 
-static u8 light_level;  /* LIGHT_FULL: on, 0: off */
+static unsigned int brightness = LIGHT_MOST;
+static u8 light_level;  /* 0: off */
+
+/* How many seconds after the light the panel goes off, too; below 0: never. */
+static int screen_seconds = -1;
+
+static void screen_off(struct timer_list *t)
+{
+	unsigned long flags;
+
+	local_irq_save(flags); /* a key's interrupt turns both on */
+	if (screen_seconds >= 0 && !light_level)
+		ngage_panel(false);
+	local_irq_restore(flags);
+}
+static DEFINE_TIMER(screen_timer, screen_off);
+
+static int screen_set(const char *text, const struct kernel_param *kp)
+{
+	int err = param_set_int(text, kp);
+
+	if (!err && !light_level) {
+		if (screen_seconds < 0)
+			ngage_panel(true);
+		else
+			mod_timer(&screen_timer, jiffies + min(screen_seconds, 3600) * HZ + 1);
+	}
+	return err;
+}
+static const struct kernel_param_ops screen_ops = {
+	.set = screen_set,
+	.get = param_get_int,
+};
+module_param_cb(screen, &screen_ops, &screen_seconds, 0644);
 
 static void light_dim(struct timer_list *t)
 {
@@ -174,6 +207,8 @@ static void light_dim(struct timer_list *t)
 	} else {
 		uem_write8(UEM_LIGHT, LIGHT_OFF);
 		light_level = 0;
+		if (screen_seconds >= 0)
+			mod_timer(&screen_timer, jiffies + min(screen_seconds, 3600) * HZ + 1);
 	}
 }
 static DEFINE_TIMER(light_timer, light_dim);
@@ -183,9 +218,11 @@ void ngage_light(void)
 	if (!bus)
 		return;
 	timer_delete_sync(&light_timer);
-	if (light_level != LIGHT_FULL) {
-		light_level = LIGHT_FULL;
-		uem_write8(UEM_LIGHT_LEVEL, LIGHT_FULL);
+	timer_delete(&screen_timer);
+	ngage_panel(true);
+	if (light_level != (LIGHT_NONE | brightness)) {
+		light_level = LIGHT_NONE | brightness;
+		uem_write8(UEM_LIGHT_LEVEL, light_level);
 		uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
 		uem_write8(UEM_LIGHT, LIGHT_ON);
 	}
@@ -212,6 +249,21 @@ static const struct kernel_param_ops light_ops = {
 	.get = param_get_uint,
 };
 module_param_cb(light, &light_ops, &light_seconds, 0644);
+
+/* Of the light, 1 to 15 */
+static int brightness_set(const char *text, const struct kernel_param *kp)
+{
+	int err = param_set_uint_minmax(text, kp, 1, LIGHT_MOST);
+
+	if (!err)
+		ngage_light();
+	return err;
+}
+static const struct kernel_param_ops brightness_ops = {
+	.set = brightness_set,
+	.get = param_get_uint,
+};
+module_param_cb(brightness, &brightness_ops, &brightness, 0644);
 
 static void vibra_off(struct timer_list *t)
 {
@@ -307,6 +359,24 @@ static const struct kernel_param_ops battery_ops = {
 	.get = battery_get,
 };
 module_param_cb(battery, &battery_ops, NULL, 0444);
+
+/* What the phone takes from the battery, in mA, below 0 while it charges: by the
+ * current sensor (Zocus), whose samples last 50 ms, with ENOS's own formula. */
+#define ZOCUS_REFERENCE 0x8f
+#define ZOCUS_SAMPLE    0x95
+
+static int milliamperes_get(char *text, const struct kernel_param *kp)
+{
+	int reference = bus ? ngage_bus_read(ZOCUS_REFERENCE) : 0;
+
+	if (!reference)
+		return -ENODEV;
+	return sysfs_emit(text, "%d\n", ngage_bus_read(ZOCUS_SAMPLE) * 2200 / reference - 1100);
+}
+static const struct kernel_param_ops milliamperes_ops = {
+	.get = milliamperes_get,
+};
+module_param_cb(milliamperes, &milliamperes_ops, NULL, 0444);
 
 /*
  * The charger: 0 there is none, 1 it charges, 2 the battery is full, 3 one is

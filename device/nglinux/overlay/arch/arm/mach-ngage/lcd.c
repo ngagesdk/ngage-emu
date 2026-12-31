@@ -14,6 +14,7 @@
 #include <linux/fb.h>
 #include <linux/gfp.h>
 #include <linux/io.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/mm.h>
@@ -53,11 +54,14 @@
 #define COLUMNS      0x15
 #define PAGES        0x75
 #define WRITE_MEMORY 0x5c
+#define DISPLAY_ON   0xaf
+#define DISPLAY_OFF  0xae
 
 /* The QD's panel. Its parameters go four bytes a word, the first one lowest. */
 #define DCS_PARAMETERS(n) (0x092c0000 | ((n) - 1))
 #define DCS_AWAKE         0x11
 #define DCS_ON            0x29
+#define DCS_OFF           0x28
 #define DCS_COLUMNS       0x2a /* first and last, the high byte first */
 #define DCS_PAGES         0x2b
 #define DCS_WRITE         0x2c
@@ -168,7 +172,7 @@ static bool lcd_dma(void)
 }
 
 /* As the phone's boot code fills the screen (flash 0x6448) */
-static void lcd_update(struct fb_info *info)
+static void lcd_picture(struct fb_info *info)
 {
 	int i;
 
@@ -203,13 +207,57 @@ static void lcd_update(struct fb_info *info)
 }
 
 /*
+ * The panel goes off some time after the light, see uem.c. Symbian's driver, lcd.ldd,
+ * sends the same commands. The panel keeps its picture, but gets a new one first.
+ */
+static bool wanted = true, shown = true;
+static DEFINE_MUTEX(panel_lock);
+static struct fb_info *display;
+
+static void panel_work(struct work_struct *work)
+{
+	mutex_lock(&panel_lock);
+	if (display && READ_ONCE(wanted) != shown) {
+		if (!shown)
+			lcd_picture(display);
+		lcd_command(dcs ? shown ? DCS_OFF : DCS_ON : shown ? DISPLAY_OFF
+		                                                   : DISPLAY_ON);
+		lcd_finish();
+		shown = !shown;
+	}
+	mutex_unlock(&panel_lock);
+}
+static DECLARE_WORK(panel, panel_work);
+
+/* From an interrupt, too */
+void ngage_panel(bool on)
+{
+	if (wanted == on)
+		return;
+	WRITE_ONCE(wanted, on);
+	schedule_work(&panel);
+}
+
+bool ngage_panel_on(void)
+{
+	return READ_ONCE(wanted);
+}
+
+static void lcd_update(struct fb_info *info)
+{
+	mutex_lock(&panel_lock);
+	if (shown)
+		lcd_picture(info);
+	mutex_unlock(&panel_lock);
+}
+
+/*
  * A program can say when a picture is ready, by FBIO_NGAGE_READY. It goes to the
  * display at once then. Else, some time after the first change: that is even
  * only by chance for a game, whose pictures would take turns of one and two.
  */
 #define FBIO_NGAGE_READY _IO('N', 1)
 
-static struct fb_info *display;
 static unsigned long said; /* when the last program did */
 
 static void lcd_work(struct work_struct *work)

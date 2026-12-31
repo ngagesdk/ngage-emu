@@ -15,11 +15,14 @@ static struct
     char tune[SET_NAME]; /* of ring.h, or a file in nglinux/tones; empty: the first */
     int volume;          /* 0 is off */
     int light;           /* seconds */
+    int bright;          /* the light, 1 to 5 */
     int mhz;             /* the processor's clock while a game runs */
     char words[8];       /* the language to write in, a file in nglinux/words; empty: none */
     char words2[8];      /* another one to write at the same time; empty: none */
+    int screen;          /* seconds after the light until the screen goes off as well; -1: never */
+    int lock;            /* minutes without a key until the keypad locks; 0: never */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
-} set = { "", SET_LOUDEST, 15, 104, "en", "", 0 };
+} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 60, 0, 0 };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -37,6 +40,37 @@ static void set_light(int seconds)
 {
     set.light = seconds;
     light_for(seconds);
+}
+
+/* Of uem.c's 15 levels, each of which takes some 7 mA. Turns it on, too. */
+static void set_bright(int n)
+{
+    char b[12];
+    int fd = open("/sys/module/uem/parameters/brightness", O_WRONLY);
+
+    set.bright = n;
+    if (fd >= 0) {
+        write(fd, b, snprintf(b, sizeof b, "%d", n * 3));
+        close(fd);
+    }
+}
+
+/* The screen's time, see uem.c. A game that is played without a key keeps its picture. */
+static void screen_for(int seconds)
+{
+    static int now = -1;
+    char b[12];
+    int fd;
+
+    if (seconds == now) {
+        return;
+    }
+    fd = open("/sys/module/uem/parameters/screen", O_WRONLY);
+    if (fd >= 0) {
+        write(fd, b, snprintf(b, sizeof b, "%d", seconds));
+        close(fd);
+    }
+    now = seconds;
 }
 
 /* Only games get another clock: whatever it does, the menu is there at the next start. */
@@ -69,6 +103,12 @@ static void set_load(void)
             set.volume = n;
         } else if (!strcmp(name, "light") && n >= 5 && n <= 600) {
             set_light(n);
+        } else if (!strcmp(name, "bright") && n >= 1 && n <= 5) {
+            set_bright(n);
+        } else if (!strcmp(name, "screen") && n >= -1 && n <= 3600) {
+            set.screen = n;
+        } else if (!strcmp(name, "lock") && n >= 0 && n <= 60) {
+            set.lock = n;
         } else if (!strcmp(name, "speed") && (n == 123 || n == 130 || n == 147)) {
             set.mhz = n;
         } else if (!strcmp(name, "fps")) {
@@ -87,7 +127,7 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[80];
+    char b[120];
 
     if (store_begin(&s)) {
         return -1;
@@ -98,7 +138,7 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
-    snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.volume, set.light, set.mhz, set.fps, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

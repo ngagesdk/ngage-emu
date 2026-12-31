@@ -252,10 +252,14 @@ static int phone_says(void)
 }
 
 /* As ng_key. */
+static int locked; /* the keypad is */
+
 static int wait_key(int ms)
 {
     unsigned int start = ng_ms();
 
+    screen_for(locked ? 0 : program || calling ? -1
+                                               : set.screen);
     hear_all(!program || calling);
     if (ph.fd < 0) {
         return ng_key(ms);
@@ -285,11 +289,33 @@ static int wait_key(int ms)
 /* The same, and two keys work anywhere: the menu key held opens the tasks, as in
  * Nokia's software, and the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
+static void lock(void);
+
 static int ui_key(int ms)
 {
-    int key = wait_key(ms);
-    void (*page)(void) = key == NG_TASKS ? tasks : power;
-    Program *p = in_front();
+    static unsigned int last; /* when a key was pressed */
+    int key, left = 0x7fffffff;
+    void (*page)(void);
+    Program *p;
+
+    if (!set.lock || locked || program || calling || !last) {
+        last = ng_ms() | 1;
+    } else {
+        left = set.lock * 60000 - (int)(ng_ms() - last);
+    }
+    if (left > 0) {
+        key = wait_key(left < ms || (ms < 0 && left != 0x7fffffff) ? left : ms);
+    } else {
+        key = UI_REDRAW;
+        lock();
+    }
+    if (left <= 0 || (key && key != UI_REDRAW)) {
+        last = ng_ms() | 1;
+    } else if (!key && (ms < 0 || left < ms)) {
+        key = UI_REDRAW; /* it is time to lock */
+    }
+    page = key == NG_TASKS ? tasks : power;
+    p = in_front();
 
     if (key != NG_TASKS && key != KEY_POWER) {
         return key;
@@ -396,22 +422,32 @@ static void battery_sign(int x, int y)
     ng_rect(x + 2, y + 2, bars, 4, bars > 1 ? NG_ACCENT : NG_RED);
 }
 
+/* A computer's screen, while one is connected by ngage-link. */
+static void computer_sign(int x, int y)
+{
+    ng_rect(x, y, 11, 7, NG_ACCENT);
+    ng_rect(x + 1, y + 1, 9, 5, NG_PANEL);
+    ng_rect(x + 3, y + 8, 5, 1, NG_ACCENT);
+}
+
+static int computer_connected(void)
+{
+    char s[16];
+
+    return read_file(LINK_STATUS, s, sizeof s) > 0 && !strcmp(s, "connected");
+}
+
 static void frame(const char *title, const char *left, const char *right)
 {
     char t[24];
     Date d;
-    int i, known;
+    int i, known, end = NG_W - 58; /* of the title */
 
     ng_rect(0, 0, NG_W, NG_H_PX, NG_BACK);
     ng_bar(0, TOP);
     ng_rect(0, TOP - 1, NG_W, 1, NG_ACCENT);
-    if (ph.fd >= 0) {
-        signal_bars(3, 2);
-        ng_text(&ng_small, 19, 3, 99, NG_TEXT, title);
-    } else {
-        ng_text(&ng_small, 4, 3, 114, NG_TEXT, title);
-    }
     if (sms_unread()) { /* an envelope */
+        end = NG_W - 70;
         ng_rect(NG_W - 66, 4, 11, 8, NG_ACCENT);
         for (i = 0; i < 5; i++) {
             ng_rect(NG_W - 66 + i, 5 + i * 4 / 5, 1, 1, NG_PANEL);
@@ -419,6 +455,15 @@ static void frame(const char *title, const char *left, const char *right)
         }
         ng_rect(NG_W - 61, 9, 1, 1, NG_PANEL);
     }
+    if (computer_connected()) {
+        computer_sign(end - 10, 4);
+        end -= 14;
+    }
+    if (ph.fd >= 0) {
+        signal_bars(3, 2);
+    }
+    i = ph.fd >= 0 ? 19 : 4;
+    ng_text(&ng_small, i, 3, end - i, NG_TEXT, title);
     battery_sign(NG_W - 49, 4);
     known = clock_now(&d);
     date_text(&d, t);
@@ -2450,7 +2495,12 @@ static void system_info(void)
         row(139, "Chip", "ARM915T, 104 MHz");
         x = battery(&total);
         if (x >= 0) {
-            snprintf(b, sizeof b, total ? "%d of 7, %d.%d%d V" : "%d of 7", x, total / 1000, total / 100 % 10, total / 10 % 10);
+            char takes[16];
+            int n = snprintf(b, sizeof b, total ? "%d of 7, %d.%d%d V" : "%d of 7", x, total / 1000, total / 100 % 10, total / 10 % 10);
+
+            if (!total && read_file("/sys/module/uem/parameters/milliamperes", takes, sizeof takes) > 0) {
+                snprintf(b + n, sizeof b - (size_t)n, ", %d mA", atoi(takes)); /* below 0 it is charged */
+            }
             row(152, "Battery", b);
             row(165, "Charger", charger == CHARGING ? "charging" : charger == CHARGED    ? "battery full"
                                                                : charger == NOT_CHARGING ? "does not charge"
@@ -3308,6 +3358,79 @@ static void light_time(void)
     }
 }
 
+/* Each one shows itself while it is chosen from. */
+static void brightness(void)
+{
+    static List l;
+    int at = set.bright - 1, i, was = set.bright;
+    char b[12];
+
+    l.n = 0;
+    for (i = 1; i <= 5; i++) {
+        snprintf(b, sizeof b, "%d of 5", i);
+        list_add(&l, b);
+    }
+    do {
+        if (at + 1 != set.bright) { /* each time turns the light on for longer */
+            set_bright(at + 1);
+        }
+        i = list_run("Brightness", &l, &at, "Choose", 200);
+    } while (i == -2);
+    set_bright(i >= 0 ? i + 1 : was);
+}
+
+static const char *screen_name(int seconds)
+{
+    return seconds < 0 ? "never" : !seconds    ? "with the light"
+                               : seconds == 60 ? "1 minute later"
+                                               : "5 minutes later";
+}
+
+static void screen_time(void)
+{
+    static const int seconds[] = { 0, 60, 300, -1 };
+    static List l;
+    int at = 0, i;
+
+    l.n = 0;
+    for (i = 0; i < 4; i++) {
+        list_add(&l, screen_name(seconds[i]));
+        if (seconds[i] == set.screen) {
+            at = i;
+        }
+    }
+    i = list_run("Screen off", &l, &at, "Choose", 0);
+    if (i >= 0) {
+        set.screen = seconds[i];
+    }
+}
+
+static const char *lock_name(int minutes)
+{
+    return !minutes ? "by hand" : minutes == 1 ? "after 1 minute"
+                              : minutes == 2   ? "after 2 minutes"
+                                               : "after 5 minutes";
+}
+
+static void lock_time(void)
+{
+    static const int minutes[] = { 0, 1, 2, 5 };
+    static List l;
+    int at = 0, i;
+
+    l.n = 0;
+    for (i = 0; i < 4; i++) {
+        list_add(&l, lock_name(minutes[i]));
+        if (minutes[i] == set.lock) {
+            at = i;
+        }
+    }
+    i = list_run("Keypad lock", &l, &at, "Choose", 0);
+    if (i >= 0) {
+        set.lock = minutes[i];
+    }
+}
+
 /* Digits type over what is there, the rocker goes from one to the next. */
 static void date_time(void)
 {
@@ -3442,6 +3565,12 @@ static void settings(void)
         }
         snprintf(b, sizeof b, "Light: %d seconds", set.light);
         list_add(&l, b);
+        snprintf(b, sizeof b, "Brightness: %d of 5", set.bright);
+        list_add(&l, b);
+        snprintf(b, sizeof b, "Screen off: %s", screen_name(set.screen));
+        list_add(&l, b);
+        snprintf(b, sizeof b, "Keypad lock: %s", lock_name(set.lock));
+        list_add(&l, b);
         snprintf(b, sizeof b, "Games: %d MHz", set.mhz);
         list_add(&l, b);
         list_add(&l, set.fps ? "Games: show FPS" : "Games: no FPS");
@@ -3468,12 +3597,18 @@ static void settings(void)
         } else if (i == 1) {
             light_time();
         } else if (i == 2) {
-            game_speed();
+            brightness();
         } else if (i == 3) {
-            set.fps = !set.fps;
-        } else if (i == 4 || i == 5) {
-            writing(i == 5);
+            screen_time();
+        } else if (i == 4) {
+            lock_time();
+        } else if (i == 5) {
+            game_speed();
         } else if (i == 6) {
+            set.fps = !set.fps;
+        } else if (i == 7 || i == 8) {
+            writing(i == 8);
+        } else if (i == 9) {
             ringtone();
         } else {
             volume();
@@ -5161,6 +5296,7 @@ static void lock(void)
 {
     int asked = 0;
 
+    locked = 1;
     light_for(LOCK_LIGHT);
     light_key(NG_LSOFT);
     no_tasks++;
@@ -5173,6 +5309,7 @@ static void lock(void)
             if (star()) {
                 no_tasks--;
                 no_power--;
+                locked = 0;
                 light_key(0);
                 light_for(set.light);
                 return;

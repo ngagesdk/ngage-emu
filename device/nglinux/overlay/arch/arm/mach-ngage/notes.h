@@ -24,6 +24,10 @@ static inline bool ngage_qd(void)
 void ngage_light(void);
 void ngage_bus_clock(u32 hz);
 void ngage_light_again(void);
+
+/* The display's panel, on or off: lcd.c */
+void ngage_panel(bool on);
+bool ngage_panel_on(void);
 bool ngage_power_irq(void); /* in keypad.c, true if it was the power key */
 
 /* The serial bus, 16 bits a frame: chip in bits 5-7, register in 0-4 */

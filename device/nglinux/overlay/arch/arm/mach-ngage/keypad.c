@@ -158,7 +158,10 @@ static void keypad_poll(struct timer_list *t)
 	bool light = !light_key;
 	int i;
 
-	if (keys == k->last && changed) { /* the same twice: no bouncing */
+	if (keys == k->last && changed && !light_key && !ngage_panel_on()) {
+		k->reported = keys;  /* nobody sees what it would do: it only wakes the display */
+		ngage_light();
+	} else if (keys == k->last && changed) { /* the same twice: no bouncing */
 		for (i = 0; i < k->keys; i++)
 			if (k->codes[i] && changed >> i & 1) {
 				input_report_key(k->input, k->codes[i], keys >> i & 1);

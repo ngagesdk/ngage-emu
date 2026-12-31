@@ -685,6 +685,10 @@ things were right:
   commands 0x15 and 0x75 take two words, the second one 0. After a single word
   the next picture is ignored.
 
+- **On and off.** lcd.ldd turns the display off with 0xAE, waits 70 ms, sends it to
+  sleep with 0x95 and waits 50 ms; 0x94, 60 ms and 0xAF turn it on [ROM: 0x504004E0,
+  0x50400508-0x5040053C].
+
 With both, reading the display's memory back (0x5D) gave the color just drawn.
 The emulator asks for the same two things.
 
@@ -1730,6 +1734,8 @@ battery reading with a model of a Nokia BL-5C. What it rests on:
 | Slow part of the drop | 47 mOhm with 33 s and 50 mOhm with 223 s, more below 10 % | The same cell, times 850 / capacity [HYP] |
 | Current | 5 mA idle, 25 FM radio, 80 MP3, 350 in a 2 W call | [DOC] NEM-4 troubleshooting, page 6-6, at 3.6 V |
 | Current, processor busy | 120 mA | [DEV] the current sensor with ngbench running |
+| Current in Linux | 48 mA at rest without the light, 74 with the processor busy; the light 150 more | [DEV] the current sensor, with a SIM card in a network. Switching the Bluetooth module off saves nothing, the display 2 mA |
+| The light's levels (UEM 0x2F) | 15: 196 mA in all, 12: 174, 10: 164, 8: 144 | [DEV] the same |
 | Switch-off | below 2.8 V by the UEM, 3.4 V by the software | [DOC] NEM-4 baseband, page 7-8 |
 
 No discharge curve of a BL-5C was found. The curve is that of ten TCL

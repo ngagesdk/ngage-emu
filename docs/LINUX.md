@@ -541,6 +541,17 @@ Changed in Linux' own code (device/nglinux/tools/edit.py):
 - **Restart.** The ARM925 code resets an OMAP chip by a register the N-Gage
   does not have; that is left out.
 
+**Power** [DEV]. `/sys/module/uem/parameters/milliamperes` says what the phone takes
+from its battery, below 0 what it gets from a charger; the System page shows it. At
+rest it is 48 mA, 21 hours of a full battery, and the light adds 150. A phone whose
+battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of the
+time. The processor sleeps 98 % of the time then. What is missing is the chip's deep
+sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
+
+The light has five levels in the settings, a fifth of it each. Some time after it the
+display goes off as well (`lcd.c`), not while a program or a call is in front, and at
+once when the keypad is locked. The key that wakes it does nothing else.
+
 ## Symbian's programs
 
 Can Linux run them? Yes: programs with threads, files, pictures, text and keys
