@@ -251,7 +251,8 @@ written, and the command stops on any mismatch.
    name "UFS3 SarasSoft", so other FTDI devices are not touched. Close UFS
    first: only one program can open the box.
 3. Nokia files: nothing to do if UFS and the NEM-4 files are in their usual
-   folders (see Run). Otherwise copy w2_2nd.fia, w3_2nd.fia, s2_amd_b.fia
+   folders (see Run). Otherwise copy w2_2nd.fia, s2_amd_b.fia (and w3_2nd.fia
+   for a phone whose ASIC ID is not 0082)
    (from UFS's Phoenix\FLASH), nem440.3c1 and the PPM files into a NEM-4
    folder next to ngflash.py, or name any folder with --dir.
 

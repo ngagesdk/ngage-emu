@@ -64,7 +64,11 @@ def read_header(path):
 
 def build_loader(files_dir, mcu_file, asic_id):
     name = "w2_2nd.fia" if asic_id == 0x0082 else "w3_2nd.fia"
-    fia = open(os.path.join(files_dir, name), "rb").read()
+    try:
+        with open(os.path.join(files_dir, name), "rb") as fh:
+            fia = fh.read()
+    except FileNotFoundError:
+        raise BoxError("this phone (ASIC ID %04X) needs %s, which is not in %s" % (asic_id, name, files_dir))
     _, off = nokia_header(fia)
     payload = fia[off:]
     cb = read_header(mcu_file)[0xCB]
@@ -413,7 +417,7 @@ def program_packet(block, mode_byte=0x7D):
     return head + mid + block[10:] + b"\x5a"
 
 
-LOADERS = ("w2_2nd.fia", "w3_2nd.fia", ALGORITHM)
+LOADERS = ("w2_2nd.fia", ALGORITHM)  # w3_2nd.fia only for ASIC IDs other than 0082, see build_loader()
 MCU_FILE = "nem440.3c1"
 
 
@@ -492,8 +496,12 @@ def resolve_files(args):
                 args.files = d
                 break
         else:
-            raise BoxError("no folder with %s found. Looked in:\n  %s\nSet the folder with --dir (UFS keeps them in Phoenix\\FLASH)."
-                           % (", ".join(LOADERS), "\n  ".join(search_dirs()) or "(none of the usual folders exist)"))
+            here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "NEM-4")
+            raise BoxError("Nokia's files are missing, and may not come with this tool:\n"
+                           "  %s (in UFS: Phoenix\\FLASH)\n"
+                           "  %s and the PPM file (in Phoenix: Products\\NEM-4)\n"
+                           "Copy them to %s, or name their folder with --dir.\nLooked in:\n  %s"
+                           % (", ".join(LOADERS), MCU_FILE, here, "\n  ".join(search_dirs()) or "(none of the usual folders exist)"))
     args.mcu = find_file(args.mcu or MCU_FILE, "MCU file")
     if getattr(args, "image", None):
         args.image = [find_file(p, "image file") for p in args.image]
@@ -515,7 +523,7 @@ def confirm(flag, question):
 
 
 def check_files(args, extra=()):
-    base = (os.path.join(args.files, "w2_2nd.fia"), os.path.join(args.files, "w3_2nd.fia"), args.mcu)
+    base = (os.path.join(args.files, "w2_2nd.fia"), args.mcu)
     for need in base + tuple(extra):
         if not os.path.isfile(need):
             raise BoxError("file not found: %s" % need)
@@ -1142,7 +1150,7 @@ def main():
     fa.add_argument("msids", nargs="+", help="MSID, 26 hex digits")
     for pr in cmds.values():
         pr.add_argument("--dir", help="folder to look in first for all Nokia files (loaders, MCU, PPM)")
-        pr.add_argument("--files", help="folder with w2_2nd.fia, w3_2nd.fia and s2_amd_b.fia (found automatically if left out)")
+        pr.add_argument("--files", help="folder with w2_2nd.fia and s2_amd_b.fia (found automatically if left out)")
         pr.add_argument("--mcu", help="MCU file (default nem440.3c1, found automatically)")
         pr.add_argument("--backend", choices=("auto", "d2xx", "winusb", "pico"), default="auto", help="USB transport (default auto: d2xx, then WinUSB; pico: ngbox on a Raspberry Pi Pico, unverified, docs/PICO-BOX.md)")
         pr.add_argument("--port", help="serial port of the ngbox for --backend pico (default: found by its USB IDs)")
