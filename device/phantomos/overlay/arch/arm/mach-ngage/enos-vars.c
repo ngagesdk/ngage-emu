@@ -56,8 +56,14 @@ static void vars_close(struct vm_area_struct *vma)
 	vars_free(vma->vm_private_data);
 }
 
+static int vars_may_split(struct vm_area_struct *vma, unsigned long at)
+{
+	return -EINVAL; /* each part would free all of it */
+}
+
 static const struct vm_operations_struct vars_ops = {
 	.close = vars_close,
+	.may_split = vars_may_split,
 };
 
 static int vars_mmap(struct file *file, struct vm_area_struct *vma)

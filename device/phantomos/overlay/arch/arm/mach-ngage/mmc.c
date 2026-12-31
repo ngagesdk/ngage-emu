@@ -58,7 +58,7 @@
 
 /* Of an answer: the card does not do it */
 #define REFUSED (R1_OUT_OF_RANGE | R1_ADDRESS_ERROR | R1_BLOCK_LEN_ERROR | \
-	         R1_WP_VIOLATION | R1_ILLEGAL_COMMAND | R1_ERROR)
+                 R1_WP_VIOLATION | R1_ILLEGAL_COMMAND | R1_ERROR)
 
 #define BLOCK  512
 #define BLOCKS 8 /* in one transfer */
@@ -195,6 +195,8 @@ static int card_data(struct card *c, struct mmc_request *mrq)
 		sg_copy_from_buffer(data->sg, data->sg_len, c->buffer, data->blocks * BLOCK);
 	r = 0;
 out:
+	if (r && !write) /* none of it is in the pages; blocks that are counted would be taken as good */
+		data->bytes_xfered = 0;
 	writel(0, c->dma + 0x08);
 	writel(0, c->dma + 0x04);
 	card_done(c);

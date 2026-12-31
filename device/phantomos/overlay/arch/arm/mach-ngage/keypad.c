@@ -102,13 +102,16 @@ struct keypad {
 /* Pulls the given columns low and lets the others go. */
 static void keypad_columns(struct keypad *k, unsigned int cols)
 {
+	unsigned long flags;
 	u32 input;
 
 	writew(SET(cols & COL_PINS) | CLR(~cols & COL_PINS), k->ports + PORT_D + P_DRIVE);
 	if (k->cols < COLS)
 		return;
+	local_irq_save(flags); /* it has other pins, too */
 	input = readl(k->gpio + GPIO_INPUT);
 	writel(cols >> 5 ? input & ~GPIO_COLUMN : input | GPIO_COLUMN, k->gpio + GPIO_INPUT);
+	local_irq_restore(flags);
 }
 
 static u64 keypad_scan(struct keypad *k)

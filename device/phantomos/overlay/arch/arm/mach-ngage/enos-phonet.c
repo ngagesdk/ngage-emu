@@ -148,7 +148,7 @@ void enos_complete(struct client *client, u32 what, int error)
 	} else if (!memchr(unwanted, c->number, sizeof(unwanted))) {
 		if (c->number == ENOS_AUDIO)
 			enos_sound_path(c->data, c->got);
-		m = kmalloc(sizeof(*m) + 1 + c->got, GFP_KERNEL);
+		m = kmalloc(sizeof(*m) + 1 + c->got, GFP_ATOMIC); /* ENOS is in the middle of something */
 		if (m) {
 			m->length = 1 + c->got;
 			m->data[0] = c->number;

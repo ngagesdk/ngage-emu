@@ -201,6 +201,9 @@ module_param_cb(screen, &screen_ops, &screen_seconds, 0644);
 
 static void light_dim(struct timer_list *t)
 {
+	unsigned long flags;
+
+	local_irq_save(flags); /* the power key's interrupt turns it on */
 	uem_write8(UEM_LIGHT_LEVEL, --light_level);
 	if (light_level > LIGHT_NONE) {
 		mod_timer(t, jiffies + DIM_EVERY);
@@ -210,6 +213,7 @@ static void light_dim(struct timer_list *t)
 		if (screen_seconds >= 0)
 			mod_timer(&screen_timer, jiffies + min(screen_seconds, 3600) * HZ + 1);
 	}
+	local_irq_restore(flags);
 }
 static DEFINE_TIMER(light_timer, light_dim);
 
@@ -218,11 +222,16 @@ bool ngage_light_is_on(void)
 	return READ_ONCE(light_level);
 }
 
+/* Also from the power key's interrupt, so without waiting for a timer: with interrupts
+ * off none of them is in the middle of something. */
 void ngage_light(void)
 {
+	unsigned long flags;
+
 	if (!bus)
 		return;
-	timer_delete_sync(&light_timer);
+	local_irq_save(flags);
+	timer_delete(&light_timer);
 	timer_delete(&screen_timer);
 	ngage_panel(true);
 	if (light_level != (LIGHT_NONE | brightness)) {
@@ -232,6 +241,7 @@ void ngage_light(void)
 		uem_write8(UEM_LIGHT, LIGHT_ON);
 	}
 	mod_timer(&light_timer, jiffies + light_seconds * HZ);
+	local_irq_restore(flags);
 }
 
 /* Somebody else has switched it off. */
