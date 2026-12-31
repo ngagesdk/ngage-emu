@@ -206,7 +206,7 @@ static unsigned int letter_next(const char **s)
 }
 
 /* The character and its sign to to, which has a 0 after them then. Returns how many bytes. */
-static int letter_put(char *to, int letter)
+static inline int letter_put(char *to, int letter)
 {
     to[0] = (char)letter;
     to[1] = (char)(letter >> 8);
@@ -215,7 +215,7 @@ static int letter_put(char *to, int letter)
 }
 
 /* How many places a text takes on a line */
-static int letter_count(const char *s)
+static inline int letter_count(const char *s)
 {
     int n = 0;
 
@@ -226,11 +226,11 @@ static int letter_count(const char *s)
 }
 
 /* So many bytes of a text, or one less if a letter would lose its sign */
-static int letter_cut(const char *s, int n) { return n && letter_sign(s[n]) ? n - 1 : n; }
+static inline int letter_cut(const char *s, int n) { return n && letter_sign(s[n]) ? n - 1 : n; }
 
 /* The next tone for the vowel at s: none, acute, grave, hook, tilde, dot below. 0 if it is no
  * vowel of Vietnamese; else what letter_from() returns. */
-static int letter_tone(const char *s)
+static inline int letter_tone(const char *s)
 {
     static const unsigned short vowels[12][6] = {
         { 'a', 0xE1, 0xE0, 0x1EA3, 0xE3, 0x1EA1 },

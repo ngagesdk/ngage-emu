@@ -41,7 +41,7 @@
 #define LINES  (AREA / LINE)
 #define CHARS  (NG_W / 6)
 
-#define ITEMS    202 /* 200 messages or contacts, and what is before them */
+#define ITEMS    1000 /* what a list does not use takes no memory */
 #define NAME     40
 #define GAME     200 /* of a game's folder */
 #define TEXT_MAX 32768
@@ -2260,13 +2260,15 @@ static int picture_view(const char *path, const char *title, int more)
     return result;
 }
 
-#define FOUND 200
-
 typedef struct Found
 {
     List l;
-    char path[FOUND][FL_PATH];
+    int path[ITEMS]; /* where in "paths" */
+    int used;
+    char paths[ITEMS * 128];
 } Found;
+
+static const char *found_path(const Found *all, int i) { return all->paths + all->path[i]; }
 
 /* All of a kind in a folder of the card and in those in it, but not what belongs to games
  * and programs */
@@ -2276,7 +2278,7 @@ static void find_files(Found *all, char *path, int deep, int (*is)(const char *n
     struct dirent e, *p;
     DIR *d = opendir(path);
 
-    while (d && all->l.n < FOUND && !readdir_r(d, &e, &p) && p) {
+    while (d && all->l.n < ITEMS && !readdir_r(d, &e, &p) && p) {
         struct stat st;
 
         if (e.d_name[0] == '.' || n + (int)strlen(e.d_name) + 2 > FL_PATH) {
@@ -2288,14 +2290,49 @@ static void find_files(Found *all, char *path, int deep, int (*is)(const char *n
             if (deep < 5 && strcmp(path, "/card/System") && strcmp(path, "/card/system") && strcmp(path, "/card/ngboot") && strcmp(path, STORE "games")) {
                 find_files(all, path, deep + 1, is);
             }
-        } else if (is(e.d_name)) {
-            strcpy(all->path[all->l.n], path);
+        } else if (is(e.d_name) && all->used + (int)strlen(path) < (int)sizeof all->paths) {
+            all->path[all->l.n] = all->used;
+            strcpy(all->paths + all->used, path);
+            all->used += (int)strlen(path) + 1;
             list_add(&all->l, e.d_name);
         }
         path[n] = 0;
     }
     if (d) {
         closedir(d);
+    }
+}
+
+/* Whether the name of the one at i comes after that of the other path */
+static int found_after(const Found *all, int i, int path)
+{
+    const char *a = strrchr(found_path(all, i), '/'), *b = strrchr(all->paths + path, '/');
+
+    while (*a && tolower((unsigned char)*a) == tolower((unsigned char)*b)) {
+        a++;
+        b++;
+    }
+    return tolower((unsigned char)*a) > tolower((unsigned char)*b);
+}
+
+/* By name, as a card has them in the order in which they were copied */
+static void found_sort(Found *all)
+{
+    int gap, i, k;
+
+    for (gap = all->l.n / 2; gap; gap /= 2) {
+        for (i = gap; i < all->l.n; i++) {
+            char name[NAME];
+            int path = all->path[i];
+
+            memcpy(name, all->l.name[i], NAME);
+            for (k = i; k >= gap && found_after(all, k - gap, path); k -= gap) {
+                memcpy(all->l.name[k], all->l.name[k - gap], NAME);
+                all->path[k] = all->path[k - gap];
+            }
+            memcpy(all->l.name[k], name, NAME);
+            all->path[k] = path;
+        }
     }
 }
 
@@ -2312,8 +2349,9 @@ static Found *find_all(const char *title, const char *none, int (*is)(const char
     frame(title, "", "");
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Looking...");
     ng_show();
-    all->l.n = 0;
+    all->l.n = all->used = 0;
     find_files(all, path, 0, is);
+    found_sort(all);
     if (!all->l.n) {
         message(title, none);
         free(all);
@@ -2328,7 +2366,7 @@ static void pictures(void)
     int at = 0, i, go;
 
     while (all && (i = list_run("Pictures", &all->l, &at, "Open", 0)) >= 0) {
-        while ((go = picture_view(all->path[at], all->l.name[at], all->l.n > 1))) {
+        while ((go = picture_view(found_path(all, at), all->l.name[at], all->l.n > 1))) {
             at = (at + go + all->l.n) % all->l.n;
         }
     }
@@ -2353,19 +2391,64 @@ static void gameboy_open(const char *path, const char *name)
     run_with(name, GNUBOY, path);
 }
 
+/* Those for the Game Boy, or for the Color: "l" has their names and "which" their places */
+static void gameboy_kind(const Found *all, int color, List *l, int *which)
+{
+    int i;
+
+    l->n = 0;
+    for (i = 0; i < all->l.n; i++) {
+        if (ends_in(found_path(all, i), ".gbc") == color) {
+            which[l->n] = i;
+            list_add(l, all->l.name[i]);
+        }
+    }
+}
+
 static void gameboy(void)
 {
+    static List l;
+    static int which[ITEMS];
     Found *all = find_all("GNUBoy", "There are no Game Boy games on the memory card. Copy some to any folder of it but System: .gb or .gbc files.", is_gameboy);
-    int at = 0;
+    int kind = 0, at, colors;
 
-    while (all && list_run("GNUBoy", &all->l, &at, "Start", 0) >= 0) {
-        char path[FL_PATH], name[NAME];
-
-        strcpy(path, all->path[at]);
-        strlcpy(name, all->l.name[at], sizeof name);
-        free(all); /* the game can need the memory */
-        gameboy_open(path, name);
+    if (!all) {
         return;
+    }
+    gameboy_kind(all, 1, &l, which);
+    colors = l.n;
+    for (;;) {
+        const char *title = "GNUBoy";
+
+        if (colors && colors < all->l.n) { /* both */
+            char b[NAME];
+
+            l.n = 0;
+            snprintf(b, sizeof b, "Game Boy (%d)", all->l.n - colors);
+            list_add(&l, b);
+            snprintf(b, sizeof b, "Game Boy Color (%d)", colors);
+            list_add(&l, b);
+            if (list_run(title, &l, &kind, "Open", 0) < 0) {
+                break;
+            }
+            title = kind ? "Game Boy Color" : "Game Boy";
+        } else {
+            kind = colors > 0;
+        }
+        gameboy_kind(all, kind, &l, which);
+        at = 0;
+        if (list_run(title, &l, &at, "Start", 0) >= 0) {
+            char path[FL_PATH], name[NAME];
+
+            strlcpy(path, found_path(all, which[at]), sizeof path);
+            strlcpy(name, l.name[at], sizeof name);
+            free(all); /* the game can need the memory */
+            gameboy_open(path, name);
+            return;
+        }
+        if (!colors || colors == all->l.n) {
+            break;
+        }
     }
     free(all);
 }
@@ -3631,6 +3714,28 @@ static void volume(void)
     ring_stop();
 }
 
+static const char *vibration_name(int n)
+{
+    static const char *const names[] = { "off", "soft", "medium", "strong" };
+
+    return names[n];
+}
+
+static void vibration(void)
+{
+    static List l;
+    int at = set.vibration, i;
+
+    l.n = 0;
+    for (i = 0; i <= VIBRATION_MOST; i++) {
+        list_add(&l, vibration_name(i));
+    }
+    while ((i = list_run("Vibration", &l, &at, "Choose", 0)) >= 0) {
+        set.vibration = i;
+        vibrate_once(vibration_strength[i]);
+    }
+}
+
 static void light_time(void)
 {
     static const int seconds[] = { 5, 10, 15, 30, 60, 120 };
@@ -3868,6 +3973,8 @@ static void settings(void)
         snprintf(b, sizeof b, "Games: %d MHz", set.mhz);
         list_add(&l, b);
         list_add(&l, set.fps ? "Games: show FPS" : "Games: no FPS");
+        snprintf(b, sizeof b, "Vibration: %s", vibration_name(set.vibration));
+        list_add(&l, b);
         writing_name(b, sizeof b, 0);
         list_add(&l, b);
         writing_name(b, sizeof b, 1);
@@ -3900,9 +4007,11 @@ static void settings(void)
             game_speed();
         } else if (i == 6) {
             set.fps = !set.fps;
-        } else if (i == 7 || i == 8) {
-            writing(i == 8);
-        } else if (i == 9) {
+        } else if (i == 7) {
+            vibration();
+        } else if (i == 8 || i == 9) {
+            writing(i == 9);
+        } else if (i == 10) {
             ringtone();
         } else {
             volume();
@@ -4666,7 +4775,7 @@ static void repair(void)
 /* --- notes and lists: text files in nglinux/notes, their lines as in notes.h --- */
 
 #define NOTES      STORE "notes/"
-#define NOTES_MOST (ITEMS - 2)
+#define NOTES_MOST 200
 #define NOTE_FILE  60
 
 typedef struct NoteFile

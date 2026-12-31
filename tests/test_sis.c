@@ -352,8 +352,8 @@ static int says(char *s, int question)
 
 static int asks(const char *name)
 {
-    snprintf(options + strlen(options), sizeof options - strlen(options), "%s,", name);
-    return strcmp(name, deny) != 0;
+    const int n = snprintf(options + strlen(options), sizeof options - strlen(options), "%s,", name);
+    return n > 0 && strcmp(name, deny) != 0;
 }
 
 /* The length of a file in the folder, -1 without it */

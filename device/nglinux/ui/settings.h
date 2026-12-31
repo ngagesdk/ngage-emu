@@ -4,6 +4,7 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
+#include "../symbian/strength.h"
 #include "clock.h"
 #include "store.h"
 
@@ -23,7 +24,8 @@ static struct
     int screen;          /* seconds after the light until the screen goes off as well; -1: never */
     int lock;            /* minutes without a key until the keypad locks; 0: never */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
-} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0 };
+    int vibration;       /* of games, 0 (off) to VIBRATION_MOST; symbian/vibra.h reads this one */
+} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -86,6 +88,18 @@ static void set_speed(int mhz)
     }
 }
 
+/* For the owner to feel it */
+static void vibrate_once(int strength)
+{
+    char b[12];
+    int fd = open("/sys/module/uem/parameters/vibrate", O_WRONLY);
+
+    if (fd >= 0) {
+        write(fd, b, snprintf(b, sizeof b, "%d %d", strength ? 400 : 0, strength));
+        close(fd);
+    }
+}
+
 static void set_load(void)
 {
     static Store s;
@@ -114,6 +128,8 @@ static void set_load(void)
             set.mhz = n;
         } else if (!strcmp(name, "fps")) {
             set.fps = n == 1;
+        } else if (!strcmp(name, "vibration") && n >= 0 && n <= VIBRATION_MOST) {
+            set.vibration = n;
         } else if (!strcmp(name, "words")) {
             strlcpy(set.words, strchr(value, '/') ? "" : value, sizeof set.words);
         } else if (!strcmp(name, "words2")) {
@@ -130,7 +146,7 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[140];
+    char b[180];
 
     if (store_begin(&s)) {
         return -1;
@@ -141,7 +157,7 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
-    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

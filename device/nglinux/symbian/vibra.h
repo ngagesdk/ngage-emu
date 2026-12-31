@@ -7,6 +7,8 @@
  * uses three of them: on, off and whether it is on. It counts the time itself and
  * ends each vibration after 15 s. */
 
+#include "strength.h"
+
 #define VIBRA_MOTOR   "/sys/module/uem/parameters/vibrate"
 #define VIBRA_LONGEST 16000 /* ms, if nobody ends it */
 
@@ -15,12 +17,21 @@ static int vibra_strength = 100; /* per cent, as ENOS has it at first */
 /* In "kernel" */
 static void vibrate(int on)
 {
-    static int told;
+    static int told, most = -1;
     char text[24];
-    int fd, n = snprintf(text, sizeof text, "%d %d\n", on ? VIBRA_LONGEST : 0, on ? (vibra_strength * 15 + 50) / 100 : 0);
+    int fd, n, strength;
 
+    if (most < 0) { /* what the owner wants */
+        n = setting("vibration\t", VIBRATION_USUAL);
+        most = vibration_strength[n >= 0 && n <= VIBRATION_MOST ? n : VIBRATION_USUAL];
+    }
+    strength = on ? (vibra_strength * most + 50) / 100 : 0;
+    if (strength && strength < VIBRATION_LEAST) {
+        strength = VIBRATION_LEAST;
+    }
+    n = snprintf(text, sizeof text, "%d %d\n", strength ? VIBRA_LONGEST : 0, strength);
     if (on && !told++) {
-        say("the motor runs, at %d %%\n", vibra_strength);
+        say("the motor runs, at %d of 15\n", strength);
     }
     fd = open(VIBRA_MOTOR, O_WRONLY);
     if (fd >= 0) {

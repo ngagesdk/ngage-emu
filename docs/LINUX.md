@@ -852,11 +852,33 @@ What games count on [EMU, unless noted]:
   With 5 alone, games offer the option and the library still does nothing. These call
   the library: Mile High Pinball, SSX, The Roots, WWE Aftershock and Worms World
   Party. Call of Duty, Habbo Islands and Xanadu Next bring it along and never use it,
-  and Rifts has none. In Pinball it vibrates for a second or two at some events of a
-  table; with its own call moved to every hit, the values arrive in the UEM's
-  register, on and off again [EMU]. The motor of a NEM-4 runs when the driver is asked
-  to [DEV]; no game has been felt to do it yet. In the emulator SSX and WWE Aftershock
-  switch it on when they start [EMU].
+  and Rifts has none. Pinball vibrates only when the ball hits a creature that has
+  several lives, for one second, and for two when that was the last one [ROM]; bumpers
+  and flippers never do it. With its own call moved to every hit, the values arrive in
+  the UEM's register, on and off again [EMU]. In the emulator SSX and WWE Aftershock
+  switch it on when they start [EMU], and SSX has been felt on a NEM-4 [DEV]. Games ask
+  for 100 per cent, which is 15 of 15 and hard. "Vibration" in Settings makes 7, 10 or
+  15 of it, or nothing, and lets one feel it; 10 is what it starts with
+  (`strength.h`).
+- **The light.** The games' library for it, `LIGHTDRV.DLL`, goes through
+  `DSCLIENT.DLL` to a server that wants a driver of ENOS. Without it Warhammer 40,000
+  used an object that was not there and ended at once. The five functions that the
+  library uses do nothing now and say that it went well: the light is nglinux's own.
+- **Categories of characters.** `TChar::GetCategory` knew only ASCII. Symbian's text
+  layout draws what is no separator, so the U+2029 that ends the text of an editor was
+  a box behind the name in the login for N-Gage Arena (Pocket Kingdom), which nobody
+  could delete. `category()` has the separators, control characters and Europe's
+  letters now.
+- **Datagrams without a connection.** On Symbian the first datagram dials. The program
+  that connects SSX to Arena, `AIRPLAYSERVER.EXE`, counts on that and never asks for a
+  connection, so it waited for one that nobody made. `network.h` dials by itself then,
+  and hangs up 30 s after the last socket was closed. With `RSocket::Bind`, which was
+  missing, SSX gets its library from PhantomLink's server, logs in and shows Arena's
+  menu [EMU].
+- **A server that refuses.** PhantomLink's server keeps a lost connection for 20 s and
+  refuses a phone that it still has, with the same answer as for a wrong access key.
+  So a second connection soon after the first failed, in games and in the update.
+  Both ask again every 5 s now, for 25 s.
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.

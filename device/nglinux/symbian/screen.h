@@ -336,8 +336,8 @@ static void look_at_screen(void)
     }
 }
 
-/* The line "fps" of the menu's settings */
-static int counts_pictures(void)
+/* A number of the menu's settings, by its name and the tab behind it */
+static int setting(const char *name, int otherwise)
 {
     static char b[1024];
     int fd = open("/card/nglinux/settings.txt", O_RDONLY), n = fd < 0 ? 0 : (int)read(fd, b, sizeof b - 1);
@@ -346,8 +346,8 @@ static int counts_pictures(void)
         close(fd);
     }
     b[n > 0 ? n : 0] = 0;
-    at = strstr(b, "fps\t");
-    return at && at[4] == '1';
+    at = strstr(b, name);
+    return at ? atoi(at + strlen(name)) : otherwise;
 }
 
 /* The screen has the format of Symbian's 4096 colours, 16 bits each. The picture
@@ -357,7 +357,7 @@ static u32 screen(void)
     if (!display.at) {
         display.device = open("/dev/fb0", O_RDWR);
         display.at = (u32)map(0, SCREEN_SIZE + 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) + 0x1000;
-        display.counts = counts_pictures();
+        display.counts = setting("fps\t", 0) == 1;
         display.hidden = with_interface;
         if (!display.hidden) {
             show_screen(0);
