@@ -6,7 +6,11 @@
  *
  * A write waits while more than half a second is queued. A close waits for
  * the end of the sound, unless the program was killed. SNDCTL_DSP_GETODELAY says
- * how many bytes are still to be heard, as OSS has it.
+ * how many bytes are still to be heard, as OSS has it, and SNDCTL_DSP_RESET drops
+ * what the DSP does not have yet.
+ *
+ * For a program that does not wait the queue grows when it writes more at once: a
+ * game's blocks of a second would lose the half of it.
  */
 #include <linux/fs.h>
 #include <linux/kernel.h>
@@ -19,6 +23,7 @@
 #include <linux/sched.h>
 #include <linux/soundcard.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 #include <linux/wait.h>
 
 #include <asm/cacheflush.h>
@@ -49,7 +54,9 @@
 #define DSP_SEES     0x0a060000
 #define DSP_SEES_END 0x0a400000
 static u8 buffer[2][SIZE] __aligned(32);
-static DEFINE_KFIFO(queue, u8, 16384);
+#define LONG (128 * 1024) /* 4 seconds */
+static u8 small[16384], *big;
+static DECLARE_KFIFO_PTR(queue, u8);
 static DEFINE_MUTEX(lock);
 static DECLARE_WAIT_QUEUE_HEAD(changed);
 static unsigned long in_use;
@@ -193,9 +200,22 @@ static int sound_open(struct inode *i, struct file *f)
 {
 	if (test_and_set_bit(0, &in_use))
 		return -EBUSY;
-	kfifo_reset(&queue);
+	kfifo_init(&queue, small, sizeof(small));
 	ending = false;
 	return 0;
+}
+
+/* With the lock held */
+static void sound_longer(void)
+{
+	u32 n;
+
+	big = vmalloc(LONG);
+	if (!big)
+		return;
+	n = kfifo_out(&queue, big + LONG / 2, sizeof(small));
+	kfifo_init(&queue, big, LONG);
+	kfifo_in(&queue, big + LONG / 2, n);
 }
 
 static ssize_t sound_write(struct file *f, const char __user *from, size_t n, loff_t *at)
@@ -208,6 +228,8 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 		mutex_lock(&lock);
 		r = !opened ? sound_begin() : closed ? -EPIPE
 		                                     : 0;
+		if (!r && !big && f->f_flags & O_NONBLOCK && n - done > kfifo_avail(&queue))
+			sound_longer();
 		if (!r)
 			r = kfifo_from_user(&queue, from + done, n - done, &copied);
 		mutex_unlock(&lock);
@@ -239,9 +261,14 @@ static long sound_ioctl(struct file *f, unsigned int what, unsigned long to)
 	s64 left;
 	int n;
 
-	if (what != SNDCTL_DSP_GETODELAY)
+	if (what != SNDCTL_DSP_GETODELAY && what != SNDCTL_DSP_RESET)
 		return -ENOTTY;
 	mutex_lock(&lock);
+	if (what == SNDCTL_DSP_RESET) {
+		kfifo_reset(&queue);
+		mutex_unlock(&lock);
+		return 0;
+	}
 	left = ktime_us_delta(end, ktime_get());
 	n = kfifo_len(&queue);
 	mutex_unlock(&lock);
@@ -290,6 +317,9 @@ static int sound_release(struct inode *i, struct file *f)
 		}
 	}
 	opened = false;
+	kfifo_init(&queue, small, sizeof(small));
+	vfree(big);
+	big = NULL;
 	mutex_unlock(&lock);
 	clear_bit(0, &in_use);
 	return 0;

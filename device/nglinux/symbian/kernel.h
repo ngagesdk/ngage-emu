@@ -89,6 +89,7 @@ struct timer
     int listed; /* in running_timers */
     u64 early;  /* may end then if nobody has anything to do, see soon(); 0: only at its tick */
     u64 ended;
+    u32 began, passed; /* see fair() */
 };
 
 struct logon
@@ -585,6 +586,25 @@ static void soon(struct timer *t, u32 time)
 {
     u64 a = now() + time, b = t->ended + (u64)(time / 15625 + 1) * 15625;
     t->early = a > b ? a : b;
+}
+
+/* A CPeriodic whose callback takes longer than its interval is always due, and active
+ * objects of the same priority that come after it never have their turn: a match of Puyo
+ * Pop that paused did not take the choice in its menu, and the next key ended it (its
+ * object was still active) [EMU]. There are finished requests left when it starts again,
+ * before its callback: if so twice, this round is longer by what the last one took. */
+static u32 fair(struct timer *t, u32 time, const u32 *sp)
+{
+    u32 start = (u32)now();
+    int periodic = sp[3] == export(EUSER, 22) + 0x2c && sp[6] == export(EUSER, 967) + 0x10; /* CTimer::After, CPeriodic::RunL [ROM] */
+    if (!periodic || current->requests <= 0) {
+        t->passed = 0;
+    } else if (++t->passed == 2) {
+        t->passed = 0;
+        time += start - t->began > 1000000 ? 1000000 : start - t->began;
+    }
+    t->began = start;
+    return time;
 }
 
 /* Nobody runs: ends such a wait, or says when the first one may end, or 0. */
@@ -1825,6 +1845,7 @@ static u32 call(u32 *r, u32 swi)
             return 0;
         }
         if (swi == 0xc00048) {
+            r[1] = fair(&o->timer, r[1], (u32 *)r[13]);
             start_timer(&o->timer, after(r[1]), (u32 *)r[0]);
             soon(&o->timer, r[1]);
         } else if (swi == 0xc0004a) { /* at a twelfth of each second */

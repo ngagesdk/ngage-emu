@@ -580,6 +580,20 @@ some are left where the game loads [EMU].
 later as a call of its own [ROM]. With -3 at once, inside `Stop()`, The King of Fighters
 deleted its player twice and ended when a fight began [DEV].
 
+Four more things that games count on:
+
+- The objects for a buffer that comes back and for the end have the priorities 20 and 19
+  [ROM]. With 0 no buffer came back in Puzzle Bobble VS as soon as a match had begun, as
+  the timer for its next picture was always due: a match had no sound [EMU].
+- Puyo Pop asks for the position before it writes the first buffer after a stop, and
+  writes none if it is not 0. It had sound in its menu only [EMU]. The position is 0 now
+  from when the game is told of the end. That Symbian does so is a guess [HYP].
+- Tomb Raider writes blocks of a second while it loads. `/dev/sound` held half a second,
+  so the blocks came back at once, the game wrote 60 a second, and Lara's Home did not
+  get done loading. The device's queue grows to 4 s now when a program writes such
+  blocks, and no more is taken ahead of time than it holds [EMU].
+- What waits is dropped at a stop (`SNDCTL_DSP_RESET`), if no other stream plays.
+
 `hello.cpp` there prints formatted text, multiplies 64-bit numbers, allocates,
 leaves and is caught, sorts an array and waits; it ended with the right results
 [DEV]. `threads.cpp` is for step 1 below: it prints 69 lines about threads,
@@ -645,7 +659,7 @@ in the version with the telephone and sound as well:
 | Pathway to Glory: Ikusa Islands | menus, a new campaign, up to its first mission |
 | Tony Hawk's Pro Skater | menus and a level |
 | Glimmerati | menus and the race of its demo |
-| Habbo Islands | menus, saves its profile, its first mission starts; its menu with a bridge chosen [DEV] |
+| Habbo Islands | menus, saves its profile, its first mission starts; its menu with a bridge chosen [DEV]; it can be left |
 | SSX Out of Bounds | menus, a new profile, up to the start of a race |
 | Civilization | menus, a new game, its map and first dialog |
 | Mile High Pinball | menus and a table |
@@ -656,10 +670,14 @@ in the version with the telephone and sound as well:
 | The King of Fighters Extreme | menus and a fight |
 | Colin McRae Rally 2005 | menus; not yet a race |
 | Pandemonium! | menus, a new game up to its first level's loading |
-| Requiem of Hell | menus, and it can be left |
+| Requiem of Hell | menus, a new game up to its first scene, and it can be left |
 | Spider-Man 2 | menus, a new game, up to the end of its first flight's loading |
 | Pathway to Glory | menus, N-Gage Arena up to its login |
 | Call of Duty | menus, a new game up to its first mission's loading |
+| Tomb Raider | menus, Lara's Home |
+| Worms World Party | menus and a match |
+| Puzzle Bobble VS | menus and a match |
+| Puyo Pop | menus, a match, its options |
 | The Elder Scrolls Travels: Shadowkey | its intro [DEV], after half a minute without a picture |
 
 On a phone they start, too [DEV], but with the first version: Tony Hawk's Pro
@@ -885,6 +903,13 @@ What games count on [EMU, unless noted]:
   more, unless there is another connection. In a test on a phone none of 30 calls in a
   row arrived before, and 15 of 15 after that, within 0.2 to 2.4 s [DEV]. Link's own
   connection for Pocket Kingdom's save also tries again for 20 s now, as games do.
+
+- **A turn for all active objects.** Those of one priority have their turns in the order
+  in which they were added, so nobody after a `CPeriodic` has one if its callback takes
+  longer than its interval. In Puyo Pop's menu for a paused match it takes 43 ms of the
+  31 there are: what was chosen there did not happen, and the next key ended the game
+  with E32USER-CBase 42. If other finished requests are left twice when a `CPeriodic`
+  starts again, that round lasts longer, and they have their turn (`fair()`) [EMU].
 
 - **An exception from another thread.** Requiem of Hell ends its sound's thread with
   `RThread::RaiseException`, whose handler says when it is done. That thread mostly

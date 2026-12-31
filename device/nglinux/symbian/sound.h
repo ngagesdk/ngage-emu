@@ -68,6 +68,8 @@ static struct stream
 } streams[4];
 
 #define SOUND_DELAY 0x80045017u /* SNDCTL_DSP_GETODELAY: the bytes that are still to be heard */
+#define SOUND_RESET 0x5000u     /* SNDCTL_DSP_RESET: what the DSP does not have yet is dropped */
+#define SOUND_QUEUE 3500000     /* microseconds: so much does /dev/sound hold */
 #define SOUND_SPARE 20000       /* microseconds: it has to be there so long before */
 /* FIFA 2005 writes 46 ms every 46 ms by a clock of its own, whatever the position says,
  * and that is 1 or 2 % less than the DSP plays: there was a gap every half a second
@@ -76,7 +78,7 @@ static struct stream
 
 /* On the kernel's stack: to /dev/sound, which wants 16000 samples a second. What
  * it has no room for is lost. Returns in how many microseconds the last one will
- * have been heard, 0 if that is not known. */
+ * have been heard, 0 if that is not known. Without a buffer: what waits is dropped. */
 static u32 play(struct stream *s, u32 *data)
 {
     static int fd;
@@ -84,9 +86,15 @@ static u32 play(struct stream *s, u32 *data)
     /* As loud as Symbian's (tone.cpp), whose amplifier has steps of 3 dB [HYP]: 0, 1, 2,
      * 3, 4, 5, 7, 9 and 11 below the highest */
     static const short loud[10] = { 0, 34, 68, 136, 272, 384, 543, 768, 1086, 1536 };
-    const short *in = text_of(data);
-    int n = length_of(data) / 2, i, k = 0;
+    const short *in;
+    int n, i, k = 0;
     u32 step = s->step, left;
+
+    if (!data) {
+        return fd > 0 ? (u32)ioctl(fd, SOUND_RESET, 0) : 0;
+    }
+    in = text_of(data);
+    n = length_of(data) / 2;
 
     if (fd <= 0 && fd != -ENOENT) { /* a sound before may still be ending */
         fd = open("/dev/sound", O_WRONLY | O_NONBLOCK);
@@ -132,15 +140,20 @@ static void stream_wait(struct stream *s)
     ask_kernel(SET_TIMER, s->timer, left > 0 ? (u32)left : 0, (u32)&s->active.status);
 }
 
+/* Once it is open, Symbian's objects for the buffers and for the end have the priorities
+ * 20 and 19 [ROM]. With 0 no buffer came back in Puzzle Bobble VS as soon as a match had
+ * begun: its timer for the next picture, which has 0 too, is always due [EMU] */
 static void stream_run(struct active *a)
 {
     struct stream *s = a->stream;
     if (s->opening) {
         s->opening = 0;
+        ((void (*)(struct active *, int)) export(EUSER, 1015))(a, 20); /* CActive::SetPriority */
         CALLBACK(s, 0)
         (s->callback, 0, 0);
     } else if (s->cancelled) {
         s->cancelled = 0;
+        s->position[0] = s->position[1] = 0;
         CALLBACK(s, 2)
         (s->callback, -3, 0);
     } else if (s->count) {
@@ -182,6 +195,11 @@ static void stream_stop(struct stream *s)
     s->count = 0;
     s->first = s->next = 0;
     s->stopped = 1;
+    for (i = 0; i < 4 && (streams + i == s || !streams[i].used || !streams[i].end); i++) {
+    }
+    if (s->end && i == 4) {
+        ask_kernel(PLAY, 0, (u32)s, 0);
+    }
     s->end = 0;
     for (i = 0; i < count; i++) {
         CALLBACK(s, 1)
@@ -234,7 +252,9 @@ static void stream_set_volume(struct stream *s, int v) { s->volume = v < 0 ? 0 :
 static void stream_priority(struct stream *s, int a, int b) { (void)s, (void)a, (void)b; }
 /* As on Symbian [position.cpp in the emulator]: a buffer counts as a whole from when it
  * starts to play, and it is 0 again once the sound ran dry, or with the first buffer
- * after a stop. Games find out by it when to write more. */
+ * after a stop. Games find out by it when to write more. Puyo Pop asks before it writes
+ * that first buffer, and plays nothing more if it is not 0: so it is that from when the
+ * program is told of the end [HYP] */
 static u32 *stream_position(struct stream *s)
 {
     u32 time = ask_kernel(TIME, 0, 0, 0);
@@ -250,7 +270,7 @@ static u32 *stream_position(struct stream *s)
 static void stream_write(struct stream *s, u32 *data)
 {
     u32 time = ask_kernel(TIME, 0, 0, 0), samples = (u32)length_of(data) >> s->channels, late = time + SOUND_SPARE - s->end;
-    u32 lasts = samples * (u32)s->rate >> 8, left, start;
+    u32 lasts = samples * (u32)s->rate >> 8, left, start, ahead;
     if (s->count == BUFFERS) {
         return;
     }
@@ -275,9 +295,13 @@ static void stream_write(struct stream *s, u32 *data)
         start = time + left - lasts - SOUND_SPARE; /* in the past if it is late: so the next one comes sooner */
         s->end = time + left - lasts;
     }
-    s->buffer[s->count].data = data;
-    s->buffer[s->count++].start = s->next < (u32)s->ahead || (int)(s->heard[(s->next - (u32)s->ahead) & 63].start - time) < 0 ? time : s->heard[(s->next - (u32)s->ahead) & 63].start;
+    /* Tomb Raider writes blocks of a second while it loads. More than are queued it
+     * must not write, or it does nothing else */
+    for (ahead = (u32)s->ahead; ahead && (ahead + 2) * lasts > SOUND_QUEUE; ahead--) {
+    }
     s->heard[s->next & 63].start = start;
+    s->buffer[s->count].data = data;
+    s->buffer[s->count++].start = s->next < ahead || (int)(s->heard[(s->next - ahead) & 63].start - time) < 0 ? time : s->heard[(s->next - ahead) & 63].start;
     s->heard[s->next++ & 63].length = lasts;
     s->end = (s->end + lasts) | 1;
     if (s->active.active && s->count == 1) { /* it waits for the end of the sound */
