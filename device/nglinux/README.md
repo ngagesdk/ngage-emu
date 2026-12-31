@@ -88,7 +88,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Notes, Pictures, Terminal, Saves, Controller, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Controller, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
@@ -157,6 +157,31 @@ is turned already. At most 400,000 pixels of a picture are kept, so a photo need
 detail, to fit into the memory. `ui/image.h` reads the files, checked by
 `tests/test_image.c`.
 
+GNUBoy plays Game Boy and Game Boy Color games: it lists the `.gb` and `.gbc` files on the
+card, and Files opens each of them, too. It is [gnuboy](https://github.com/rofl0r/gnuboy)
+on the card, `nglinux/bin/gnuboy`, 0.2 MB.
+
+| Key | Does |
+| --- | --- |
+| rocker | the directions |
+| `5` or OK, `7` | A and B |
+| left softkey, right softkey | Select and Start |
+| C | the menu, and back to the game |
+
+The menu has the volume, the colours for games of the first Game Boy (green, unless
+another is chosen; Game Boy Color games have their own) and one moment for each game that
+can be saved and gone back to. What a game saves itself, in its cartridge's battery RAM,
+is written to `nglinux/gnuboy` on the card when the game has finished saving, every ten
+seconds while it goes on, and at the end.
+
+gnuboy came with assembly for x86. `gnuboy/cpu.S` and `gnuboy/lcd.S` are that for the
+N-Gage's ARM: the processor, and the display's lines at the one size and colour depth
+that this screen needs. `gnuboy/test.c` runs random programs and pictures through them
+and through gnuboy's own C and compares everything that is left.
+One second of a Game Boy takes 0.47 s of the N-Gage at 104 MHz with its picture, 0.91 s
+with the C; a small test game runs at the full 60 pictures a second with sound, at
+two thirds of the processor's time [EMU].
+
 Terminal is a shell with the commands of [BusyBox](https://busybox.net) 1.37.0, among
 them `vi`, `less`, `awk`, `top`, `tar` and `unzip`. BusyBox is on the card,
 `nglinux/bin/busybox`, 0.5 MB, so it takes memory only while something of it runs. The
@@ -178,7 +203,7 @@ again after `ro`; both are in `nglinux/bin/profile`, which the shell reads at it
 and which is yours to change. `ui/term.h` is the screen, checked by
 `tests/test_term.c`. `busybox/build.sh` builds BusyBox with the C library
 [musl](https://musl.libc.org), and `nglinux.py --busybox DIR` fetches the sources and
-does so.
+does so, for GNUBoy, too.
 
 Log shows the kernel's messages, errors in red and warnings in orange; its left
 softkey leaves only those.
@@ -343,6 +368,7 @@ folder `nglinux/c` on it.
 | `ngage.config` | the configuration, on top of `allnoconfig` |
 | `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
+| `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
 | `apps/` | programs that are part of the system, if any |
 
 `overlay/` is GPL-2.0, like the kernel it becomes part of, and so are the

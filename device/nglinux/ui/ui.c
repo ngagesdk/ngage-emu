@@ -195,6 +195,24 @@ static void bring_back(Program *p)
     kill(p->pid, SIGCONT);
 }
 
+#define GAMES STORE "games" /* a folder for each, with what its own card had */
+
+/* Without regard to capitals */
+static int ends_in(const char *name, const char *end)
+{
+    int n = (int)strlen(name), m = (int)strlen(end), k;
+
+    for (k = 0; k < m && n > m && tolower((unsigned char)name[n - m + k]) == end[k]; k++) {
+    }
+    return k == m;
+}
+
+/* An N-Gage game, or one of the Game Boy's */
+static int is_game(const Program *p)
+{
+    return strstr(p->what, GAMES) || ends_in(p->what, ".gb") || ends_in(p->what, ".gbc");
+}
+
 static Program *in_front(void)
 {
     int i;
@@ -204,8 +222,6 @@ static Program *in_front(void)
     return program && i < 8 ? &programs[i] : NULL;
 }
 
-#define GAMES STORE "games" /* a folder for each, with what its own card had */
-
 /* While a program runs the menu is not woken for keys that only the program wants:
  * each time costs it the caches. */
 static void hear_all(int all)
@@ -213,7 +229,7 @@ static void hear_all(int all)
     static int is = 1;
     static unsigned char bits[0x300 / 8]; /* for all of Linux's keys */
     const Program *p = in_front();
-    int game = !all && p && strstr(p->what, GAMES);
+    int game = !all && p && is_game(p);
     unsigned int repeat[2] = { 250, game ? 250 : 33 }; /* a game repeats them itself */
     struct
     {
@@ -848,8 +864,8 @@ static int speed_of(const Program *p)
         close(fd);
     }
     b[n > 0 ? n : 0] = 0;
-    return n > 0 ? atoi(b) : strstr(p->what, GAMES) ? set.mhz
-                                                    : 104;
+    return n > 0 ? atoi(b) : is_game(p) ? set.mhz
+                                        : 104;
 }
 
 /* Until the program ends, or the menu is wanted instead. With another one chosen
@@ -2088,19 +2104,7 @@ typedef struct Picture
 
 static int is_picture(const char *name)
 {
-    static const char *const ends[] = { ".bmp", ".png", ".jpg", ".jpeg", ".jpe" };
-    int i, k, n = (int)strlen(name);
-
-    for (i = 0; i < 5; i++) {
-        int m = (int)strlen(ends[i]);
-
-        for (k = 0; k < m && n > m && tolower((unsigned char)name[n - m + k]) == ends[i][k]; k++) {
-        }
-        if (k == m) {
-            return 1;
-        }
-    }
-    return 0;
+    return ends_in(name, ".bmp") || ends_in(name, ".png") || ends_in(name, ".jpg") || ends_in(name, ".jpeg") || ends_in(name, ".jpe");
 }
 
 static int picture_read(void *from, unsigned char *b, int max)
@@ -2256,23 +2260,23 @@ static int picture_view(const char *path, const char *title, int more)
     return result;
 }
 
-#define PICTURES 200
+#define FOUND 200
 
-typedef struct Pictures
+typedef struct Found
 {
     List l;
-    char path[PICTURES][FL_PATH];
-} Pictures;
+    char path[FOUND][FL_PATH];
+} Found;
 
-/* All in a folder of the card and in those in it, but not what belongs to games and
- * programs */
-static void pictures_look(Pictures *all, char *path, int deep)
+/* All of a kind in a folder of the card and in those in it, but not what belongs to games
+ * and programs */
+static void find_files(Found *all, char *path, int deep, int (*is)(const char *name))
 {
     int n = (int)strlen(path);
     struct dirent e, *p;
     DIR *d = opendir(path);
 
-    while (d && all->l.n < PICTURES && !readdir_r(d, &e, &p) && p) {
+    while (d && all->l.n < FOUND && !readdir_r(d, &e, &p) && p) {
         struct stat st;
 
         if (e.d_name[0] == '.' || n + (int)strlen(e.d_name) + 2 > FL_PATH) {
@@ -2282,9 +2286,9 @@ static void pictures_look(Pictures *all, char *path, int deep)
         strcpy(path + n + 1, e.d_name);
         if (!stat(path, &st) && S_ISDIR(st.st_mode)) {
             if (deep < 5 && strcmp(path, "/card/System") && strcmp(path, "/card/system") && strcmp(path, "/card/ngboot") && strcmp(path, STORE "games")) {
-                pictures_look(all, path, deep + 1);
+                find_files(all, path, deep + 1, is);
             }
-        } else if (is_picture(e.d_name)) {
+        } else if (is(e.d_name)) {
             strcpy(all->path[all->l.n], path);
             list_add(&all->l, e.d_name);
         }
@@ -2295,28 +2299,73 @@ static void pictures_look(Pictures *all, char *path, int deep)
     }
 }
 
-static void pictures(void)
+/* All of a kind on the card, or NULL when there are none, which "none" explains */
+static Found *find_all(const char *title, const char *none, int (*is)(const char *name))
 {
-    Pictures *all = (Pictures *)malloc(sizeof *all);
+    Found *all = (Found *)malloc(sizeof *all);
     char path[FL_PATH] = "/card";
-    int at = 0, i, go;
 
     if (!all) {
-        message("Pictures", "There is not enough memory. End a program first: hold the menu key.");
-        return;
+        message(title, "There is not enough memory. End a program first: hold the menu key.");
+        return NULL;
     }
-    frame("Pictures", "", "");
+    frame(title, "", "");
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Looking...");
     ng_show();
     all->l.n = 0;
-    pictures_look(all, path, 0);
+    find_files(all, path, 0, is);
     if (!all->l.n) {
-        message("Pictures", "There are no pictures on the memory card. Copy some to any folder of it but System: BMP, JPEG or PNG.");
+        message(title, none);
+        free(all);
+        return NULL;
     }
-    while (all->l.n && (i = list_run("Pictures", &all->l, &at, "Open", 0)) >= 0) {
+    return all;
+}
+
+static void pictures(void)
+{
+    Found *all = find_all("Pictures", "There are no pictures on the memory card. Copy some to any folder of it but System: BMP, JPEG or PNG.", is_picture);
+    int at = 0, i, go;
+
+    while (all && (i = list_run("Pictures", &all->l, &at, "Open", 0)) >= 0) {
         while ((go = picture_view(all->path[at], all->l.name[at], all->l.n > 1))) {
             at = (at + go + all->l.n) % all->l.n;
         }
+    }
+    free(all);
+}
+
+/* --- GNUBoy: the folder gnuboy has it --- */
+
+#define GNUBOY STORE "bin/gnuboy"
+
+static int is_gameboy(const char *name)
+{
+    return ends_in(name, ".gb") || ends_in(name, ".gbc");
+}
+
+static void gameboy_open(const char *path, const char *name)
+{
+    if (access(GNUBOY, F_OK)) {
+        message("GNUBoy", "This needs the file nglinux/bin/gnuboy on the memory card. It is in nglinux.zip.");
+        return;
+    }
+    run_with(name, GNUBOY, path);
+}
+
+static void gameboy(void)
+{
+    Found *all = find_all("GNUBoy", "There are no Game Boy games on the memory card. Copy some to any folder of it but System: .gb or .gbc files.", is_gameboy);
+    int at = 0;
+
+    while (all && list_run("GNUBoy", &all->l, &at, "Start", 0) >= 0) {
+        char path[FL_PATH], name[NAME];
+
+        strcpy(path, all->path[at]);
+        strlcpy(name, all->l.name[at], sizeof name);
+        free(all); /* the game can need the memory */
+        gameboy_open(path, name);
+        return;
     }
     free(all);
 }
@@ -2340,9 +2389,7 @@ static int is_qd(void)
 
 static int is_sis(const char *name)
 {
-    int n = (int)strlen(name);
-
-    return n > 4 && name[n - 4] == '.' && tolower((unsigned char)name[n - 3]) == 's' && tolower((unsigned char)name[n - 2]) == 'i' && tolower((unsigned char)name[n - 1]) == 's';
+    return ends_in(name, ".sis");
 }
 
 static int sis_shows(char *s, int question)
@@ -2528,6 +2575,8 @@ static void files(void)
             picture_view(path, l.name[i], 0);
         } else if (S_ISREG(st.st_mode) && is_sis(path)) {
             sis_file_open(path, l.name[i]);
+        } else if (S_ISREG(st.st_mode) && is_gameboy(path)) {
+            gameboy_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_vcf(path)) {
             if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
                 contacts_import(path);
@@ -5419,7 +5468,7 @@ static void terminal(void)
 }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  8 /* that are part of this program */
+#define OWN_APPS  9 /* that are part of this program */
 
 /* The calculator, the system's programs and the card's */
 static void apps(void)
@@ -5430,6 +5479,7 @@ static void apps(void)
         { "Pictures", pictures, ng_icon_image },
         { "Terminal", terminal, ng_icon_square_terminal },
         { "Saves", saves, ng_icon_save },
+        { "GNUBoy", gameboy, ng_icon_gamepad_2 },
         { "Controller", controller, ng_icon_gamepad },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },

@@ -32,6 +32,8 @@ BUSYBOX = ("busybox-1.37.0.tar.bz2", "https://busybox.net/downloads/",
            "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4")
 MUSL = ("musl-1.2.5.tar.gz", "https://musl.libc.org/releases/",
         "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4")
+GNUBOY_COMMIT = "4c2f6c441eb3b364e3c8e211ec39241718d5e189"
+GNUBOY = ("gnuboy-%s.tar.gz" % GNUBOY_COMMIT[:7], "https://github.com/rofl0r/gnuboy/archive/", "a247796bea528aae86f1a2c7b0c833e4ce2baca32b5d89ff876e15b3fbe0dd64", GNUBOY_COMMIT + ".tar.gz")
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
 TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y"
 TOOLS = {  # command: Debian package
@@ -55,13 +57,13 @@ def digest(path):
 # --- the part that runs on Linux ---
 
 
-def unpacked(work, name, site, want, tree, size=""):
+def unpacked(work, name, site, want, tree, size="", there=None):
     """The source as an unpacked tree of our own, checked."""
     tar = os.path.join(work, "dl", name)
     os.makedirs(os.path.dirname(tar), exist_ok=True)
     if not os.path.exists(tar):
         say("Fetching %s%s ..." % (name, size))
-        with urllib.request.urlopen(site + name) as r, open(tar + ".part", "wb") as f:
+        with urllib.request.urlopen(site + (there or name)) as r, open(tar + ".part", "wb") as f:
             shutil.copyfileobj(r, f, 1 << 20)
         os.replace(tar + ".part", tar)
     if digest(tar) != want:
@@ -95,7 +97,8 @@ def source(work, version):
 
 
 def build_busybox(a, result):
-    """For the terminal: a folder with BusyBox and what its shell reads"""
+    """A folder with the programs that are on the card: BusyBox for the terminal with what its
+    shell reads, and GNUBoy"""
     work = os.path.expanduser(a.work)
     out = out_folder(a)
     headers = os.path.join(out, "k", "usr", "include")
@@ -114,6 +117,17 @@ def build_busybox(a, result):
         sys.exit("BusyBox does not build; see above.")
     with open(os.path.join(HERE, "busybox", "profile"), newline="") as f, open(os.path.join(result, "profile"), "w", newline="") as g:
         g.write(f.read().replace("\r", ""))
+
+    name, site, want, there = GNUBOY
+    tree = unpacked(work, name, site, want, os.path.join(work, name.split(".tar")[0]), there=there)
+    with open(os.path.join(HERE, "gnuboy", "build.sh"), newline="") as f:
+        script = f.read().replace("\r", "")
+    say("Building GNUBoy ...")
+    r = subprocess.run(["bash", "-c", script, "build.sh", tree, os.path.join(work, "out-busybox", "cc"), out,
+                        os.path.join(work, "out-gnuboy"), os.path.join(result, "gnuboy")],
+                       env=dict(os.environ, NGLINUX_GNUBOY=os.path.join(HERE, "gnuboy")))
+    if r.returncode:
+        sys.exit("GNUBoy does not build; see above.")
 
 
 def out_folder(a):
@@ -256,7 +270,7 @@ def main():
     p.add_argument("--qd", action="store_true", help="for an N-Gage QD; a card can have both systems (not tried on a phone yet)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
-    p.add_argument("--busybox", metavar="DIR", help="only build BusyBox for the terminal, to this folder")
+    p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox and GNUBoy, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
     p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/nglinux/out/card if none is given")
     p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
@@ -309,6 +323,7 @@ def main():
     put(image, os.path.join(a.card, "ngboot", name + ".bin"), os.path.join(a.card, "ngboot", name + ".old"))
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
     put(os.path.join(tools, "busybox"), os.path.join(a.card, "nglinux", "bin", "busybox"))
+    put(os.path.join(tools, "gnuboy"), os.path.join(a.card, "nglinux", "bin", "gnuboy"))
     if not os.path.exists(os.path.join(a.card, "nglinux", "bin", "profile")):  # it can be the user's own
         put(os.path.join(tools, "profile"), os.path.join(a.card, "nglinux", "bin", "profile"))
     if a.autostart:

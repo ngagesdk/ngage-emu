@@ -108,6 +108,11 @@ Bluetooth. Pair the PC once (Bluetooth, Pair), open Controller, and start ngage-
 `--controller auto` on Windows or with the address from the Bluetooth page. Hold both
 softkeys for a second to leave it.
 
+**GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
+any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
+Start, and C opens the menu with volume and colours. The games' saves are in
+`nglinux\gnuboy`.
+
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
 the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
 what is on the card, so take care.

@@ -52,11 +52,13 @@ jobs:
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
           test -s dist/telephone/bin/busybox
+          test -s dist/telephone/bin/gnuboy
           mkdir -p dist/nglinux/licenses dist/source
           cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
           cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
           cp ~/ngage-linux/busybox-*/LICENSE dist/nglinux/licenses/BusyBox.txt
           cp ~/ngage-linux/musl-*/COPYRIGHT dist/nglinux/licenses/musl.txt
+          cp ~/ngage-linux/gnuboy-*/COPYING dist/nglinux/licenses/gnuboy.txt
           cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
           cp device/nglinux/update.py device/nglinux/update.bat device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
@@ -64,7 +66,7 @@ jobs:
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
             "        the build script are in device/nglinux of ngage-emu's source" \
             > dist/nglinux/BUILD-INFO.txt
-          cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz dist/source/
+          cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz ~/ngage-linux/dl/gnuboy-*.tar.gz dist/source/
           ls -l dist/nglinux dist/source
       - uses: actions/upload-artifact@v4
         with:
@@ -514,7 +516,9 @@ jobs:
           test -s dist/source/linux-*.tar.xz
           test -s dist/source/busybox-*.tar.bz2
           test -s dist/source/musl-*.tar.gz
+          test -s dist/source/gnuboy-*.tar.gz
           test -s dist/telephone/bin/busybox
+          test -s dist/telephone/bin/gnuboy
           # nglinux.zip is laid out as the memory card: the program that the
           # phone starts early is in \System\Programs\, see device/ngboot.
           test -s dist/ngboot/ngboot.exe
@@ -580,5 +584,5 @@ jobs:
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \
             dist/ngage-emu-windows-x64-source.zip dist/ngage-emu-macos-universal.zip \
-            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz --repo "$GITHUB_REPOSITORY" \
+            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz dist/source/gnuboy-*.tar.gz --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease
