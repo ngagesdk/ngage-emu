@@ -556,7 +556,7 @@ battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of 
 time. The processor waits 98 % of the time then. What helps is the chip's deep
 sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
-**Deep sleep** is written and off: depth 3 below. It has run in the emulator and on a phone
+**Deep sleep** is written and off unless Settings has it on: depth 3 below. It has run in the emulator and on a phone
 (first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 
 - ENOS has to agree. Its own two counts and the time until the radio listens next

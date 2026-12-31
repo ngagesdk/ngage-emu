@@ -26,7 +26,8 @@ static struct
     int lock;            /* minutes without a key until the keypad locks; 0: never */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
     int vibration;       /* of games, 0 (off) to VIBRATION_MOST; symbian/vibra.h reads this one */
-} set = { "", SET_LOUDEST, SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL };
+    int deep;            /* the processor's deep sleep, see set_deep() */
+} set = { "", SET_LOUDEST, SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL, 0 };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -89,6 +90,20 @@ static void set_speed(int mhz)
     }
 }
 
+#define SET_DEPTH "/sys/module/idle/parameters/depth"
+
+/* Whether the phone sleeps without its 26 MHz clock while nobody needs it, see idle.c */
+static void set_deep(int on)
+{
+    int fd = open(SET_DEPTH, O_WRONLY);
+
+    set.deep = on;
+    if (fd >= 0) {
+        write(fd, on ? "3" : "0", 1);
+        close(fd);
+    }
+}
+
 /* For the owner to feel it */
 static void vibrate_once(int strength)
 {
@@ -133,6 +148,8 @@ static void set_load(void)
             set.fps = n == 1;
         } else if (!strcmp(name, "vibration") && n >= 0 && n <= VIBRATION_MOST) {
             set.vibration = n;
+        } else if (!strcmp(name, "deepsleep")) {
+            set_deep(n == 1);
         } else if (!strcmp(name, "words")) {
             strlcpy(set.words, strchr(value, '/') ? "" : value, sizeof set.words);
         } else if (!strcmp(name, "words2")) {
@@ -149,7 +166,7 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[200];
+    char b[240];
 
     if (store_begin(&s)) {
         return -1;
@@ -160,7 +177,7 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
-    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeepsleep\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

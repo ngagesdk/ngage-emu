@@ -5247,6 +5247,7 @@ static void settings(void)
             list_add(&l, b);
             volume_name(b, sizeof b, "Message volume", set.message);
             list_add(&l, b);
+            list_add(&l, set.deep ? "Deep sleep: on" : "Deep sleep: off"); /* it needs ENOS */
         }
         i = list_run("Settings", &l, &at, "Change", 0);
         if (i < 0) {
@@ -5272,8 +5273,10 @@ static void settings(void)
             writing(i == 9);
         } else if (i == 10) {
             ringtone();
-        } else {
+        } else if (i < 13) {
             volume(i == 12);
+        } else {
+            set_deep(!set.deep);
         }
         if (memcmp(was, &set, sizeof set) || change != clock_change) {
             kept(set_save());

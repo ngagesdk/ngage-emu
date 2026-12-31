@@ -146,6 +146,10 @@ in the emulator only.
 If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.
 
+**Settings, Deep sleep** makes the battery last longer: at rest a phone took 25 mA instead
+of 41. It is off, as calls and messages have not been tried with it on a phone. If a phone
+no longer starts with it, change `deepsleep` in `nglinux\settings.txt` to 0 on a computer.
+
 `README.md` beside this file has the rest, for those who want to change it. The source is at
 https://github.com/ngagesdk/ngage-emu in `device/phantomos` and
 `device/ngboot`, and the kernel's in the same release as this file.
