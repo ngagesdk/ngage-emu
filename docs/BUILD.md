@@ -88,7 +88,7 @@ The code of this project is built with strict warnings (`NGEMU_WARN` in `CMakeLi
 
 ## Fuzzing
 
-With Clang on Linux, `NGEMU_FUZZ` builds `ngfuzz` ([tests/fuzz](../tests/fuzz)), which gives the parts that read files, packets, commands and the phone's own accesses made-up input:
+With Clang on Linux, `NGEMU_FUZZ` builds `ngfuzz` ([tests/fuzz](../tests/fuzz)), which gives the parts that read files, packets, commands and the phone's own accesses made-up input. PhantomOS's parsers are among them: pictures, SIS files, text messages, contacts, updates, saves, Arena's packets, the terminal, the calculator and the card's check:
 
 ```sh
 cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DNGEMU_FUZZ=ON

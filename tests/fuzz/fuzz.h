@@ -14,6 +14,15 @@ u32 fz8(void);
 u32 fz16(void);
 u32 fz32(void);
 
+typedef struct FuzzTarget
+{
+    const char *name;
+    void (*run)(void);
+} FuzzTarget;
+
+/* PhantomOS's (fuzz_phone.c), up to one without a name. */
+extern const FuzzTarget fuzz_phone[];
+
 /* netgw.c on a made-up network (fuzz_net.c). */
 void fuzz_net(void);
 

@@ -565,11 +565,7 @@ static void fuzz_c5509(void)
 
 /* --- the fuzzer's side ---------------------------------------------------- */
 
-static const struct
-{
-    const char *name;
-    void (*run)(void);
-} target[] = {
+static const FuzzTarget target[] = {
     { "fat", fuzz_fat },
     { "zip", fuzz_zip },
     { "firmware", fuzz_firmware },
@@ -603,10 +599,18 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
             chosen = target[i].run;
         }
     }
+    for (i = 0; fuzz_phone[i].name; i++) {
+        if (name && !strcmp(name, fuzz_phone[i].name)) {
+            chosen = fuzz_phone[i].run;
+        }
+    }
     if (!chosen) {
         fprintf(stderr, "set NGFUZZ to one of:");
         for (i = 0; i < COUNT(target); i++) {
             fprintf(stderr, " %s", target[i].name);
+        }
+        for (i = 0; fuzz_phone[i].name; i++) {
+            fprintf(stderr, " %s", fuzz_phone[i].name);
         }
         fprintf(stderr, "\n");
         exit(1);

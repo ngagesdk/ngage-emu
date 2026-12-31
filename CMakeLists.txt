@@ -344,14 +344,15 @@ if(NGEMU_FUZZ)
     message(FATAL_ERROR "NGEMU_FUZZ needs Clang on Linux")
   endif()
   get_target_property(NGEMU_CORE ngcore SOURCES)
-  add_executable(ngfuzz tests/fuzz/fuzz.c tests/fuzz/fuzz_net.c ${NGEMU_CORE}
+  add_executable(ngfuzz tests/fuzz/fuzz.c tests/fuzz/fuzz_net.c tests/fuzz/fuzz_phone.c ${NGEMU_CORE}
     src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c
     src/frontend/gdbstub.c src/frontend/monitor.c src/frontend/atcmd.c)
-  target_include_directories(ngfuzz PRIVATE src/core src/frontend)
+  target_include_directories(ngfuzz PRIVATE src/core src/frontend tests/fuzz)
   target_link_libraries(ngfuzz PRIVATE SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngfuzz PRIVATE ${NGEMU_WARN} -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
   target_link_options(ngfuzz PRIVATE -fsanitize=fuzzer,address,undefined)
-  foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509)
+  foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509
+      image sis sms vcard update saves arena term calc write check) # these are of PhantomOS
     add_test(NAME ngfuzz-${part} COMMAND ngfuzz -seed=1 -runs=20000 -max_total_time=60 -timeout=30 -max_len=2048
       -artifact_prefix=ngfuzz-${part}-)
     set_tests_properties(ngfuzz-${part} PROPERTIES ENVIRONMENT "NGFUZZ=${part}")
