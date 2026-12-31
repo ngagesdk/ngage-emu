@@ -65,6 +65,18 @@ static struct net_socket
     u8 buffer[NET_BUFFER];
 } net_sockets[NET_SOCKETS];
 
+/* The thread has ended, and its memory goes */
+static void net_forget(const struct object *t)
+{
+    struct net_socket *s;
+
+    for (s = net_sockets; s < net_sockets + NET_SOCKETS; s++) {
+        if (s->thread == t) {
+            s->reading = s->writing = 0;
+        }
+    }
+}
+
 static struct
 {
     int wanted, fd, open, registered, error, by_itself; /* the last: no program asked for it */

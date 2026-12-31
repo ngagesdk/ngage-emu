@@ -49,6 +49,17 @@ static int phone_wait(u32 number, u32 *status)
     return E_NO_MEMORY;
 }
 
+/* The thread has ended, and its memory goes */
+static void phone_forget(const struct object *t)
+{
+    int i;
+    for (i = 0; i < 8; i++) {
+        if (phone_waits[i].thread == t) {
+            phone_waits[i].status = 0;
+        }
+    }
+}
+
 /* For 0 all of this thread's */
 static void phone_wait_ends(u32 number)
 {

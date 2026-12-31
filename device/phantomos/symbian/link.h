@@ -119,6 +119,7 @@ static int link_bridge(u8 *address, u8 *channel)
  * it from its settings on C:, which each game has for itself. 0 if there is none. */
 static int link_settings(void)
 {
+    char fresh[PATH_SIZE + 4];
     static const char *const folders[] = { "nglinux", "nglinux/c", "nglinux/c/system", "nglinux/c/system/data" };
     char chosen[80], text[80], old[2048], path[PATH_SIZE];
     int fd = open(LINK_FOLDER "/bridge.txt", O_RDONLY), n = fd < 0 ? 0 : (int)read(fd, chosen, sizeof chosen - 1), i;
@@ -149,12 +150,17 @@ static int link_settings(void)
         snprintf(folder, sizeof folder, "%s/%s", card_folder, folders[i]);
         mkdir(folder, 0755);
     }
-    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    snprintf(fresh, sizeof fresh, "%s.new", path);
+    fd = open(fresh, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) {
         return 0;
     }
-    write(fd, text, strlen(text));
+    n = write(fd, text, strlen(text)) == (ssize_t)strlen(text);
     close(fd);
+    if (!n || my_syscall2(__NR_rename, fresh, path)) {
+        unlink(fresh);
+        return 0;
+    }
     return 1;
 }
 

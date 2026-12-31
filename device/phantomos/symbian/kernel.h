@@ -761,13 +761,16 @@ static void let_go(struct object *o)
     if (o->type == SERVER) {
         end_server(o);
     }
+    if (o->type == PROCESS && o->program && o->program != programs) {
+        o->program->length = 0; /* its place is for another one */
+    }
     o->type = FREE;
 }
 
 static int close_handle(u32 handle)
 {
     struct object *o = object(handle, 0);
-    if (!o || handle >> 16 == 0xffff) {
+    if (!o || handle >> 16 == 0xffff || (handle & 0xff000000u) == OBJECT_HANDLE) { /* the last: a server's name for a client's thread */
         return 0;
     }
     handles[(handle & 0x7fff) - 1].object = 0;
@@ -834,6 +837,10 @@ static int hand_over(void)
     }
     return 0;
 }
+
+static void phone_forget(const struct object *t); /* what these three were to tell the thread */
+static void link_forget(const struct object *t);
+static void net_forget(const struct object *t);
 
 static void end_thread(struct object *t, int type, int reason, const u16 *category, int length)
 {
@@ -909,6 +916,9 @@ static void end_thread(struct object *t, int type, int reason, const u16 *catego
             close_handle(handles[i].number);
         }
     }
+    phone_forget(t);
+    link_forget(t);
+    net_forget(t);
     munmap((void *)t->base, t->size + t->room);
     if (t->process && t->process->owner == t) { /* the first thread's end is the process's */
         struct object *p = t->process;

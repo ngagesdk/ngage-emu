@@ -359,7 +359,7 @@ static void from_rom(char *to, const u16 *s, int n)
         *p++ = '/';
         if (!e) {
             for (; i < k; i++) {
-                *p++ = (char)s[i];
+                *p++ = s[i] < 0x100 ? (char)s[i] : '?'; /* U+012E is no dot */
             }
             *p = 0;
             folder = 0;
@@ -551,9 +551,8 @@ static void settle(void)
             return;
         }
     }
-    if (!remount(MS_RDONLY)) {
-        written = 0;
-    }
+    /* Not while another program writes: later again, not with each call of the kernel */
+    written = remount(MS_RDONLY) ? now() | 1 : 0;
 }
 
 /* --- Attributes, times and entries --- */
@@ -1131,8 +1130,18 @@ static int rename_path(const char *from, const char *to, int replace)
                 return E_BAD_NAME;
             }
             strlcpy(other, from, sizeof other);
-            strlcpy(other + n, ".tmp", 5);
-            return my_syscall2(__NR_rename, from, other) || my_syscall2(__NR_rename, other, to) ? E_GENERAL : 0;
+            strcpy(other + n, ".~0");
+            while (!stat(other, &b) && other[n + 2] < '9') { /* a file of the program's */
+                other[n + 2]++;
+            }
+            if (!stat(other, &b) || my_syscall2(__NR_rename, from, other)) {
+                return E_GENERAL;
+            }
+            if (my_syscall2(__NR_rename, other, to)) {
+                my_syscall2(__NR_rename, other, from);
+                return E_GENERAL;
+            }
+            return 0;
         }
         if (!replace) {
             return E_ALREADY_EXISTS;

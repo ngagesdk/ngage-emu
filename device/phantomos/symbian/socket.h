@@ -47,6 +47,18 @@ static struct link_socket
 static int link_error(int e) { return e == ENOMEM ? E_NO_MEMORY : e == ECONNRESET || e == ENOTCONN || e == EPIPE ? E_DISCONNECTED
                                                                                                                  : E_COULD_NOT_CONNECT; }
 
+/* The thread has ended, and its memory goes */
+static void link_forget(const struct object *t)
+{
+    struct link_socket *s;
+
+    for (s = link_sockets; s < link_sockets + SOCKETS_MAX; s++) {
+        if (s->thread == t) {
+            s->connecting = s->reading = s->writing = 0;
+        }
+    }
+}
+
 /* On the kernel's stack: ends what can end now */
 static void link_look(void)
 {
