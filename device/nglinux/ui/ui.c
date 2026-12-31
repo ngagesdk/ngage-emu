@@ -2773,8 +2773,8 @@ static void system_info(void)
         ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
-        row(100, "System", u.sysname);
-        row(113, "Version", u.release);
+        row(100, "nglinux", NGLINUX_VERSION);
+        row(113, u.sysname, u.release);
         row(126, "Machine", u.machine);
         row(139, "Chip", "ARM915T, 104 MHz");
         x = battery(&total);

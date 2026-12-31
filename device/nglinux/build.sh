@@ -32,10 +32,14 @@ fi
 mk headers
 python3 "$here/tools/fonts.py" "$tree" > "$out/ngfonts.h"
 python3 "$here/tools/icons.py" "$here/ui/icons" > "$out/ngicons.h"
-# What *#0000# shows: the project's version and the day of the last change, if git knows it
+# What *#0000# and System show: the project's version, the commit and its day, if git
+# knows them. ".local" is a build with changes that are not committed.
+here_git() { git -c safe.directory='*' -C "$here" "$@" 2> /dev/null || true; }
+commit=$(here_git log -1 --format=%H | cut -c1-7)
+[ -z "$commit" ] || commit="+$commit$(here_git status --porcelain -uno -- . ../../src ../../CMakeLists.txt | sed -n '1s/.*/.local/p')"
 {
-	echo "#define NGLINUX_VERSION \"$(sed -n 's/^project(ngage-emu VERSION \([0-9.]*\).*/\1/p' "$here/../../CMakeLists.txt")\""
-	echo "#define NGLINUX_DATE \"$(git -c safe.directory='*' -C "$here" log -1 --format=%cs 2> /dev/null || true)\""
+	echo "#define NGLINUX_VERSION \"$(sed -n 's/^project(ngage-emu VERSION \([0-9.]*\).*/\1/p' "$here/../../CMakeLists.txt")$commit\""
+	echo "#define NGLINUX_DATE \"$(here_git log -1 --format=%cs)\""
 } > "$out/ngversion.h"
 tr -d '\r' < "$here/prog.sh" > "$out/prog.sh"
 prog() { NGLINUX=$here bash "$out/prog.sh" "$tree" "$out" "$1" "$2"; } # source, result

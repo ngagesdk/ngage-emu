@@ -1285,6 +1285,6 @@ writes the memory card.
    registered SIM card. This decides whether it gets a phone.
 4. Sound, battery, sleep.
 5. Calls and messages in the user interface.
-6. The QD: written, to be tried on a phone.
+6. The QD: starts on a real one [DEV], to be tried further.
 7. Linux from flash: the loader first in the emulator, then on a phone that
    Michael names for it.

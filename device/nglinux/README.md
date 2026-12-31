@@ -395,8 +395,8 @@ boot code do before Linux: the image at its place in the SDRAM, the processor
 at 104 MHz, the UEM's watchdog ready to be set. CI builds the image with every
 change and puts it into the packages.
 
-`nglinux.py --qd` builds the system for an N-Gage QD, `qd.bin`, which no phone has
-run yet; docs/LINUX.md ("Emulator and N-Gage QD") says what it lacks.
+`nglinux.py --qd` builds the system for an N-Gage QD, `qd.bin`. It has
+started on a real one; docs/LINUX.md ("Emulator and N-Gage QD") says what it lacks.
 
 ## With the phone's cellular software
 
@@ -430,6 +430,10 @@ The Send key calls the chosen contact at once. On the home screen, or on the Pho
 tile while no number is typed, it opens the list of the last calls (`<` came in, `>`
 went out, `!` missed), and calls the chosen one there. `*#06#` shows the IMEI and
 `*#0000#` the versions of nglinux and the kernel.
+
+A version is like `0.1.0+03d991e`: the project's (in `CMakeLists.txt`), and the commit
+that it was built from, as GitHub shows it. `.local` behind that is a build with changes
+that are not committed. System shows it too, also on a QD, which has no telephone.
 
 On a NEM-4 it finds the network, receives messages and takes calls, with speech.
 Calling somebody and sending messages have been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`

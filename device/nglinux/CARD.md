@@ -12,7 +12,7 @@ battery runs down faster than in Symbian. Date and time are Symbian's, and
 Settings can change them for Linux.
 
 It is made for the first N-Gage. For the N-Gage QD there is a system of its own on
-the card, `ngboot/qd.bin`, **which nobody has tried on a phone yet**. It has no
+the card, `ngboot/qd.bin`, which starts on a real QD but **has hardly been tried yet**. It has no
 telephone and no sound, and Repair is not for it. Games start on an emulated QD.
 
 On the first N-Gage, phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
