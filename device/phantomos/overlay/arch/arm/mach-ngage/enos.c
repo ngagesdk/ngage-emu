@@ -40,6 +40,7 @@
 #define ENOS_DATA_ROM  0x51711138
 #define ENOS_DATA      0x80006ef0
 #define ENOS_DATA_SIZE 0x5790
+#define SOUND_GONE     0x8000b0a4
 #define ENOS_BSS_SIZE  0xc27a8
 
 /* ENOS's bytes in the on-chip RAM (0x514C1E90, 0x514C21D0, 0x514C59C0) */
@@ -782,6 +783,21 @@ void enos_irq_enter(struct pt_regs *regs)
 		enos_in_mode(KERN_HOOK_ENTER, NULL, IRQ_MODE);
 }
 
+/*
+ * What ENOS's idle loop asks before the 26 MHz clock goes off, with interrupts
+ * off: counts of those who forbid any sleep and a deep one, its drivers, and
+ * whether its next timer and the radio's next time to listen are far enough.
+ */
+#define NO_SLEEP      (*(volatile u8 *)0x800ca1b0)
+#define NO_DEEP_SLEEP (*(volatile u8 *)0x800ca1b4)
+#define DRIVERS_SLEEP ((u32 (*)(void))0x514bd011)
+#define TIME_TO_SLEEP ((u32 (*)(void))0x514add90)
+
+bool enos_may_sleep(void)
+{
+	return running && !NO_SLEEP && !NO_DEEP_SLEEP && (DRIVERS_SLEEP() & 0xff) == 1 && TIME_TO_SLEEP();
+}
+
 static void enos_calls(void);
 
 /* From the end of every interrupt, on the stack it came on (entry-armv.S) */
@@ -1181,6 +1197,13 @@ static int __init enos_start(void)
 	KERN_VARIANT = &variant;
 
 	memcpy((void *)ENOS_DATA, (void *)ENOS_DATA_ROM, ENOS_DATA_SIZE);
+	/*
+	 * Its Audio_sos_proxy.c keeps what it has for Symbian's sound driver and
+	 * tries again every 10 ms until that has opened its channel, so the first
+	 * message would end all deep sleep. This says that the driver was there and
+	 * has gone: ENOS then drops them.
+	 */
+	*(volatile u8 *)SOUND_GONE = 1;
 	flush_cache_all();
 	memset_io(BUS_COPIES, 0, BUS_COPIES_SIZE);
 	writew(0x0f, BUS_COPY(7)); /* UEM 0x0f */

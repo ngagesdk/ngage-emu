@@ -14,6 +14,7 @@ void enos_reserve(void);
 
 void enos_irq(u32 source);
 void enos_irq_enter(struct pt_regs *regs);
+bool enos_may_sleep(void);
 
 /* From assembly */
 asmlinkage void enos_irq_leave(void);
@@ -25,6 +26,10 @@ static inline void enos_irq(u32 source)
 }
 static inline void enos_irq_enter(struct pt_regs *regs)
 {
+}
+static inline bool enos_may_sleep(void)
+{
+	return true;
 }
 #endif
 

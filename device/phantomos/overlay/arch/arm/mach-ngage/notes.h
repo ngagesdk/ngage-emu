@@ -11,6 +11,9 @@
 #define NOTE_LCD_CONTROL  2 /* the configuration, as last read */
 
 void ngage_note(unsigned int n, u32 value);
+/* Around a sleep in which only the 32 kHz clock runs: timer.c */
+bool ngage_sleep_begin(void);
+void ngage_sleep_end(void);
 int ngage_timer_state(char *text, int size);
 void ngage_timer_again(void);
 
@@ -22,6 +25,7 @@ static inline bool ngage_qd(void)
 
 /* Turns the light of the display and keys on, for a while: see uem.c */
 void ngage_light(void);
+bool ngage_light_is_on(void);
 void ngage_bus_clock(u32 hz);
 void ngage_light_again(void);
 

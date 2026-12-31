@@ -213,6 +213,11 @@ static void light_dim(struct timer_list *t)
 }
 static DEFINE_TIMER(light_timer, light_dim);
 
+bool ngage_light_is_on(void)
+{
+	return READ_ONCE(light_level);
+}
+
 void ngage_light(void)
 {
 	if (!bus)

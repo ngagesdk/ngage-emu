@@ -553,25 +553,32 @@ Changed in Linux' own code (device/phantomos/tools/edit.py):
 from its battery, below 0 what it gets from a charger; the System page shows it. At
 rest it is 48 mA, 21 hours of a full battery, and the light adds 150. A phone whose
 battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of the
-time. The processor sleeps 98 % of the time then. What is missing is the chip's deep
+time. The processor waits 98 % of the time then. What helps is the chip's deep
 sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
-What deep sleep needs here, none of it written yet:
+**Deep sleep** is written and off: depth 3 below. It has run in the emulator only
+(first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 
-- nobody in ENOS forbids it. The audio server does while there is sound, and nobody at
-  rest (HARDWARE.md);
-- Linux's own drivers have a say: the screen, the card, Bluetooth and a key that is
-  held need the 26 MHz clock, which is off then;
-- Linux's clock: timers 1 and 2 stand still. Timer 5 has to give the time that went
-  by and wake Linux for its next event;
-- the emulator has to do it first: there the clocks never stop, so that a mistake
-  would show on a phone only.
+- ENOS has to agree. Its own two counts and the time until the radio listens next
+  are asked as its idle loop does (`enos_may_sleep()`, HARDWARE.md);
+- the light is off, no DMA channel, sound or byte on FBUS is under way;
+- Linux's next event is at least 31 ms away. Timers 1 and 2 stand still meanwhile, so
+  timer 5 wakes the processor for it, and says afterwards how much time went by;
+- anything else that may wake it does so too: keys, ENOS, Bluetooth.
 
-- what wakes the processor has to be held back. Interrupt group 2 comes some 290 times
-  a second at rest, 200 of them the TDMA tick and 100 ENOS's compare; Symbian has the
-  same [EMU].
+Without all that it takes depth 2. ENOS itself had to be told one thing: its
+`Audio_sos_proxy.c` keeps messages for Symbian's sound driver and tries again every
+10 ms until that takes them. Nobody does here, so the first text message ended all
+deep sleep; now ENOS believes that the driver has been and gone, and drops them [EMU].
 
-ENOS's light sleep is a smaller step before that. `mach-ngage/idle.c` has it, and
+In the emulator, with the network on and the light off, the phone is in deep sleep 89 % of the
+time, 5 to 6 times a second, and also 88 % with the bridge connected over Bluetooth. A text
+message, a call, a message over Bluetooth and keys come through as before, and
+Linux's clock stays right [EMU]. The emulator's battery then gives some 9 mA instead of 44; that
+is worked out from the manual's 5 mA (HARDWARE.md, "Battery model"), not measured. [OPEN] All of it on a phone: whether
+it wakes up, keeps the network, and whether the Bluetooth module can do without the 26 MHz clock.
+
+ENOS's light sleep is a smaller step. `mach-ngage/idle.c` has it as well, and
 `/sys/module/idle/parameters/depth` chooses: 0 waits for an interrupt (c7, c0, 4), as
 before and as set, 1 stops the processor's clock, 2 also leaves the SDRAM to its own
 refresh unless DMA, sound or the DSP may want it; `slept` counts each. The emulator says
@@ -581,7 +588,7 @@ save nothing that can be seen: at rest on battery, without the bridge and in tur
 for 4 minutes, 0 took 42 mA in the median, 1 took 44 and 2 took 44, half of the readings
 within 3 mA of that. More than half of all readings were left out, being above 140 mA as
 with the light on; [OPEN] why so many. With 2 the SDRAM was seldom left alone, 1854 times
-against 29193 of 1 [DEV: NEM-4, 2026-12-31]. So it stays at 0, and only deep sleep is left.
+against 29193 of 1 [DEV: NEM-4, 2026-12-31]. So it stays at 0, until deep sleep (3) has been tried on a phone.
 
 The light has five levels in the settings, a fifth of it each. Some time after it the
 display goes off as well (`lcd.c`), not while a program or a call is in front, and at

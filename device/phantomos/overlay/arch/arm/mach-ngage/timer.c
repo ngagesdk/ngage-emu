@@ -24,6 +24,7 @@
 #define COUNTER   0x10 /* a write while it runs also ends the interrupt */
 
 #define EVENT    TIMER(1)
+#define SLOW     TIMER(5) /* at 32768 Hz, and slow to reach */
 #define SOURCE   TIMER(2)
 #define FAR_AWAY 0x7fffffff
 
@@ -35,6 +36,11 @@ static u32 to_full;  /* full_hz / the bus' << SHIFT; 0: they are the same */
 static u32 count_raw, count_full, count_rest;
 static u32 count_wrong; /* reads that cannot have been right */
 static u32 event_delta; /* what the event timer got last */
+
+static u32 to_bus(u32 full)
+{
+	return to_full ? div_u64((u64)full << SHIFT, to_full) : full;
+}
 
 /*
  * The time in ticks of full_hz: counts on from the last call, which is less than
@@ -101,8 +107,7 @@ void ngage_bus_clock(u32 hz)
 
 static int event_next(unsigned long delta, struct clock_event_device *evt)
 {
-	if (to_full)
-		delta = div_u64((u64)delta << SHIFT, to_full);
+	delta = to_bus(delta);
 	event_delta = delta;
 	writel(delta, timers + EVENT + COUNTER);
 	return 0;
@@ -152,6 +157,60 @@ void ngage_timer_again(void)
 	writel(full_hz / 1000, timers + EVENT + COUNTER); /* ends the interrupt */
 }
 
+/*
+ * Deep sleep: only timer 5 goes on. It wakes the processor for Linux's next event,
+ * and tells afterwards how long it was. The other timers still ran for a bit
+ * between the two looks at it, which has been counted already.
+ */
+#define SLOW_SHIFT 15   /* of its 32768 Hz */
+#define SHORTEST   1024 /* 31 ms: keys are looked at every 20 */
+static u32 slow_start, full_start;
+
+/* With interrupts off. False if an event is too near. */
+bool ngage_sleep_begin(void)
+{
+	u32 left = FAR_AWAY;
+
+	if (readl(timers + EVENT + MODE) == 1) {
+		left = readl(timers + EVENT + COUNTER);
+		if (left > FAR_AWAY || readl(timers + EVENT + SERVED))
+			return false;
+		if (to_full)
+			left = min_t(u64, ((u64)left * to_full) >> SHIFT, FAR_AWAY);
+	}
+	left = div_u64((u64)left << SLOW_SHIFT, full_hz);
+	if (left < SHORTEST)
+		return false;
+	writel(0, timers + SLOW + MODE);
+	writel(0, timers + SLOW + PRESCALER);
+	writel(left, timers + SLOW + COUNTER);
+	writel(0, timers + SLOW + SERVED);
+	writel(1, timers + SLOW + MODE);
+	slow_start = readl(timers + SLOW + COUNTER);
+	full_start = count_on();
+	return true;
+}
+
+void ngage_sleep_end(void)
+{
+	u32 slow = slow_start - readl(timers + SLOW + COUNTER);
+	u32 more = (u32)(((u64)slow * full_hz) >> SLOW_SHIFT) - (count_on() - full_start);
+	u32 left;
+
+	writel(0, timers + SLOW + MODE);
+	writel(0, timers + SLOW + SERVED);
+	if ((s32)more <= 0)
+		return; /* it did not sleep */
+	count_full += more;
+	if (readl(timers + EVENT + MODE) != 1)
+		return;
+	left = readl(timers + EVENT + COUNTER);
+	if (left > FAR_AWAY)
+		return; /* it has come */
+	more = to_bus(more);
+	writel(left > more ? left - more : 1, timers + EVENT + COUNTER);
+}
+
 static struct clock_event_device event = {
 	.name = "upp-wd2-event",
 	.features = CLOCK_EVT_FEAT_ONESHOT,
@@ -172,7 +231,7 @@ static int __init upp_timers_init(struct device_node *node)
 	if (!timers || !irq || of_property_read_u32(node, "clock-frequency", &hz))
 		return -EINVAL;
 
-	/* Timer 5 belongs to the 32 kHz clock and is slow to reach. */
+	/* Not timer 5, which ngage_sleep_begin() starts. */
 	for (n = 0; n < TIMERS - 1; n++) {
 		writel(0, timers + TIMER(n) + MODE);
 		writel(0, timers + TIMER(n) + PRESCALER);
