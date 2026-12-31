@@ -4073,7 +4073,6 @@ static void cm_options(void)
     for (;;) {
         l.n = 0;
         list_add(&l, arena.wanted ? "Sign out" : "Sign in");
-        list_add(&l, "Another account");
         list_add(&l, "Delete all messages");
         list_add(&l, "The bridge");
         i = list_run("Arena", &l, &at, "Choose", 0);
@@ -4087,16 +4086,11 @@ static void cm_options(void)
             }
             return;
         } else if (i == 1) {
-            if (sync_account()) {
-                arena_begin();
-                return;
-            }
-        } else if (i == 2) {
             if (sure_delete("Delete all messages?")) {
                 arena_forget(NULL);
                 arena_save();
             }
-        } else if (i == 3) {
+        } else if (i == 2) {
             phantom_link();
         } else {
             return;
