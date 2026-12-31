@@ -5589,7 +5589,8 @@ static void lock(void)
     no_tasks++;
     no_power++;
     for (;;) {
-        int key;
+        unsigned int minute;
+        int key, was;
 
         lock_page("Unlock", asked ? "Now press *" : "Keypad locked");
         if (asked) {
@@ -5604,7 +5605,12 @@ static void lock(void)
             asked = 0;
             continue;
         }
-        key = ui_key(10000 - (int)((unsigned int)time(NULL) % 10) * 1000); /* the minute changes then; seldom, as the phone lies like this for hours */
+        do { /* the phone lies like this for hours: a new picture only for a new minute, or the charger */
+            minute = (unsigned int)time(NULL) / 60;
+            was = charger;
+            key = ui_key(1000);
+            battery(NULL);
+        } while (!key && charger == was && (unsigned int)time(NULL) / 60 == minute);
         asked = key == NG_LSOFT;
     }
 }
