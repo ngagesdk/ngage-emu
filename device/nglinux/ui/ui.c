@@ -3,6 +3,7 @@
  * program is in /apps. The End key ends a running program. Where ENOS runs
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
+#include "arena.h"
 #include "calc.h"
 #include "calls.h"
 #include "contacts.h"
@@ -101,6 +102,18 @@ static void card_wait(void)
     ng_show();
 }
 
+/* The Arena app's connection, with the account and the messages on the card */
+static void arena_begin(void)
+{
+    char name[3 * SYNC_NAME + 1];
+
+    text_to_utf8(name, sync_.name);
+    if (arena_compare(name, arena.name)) {
+        arena_account(name);
+    }
+    arena_start(0);
+}
+
 /* Looks for the card, some times after the start, and reads what is on it. */
 static void card_look(void)
 {
@@ -126,6 +139,10 @@ static void card_look(void)
         }
         if (added) {
             contacts_save();
+        }
+        sync_account_load();
+        if (sync_.name[0] && !access(ARENA_DIR "online", F_OK)) {
+            arena_begin();
         }
     }
 }
@@ -270,8 +287,120 @@ static int phone_says(void)
     return 1;
 }
 
-/* As ng_key. */
 static int locked; /* the keypad is */
+
+/* --- news from the Arena app, over whatever is on the screen --- */
+
+#define NEWS_MS 4000
+#define NEWS_H  28
+
+static struct
+{
+    char line[2][64];
+    int waits, drawn; /* to be seen; it is on the screen */
+    unsigned int until;
+} news;
+static const char *chatting; /* the one whose messages are on the screen */
+
+static const char *shown_name(const char *utf)
+{
+    static char s[ARENA_NAME + 1];
+
+    strlcpy(s, utf, sizeof s);
+    text_from_utf8(s);
+    return s;
+}
+
+/* Does what the connection wants: 1 if the page is to be drawn again. A game of the
+ * N-Gage has the bridge for itself, as that takes one connection. */
+static int arena_look(void)
+{
+    static int held;
+    int i, game = 0, seen;
+
+    for (i = 0; i < 8; i++) {
+        game |= programs[i].pid && strstr(programs[i].what, GAMES);
+    }
+    if (game != held) {
+        held = game;
+        arena_hold(game);
+    }
+    if (!arena_work()) {
+        return 0;
+    }
+    seen = chatting && !locked && !program && !arena_compare(chatting, arena.from);
+    if (arena.came) {
+        const Mail *m = &arena.mail[arena.mails - 1];
+
+        if (!seen) {
+            i = arena_unread(NULL);
+            if (i > 1) {
+                snprintf(news.line[0], sizeof news.line[0], "%d new messages", i);
+                snprintf(news.line[1], sizeof news.line[1], "The last from %s", shown_name(arena.from));
+            } else {
+                snprintf(news.line[0], sizeof news.line[0], "Message from %s", shown_name(arena.from));
+                strlcpy(news.line[1], locked ? "" : m->text, sizeof news.line[1]);
+            }
+            news.waits = 1;
+        }
+        if (ph.call == PH_NONE) {
+            ring_message();
+        }
+    } else if (arena.went) {
+        snprintf(news.line[0], sizeof news.line[0], arena.became == MAIL_FAILED ? "Not sent to %s" : "Sent to %s", shown_name(arena.from));
+        strlcpy(news.line[1], arena.became == MAIL_DELIVERED ? "Delivered" : arena.became == MAIL_KEPT ? "Waits until they are online"
+                                                                                                       : "The server did not take it",
+                sizeof news.line[1]);
+        news.waits = 1;
+    }
+    if (arena.came || arena.went) {
+        news.until = 0;
+        news.drawn = 0;
+        for (i = 0; news.line[1][i]; i++) {
+            news.line[1][i] = news.line[1][i] == '\n' ? ' ' : news.line[1][i];
+        }
+    }
+    arena.came = arena.went = 0;
+    if (arena.unsaved) {
+        arena_save();
+    }
+    return 1;
+}
+
+/* Draws them if they are not on the screen yet. How long they stay, in ms; 0 if they have
+ * to go now, -1 for as long as nothing else happens. */
+static int news_show(void)
+{
+    int left;
+
+    if (!news.waits || program || calling) {
+        return -1;
+    }
+    if (!news.drawn) {
+        news.drawn = 1;
+        ng_rect(0, TOP, NG_W, NEWS_H, NG_ACCENT);
+        ng_rect(1, TOP + 1, NG_W - 2, NEWS_H - 2, NG_PANEL);
+        ng_text(&ng_small, 5, TOP + 4, NG_W - 8, NG_ACCENT, news.line[0]);
+        ng_text(&ng_small, 5, TOP + 15, NG_W - 8, NG_TEXT, news.line[1]);
+        ng_show();
+    }
+    if (locked) { /* whoever comes back sees it */
+        return -1;
+    }
+    if (!news.until) {
+        news.until = (ng_ms() + NEWS_MS) | 1;
+    }
+    left = (int)(news.until - ng_ms());
+    if (left <= 0) {
+        news.waits = 0;
+        return 0;
+    }
+    return left;
+}
+
+static int sooner(int a, int b) { return a < 0 || (b >= 0 && b < a) ? b : a; }
+
+/* As ng_key. */
 
 static int wait_key(int ms)
 {
@@ -280,17 +409,28 @@ static int wait_key(int ms)
     screen_for(locked ? 0 : program || calling ? -1
                                                : set.screen);
     hear_all(!program || calling);
-    if (ph.fd < 0) {
-        return ng_key(ms);
-    }
     for (;;) {
-        struct pollfd p[2] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 } };
-        int past = (int)(ng_ms() - start);
-        int n = poll(p, 2, ms < 0 ? -1 : past < ms ? ms - past
-                                                   : 0);
+        struct pollfd p[3] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 }, { -1, POLLIN, 0 } }; /* below 0 there is none */
+        int past, left, news_left;
 
-        if (n <= 0) {
-            return 0;
+        if (arena_look()) {
+            return UI_REDRAW;
+        }
+        news_left = news_show();
+        if (!news_left) {
+            return UI_REDRAW;
+        }
+        if (arena.state != ARENA_OFF && tunnel.up) {
+            p[2].fd = tunnel.fd;
+        }
+        past = (int)(ng_ms() - start);
+        left = ms < 0 ? -1 : past < ms ? ms - past
+                                       : 0;
+        if (poll(p, 3, sooner(left, sooner(news_left, arena_rests()))) <= 0) {
+            if (ms >= 0 && (int)(ng_ms() - start) >= ms) {
+                return 0;
+            }
+            continue;
         }
         if (p[0].revents) { /* first: a network can have a lot to say */
             int key = ng_key(0);
@@ -462,10 +602,11 @@ static void frame(const char *title, const char *left, const char *right)
     Date d;
     int i, known, end = NG_W - 58; /* of the title */
 
+    news.drawn = 0;
     ng_rect(0, 0, NG_W, NG_H_PX, NG_BACK);
     ng_bar(0, TOP);
     ng_rect(0, TOP - 1, NG_W, 1, NG_ACCENT);
-    if (sms_unread()) { /* an envelope */
+    if (sms_unread() || arena_unread(NULL)) { /* an envelope */
         end = NG_W - 70;
         ng_rect(NG_W - 66, 4, 11, 8, NG_ACCENT);
         for (i = 0; i < 5; i++) {
@@ -2718,6 +2859,7 @@ static void kernel_log(void);
 static void processes(void);
 
 static void update_page(void);
+static void bluetooth(void);
 
 static void system_more(void)
 {
@@ -2726,6 +2868,7 @@ static void system_more(void)
 
     for (;;) {
         l.n = 0;
+        list_add(&l, "Bluetooth");
         list_add(&l, "Processes");
         list_add(&l, "Log");
         list_add(&l, "Update Linux");
@@ -2733,9 +2876,11 @@ static void system_more(void)
         if (i < 0) {
             return;
         }
-        if (i == 2) {
+        if (i == 3) {
             update_page();
-        } else if (i) {
+        } else if (i == 0) {
+            bluetooth();
+        } else if (i == 2) {
             kernel_log();
         } else {
             processes();
@@ -3091,6 +3236,7 @@ static void update_page(void)
     }
     update.bytes = update.done = 0;
     update_text = "Looking for an update ...";
+    arena_hold(1);
     wrong = update_look(update_step);
     tunnel_close(); /* the bridge is free while the user thinks */
     if (!wrong && !update.n) {
@@ -3117,6 +3263,7 @@ static void update_page(void)
             wrong = "";
         }
     }
+    arena_hold(0);
     free(update.b);
     update.b = NULL;
     if (*wrong) {
@@ -3259,16 +3406,20 @@ static void sync_now(int quiet)
         return;
     }
     sync_text = "Comparing the saves";
+    arena_hold(1);
     wrong = sync_run(&done, sync_step);
     if (!wrong && done == PK_ASK) {
         phone = sync_which();
         if (phone < 0) {
+            arena_hold(0);
             return;
         }
         done = phone ? PK_UPLOAD : PK_DOWNLOAD;
         sync_text = "Sending the save";
         wrong = sync_choice(phone, sync_step);
     }
+    tunnel_close();
+    arena_hold(0);
     if (wrong) {
         if (*wrong) {
             message("Pocket Kingdom", wrong);
@@ -3370,6 +3521,645 @@ static void phantom_link(void)
             }
         }
     }
+}
+
+/* --- Arena: arena.h's users and messages, with the look of the N-Gage Arena --- */
+
+#define CM_DARK  0x200
+#define CM_RED   0xA11
+#define CM_GOLD  0xFB5
+#define CM_CREAM 0xFDA
+#define CM_DIM   0xB87
+#define CM_GREEN 0x3D5
+#define CM_LINE  12 /* above a message: whose, when */
+#define CM_BLOCK 5  /* around it */
+
+#define STAGE_Y    100 /* the arena's middle */
+#define STAGE_X    37  /* and its size, with the rim */
+#define STAGE_H    29
+#define STAGE_WALL 11
+
+static struct
+{
+    int kind; /* what is in the picture: 0 nothing yet */
+    unsigned short px[NG_W * NG_H_PX];
+} *cm_ground;
+
+/* How far a place is from the middle of an ellipse: 1024 is on it */
+static int cm_from(int x, int y, int w, int h) { return x * x * 1024 / (w * w) + y * y * 1024 / (h * h); }
+
+static void cm_mix(int *c, int red, int green, int blue, int part) /* of 256 */
+{
+    c[0] += (red - c[0]) * part / 256;
+    c[1] += (green - c[1]) * part / 256;
+    c[2] += (blue - c[2]) * part / 256;
+}
+
+/* The arena: a round stage of gold on red ground, with a way in each direction and light
+ * that goes up from it. */
+static void cm_arena(int *c, int x, int y)
+{
+    int far = cm_from(x, y, STAGE_X, STAGE_H), side = x < 0 ? -x : x, up = y < 0 ? -y : y, k;
+
+    if (far > 2100 && far < 2900) { /* a step in the ground */
+        cm_mix(c, 50, 0, 4, far < 2300 ? 190 : 110);
+    }
+    if ((up < 7 + side / 16 && side > 20) || (side < 8 + y / 12 && y > 0) || (side < 7 && y < 0)) {
+        int edge = side > up ? up > 4 + side / 16 : side > 5 + (y > 0 ? y / 12 : -1);
+
+        k = side > up ? side : up;
+        cm_mix(c, 255, edge ? 150 : 205, edge ? 60 : 130, 256 - (k > 100 ? 200 : k * 2));
+    }
+    for (k = 0; k <= STAGE_WALL && cm_from(x, y - k, STAGE_X, STAGE_H) > 1024; k++) {
+    }
+    if (k > 0 && k <= STAGE_WALL) { /* its wall, with lines around it */
+        int light = 200 + x * 2 * (x < 0 ? 1 : -1);
+
+        cm_mix(c, 255 * light / 200, (k % 4 == 3 ? 50 : 170) * light / 200, (k % 4 == 3 ? 20 : 70) * light / 200, 256);
+    } else if (!k) {
+        int in = cm_from(x, y, STAGE_X - 7, STAGE_H - 6);
+
+        if (in > 1024) { /* the rim */
+            cm_mix(c, 255, in < 1150 ? 130 : 215 - x / 2, in < 1150 ? 50 : 140 - x, 256);
+        } else {
+            cm_mix(c, 255, 245 - in / 11, 215 - in / 7, 256);
+        }
+    }
+    k = STAGE_X - 4 - y / 3; /* the light: half as wide as this */
+    if (y < 0 && far > 1024 && side < k) {
+        cm_mix(c, 255, 190, 140, (110 + y) * (side > k - 4 ? 130 : 60) / 110);
+    }
+}
+
+/* The ground of all pages: 1 with the arena, 2 for lists, with its light from below */
+static void cm_clear(int kind)
+{
+    static const unsigned char mix[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
+    int x, y, i;
+
+    news.drawn = 0;
+    if (!cm_ground) {
+        ng_rect(0, 0, NG_W, NG_H_PX, CM_DARK);
+        return;
+    }
+    for (y = 0; y < NG_H_PX && cm_ground->kind != kind; y++) {
+        for (x = 0; x < NG_W; x++) {
+            int c[3] = { 28 + y * 5 / 8, 4 + y / 16, 8 + y / 16 }, all = 0, far;
+
+            if (kind == 1) {
+                cm_arena(c, x - NG_W / 2, y - STAGE_Y);
+            } else {
+                far = cm_from(x - NG_W / 2, y - 250, 130, 100);
+                if (far < 1024) {
+                    cm_mix(c, 255, 150, 70, (1024 - far) / 6);
+                } else if (far < 1090) {
+                    cm_mix(c, 255, 180, 90, 150);
+                }
+            }
+            for (i = 0; i < 3; i++) {
+                int v = ((c[i] < 0 ? 0 : c[i]) + mix[y & 3][x & 3]) >> 4;
+
+                all = all << 4 | (v > 15 ? 15 : v);
+            }
+            cm_ground->px[y * NG_W + x] = NG_RGB(all);
+        }
+    }
+    cm_ground->kind = kind;
+    memcpy(ng_px, cm_ground->px, sizeof ng_px);
+}
+
+static void cm_dot(int x, int y, int color)
+{
+    ng_rect(x + 1, y, 4, 6, color);
+    ng_rect(x, y + 1, 6, 4, color);
+}
+
+static void unread_sign(int x, int y, int n)
+{
+    char t[8];
+
+    snprintf(t, sizeof t, "%d", n > 99 ? 99 : n);
+    ng_rect(x, y, (int)strlen(t) * 6 + 3, 11, NG_RED);
+    ng_text(&ng_small, x + 2, y + 1, 20, NG_TEXT, t);
+}
+
+/* The title with a dot before it, in this colour, and the softkeys */
+static void cm_bars(const char *title, const char *left, const char *right, int color)
+{
+    char t[24];
+    Date d;
+    int i;
+
+    for (i = 0; i < TOP; i++) {
+        ng_rect(0, i, NG_W, 1, i < 2 ? 0x511 : i < 8 ? 0x300
+                                                     : CM_DARK);
+        ng_rect(0, NG_H_PX - BOTTOM + i, NG_W, 1, i < 2 ? 0x511 : i < 8 ? 0x300
+                                                                        : CM_DARK);
+    }
+    ng_rect(0, TOP - 1, NG_W, 1, CM_GOLD);
+    ng_rect(0, NG_H_PX - BOTTOM, NG_W, 1, CM_GOLD);
+    cm_dot(4, 5, color);
+    ng_text(&ng_small, 14, 3, NG_W - 68, NG_TEXT, title);
+    battery_sign(NG_W - 49, 4);
+    if (clock_now(&d)) {
+        date_text(&d, t);
+        t[16] = 0;
+        ng_text(&ng_small, NG_W - 34, 3, 60, CM_DIM, t + 11);
+    }
+    ng_text(&ng_small, 4, NG_H_PX - 13, 84, NG_TEXT, left);
+    ng_text(&ng_small, NG_W - 4 - (int)strlen(right) * 6, NG_H_PX - 13, 84, NG_TEXT, right);
+}
+
+static int cm_color(void) /* of the own connection */
+{
+    return arena.state == ARENA_ONLINE ? CM_GREEN : arena.state == ARENA_OFF ? 0x777
+                                                                             : CM_GOLD;
+}
+
+static const char *cm_state(void)
+{
+    return arena.state == ARENA_ONLINE         ? "Online"
+           : !arena.wanted                     ? "Signed out"
+           : arena.state != ARENA_OFF          ? "Connecting ..."
+           : arena.trouble == TUNNEL_NO_BRIDGE ? "No bridge near"
+           : arena.trouble == TUNNEL_NO_SERVER ? "No server"
+           : arena.trouble == TUNNEL_REFUSED   ? "Bridge refused"
+                                               : "Connecting ...";
+}
+
+static const char *cm_trouble(void)
+{
+    return !arena.wanted                       ? "Sign in with Options."
+           : arena.trouble == TUNNEL_NO_BRIDGE ? "The bridge does not answer. Is it on and near? This phone tries again by itself."
+           : arena.trouble == TUNNEL_NO_SERVER ? "The bridge does not reach the server. This phone tries again by itself."
+           : arena.trouble == TUNNEL_REFUSED   ? "The server refuses this bridge. Is the access key right?"
+           : arena.trouble                     ? "The connection was lost. This phone tries again by itself."
+                                               : "Connecting to the server ...";
+}
+
+/* --- talking to one of them --- */
+
+static int cm_same(const Mail *m, const char *who) { return !arena_compare(m->who, who); }
+
+static int cm_height(const Mail *m)
+{
+    const char *p = m->text;
+    int h = CM_LINE + CM_BLOCK, n;
+
+    while (*p) {
+        p = text_line(p, &n);
+        h += LINE;
+    }
+    return h;
+}
+
+static void cm_draw(const Mail *m, int y)
+{
+    static const char *const states[] = { "waiting", "sending", "delivered", "kept", "not sent" };
+    const char *p = m->text, *next, *state = m->state < MAIL_NEW ? states[m->state] : "";
+    int mine = m->state < MAIL_NEW, n;
+
+    ng_rect(0, y, NG_W, cm_height(m) - 2, mine ? 0x620 : CM_DARK);
+    ng_rect(mine ? NG_W - 2 : 0, y, 1, cm_height(m) - 2, mine ? CM_GOLD : CM_CREAM);
+    ng_text(&ng_small, 3, y + 1, 78, mine ? CM_GOLD : CM_CREAM, mine ? "You" : shown_name(m->who));
+    ng_text(&ng_small, 24, y + 1, 60, m->state == MAIL_FAILED ? NG_RED : CM_DIM, state);
+    ng_text(&ng_small, NG_W - 4 - (int)strlen(m->time) * 6, y + 1, 80, CM_DIM, m->time);
+    for (y += CM_LINE; *p; p = next, y += LINE) {
+        next = text_line(p, &n);
+        text_draw(y, NG_TEXT, p, n);
+    }
+}
+
+static void cm_write(const char *who)
+{
+    static char draft[ARENA_WRITE + 1], to[ARENA_NAME + 4];
+
+    snprintf(to, sizeof to, "To %s", shown_name(who));
+    draft[0] = 0;
+    write_what = to;
+    if (write_text(draft, "Send", ARENA_WRITE, TEXT_LINES | TEXT_WORDS)) {
+        arena_write(who, draft);
+        if (arena_save()) {
+            not_kept();
+        }
+    }
+    write_what = NULL;
+}
+
+static void cm_talk(const char *name)
+{
+    char who[ARENA_NAME + 1], title[ARENA_NAME + 1];
+    int up = 0, i, key;
+
+    strlcpy(who, name, sizeof who);
+    strlcpy(title, shown_name(who), sizeof title);
+    for (;;) {
+        int all = 0, new = 0, y;
+
+        for (i = 0; i < arena.mails; i++) {
+            Mail *m = &arena.mail[i];
+
+            if (cm_same(m, who)) {
+                all += cm_height(m);
+                if (m->state == MAIL_NEW) {
+                    m->state = MAIL_READ;
+                    new = 1;
+                }
+            }
+        }
+        if (new) {
+            arena_save();
+        }
+        up = up > all - AREA ? all - AREA : up;
+        up = up < 0 ? 0 : up;
+        cm_clear(2);
+        y = all < AREA ? TOP + 2 : NG_H_PX - BOTTOM - all + up;
+        for (i = 0; i < arena.mails; i++) {
+            const Mail *m = &arena.mail[i];
+
+            if (cm_same(m, who)) {
+                int h = cm_height(m);
+
+                if (y + h > 0 && y < NG_H_PX) {
+                    cm_draw(m, y);
+                }
+                y += h;
+            }
+        }
+        if (!all) {
+            ng_text_mid(&ng_small, 0, 86, NG_W, NG_TEXT, "No messages yet.");
+            ng_text_mid(&ng_small, 0, 100, NG_W, NG_TEXT, arena_is_online(who) ? "Say hello!" : "Write, and they get it");
+            ng_text_mid(&ng_small, 0, 112, NG_W, NG_TEXT, arena_is_online(who) ? "" : "when they are online.");
+        }
+        cm_bars(title, "Write", "Back", arena_is_online(who) ? CM_GREEN : 0x777);
+        ng_show();
+        chatting = who;
+        key = ui_key(10000);
+        chatting = NULL;
+        if (key == KEY_UP) {
+            up += 3 * LINE;
+        } else if (key == KEY_DOWN) {
+            up -= 3 * LINE;
+        } else if (key == NG_CLEAR) {
+            if (all && sure_delete("Delete all with them?")) {
+                arena_forget(who);
+                arena_save();
+            }
+        } else if (is_ok(key)) {
+            cm_write(who);
+            up = 0;
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+/* --- the lists --- */
+
+enum
+{
+    CM_ONLINE,
+    CM_EVERYONE,
+    CM_TALKS
+};
+
+static const char *cm_who[ARENA_USERS]; /* on the page */
+static const char *cm_last[ARENA_USERS];
+
+static int cm_fill(int which)
+{
+    int i, k, n = 0;
+
+    if (which == CM_TALKS) { /* the newest first */
+        for (i = arena.mails - 1; i >= 0; i--) {
+            for (k = 0; k < n && !cm_same(&arena.mail[i], cm_who[k]); k++) {
+            }
+            if (k == n) {
+                cm_last[n] = arena.mail[i].text;
+                cm_who[n++] = arena.mail[i].who;
+            }
+        }
+        return n;
+    }
+    for (i = 0; i < arena.n; i++) {
+        const Member *m = &arena.member[arena.order[i]];
+
+        if (arena_compare(m->name, arena.name) && (which == CM_EVERYONE || m->online)) {
+            cm_last[n] = "";
+            cm_who[n++] = m->name;
+        }
+    }
+    return n;
+}
+
+static void cm_list(int which)
+{
+    static const char *const titles[] = { "Online", "Everyone", "Messages" };
+    char is[ARENA_NAME + 1] = "", title[32], line[NAME];
+    int at = 0, i, k, key;
+
+    for (;;) {
+        int n = cm_fill(which), first;
+
+        for (i = 0; i < n && arena_compare(cm_who[i], is); i++) { /* the same one as before */
+        }
+        at = i < n ? i : at < n ? at
+                     : n        ? n - 1
+                                : 0;
+        strlcpy(is, n ? cm_who[at] : "", sizeof is);
+        first = at - at % ROWS;
+        cm_clear(2);
+        for (i = first; i < n && i < first + ROWS; i++) {
+            int y = TOP + (i - first) * ROW, unread = arena_unread(cm_who[i]), x;
+
+            ng_rect(0, y, NG_W - 3, ROW - 1, i == at ? CM_RED : CM_DARK);
+            if (i == at) {
+                ng_rect(0, y, 2, ROW - 1, CM_GOLD);
+            }
+            cm_dot(6, y + 4, arena_is_online(cm_who[i]) ? CM_GREEN : 0x666);
+            x = ng_text(&ng_small, 16, y + 2, NG_W - 40, NG_TEXT, shown_name(cm_who[i]));
+            if (cm_last[i][0]) {
+                strlcpy(line, cm_last[i], sizeof line);
+                for (k = 0; line[k]; k++) {
+                    line[k] = line[k] == '\n' ? ' ' : line[k];
+                }
+                ng_text(&ng_small, x + 6, y + 2, NG_W - 6 - x - (unread ? 24 : 6), i == at ? CM_CREAM : CM_DIM, line);
+            }
+            if (unread) {
+                unread_sign(NG_W - 20, y + 1, unread);
+            }
+        }
+        if (n > ROWS) {
+            ng_rect(NG_W - 2, TOP + AREA * first / n, 2, AREA * ROWS / n, CM_GOLD);
+        }
+        if (!n) {
+            if (which == CM_TALKS) {
+                text_box(TOP + 8, NG_TEXT, "No messages yet.\n\nChoose somebody in Online or Everyone and write to them.");
+            } else if (arena.state != ARENA_ONLINE) {
+                text_box(TOP + 8, NG_TEXT, cm_trouble());
+            } else {
+                text_box(TOP + 8, NG_TEXT, !arena.listed ? "Getting the list ..." : which == CM_ONLINE ? "Nobody else is online now.\n\nThose in Everyone get a message when they are."
+                                                                                                       : "You are the first one here!");
+            }
+        }
+        if (n) {
+            snprintf(title, sizeof title, "%s: %d", titles[which], n);
+        } else {
+            strlcpy(title, titles[which], sizeof title);
+        }
+        cm_bars(title, n ? "Open" : "", "Back", cm_color());
+        ng_show();
+        key = ui_key(10000);
+        if (key == KEY_UP) {
+            at = at ? at - 1 : n - 1;
+        } else if (key == KEY_DOWN) {
+            at = at + 1 < n ? at + 1 : 0;
+        } else if (key == KEY_LEFT) {
+            at = at > ROWS ? at - ROWS : 0;
+        } else if (key == KEY_RIGHT) {
+            at = at + ROWS < n ? at + ROWS : n - 1;
+        } else if (is_ok(key) && n) {
+            cm_talk(is);
+        } else if (is_back(key)) {
+            return;
+        }
+        if (n && at >= 0) {
+            strlcpy(is, cm_who[at], sizeof is);
+        }
+    }
+}
+
+/* --- the account --- */
+
+/* What the server says to it, and what the user does then: 0 if they give up */
+static int cm_refused(void)
+{
+    char again[SYNC_PASS + 1] = "", was[sizeof arena.refused];
+
+    strcpy(was, arena.refused);
+    arena.refused[0] = 0;
+    if (!strcmp(was, "old")) {
+        message("Arena", "This server does not know the Arena app yet. PhantomLink's server has to be brought up to date.");
+        return 0;
+    }
+    if (!strcmp(was, "unknown")) {
+        snprintf(text, sizeof text, "There is no account \"%s\" yet.\n\nA new one belongs to this N-Gage and is the same in every N-Gage Arena game that plays over PhantomLink.", sync_.name);
+        message("New account", text);
+        if (sure("Create the account?", "No, change the name", "Yes, create it")) {
+            write_what = "The password once more";
+            if (!write_text(again, "Create", SYNC_PASS, TEXT_PLAIN)) {
+                write_what = NULL;
+                return 0;
+            }
+            write_what = NULL;
+            if (!strcmp(again, sync_.pass)) {
+                arena_start(1);
+                return 1;
+            }
+            message("New account", "The two passwords are different.");
+        }
+    } else {
+        message("Arena", !strcmp(was, "device")  ? "This account belongs to another N-Gage."
+                         : !strcmp(was, "owner") ? "This N-Gage has an account already, with another name. Each N-Gage can have one."
+                         : !strcmp(was, "full")  ? "The server has no room for another account."
+                         : !strcmp(was, "name")  ? "The server does not take this name."
+                                                 : "The password is wrong.");
+    }
+    if (!sync_account()) {
+        return 0;
+    }
+    arena_begin();
+    return 1;
+}
+
+static void cm_welcome(void)
+{
+    cm_clear(2);
+    ng_icon((NG_W - 24) / 2, 30, ng_icon_persons_holding_hands, CM_GOLD);
+    text_box(68, NG_TEXT, "Meet everybody who plays over PhantomLink: see who is online and write to them.\n\nUse the name and password of your N-Gage Arena account. A new name makes a new account.");
+    cm_bars("Arena", "Sign in", "Back", cm_color());
+    ng_show();
+}
+
+static void cm_account(void)
+{
+    int key;
+
+    do {
+        cm_clear(2);
+        ng_rect(6, 24, NG_W - 12, 160, CM_DARK);
+        ng_rect(6, 24, NG_W - 12, 1, CM_GOLD);
+        ng_rect(6, 183, NG_W - 12, 1, CM_GOLD);
+        ng_icon((NG_W - 24) / 2, 32, ng_icon_circle_user_round, CM_GOLD);
+        ng_text_mid(&ng_large, 8, 62, NG_W - 16, NG_TEXT, shown_name(arena.name));
+        ng_text_mid(&ng_small, 8, 84, NG_W - 16, CM_CREAM, cm_state());
+        if (arena.state == ARENA_ONLINE) {
+            snprintf(text, sizeof text, "%d online, %d in all", arena_count_online() + 1, arena.total);
+            ng_text_mid(&ng_small, 8, 100, NG_W - 16, NG_TEXT, text);
+        }
+        ng_text_mid(&ng_small, 8, 126, NG_W - 16, CM_DIM, "The same account is");
+        ng_text_mid(&ng_small, 8, 138, NG_W - 16, CM_DIM, "yours in all N-Gage");
+        ng_text_mid(&ng_small, 8, 150, NG_W - 16, CM_DIM, "Arena games here.");
+        cm_bars("Account", "", "Back", cm_color());
+        ng_show();
+        key = ui_key(10000);
+    } while (!is_back(key));
+}
+
+static void cm_options(void)
+{
+    static List l;
+    int at = 0, i;
+
+    for (;;) {
+        l.n = 0;
+        list_add(&l, arena.wanted ? "Sign out" : "Sign in");
+        list_add(&l, "Another account");
+        list_add(&l, "Delete all messages");
+        list_add(&l, "The bridge");
+        i = list_run("Arena", &l, &at, "Choose", 0);
+        if (i == 0) {
+            if (arena.wanted) {
+                arena_stop();
+                arena_stay(0);
+            } else {
+                arena_begin();
+                arena_stay(1);
+            }
+            return;
+        } else if (i == 1) {
+            if (sync_account()) {
+                arena_begin();
+                return;
+            }
+        } else if (i == 2) {
+            if (sure_delete("Delete all messages?")) {
+                arena_forget(NULL);
+                arena_save();
+            }
+        } else if (i == 3) {
+            phantom_link();
+        } else {
+            return;
+        }
+    }
+}
+
+/* Five tiles in a cross, as in the Arena's menus: the rocker goes to the one that way. */
+static void cm_home(void)
+{
+    static const struct
+    {
+        const char *name;
+        const unsigned char *icon;
+        signed char x, y;
+    } tiles[] = {
+        { "Online", ng_icon_persons_holding_hands, 0, 0 },
+        { "Messages", ng_icon_message_circle, 0, -1 },
+        { "Everyone", ng_icon_users, -1, 0 },
+        { "Account", ng_icon_circle_user_round, 1, 0 },
+        { "Options", ng_icon_settings, 0, 1 },
+    };
+    int at = 0, i, key;
+
+    card_look();
+    sync_account_load();
+    if (access(BRIDGE_FILE, F_OK)) {
+        message("Arena", "The Arena is at a PhantomLink server, and the way there is a bridge near the phone. Choose one first.");
+        phantom_link();
+        if (access(BRIDGE_FILE, F_OK)) {
+            return;
+        }
+    }
+    if (!sync_.name[0]) {
+        do {
+            cm_welcome();
+            key = ui_key(-1);
+            if (is_back(key)) {
+                return;
+            }
+        } while (!is_ok(key));
+        if (!sync_account()) {
+            return;
+        }
+    }
+    if (!arena.wanted) {
+        arena_begin();
+    } else if (arena.state == ARENA_OFF) { /* now, and not in some minutes */
+        arena.tries = 0;
+        arena.again = ng_ms();
+    }
+    for (;;) {
+        char label[NAME];
+
+        if (arena.refused[0] && !cm_refused()) {
+            return;
+        }
+        if (arena.created) {
+            arena.created = 0;
+            snprintf(text, sizeof text, "Welcome, %s!\n\nYour account is ready. It is also yours in the N-Gage Arena games: use the same name and password there.\n\nYou stay online until you sign out in Options, also when this page is closed.", shown_name(arena.name));
+            message("Arena", text);
+        }
+        if (arena.state == ARENA_ONLINE && access(ARENA_DIR "online", F_OK) && store_mounted) {
+            arena_stay(1);
+        }
+        cm_clear(1);
+        for (i = 0; i < 5; i++) {
+            int x = NG_W / 2 + tiles[i].x * 60, y = STAGE_Y + tiles[i].y * (tiles[i].y < 0 ? 62 : 68), on = i == at;
+            int h = i ? 42 : 52; /* the middle one has a row more, for how many there are */
+
+            if (i || on) { /* where nothing is chosen, the middle is the bright stage */
+                ng_rect(x - 27, y - h / 2, 54, h, on ? CM_CREAM : CM_GOLD);
+                ng_rect(x - 26, y - h / 2 + 1, 52, h - 2, on ? CM_RED : CM_DARK);
+            }
+            ng_icon(x - 12, y - h / 2 + 3, tiles[i].icon, on ? NG_TEXT : i ? CM_GOLD
+                                                                           : 0x610);
+            ng_text_mid(&ng_small, x - 26, y - h / 2 + 28, 53, i || on ? NG_TEXT : 0x410, tiles[i].name);
+            if (!i && arena.state == ARENA_ONLINE) {
+                snprintf(label, sizeof label, "%d", arena_count_online());
+                ng_text_mid(&ng_small, x - 26, y - h / 2 + 39, 53, on ? CM_CREAM : 0x410, label);
+            }
+            if (i == 1 && arena_unread(NULL)) {
+                unread_sign(x + 29, y - h / 2, arena_unread(NULL));
+            }
+        }
+        cm_bars(arena.state == ARENA_ONLINE ? shown_name(arena.name) : cm_state(), "Open", "Back", cm_color());
+        ng_show();
+        key = ui_key(10000);
+        if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) {
+            int x = tiles[at].x + (key == KEY_RIGHT) - (key == KEY_LEFT), y = tiles[at].y + (key == KEY_DOWN) - (key == KEY_UP);
+
+            for (i = 0; i < 5; i++) {
+                if (tiles[i].x == x && tiles[i].y == y) {
+                    at = i;
+                    break;
+                }
+            }
+        } else if (is_ok(key)) {
+            if (at == 3) {
+                cm_account();
+            } else if (at == 4) {
+                cm_options();
+            } else {
+                cm_list(!at ? CM_ONLINE : at == 1 ? CM_TALKS
+                                                  : CM_EVERYONE);
+            }
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+/* The picture behind the pages is there only while they are. */
+static void arena_app(void)
+{
+    cm_ground = malloc(sizeof *cm_ground);
+    if (cm_ground) {
+        cm_ground->kind = 0;
+    }
+    cm_home();
+    free(cm_ground);
+    cm_ground = NULL;
 }
 
 /*
@@ -5639,7 +6429,7 @@ static const Tile tiles[] = {
     { "Games", games, ng_icon_circle_letter_n },
     { "Apps", apps, ng_icon_layout_grid },
     { "Files", files, ng_icon_folder },
-    { "Bluetooth", bluetooth, ng_icon_bluetooth },
+    { "Arena", arena_app, ng_icon_persons_holding_hands },
     { "Settings", settings, ng_icon_settings },
     { "System", system_info, ng_icon_cpu },
 };
@@ -5746,6 +6536,9 @@ static void home(void)
         }
         for (i = 0; i < n; i++) {
             tile(i, at, t[i].name, t[i].icon);
+            if (t[i].open == arena_app && arena_unread(NULL)) {
+                unread_sign(i % COLS * CELL_W + 42, TOP + 5 + i / COLS * CELL_H, arena_unread(NULL));
+            }
         }
         ng_show();
         key = ui_key(1000); /* the time in the corner moves */

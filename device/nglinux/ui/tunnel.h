@@ -207,18 +207,14 @@ static void tunnel_state(void *with, int event, int reason)
     }
 }
 
-/* Does what there is to do, and waits a moment for it; below 0 when it is over. step is
- * called before; it returns 0 to stop. */
-static int tunnel_turn(int (*step)(void))
+/* Does what there is to do, and waits up to ms for it; below 0 when it is over. */
+static int tunnel_work(int ms)
 {
     static unsigned char b[1024];
     struct pollfd p = { tunnel.fd, (short)(tunnel.up ? POLLIN : POLLOUT), 0 };
     int n;
 
-    if (!step()) {
-        return TUNNEL_STOPPED;
-    }
-    if (poll(&p, 1, 20) > 0) {
+    if (poll(&p, 1, ms) > 0) {
         if (!tunnel.up) {
             if (tunnel_error() || p.revents & (POLLERR | POLLHUP)) {
                 return TUNNEL_NO_BRIDGE;
@@ -244,6 +240,12 @@ static int tunnel_turn(int (*step)(void))
     return tunnel.result;
 }
 
+/* The same for a moment, after step, which returns 0 to stop */
+static int tunnel_turn(int (*step)(void))
+{
+    return step() ? tunnel_work(20) : TUNNEL_STOPPED;
+}
+
 static void tunnel_close(void)
 {
     if (tunnel.fd < 0) {
@@ -259,28 +261,35 @@ static void tunnel_close(void)
     tunnel.fd = -1;
 }
 
-/* 0 when the server is there */
-static int tunnel_open(int (*step)(void))
+/* Calls the bridge; 0 if that is not possible. */
+static int tunnel_begin(void)
 {
     gc_link_ops ops = { tunnel_write, tunnel_message, tunnel_state, 0, 0 };
-    unsigned int first = ng_ms(), start = first, again = first;
     gc_link_cfg cfg;
-    int r = 0, up;
 
     gc_link_default_cfg(&cfg, GC_ROLE_DEVICE, 1);
     cfg.rto_ms = 1000; /* as the bridge has it for Bluetooth */
     cfg.ka_ms = 5000;
     cfg.dead_ms = 20000;
     cfg.hello_ms = 2000;
+    tunnel.up = tunnel.result = tunnel.waits = tunnel.registered = 0;
+    gc_link_init(&tunnel.link, &cfg, &ops, 0);
+    tunnel.fd = tunnel_dial();
+    return tunnel.fd >= 0;
+}
+
+/* 0 when the server is there */
+static int tunnel_open(int (*step)(void))
+{
+    unsigned int first = ng_ms(), start = first, again = first;
+    int r = 0, up;
+
     tunnel.up = tunnel.registered = tunnel.refusals = tunnel.asks_again = 0;
     while (!r && !tunnel.registered) {
         if (tunnel.fd < 0) {
             if ((int)(ng_ms() - again) >= 0) {
-                tunnel.up = tunnel.result = tunnel.waits = 0;
-                gc_link_init(&tunnel.link, &cfg, &ops, 0);
-                tunnel.fd = tunnel_dial();
+                r = tunnel_begin() ? 0 : TUNNEL_NO_BRIDGE;
                 start = ng_ms();
-                r = tunnel.fd < 0 ? TUNNEL_NO_BRIDGE : 0;
             } else if (!step()) {
                 r = TUNNEL_STOPPED;
             } else {
@@ -311,6 +320,16 @@ static int tunnel_open(int (*step)(void))
     return r;
 }
 
+/* The next connection, which TCP_OPEN opens: what comes goes to answer */
+static void tunnel_connect(int port, unsigned char *answer, int max)
+{
+    tunnel.id += 0x100;
+    tunnel.port = (unsigned short)port;
+    tunnel.answer = answer;
+    tunnel.max = max;
+    tunnel.n = tunnel.ended = tunnel.cut = 0;
+}
+
 /* One connection: sends all of it, and takes all until the server ends it. The length, or
  * below 0. */
 static int tunnel_ask(int port, const unsigned char *d, int n, unsigned char *answer, int max, int (*step)(void))
@@ -318,11 +337,7 @@ static int tunnel_ask(int port, const unsigned char *d, int n, unsigned char *an
     unsigned int start = ng_ms();
     int at = 0, r = 0, k, had = 0;
 
-    tunnel.id += 0x100;
-    tunnel.port = (unsigned short)port;
-    tunnel.answer = answer;
-    tunnel.max = max;
-    tunnel.n = tunnel.ended = tunnel.cut = 0;
+    tunnel_connect(port, answer, max);
     if (!tunnel_send(GCN_MT_TCP_OPEN, NULL, 0)) {
         return TUNNEL_CUT;
     }

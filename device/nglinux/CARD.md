@@ -36,7 +36,7 @@ Linux starts by itself after some seconds, before the usual start is over.
 
 Extract the new `nglinux.zip` over the old one. Or leave the card in the phone:
 
-1. Pair the computer with the phone, once: Bluetooth, then Pair.
+1. Pair the computer with the phone, once: System, Options, Bluetooth, then Pair.
 2. On Windows, double-click `update.bat` in the zip's folder `nglinux`. Elsewhere
    run `python3 update.py` there. Both need [Python](https://www.python.org/downloads/).
 
@@ -79,6 +79,21 @@ Start the bridge, then choose it once in Apps, Link. The game's files need no
 change. PhantomLink's documentation says which games work. Tried in the emulator
 only, with Tony Hawk's Pro Skater.
 
+**Arena** shows everybody who has an account at that server and who of them is online, and
+you can write to each other. It needs the bridge, and a PhantomLink server from
+31 December 2026 or later. The account is that of the N-Gage Arena games: sign in with
+its name and password, or with a new name to create it; each N-Gage can have one.
+
+- The phone stays online behind the other pages, and signs in by itself when it starts,
+  until you choose Sign out in Options. A message that comes in gives a tone, turns the
+  light on and shows whom it is from, also with the keypad locked, and so does the answer to
+  one that you sent: delivered, or kept until the other one is online.
+- A game has the bridge for itself. While one is open the server keeps your messages, and
+  they come when it has ended.
+- Everybody there can see your name and whether you are online, and write to you.
+- The messages are in `nglinux/arena` on the card, the last 150. Nothing on the way is
+  encrypted between bridge and server.
+
 **Pocket Kingdom on more than one device.** Its save can go to PhantomLink's server
 and come back, so that a game goes on with
 [PhantomKingdom](https://github.com/ngagesdk/PhantomKingdom), for example on an Android
@@ -104,7 +119,7 @@ backups are in `nglinux\saves` on the card, one folder for each game and date: c
 to a PC, too, because a lost or broken card takes them with it.
 
 **Gamepad** (Apps) plays the games in ngage-emu on a PC with the phone's own keys, over
-Bluetooth. Pair the PC once (Bluetooth, Pair), open Gamepad, and start ngage-emu with
+Bluetooth. Pair the PC once (System, Options, Bluetooth, Pair), open Gamepad, and start ngage-emu with
 `--controller auto` on Windows or with the address from the Bluetooth page. Hold both
 softkeys for a second to leave it.
 

@@ -90,12 +90,13 @@ whether to delete what is chosen or open: a message, a contact, a call, a note, 
 or folder on the memory card, or whether to end a process; elsewhere it goes back. While something is written C only deletes characters, and
 the right softkey asks before a text that is not kept is lost. In lists
 the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
-Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
+Arena, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
 Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Link (PhantomLink's bridge, for games with several players and for
-N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
+N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update Linux.
+Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
 
@@ -298,7 +299,7 @@ smooth edges, for `ng_icon()`.
 ## ngage-link
 
 Linux answers [ngage-link](https://github.com/ngagesdk/ngage-toolchain) over
-Bluetooth, under the name "N-Gage Linux". Choose Bluetooth in the menu, then
+Bluetooth, under the name "N-Gage Linux". Choose System, Options, Bluetooth, then
 Pair, and pair the computer within two minutes: the page shows the PIN it asks
 for. Outside those two minutes the phone cannot be found and pairs with nobody.
 The keys are on the card, in `nglinux/bt.txt`: who has that file can connect
@@ -378,7 +379,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users and messages, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
 | `apps/` | programs that are part of the system, if any |

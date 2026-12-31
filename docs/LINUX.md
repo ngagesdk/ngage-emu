@@ -991,6 +991,15 @@ What games count on [EMU, unless noted]:
   waits, and Symbian interrupts a wait for it; here the handler ran only when the
   thread went on by itself, so the game froze when it was left.
 
+- **The Arena app** (`ui/arena.h`) speaks the Jabber of the games' chat with PhantomLink's
+  server (its docs/ARENA.md, "Arena app"), over the same tunnel as the saves. The tunnel
+  takes one connection, so the app's ends while a game of the N-Gage runs, a save is
+  compared or an update is fetched, and comes back after it. It never waits: the user
+  interface looks after it whenever it waits for a key, which wakes it once a second. New
+  accounts, messages both ways, a locked keypad, a game in between, a wrong password, an
+  older server and a bridge that went away work with PhantomLink's own bridge and server
+  [EMU]. Not tried: a phone, and what staying online takes from the battery.
+
 - **Pocket Kingdom's save.** Link compares it with the one at PhantomLink's server,
   which PhantomKingdom uses too, and copies the newer one (`ui/sync.h`). The game's `save.dat`
   is encrypted with Blowfish; the key is the IMEI as text and the four bytes of
