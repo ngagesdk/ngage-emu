@@ -3637,17 +3637,27 @@ static void cm_dot(int x, int y, int color)
     ng_rect(x, y + 1, 6, 4, color);
 }
 
+/* How many are new, one character with its pixels in the middle: "!" for more than 9 */
 static void unread_sign(int x, int y, int n)
 {
-    char t[8];
-    int w;
+    const char t[2] = { (char)(n > 9 ? '!' : '0' + n), 0 };
+    const unsigned char *g = ng_small.bits + t[0] * ng_small.h;
+    int left = ng_small.w, right = 0, top = ng_small.h, bottom = 0, i, j;
 
-    snprintf(t, sizeof t, "%d", n > 99 ? 99 : n);
-    w = (int)strlen(t) * 6 + 5; /* a digit has 5 pixels, and one after it */
-    ng_rect(x + 2, y, w - 4, 11, NG_RED);
-    ng_rect(x + 1, y + 1, w - 2, 9, NG_RED);
-    ng_rect(x, y + 2, w, 7, NG_RED);
-    ng_text(&ng_small, x + 3, y + 1, 20, NG_TEXT, t);
+    for (j = 0; j < ng_small.h; j++) {
+        for (i = 0; i < ng_small.w; i++) {
+            if (g[j] & (0x80 >> i)) {
+                left = i < left ? i : left;
+                right = i > right ? i : right;
+                top = j < top ? j : top;
+                bottom = j;
+            }
+        }
+    }
+    ng_rect(x + 2, y, 7, 11, NG_RED);
+    ng_rect(x + 1, y + 1, 9, 9, NG_RED);
+    ng_rect(x, y + 2, 11, 7, NG_RED);
+    ng_text(&ng_small, x + (10 - left - right) / 2, y + (10 - top - bottom) / 2, 20, NG_TEXT, t);
 }
 
 /* The title with a dot before it, in this colour, and the softkeys */
