@@ -23,14 +23,14 @@ jobs:
   nglinux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y clang lld llvm flex bison bc bzip2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/ngage-linux/dl
           key: linux-source-${{ hashFiles('device/nglinux/nglinux.py') }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/ngage-linux/words
           key: words-${{ hashFiles('device/nglinux/tools/words.py') }}
@@ -68,17 +68,17 @@ jobs:
             > dist/nglinux/BUILD-INFO.txt
           cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz ~/ngage-linux/dl/gnuboy-*.tar.gz dist/source/
           ls -l dist/nglinux dist/source
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-nglinux
           path: dist/nglinux
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-nglinux-telephone
           path: dist/telephone
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-nglinux-source
           path: dist/source
@@ -90,8 +90,8 @@ jobs:
     needs: nglinux
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: ngage-emu-nglinux
           path: nglinux
@@ -138,12 +138,12 @@ jobs:
           python -c "d = open('linux.bmp', 'rb').read()[54:]; n = len(set(zip(d[::4], d[1::4], d[2::4]))); print(n, 'colors'); assert n > 5"
       - name: Package executable and corresponding source
         run: python tools/package-windows.py --build build --linux nglinux --output dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-windows-x64
           path: build/ngage-emu.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-windows-x64-release
           path: |
@@ -175,7 +175,7 @@ jobs:
               '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=undefined'
     name: linux-tests (${{ matrix.name }})
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       # Without a window system: the tests do not open a window.
@@ -185,7 +185,7 @@ jobs:
           cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: ngage-emu-fuzz-findings-${{ matrix.name }}
@@ -200,7 +200,7 @@ jobs:
     if: false
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure, build and test
         run: |
           set -euo pipefail
@@ -217,8 +217,8 @@ jobs:
     needs: nglinux
     runs-on: macos-26-intel
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: ngage-emu-nglinux
           path: nglinux
@@ -249,7 +249,7 @@ jobs:
               arch "-$arch" "$app/Contents/MacOS/ngage-emu" --help
             fi
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-macos-universal-release
           path: dist/ngage-emu-macos-universal.zip
@@ -260,7 +260,7 @@ jobs:
   device:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Ninja
         run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Fetch N-Gage SDK
@@ -341,7 +341,7 @@ jobs:
             unzip -l "dist/$p.zip"
           done
       # For nglinux.zip, which the release job puts together
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-ngboot
           path: |
@@ -349,7 +349,7 @@ jobs:
             device/ngboot/out/build/ngage-release/SharedDataServer.exe
             device/ngboot/out/build/ngage-release/repair.exe
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-device
           path: |
@@ -365,7 +365,7 @@ jobs:
   ngbox:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install tools
         run: |
           sudo apt-get update
@@ -402,7 +402,7 @@ jobs:
             "The phone side is unverified: see PICO-BOX.md before use." > dist/stage/ngbox/BUILD-INFO.txt
           (cd dist/stage && zip -r -9 -X ../ngbox.zip ngbox)
           unzip -l dist/ngbox.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-ngbox
           path: dist/ngbox.zip
@@ -458,42 +458,42 @@ jobs:
           else
             echo 'A newer commit is on main; leaving the existing CI release unchanged.'
           fi
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-windows-x64-release
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-macos-universal-release
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-device
           path: dist/device
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-ngbox
           path: dist/device
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-nglinux
           path: dist/nglinux
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-ngboot
           path: dist/ngboot
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-nglinux-telephone
           path: dist/telephone
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
           name: ngage-emu-nglinux-source
