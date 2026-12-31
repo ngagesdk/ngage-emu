@@ -558,7 +558,8 @@ sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
 What deep sleep needs here, none of it written yet:
 
-- nobody in ENOS forbids it. On a phone one did, the audio server (HARDWARE.md);
+- nobody in ENOS forbids it. The audio server does while there is sound, and nobody at
+  rest (HARDWARE.md);
 - Linux's own drivers have a say: the screen, the card, Bluetooth and a key that is
   held need the 26 MHz clock, which is off then;
 - Linux's clock: timers 1 and 2 stand still. Timer 5 has to give the time that went
@@ -566,8 +567,18 @@ What deep sleep needs here, none of it written yet:
 - the emulator has to do it first: there the clocks never stop, so that a mistake
   would show on a phone only.
 
-ENOS's light sleep is a smaller step before that. Linux only waits for an interrupt
-(c7, c0, 4), with the SDRAM's clock on. [OPEN] What it would save.
+- what wakes the processor has to be held back. Interrupt group 2 comes some 290 times
+  a second at rest, 200 of them the TDMA tick and 100 ENOS's compare; Symbian has the
+  same [EMU].
+
+ENOS's light sleep is a smaller step before that. `mach-ngage/idle.c` has it, and
+`/sys/module/idle/parameters/depth` chooses: 0 waits for an interrupt (c7, c0, 4), as
+before and as set, 1 stops the processor's clock, 2 also leaves the SDRAM to its own
+refresh unless DMA, sound or the DSP may want it; `slept` counts each. The emulator says
+if something uses the SDRAM meanwhile, and nothing did, at a start, with a message coming
+in and on the QD's version [EMU]. All three run on a phone [DEV: NEM-4]. [OPEN] What they
+save: with the light off 0 took 51 mA in the median and 1 took 43, but both swing by more
+than that, and for 2 the light was on.
 
 The light has five levels in the settings, a fifth of it each. Some time after it the
 display goes off as well (`lcd.c`), not while a program or a call is in front, and at

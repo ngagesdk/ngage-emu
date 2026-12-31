@@ -206,6 +206,21 @@ static void test_dpll_clock_transition(void)
     ng_bus_write(&a_bus, 0x0C120014u, 0, 4, NULL);
     ng_bus_write(&a_bus, 0x0C120018u, 0x100u, 4, NULL);
     CHECK_EQ("clock pair as on a phone", ng_bus_read(&a_bus, 0x0C120018u, 4, NULL), 0x2A118480u);
+    /* ENOS's light sleep: the SDRAM into self-refresh, the processor's clock off */
+    CHECK_EQ("sdram awake", (u32)a_bus.sdram_asleep, 0u);
+    ng_bus_write(&a_bus, 0x08000004u, 0xBAAA0489u, 4, NULL);
+    ng_bus_write(&a_bus, 0x08000004u, 0xBAAA0289u, 4, NULL);
+    CHECK_EQ("sdram still awake", (u32)a_bus.sdram_asleep, 0u);
+    ng_bus_write(&a_bus, 0x08000004u, 0xBAAA02C9u, 4, NULL);
+    CHECK_EQ("sdram asleep", (u32)a_bus.sdram_asleep, 1u);
+    CHECK_EQ("sdram says so", ng_bus_read(&a_bus, 0x08000000u, 4, NULL) & 0x800u, 0x800u);
+    ng_bus_write(&a_bus, 0x0C120018u, 0x02000000u, 4, NULL);
+    CHECK_EQ("the processor waits", (u32)a_asic.cpu->wfi, 1u);
+    ng_bus_write(&a_bus, 0x0C120014u, 0x02000000u, 4, NULL);
+    a_asic.cpu->wfi = 0;
+    ng_bus_write(&a_bus, 0x08000004u, 0xBAAA0289u, 4, NULL);
+    ng_bus_write(&a_bus, 0x08000004u, 0xBAAA0589u, 4, NULL);
+    CHECK_EQ("sdram awake again", (u32)a_bus.sdram_asleep, 0u);
     ng_bus_write(&a_bus, GPIO_DIR, 0x00800B01u, 4, NULL); /* the phone's directions */
     CHECK_EQ("gpio pin 23 reads high", ng_bus_read(&a_bus, GPIO_IN, 4, NULL) & 0x00800000u, 0x00800000u);
     ng_bus_write(&a_bus, DPLL_CPU, 0x2970u, 2, NULL);

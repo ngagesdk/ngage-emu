@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
-obj-y += board.o irq.o speed.o tasks.o timer.o uem.o
+obj-y += board.o idle.o irq.o light-sleep.o speed.o tasks.o timer.o uem.o
 obj-$(CONFIG_NGAGE_BT) += bt.o
 obj-$(CONFIG_NGAGE_ENOS) += enos.o enos-phonet.o enos-sound.o enos-stubs.o enos-vars.o
 obj-$(CONFIG_NGAGE_FBUS) += fbus.o

@@ -183,6 +183,14 @@ void ng_bus_unhandled(NgBus *bus, const char *dev, u32 addr, int write, int size
     }
 }
 
+void ng_bus_asleep_use(NgBus *bus, const char *who, u32 addr)
+{
+    if (bus->asleep_uses++ < 10u) {
+        ng_log(NG_LOG_WARN, "%s: SDRAM used in self-refresh [%08X]  (pc %08X)", who, addr,
+               bus->pc_for_log ? *bus->pc_for_log : 0);
+    }
+}
+
 u32 ng_bus_read(NgBus *bus, u32 addr, int size, int *cycles)
 {
     NgRegion *r = find(bus, addr);

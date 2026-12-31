@@ -3364,6 +3364,7 @@ static u32 mmc_clk_hz(const NgAsic *a)
  * clears 0x100 (through ekern 0x50325684); [DEV] a phone reads 0x2A118480
  * at both, which has in it exactly what those writes leave: 0x08018000 of
  * 0x180F8000 and 0x480 of 0x780. */
+#define CLOCK_CPU 0x02000000u
 static void clock_pair_write(NgAsic *a, u32 off, u32 v)
 {
     ng_asic_advance(a, a->cpu->cycles);
@@ -3371,6 +3372,12 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
         a->clock |= v;
     } else {
         a->clock &= ~v;
+        /* [ROM] ENOS's light sleep clears this bit, sets it again and goes on:
+         * [HYP] the processor stands still in between, until an interrupt that
+         * the controller lets through, whether the CPSR does or not. */
+        if (v & CLOCK_CPU) {
+            a->cpu->wfi = 1;
+        }
     }
     own_clock_div(a);
     clocks_changed(a, a->cpu_hz);
@@ -3696,6 +3703,12 @@ static void memctl_write(void *ctx, u32 off, u32 v, int size)
     }
     /* Wait states will be derived from these once their fields are known. */
     a->memctl[off >> 2] = v;
+    /* [ROM] ENOS's light sleep (flash 0xAEDB4) puts the SDRAM into self-refresh
+     * so: it clears bits 8 and 10-11 of +04, sets 9 and then 6, and waits for
+     * bit 11 of +00; 0xAEDF0 takes it out again. */
+    if (off == 0x04) {
+        a->bus->sdram_asleep = (v & (0xF00u | MEMCTL_RUN)) == (0x200u | MEMCTL_RUN);
+    }
 }
 
 /* --- peripheral window ------------------------------------------------ */

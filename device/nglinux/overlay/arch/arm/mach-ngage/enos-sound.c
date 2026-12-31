@@ -30,6 +30,7 @@
 #include <asm/memory.h>
 
 #include "enos.h"
+#include "notes.h"
 
 #define AUDIO  5 /* channels */
 #define STREAM 20
@@ -63,6 +64,11 @@ static unsigned long in_use;
 static bool opened, wanted, closed, ending, stopped;
 static u8 which;
 static ktime_t asked, end; /* when the DSP asked, and until when it has samples */
+
+bool ngage_sound_open(void)
+{
+	return READ_ONCE(opened);
+}
 
 static int sound_send(u32 channel, u8 resource, u8 object, const u8 *text, u32 n)
 {

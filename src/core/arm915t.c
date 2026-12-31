@@ -403,9 +403,13 @@ static inline u32 mem_mva(const ArmCpu *c, u32 va)
 }
 
 /* Opens pa's SDRAM row; returns 1 if that changed the bank's row. */
-static int sdram_row(ArmMem *m, u32 pa)
+static int sdram_row(ArmCpu *c, u32 pa)
 {
+    ArmMem *m = &c->mem;
     u32 bank = (pa >> 22) & (ARM_SDRAM_BANKS - 1u), row = (pa & ~0x3FFu) | 1u;
+    if (c->bus->sdram_asleep) {
+        ng_bus_asleep_use(c->bus, "cpu", pa);
+    }
     if (m->row[bank] == row) {
         return 0;
     }
@@ -453,7 +457,7 @@ static u64 write_cost(ArmCpu *c, const NgRegion *r, u32 pa, int size, u64 from)
         ArmMem *m = &c->mem;
         int t = m->wb_frac + (size == 4 ? MEM_SDRAM_WRITE : MEM_SDRAM_WRITE_SUB);
         m->wb_frac = t % 100;
-        return (u64)(t / 100 + (sdram_row(m, pa) ? MEM_SDRAM_ROW_WRITE : 0));
+        return (u64)(t / 100 + (sdram_row(c, pa) ? MEM_SDRAM_ROW_WRITE : 0));
     }
     case NG_MEM_TICKS:
         return io_access(c, r, pa, 1, from) - from;
@@ -504,7 +508,7 @@ static void uncached_read(ArmCpu *c, const NgRegion *r, u32 pa, int size)
     switch (r->kind) {
     case NG_MEM_SDRAM:
         c->insn_cycles += (size == 4 ? MEM_SDRAM_READ : MEM_SDRAM_READ_SUB) +
-                          (sdram_row(&c->mem, pa) ? MEM_SDRAM_ROW_READ : 0);
+                          (sdram_row(c, pa) ? MEM_SDRAM_ROW_READ : 0);
         break;
     case NG_MEM_TICKS:
         mem_stall_until(c, io_access(c, r, pa, 0, drained ? drained : mem_now(c)));
@@ -572,7 +576,7 @@ static void line_fill(ArmCpu *c, const NgRegion *r, u32 pa, int victim_dirty, in
     switch (r->kind) {
     case NG_MEM_SDRAM:
         c->insn_cycles += (insn ? MEM_IFILL_SDRAM : MEM_LINE_FILL_SDRAM) +
-                          (sdram_row(&c->mem, pa) ? MEM_SDRAM_ROW_READ : 0);
+                          (sdram_row(c, pa) ? MEM_SDRAM_ROW_READ : 0);
         break;
     case NG_MEM_FLASH:
         c->insn_cycles += insn ? r->ifill : r->fill;

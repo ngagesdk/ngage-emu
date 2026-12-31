@@ -1663,7 +1663,8 @@ Beside Linux, on a phone [DEV]: the first count was 0, bit 1 set and the second
 count 1 all the time, so that one user stood in the way. It was the audio server: its
 0x8000AF41 has a bit for each reason to keep the sound's path open (0x51658FF4 takes and
 gives the count), and read 5, as while a sound plays [EMU]. [OPEN] What kept it open
-there; in the emulator it is 0 again a second after a sound. There 0x800092F4, a
+there; in the emulator it is 0 again a second after a sound. Later, with nothing playing,
+the second count was 0 on the same phone, so at rest nobody forbids it. There 0x800092F4, a
 flag of the task at 0x5151370C, holds the count at 1 instead, in Symbian as well;
 on the phone that flag was 0.
 

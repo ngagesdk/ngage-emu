@@ -108,7 +108,14 @@ typedef struct NgBus
      * coprocessor writes and hooks (arm915t.c). The CPU's idle skip
      * compares it. */
     u64 effects;
+    /* The SDRAM refreshes itself and hears nothing (asic.c, memctl_write).
+     * Whoever reaches for it then has a mistake that a phone would not
+     * forgive; here it is counted and logged, and works. */
+    int sdram_asleep;
+    u32 asleep_uses;
 } NgBus;
+
+void ng_bus_asleep_use(NgBus *bus, const char *who, u32 addr);
 
 void ng_bus_init(NgBus *bus);
 NgRegion *ng_bus_map(NgBus *bus, const char *name, u32 base, u32 size,
