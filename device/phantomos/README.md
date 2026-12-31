@@ -232,7 +232,9 @@ page, from which it can be saved, too.
 
 Date and time are Symbian's: ngboot hands them over. Settings can change them for
 Linux: digits type over what is there, the rocker goes from one to the next. The
-difference is kept on the memory card and Symbian's clock stays as it is. In the
+difference is kept on the memory card and Symbian's clock stays as it is. With a time
+zone chosen there, the clock is set by PhantomLink's server each time the phone signs in
+to the Arena, and goes to summer time and back by itself, also without a connection. In the
 emulator without a firmware there is only the time of day until the date is set.
 
 Text is written with the number keys. With a language's words on the card, one
@@ -295,7 +297,7 @@ while the phone is off:
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
 | `notes/1.txt` | a note or a list, see above |
 | `saves/GAME/DATE` | a backup of a game's saves, see above |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `messages` the same for a message's sound, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `vibration` of games, 0 (off) to 3 (strong), `deepsleep` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `t9` 1 if writing begins with T9, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `messages` the same for a message's sound, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `vibration` of games, 0 (off) to 3 (strong), `deepsleep` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `t9` 1 if writing begins with T9, `zone` the time zone's first city, `summer` 1 if the clock is at summer time, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has

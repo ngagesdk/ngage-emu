@@ -328,7 +328,8 @@ static const char *shown_name(const char *utf)
 static int arena_look(void)
 {
     static int held;
-    int i, game = 0, seen, of, id;
+    static unsigned int season;
+    int i, game = 0, seen, of, id, moved = 0;
 
     for (i = 0; i < 8; i++) {
         game |= programs[i].pid && strstr(programs[i].what, GAMES);
@@ -337,8 +338,17 @@ static int arena_look(void)
         held = game;
         arena_hold(game);
     }
-    if (!arena_work()) {
-        return 0;
+    if (ng_ms() - season > 20000) {
+        season = ng_ms();
+        moved = clock_season();
+    }
+    i = arena_work();
+    if (moved || arena.clock) {
+        arena.clock = 0;
+        set_save(); /* without a card it comes from the server again */
+    }
+    if (!i) {
+        return moved;
     }
     seen = chatting && !locked && !program && !arena_compare(chatting, arena.from);
     if (arena.came) {
@@ -5090,7 +5100,7 @@ static void lock_time(void)
 }
 
 /* Digits type over what is there, the rocker goes from one to the next. */
-static void date_time(void)
+static void set_time(void)
 {
     char b[DATE_TEXT], one[2] = "";
     Date d;
@@ -5127,6 +5137,7 @@ static void date_time(void)
         } else if (key == NG_LSOFT || key == NG_OK) {
             if (date_read(b, &d)) {
                 clock_set(date_seconds(&d) - clock_found());
+                clock_guess();
                 return;
             }
             wrong = 1;
@@ -5205,17 +5216,75 @@ static void writing(int second)
     }
 }
 
+static void time_zone(void)
+{
+    static List l;
+    int at = clock_zone + 1, i;
+
+    l.n = 0;
+    list_add(&l, "None, set by hand");
+    for (i = 0; i < ZONES; i++) {
+        list_add(&l, zones[i].name);
+    }
+    l.is = at + 1;
+    i = list_run("Time zone", &l, &at, "Choose", 0);
+    if (i < 0) {
+        return;
+    }
+    clock_zone = i - 1;
+    clock_guess();
+    clock_follow();
+    if (i && !clock_told) {
+        message("Time zone", "The clock is set when the phone signs in to the Arena, through a PhantomLink bridge. It then also goes to summer time and back by itself.");
+    }
+}
+
+static void date_time(void)
+{
+    static List l;
+    int at = 0, i;
+    char b[NAME] = "Time zone: ";
+    Date d;
+
+    for (;;) {
+        l.n = 0;
+        if (clock_now(&d) && clock_dated(&d)) {
+            date_text(&d, b + 11);
+            list_add(&l, b + 11);
+        } else {
+            list_add(&l, "Set the clock");
+        }
+        if (clock_zone >= 0) {
+            zone_name(b + 11, clock_zone);
+        } else {
+            strcpy(b + 11, "none");
+        }
+        list_add(&l, b);
+        i = list_run("Date and time", &l, &at, "Change", 0);
+        if (i < 0) {
+            return;
+        }
+        if (i) {
+            time_zone();
+        } else {
+            set_time();
+        }
+    }
+}
+
 static void settings(void)
 {
     static List l;
     int at = 0, i, sound = !access("/dev/sound", F_OK); /* ENOS's */
     unsigned int change;
+    int zone;
     char b[NAME], was[sizeof set];
     Date d;
 
     for (;;) {
         memcpy(was, &set, sizeof set);
         change = clock_change;
+        zone = clock_zone;
         l.n = 0;
         if (clock_now(&d) && clock_dated(&d)) {
             date_text(&d, b);
@@ -5278,7 +5347,7 @@ static void settings(void)
         } else {
             set_deep(!set.deep);
         }
-        if (memcmp(was, &set, sizeof set) || change != clock_change) {
+        if (memcmp(was, &set, sizeof set) || change != clock_change || zone != clock_zone) {
             kept(set_save());
         }
     }

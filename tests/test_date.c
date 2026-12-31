@@ -1,5 +1,6 @@
 /* The dates of the Linux user interface (device/phantomos/ui/date.h). */
 #include "../device/phantomos/ui/date.h"
+#include "../device/phantomos/ui/zone.h"
 #include "test.h"
 
 #define CHECK(what) CHECK_EQ("date: " #what, what, 1)
@@ -18,6 +19,16 @@ static int refused(const char *b)
     Date d;
 
     return !date_read(b, &d);
+}
+
+/* Summer time begins, or ends, at this second */
+static int turns(const char *zone, unsigned int utc, int to)
+{
+    int z = zone_find(zone);
+    char name[40];
+
+    zone_name(name, z < 0 ? 0 : z);
+    return z >= 0 && !strcmp(name, zone) && zone_summer(z, utc) == to && zone_summer(z, utc - 1) == !to;
 }
 
 void test_date(void)
@@ -48,4 +59,12 @@ void test_date(void)
         all &= date_step(date_step(at, -1), 1) == at;
     }
     CHECK(all && n == 12 && at == 15 && date_step(0, -1) == 0);
+    CHECK(turns("Berlin", 1774746000, 1));      /* 29 March 2026, 1:00 UTC */
+    CHECK(turns("London", 1792890000, 0));      /* 25 October 2026, 1:00 UTC */
+    CHECK(turns("New York", 1772953200, 1));    /* 8 March 2026, 7:00 UTC */
+    CHECK(turns("Los Angeles", 1793523600, 0)); /* 1 November 2026, 9:00 UTC */
+    CHECK(turns("Sydney", 1775318400, 0));      /* 4 April 2026, 16:00 UTC */
+    CHECK(turns("Auckland", 1790431200, 1));    /* 26 September 2026, 14:00 UTC */
+    CHECK(!zone_summer(zone_find("Brisbane"), 1798416000) && zone_summer(zone_find("Sydney"), 1798416000));
+    CHECK(zone_find("Berl") < 0 && zone_find("") < 0 && zone_find("Berlin, Paris, Rome") < 0);
 }

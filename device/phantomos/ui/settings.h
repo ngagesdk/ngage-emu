@@ -156,6 +156,10 @@ static void set_load(void)
             strlcpy(set.words2, strchr(value, '/') ? "" : value, sizeof set.words2);
         } else if (!strcmp(name, "t9")) {
             set.t9 = n == 1;
+        } else if (!strcmp(name, "zone")) {
+            clock_zone = zone_find(value);
+        } else if (!strcmp(name, "summer")) {
+            clock_summer = n == 1;
         } else if (!strcmp(name, "clock")) {
             clock_set((unsigned int)n);
         }
@@ -177,6 +181,12 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
+    if (clock_zone >= 0) {
+        zone_name(b, clock_zone);
+        store_text(&s, "\r\nzone\t");
+        store_text(&s, b);
+        store_text(&s, clock_summer ? "\r\nsummer\t1" : "\r\nsummer\t0");
+    }
     snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeepsleep\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);

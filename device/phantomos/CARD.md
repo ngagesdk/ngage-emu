@@ -9,7 +9,8 @@ and takes calls, with speech. Calling somebody and sending messages have been
 tried in the emulator only, so do not rely on it, least of all for an emergency call: with a SIM card that waits
 for its PIN there is none. The
 battery runs down faster than in Symbian. Date and time are Symbian's, and
-Settings can change them for Linux.
+Settings can change them for Linux. With a time zone chosen there, the Arena's
+server sets the clock when the phone signs in.
 
 It is made for the first N-Gage. For the N-Gage QD there is a system of its own on
 the card, `ngboot/qd.bin`, which starts on a real QD but **has hardly been tried yet**. It has no

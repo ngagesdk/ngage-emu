@@ -83,6 +83,7 @@ static struct
     char from[ARENA_NAME + 1]; /* whose */
     MailState became;          /* of the one that went */
     int zoned;
+    int clock;         /* the server's time has moved the phone's clock: to be kept */
     unsigned int zone; /* the phone's clock less the server's, if both are known */
 
     unsigned char in[ARENA_IN];
@@ -640,6 +641,9 @@ static void arena_login_answer(const char *tag)
     strlcpy(arena.name, state, sizeof arena.name);
     server = arena_stamp(arena_attribute(tag, "time"));
     arena.zoned = 0;
+    if (server) {
+        arena.clock |= clock_hear(server);
+    }
     if (server && clock_now(&d) && clock_dated(&d)) { /* in quarters of an hour */
         arena.zone = (date_seconds(&d) - server + 450 + 86400 * 2) / 900 * 900 - 86400 * 2;
         arena.zoned = 1;
