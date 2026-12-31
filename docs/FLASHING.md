@@ -925,3 +925,27 @@ after the flash every check passed but "stays up": two mode reads went
 unanswered, without a restart.
 
 What this phone taught us about D3 and the coded area is in section 13.
+
+## 15. An N-Gage QD on the box (2027-01-01)
+
+A dead QD with a white screen, on the Twister. Nothing was written to it.
+
+- [DEV] The boot ROM answers ASIC ID 1081. w3_2nd.fia with the CB block of
+  RH2946.0C1 runs, and w3_amd.fia (its name, "WD2 ALGORITHM", is the MCU
+  file's first C3) runs with a chip table of two entries and reads the MSID.
+- [DEV] Flash report: chip select 0 0001 007E 0016 0111, chip select 2
+  0001 277E 2702 0111, 4 and 6 empty. ENOS's own table of parts in RH2946.0C1
+  has both.
+- [FILE] The algorithm's part table is plain, from payload byte 68: 16 bytes a
+  part (maker, device, ...), ended by 1111 1111. w3_amd.fia, w3_amd_b.fia and
+  s2_amd_b.fia have the same 15 parts, 0001 007E among them, 0001 277E not.
+  Samsung's 00EC 22F8 and 22FA, which another QD has, are there. [HYP] So
+  these files cannot erase or program this QD's second chip.
+- [FILE] D4 in the QD's MCU file names 0082, 1080 and 1081.
+- [DEV] Powered through the box for 75 s, the phone sent nothing but a 00
+  byte at 38 s, [HYP] as the UEM's watchdog switched it off. Its screen
+  stayed dark there; on its battery it is white (owner's report).
+- [EMU] V4.60 does the same, a white screen and off at 36.2 s, with the serial
+  bus held (`cbus all low`) and with one changed byte in the main ROM, whose
+  MD5 the bootstrap then rejects. The picture does not tell a blocked bus from
+  damaged firmware.

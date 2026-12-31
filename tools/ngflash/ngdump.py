@@ -315,11 +315,20 @@ def capture(args, seconds, out_path, log):
 
 # -------------------------------------------------------------- commands
 
+def resolve(args):
+    """ngflash's search for Nokia's files, for a NEM-4 only: the dumper and
+    the addresses here are made for its firmware."""
+    import ngflash
+    ngflash.resolve_files(args)
+    if ngflash.phone_of(args.mcu) is not ngflash.NEM4:
+        raise DumpError("%s is not a NEM-4 firmware file; ngdump does not know other phones" % os.path.basename(args.mcu))
+
+
 def find_files(args):
     import ngflash
     args.files = args.files if hasattr(args, "files") else None
     args.image = [args.ppm]
-    ngflash.resolve_files(args)
+    resolve(args)
     if not args.image or not os.path.exists(args.image[0]):
         raise DumpError("PPM file %s not found" % args.ppm)
     return args.mcu, args.image[0]
@@ -348,7 +357,7 @@ def cmd_areaimage(args):
     import ngflash
     args.files = None
     args.image = None
-    ngflash.resolve_files(args)
+    resolve(args)
     at = int(args.at, 16)
     data = open(args.data, "rb").read()
     out = area_file(args.mcu, at, data)
@@ -396,7 +405,7 @@ def cmd_cdrive(args):
     import ngflash
     args.files = None
     args.image = None
-    ngflash.resolve_files(args)
+    resolve(args)
     data, n = emulator_cdrive(args.data)
     if n != CDRIVE_SIZE // CHANGES_BLOCK:
         raise DumpError("the emulator wrote %d of C:'s %d blocks: C: is not formatted yet. Boot it to the idle "

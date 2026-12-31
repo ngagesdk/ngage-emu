@@ -1,4 +1,5 @@
-"""fwtool: unpack and repack Nokia NEM-4 (N-Gage) firmware files.
+"""fwtool: unpack and repack Nokia NEM-4 (N-Gage) firmware files. info, unpack
+and pack take the N-Gage QD's (RH-29) too; extract and build do not.
 
   py fwtool.py info   nem440.3c1
   py fwtool.py unpack nem440.3c1 mcu
@@ -59,7 +60,9 @@ class FwError(Exception):
 
 def parse(data):
     """Returns (file type, [(tag, bytes)], [items]) for an A0/A1/A2 file.
-    Items in file order: ("14", addr, data) and ("25", header15, [chunks])."""
+    Items in file order: ("14", addr, data) and ("25", header15, [chunks]);
+    in the RH-29's MCU file, instead of the latter, ("21", header6) and one
+    ("20", chunk) at a time between the 0x14 blocks."""
     if len(data) < 9:
         raise FwError("file too short")
     ftype = data[0]
@@ -95,9 +98,24 @@ def parse(data):
                 chunks.append(data[p + 6 : p + 6 + ln])
                 p += 6 + ln
             items.append(("25", hdr, chunks))
+        elif t in (0x20, 0x21):
+            ln = int.from_bytes(data[p + 1 : p + 5], "big")
+            if (0xFF - sum(data[p + 1 : p + 5])) & 0xFF != data[p + 5]:
+                raise FwError("checksum error in block at file offset 0x%x" % p)
+            if t == 0x21:
+                items.append(("21", data[p : p + 6]))
+                p += 6
+            else:
+                items.append(("20", data[p + 6 : p + 6 + ln]))
+                p += 6 + ln
         else:
             raise FwError("unknown block type %02x at file offset 0x%x" % (t, p))
     return ftype, fields, items
+
+
+def _chunk(c):
+    ln = len(c).to_bytes(4, "big")
+    return bytes([0x20]) + ln + bytes([(0xFF - sum(ln)) & 0xFF]) + c
 
 
 def build(ftype, fields, items):
@@ -109,12 +127,15 @@ def build(ftype, fields, items):
             h = bytearray([0x14]) + addr.to_bytes(4, "big") + bytes([(-sum(body)) & 0xFF]) + len(body).to_bytes(3, "big")
             h.append((0xFF - sum(h[1:9])) & 0xFF)
             out += h + body
+        elif it[0] == "21":
+            out += it[1]
+        elif it[0] == "20":
+            out += _chunk(it[1])
         else:
             _, h25, chunks = it
             out += h25
             for c in chunks:
-                ln = len(c).to_bytes(4, "big")
-                out += bytes([0x20]) + ln + bytes([(0xFF - sum(ln)) & 0xFF]) + c
+                out += _chunk(c)
     return bytes(out)
 
 
@@ -266,9 +287,24 @@ def code_areas(flash, decode):
 MD5_TABLE = (0x8F00, 0x8F18)
 
 
-def rom_bytes(get, start, end):
+# [ROM] The RH-29 (table at 0x744): flash 0-15 MB, then 0x02000000 on; the
+# language pack is flash 0x02330000-0x023FFFFF followed by 0x00F00000 on.
+
+
+def is_rh29(fields):
+    """1081 among the ASIC IDs in D4: an N-Gage QD's file."""
+    return any(t == 0xD4 and b"\x10\x81" in (v[i : i + 2] for i in range(0, len(v), 2)) for t, v in fields)
+
+
+def rom_bytes(get, start, end, rh29=False):
     """ROM addresses start..end (inclusive) as flash bytes via get(addr, n)."""
-    if start >= 0x51230000:
+    if rh29 and start >= 0x51230000:
+        pieces = [(0x02330000, 0xD0000), (0x00F00000, 0xF0000)]
+        off = start - 0x51230000
+    elif rh29:
+        pieces = [(0x00000000, 0xF00000), (0x02000000, 0x330000)]
+        off = start - 0x50000000
+    elif start >= 0x51230000:
         pieces = [(0x04730000, 0xD0000), (0x00700000, 0x100000)]
         off = start - 0x51230000
     else:
@@ -333,6 +369,9 @@ def cmd_info(args):
     bt = [it for it in items if it[0] == "25"]
     if bt:
         print("  Bluetooth firmware (block 25): %d bytes" % sum(len(c) for c in bt[0][2]))
+    chunks = [it[1] for it in items if it[0] == "20"]
+    if chunks:
+        print("  Bluetooth firmware (block 21): %d bytes" % sum(len(c) for c in chunks))
 
 
 def cmd_unpack(args):
@@ -359,10 +398,17 @@ def cmd_unpack(args):
             else:
                 raise FwError("block at 0x%08X lies outside the C8 areas" % addr)
             layout.append(["14", addr, len(body)])
+        elif it[0] == "21":
+            layout.append(["21", it[1].hex()])
+        elif it[0] == "20":
+            layout.append(["20", len(it[1])])
         else:
             _, h25, chunks = it
             open(os.path.join(args.dir, "bt.bin"), "wb").write(b"".join(chunks))
             layout.append(["25", h25.hex(), [len(c) for c in chunks]])
+    chunks = [it[1] for it in items if it[0] == "20"]
+    if chunks:
+        open(os.path.join(args.dir, "bt.bin"), "wb").write(b"".join(chunks))
     decoded = not args.raw and code_areas(flash, decode=True)
     # A coded area this tool cannot decode (a header it does not know) leaves the
     # ROM check MD5s impossible to recompute.
@@ -378,7 +424,7 @@ def cmd_unpack(args):
         "coded_area_unknown": unknown_coding,
         "layout": layout,
         "md5": {area_name(a): hashlib.md5(flash[a]).hexdigest() for a in flash},
-        "bt_md5": hashlib.md5(open(os.path.join(args.dir, "bt.bin"), "rb").read()).hexdigest() if any(x[0] == "25" for x in layout) else None,
+        "bt_md5": hashlib.md5(open(os.path.join(args.dir, "bt.bin"), "rb").read()).hexdigest() if any(x[0] in ("20", "25") for x in layout) else None,
     }
     json.dump(man, open(os.path.join(args.dir, "manifest.json"), "w"), indent=1)
     print("unpacked %s to %s: %d areas%s%s" % (args.file, args.dir, len(areas), ", coded DSP area decoded" if decoded else "", ", Bluetooth firmware in bt.bin" if man["bt_md5"] else ""))
@@ -422,7 +468,7 @@ def cmd_pack(args):
             if start == 0xFFFFFFFF:
                 continue
             try:
-                md5 = hashlib.md5(rom_bytes(get, start, end)).digest()
+                md5 = hashlib.md5(rom_bytes(get, start, end, is_rh29(fields))).digest()
             except KeyError as e:
                 if changed:
                         print("warning: MD5 at 0x%X (ROM 0x%08X-0x%08X) not updated: flash 0x%08X not in this file or --with" % (at, start, end, e.args[0]))
@@ -434,6 +480,11 @@ def cmd_pack(args):
     if man["coded_area_decoded"] and not code_areas(flash, decode=False):
         raise FwError("the coded area's header in sector 0 (0x174) was changed; it must stay as it was")
     items = []
+    bt, bt_at = b"", 0
+    if man["bt_md5"]:
+        bt = open(os.path.join(args.dir, "bt.bin"), "rb").read()
+        if hashlib.md5(bt).hexdigest() != man["bt_md5"]:
+            raise FwError("bt.bin changed: the Bluetooth block's checksum is not known yet, so it cannot be repacked")
     for it in man["layout"]:
         if it[0] == "14":
             addr, ln = it[1], it[2]
@@ -441,10 +492,12 @@ def cmd_pack(args):
                 if a <= addr <= e:
                     items.append(("14", addr, bytes(flash[a][addr - a : addr - a + ln])))
                     break
+        elif it[0] == "21":
+            items.append(("21", bytes.fromhex(it[1])))
+        elif it[0] == "20":
+            items.append(("20", bt[bt_at : bt_at + it[1]]))
+            bt_at += it[1]
         else:
-            bt = open(os.path.join(args.dir, "bt.bin"), "rb").read()
-            if hashlib.md5(bt).hexdigest() != man["bt_md5"]:
-                raise FwError("bt.bin changed: the Bluetooth block's checksum is not known yet, so it cannot be repacked")
             chunks, p = [], 0
             for n in it[2]:
                 chunks.append(bt[p : p + n])

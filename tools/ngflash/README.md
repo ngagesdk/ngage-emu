@@ -1,6 +1,7 @@
 # ngflash
 
-Our own flasher for the N-Gage (NEM-4) on a SarasSoft UFS3 / Twister box. It does
+Our own flasher for the N-Gage (NEM-4), and in part the N-Gage QD (RH-29), on a
+SarasSoft UFS3 / Twister box. It does
 not use UFS: it talks to the box through the FTDI driver that is already
 installed for it (or through WinUSB) and needs only Nokia's own files. Written from a USB capture of UFS DCTxBB5 2.0.3
 and UFS's unpacked code; the protocol is described in
@@ -59,6 +60,25 @@ ngflash and ngdump show short steps and progress on screen; `-v` shows every det
   screen (docs/FLASHING.md 12.6). Then write a formatted C: instead:
   `ngdump.py areaimage` (below). UFS's own "Format User Area" asks the
   running phone to format over FBUS (FLASHING.md 12.8).
+
+## N-Gage QD (RH-29)
+
+Add `--qd`, or give the QD's MCU file with `--mcu`. It needs `w3_2nd.fia`,
+`w3_amd.fia`, `RH2946.0C1` and `RH2946.0S5`, in `NEM-4` or a folder `RH-29`
+next to it. A file for the other model is refused once the boot ROM has said
+which phone it is.
+
+    py ngflash.py msid --qd
+
+- `probe` and `msid` work on a QD (tested 2027-01-01) and write nothing.
+- `flash`, `erase` and `format` have never been run on a QD. They stop before
+  the first erase if the algorithm file does not list the phone's flash chip.
+  The QD tried has 0001 277E at 0x02000000, which neither `w3_amd.fia` nor
+  `w3_amd_b.fia` lists, so it cannot be flashed yet.
+- `flash` with the MCU file also erases drive C:, which lies inside its
+  areas (0x02400000-0x027FFFFF).
+- `ngdump.py` is for the NEM-4 only. `fwtool.py` unpacks and packs the QD's
+  files; `extract` and `build` do not take them.
 
 ## A phone with a white screen
 

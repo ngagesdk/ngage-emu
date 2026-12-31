@@ -1,6 +1,7 @@
 # Local files that must not be committed: Nokia firmware and phone logs
 # (the logs hold the phone's MSID and FAID).
 NEM-4/
+RH-29/
 *.log
 __pycache__/
 tmp/

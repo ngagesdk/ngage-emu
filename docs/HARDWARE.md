@@ -1278,6 +1278,15 @@ serial bus (schematics, page A-16). How long the phone stayed on would tell:
 about 36 s for the bus, less for the supply. Replacing the part should cure
 it. Removing it should not: the phone would then restart over and over.
 
+The QD's V4.60 has the same check and shows the same three pictures [run]. Its
+two faults are the calls at ROM 0x5037DF98 (fault 10, nothing at 0x82) and
+0x5037DFB0 (fault 25, the id, with the errors of the reads before it). With
+both replaced by MOV r0, r0 (0xE1A00000) and the ROM check's MD5 corrected,
+V4.60 starts with `cbus zocus low` and `high` and runs its menus. [EMU] It
+does not help while the bus itself is held. Charging without the sensor was only
+run with the NEM-4's firmware (the fault table below: it stops at 78 %).
+Not tried on a phone.
+
 ### More instruction forms (round 9)
 
 `device/ngbench/tests/cpu9.txt` timed the forms the first rounds left out

@@ -1,4 +1,5 @@
-"""ngflash: our own N-Gage (NEM-4) flasher for the UFS3 / Twister box.
+"""ngflash: our own N-Gage (NEM-4) and N-Gage QD (RH-29) flasher for the
+UFS3 / Twister box.
 
 Commands (phone on the flash cable, UFS closed):
   probe  boot ROM hello, secondary loader, flash chip report. Writes nothing.
@@ -22,6 +23,10 @@ Nokia files and the box driver are found automatically (see README.md):
   py ngflash.py msid
   py ngflash.py flash --ppm nem440.303
 
+An N-Gage QD needs its own files; --qd takes RH2946.0C1 as the MCU file:
+  py ngflash.py msid --qd
+Nothing is erased when Nokia's algorithm does not list the phone's flash chip.
+
 The phone is switched off at the end of every command.
 
 On screen each command shows short steps, a progress bar for erasing and
@@ -40,6 +45,19 @@ from faid import faid_from_msid, format_faid, self_test
 from ufsbox import BoxError, Ftdi, PicoSerial, PyFtdiBox, UfsBox
 
 ALGORITHM = "s2_amd_b.fia"  # what UFS 2.0.3 loads for these phones [LOG]
+
+
+class Phone:
+    """A model: the ASIC ID its boot ROM answers and Nokia's files for it."""
+
+    def __init__(self, name, asic, loader, algorithm, mcu, folder):
+        self.name, self.asic, self.loader, self.algorithm, self.mcu, self.folder = name, asic, loader, algorithm, mcu, folder
+
+
+NEM4 = Phone("N-Gage (NEM-4)", 0x0082, "w2_2nd.fia", ALGORITHM, "nem440.3c1", "NEM-4")
+# [DEV] w3_amd.fia runs on a QD and reads its MSID; its name is the one in
+# the QD's MCU file (C3, "WD2 ALGORITHM").
+RH29 = Phone("N-Gage QD (RH-29)", 0x1081, "w3_2nd.fia", "w3_amd.fia", "RH2946.0C1", "RH-29")
 
 
 def nokia_header(data):
@@ -62,13 +80,25 @@ def read_header(path):
         return nokia_header(fh.read(65536))[0]
 
 
+def phone_of(mcu_file):
+    """The phone an MCU file is for, by the ASIC IDs in its D4 field. The
+    QD's file names 0082 as well as 1080 and 1081 [FILE]."""
+    ids = read_header(mcu_file).get(0xD4, b"")
+    return RH29 if b"\x10\x81" in (ids[i : i + 2] for i in range(0, len(ids), 2)) else NEM4
+
+
 def build_loader(files_dir, mcu_file, asic_id):
-    name = "w2_2nd.fia" if asic_id == 0x0082 else "w3_2nd.fia"
+    phone = phone_of(mcu_file)
+    if asic_id != phone.asic:
+        other = {NEM4.asic: " It is an N-Gage: leave out --qd.", RH29.asic: " It is an N-Gage QD: use --qd."}.get(asic_id, "")
+        raise BoxError("%s is for the %s, but this phone answers ASIC ID %04X.%s"
+                       % (os.path.basename(mcu_file), phone.name, asic_id, other))
+    name = phone.loader
     try:
         with open(os.path.join(files_dir, name), "rb") as fh:
             fia = fh.read()
     except FileNotFoundError:
-        raise BoxError("this phone (ASIC ID %04X) needs %s, which is not in %s" % (asic_id, name, files_dir))
+        raise BoxError("the %s needs %s, which is not in %s" % (phone.name, name, files_dir))
     _, off = nokia_header(fia)
     payload = fia[off:]
     cb = read_header(mcu_file)[0xCB]
@@ -104,7 +134,7 @@ def build_algorithm(files_dir, mcu_file, rec):
     the entries the template has FF FF FF FF; UFS wrote 00 00 FF FF FF FF
     FF FF there [HYP: the algorithm reads only count + 1 entries, so this
     slot should not matter; we follow the template]."""
-    fia = open(os.path.join(files_dir, ALGORITHM), "rb").read()
+    fia = open(os.path.join(files_dir, phone_of(mcu_file).algorithm), "rb").read()
     _, off = nokia_header(fia)
     payload = bytearray(fia[off:])
     cb = read_header(mcu_file)[0xCB]
@@ -116,6 +146,41 @@ def build_algorithm(files_dir, mcu_file, rec):
     payload[0:32] = cb
     payload[32:66] = table
     return bytes(len(payload).to_bytes(2, "big") + payload), chips
+
+
+PART_TABLE = 68  # in the algorithm's payload, plain: 16 bytes a part, ended by 1111/1111
+
+
+def known_parts(fia):
+    """The flash parts an algorithm file lists, as (maker, device)."""
+    p = fia[nokia_header(fia)[1] :]
+    parts = []
+    for o in range(PART_TABLE, len(p) - 15, 16):
+        part = (int.from_bytes(p[o : o + 2], "little"), int.from_bytes(p[o + 2 : o + 4], "little"))
+        if part == (0x1111, 0x1111):
+            return parts
+        parts.append(part)
+        if len(parts) > 64:
+            break
+    raise BoxError("the algorithm file has no list of flash parts where it is expected")
+
+
+def check_chips(files_dir, mcu_file, rec, steps):
+    """Raises unless the algorithm lists every flash chip that steps would
+    erase. [HYP] It cannot erase or program others; finding out halfway
+    would leave the phone with half a firmware."""
+    name = phone_of(mcu_file).algorithm
+    with open(os.path.join(files_dir, name), "rb") as fh:
+        parts = known_parts(fh.read())
+    # A chip's select is the top byte of its address; a chip above 16 MB
+    # does not occur, and the next one starts 32 MB on.
+    chips = {cs: (int.from_bytes(i[0:2], "little"), int.from_bytes(i[2:4], "little")) for cs, i in chip_records(rec)}
+    for cs in sorted({st >> 24 for st, _ in steps}):
+        if cs not in chips:
+            raise BoxError("no flash chip answers at 0x%08X: nothing erased" % (cs << 24))
+        if chips[cs] not in parts:
+            raise BoxError("%s does not list the flash chip at 0x%08X (%04X %04X), so it probably cannot erase or write it: nothing erased"
+                           % ((name, cs << 24) + chips[cs]))
 
 
 def erase_steps(areas):
@@ -246,9 +311,10 @@ class Session:
         a = self.args
         box = self.box
         algo, chips = build_algorithm(a.files, a.mcu, rec)
-        self.log("chip table for %s: %s" % (ALGORITHM, " ".join(c[1].hex() for c in chips)))
+        name = phone_of(a.mcu).algorithm
+        self.log("chip table for %s: %s" % (name, " ".join(c[1].hex() for c in chips)))
         box.wait_status((0xC3,), 5.0)
-        self.log("sending %s (%d bytes)" % (ALGORITHM, len(algo)))
+        self.log("sending %s (%d bytes)" % (name, len(algo)))
         box.send(0x0C, algo)
         r = box._rx(2, 30.0)
         if len(r) != 2 or r[1] != 0x72:
@@ -379,7 +445,8 @@ def image_blocks(path):
     """All 0x14 flash blocks of an image file, verbatim, in file order.
     The 0x25 Bluetooth firmware block and its 0x20 chunks are skipped: they
     go to the Bluetooth module's own flash, which the main flash erase does
-    not touch (UFS also has a "BT MCM Image Found & Skipped" path)."""
+    not touch (UFS also has a "BT MCM Image Found & Skipped" path). The QD's
+    file has a 0x21 block instead, its chunks between the 0x14 blocks."""
     d = open(path, "rb").read()
     o = 5 + int.from_bytes(d[1:5], "big")
     while o < len(d):
@@ -393,6 +460,8 @@ def image_blocks(path):
             o += 10 + ln
         elif t == 0x25:
             o += 15
+        elif t == 0x21:
+            o += 6
         elif t == 0x20:
             o += 6 + int.from_bytes(d[o + 1 : o + 5], "big")
         else:
@@ -415,10 +484,6 @@ def program_packet(block, mode_byte=0x7D):
     head = bytes([0x7D, mode_byte, 0x00, 0x0A, 0x00]) + block[:10]
     mid = bytes([0x01, (n >> 16) & 0xFF, mode_byte, (n >> 8) & 0xFF, n & 0xFF, 0xC2])
     return head + mid + block[10:] + b"\x5a"
-
-
-LOADERS = ("w2_2nd.fia", ALGORITHM)  # w3_2nd.fia only for ASIC IDs other than 0082, see build_loader()
-MCU_FILE = "nem440.3c1"
 
 
 def open_box(args, log):
@@ -450,13 +515,14 @@ SEARCH_DIR = None  # --dir
 
 def search_dirs():
     """Folders searched for Nokia files when no path is given, in order:
-    --dir if given, NEM-4 next to ngflash.py, then the Phoenix folders."""
+    --dir if given, NEM-4 and RH-29 next to ngflash.py, then the Phoenix
+    folders."""
     here = os.path.dirname(os.path.abspath(__file__))
     phoenix = [os.path.join(os.path.expanduser("~"), "Downloads", "SarasSoft", "UFS", "Phoenix"),
                r"C:\Phoenix", r"C:\Program Files\Nokia\Phoenix", r"C:\Program Files (x86)\Nokia\Phoenix"]
-    dirs = ([SEARCH_DIR] if SEARCH_DIR else []) + [os.path.join(here, "NEM-4")]
+    dirs = ([SEARCH_DIR] if SEARCH_DIR else []) + [os.path.join(here, p.folder) for p in (NEM4, RH29)]
     for ph in phoenix:
-        dirs += [os.path.join(ph, "FLASH"), os.path.join(ph, "Products", "NEM-4")]
+        dirs += [os.path.join(ph, "FLASH")] + [os.path.join(ph, "Products", p.folder) for p in (NEM4, RH29)]
     seen, out = set(), []
     for d in dirs:
         k = os.path.normcase(os.path.abspath(d))
@@ -475,7 +541,7 @@ def find_file(name, what):
             p = os.path.join(d, name)
             if os.path.isfile(p):
                 return p
-    raise BoxError("%s %s not found. Looked in:\n  %s\nGive the full path, set the folder with --dir, or copy the file into NEM-4 next to ngflash.py."
+    raise BoxError("%s %s not found. Looked in:\n  %s\nGive the full path, set the folder with --dir, or copy the file into NEM-4 (a QD's: RH-29) next to ngflash.py."
                    % (what, name, "\n  ".join(search_dirs()) or "(no folders)"))
 
 
@@ -486,23 +552,31 @@ def resolve_files(args):
         if not os.path.isdir(args.dir):
             raise BoxError("--dir %s is not a folder" % args.dir)
         SEARCH_DIR = args.dir
+    phone = RH29 if getattr(args, "qd", False) else NEM4
+    if args.mcu:
+        args.mcu = find_file(args.mcu, "MCU file")
+        if phone is RH29 and phone_of(args.mcu) is not RH29:
+            raise BoxError("--qd: %s is not for the %s" % (os.path.basename(args.mcu), RH29.name))
+        phone = phone_of(args.mcu)
+    loaders = (phone.loader, phone.algorithm)
     if args.files:
-        for n in LOADERS:
+        for n in loaders:
             if not os.path.isfile(os.path.join(args.files, n)):
                 raise BoxError("%s not found in --files folder %s" % (n, args.files))
     else:
         for d in search_dirs():
-            if all(os.path.isfile(os.path.join(d, n)) for n in LOADERS):
+            if all(os.path.isfile(os.path.join(d, n)) for n in loaders):
                 args.files = d
                 break
         else:
-            here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "NEM-4")
+            here = os.path.join(os.path.dirname(os.path.abspath(__file__)), phone.folder)
             raise BoxError("Nokia's files are missing, and may not come with this tool:\n"
                            "  %s (in UFS: Phoenix\\FLASH)\n"
-                           "  %s and the PPM file (in Phoenix: Products\\NEM-4)\n"
+                           "  %s and the PPM file (in Phoenix: Products\\%s)\n"
                            "Copy them to %s, or name their folder with --dir.\nLooked in:\n  %s"
-                           % (", ".join(LOADERS), MCU_FILE, here, "\n  ".join(search_dirs()) or "(none of the usual folders exist)"))
-    args.mcu = find_file(args.mcu or MCU_FILE, "MCU file")
+                           % (", ".join(loaders), phone.mcu, phone.folder, here, "\n  ".join(search_dirs()) or "(none of the usual folders exist)"))
+    if not args.mcu:
+        args.mcu = find_file(phone.mcu, "MCU file")
     if getattr(args, "image", None):
         args.image = [find_file(p, "image file") for p in args.image]
     if getattr(args, "verbose", False):
@@ -523,7 +597,7 @@ def confirm(flag, question):
 
 
 def check_files(args, extra=()):
-    base = (os.path.join(args.files, "w2_2nd.fia"), args.mcu)
+    base = (os.path.join(args.files, phone_of(args.mcu).loader), args.mcu)
     for need in base + tuple(extra):
         if not os.path.isfile(need):
             raise BoxError("file not found: %s" % need)
@@ -956,7 +1030,7 @@ def cmd_normal(args):
 
 
 def cmd_msid(args):
-    check_files(args, (os.path.join(args.files, ALGORITHM),))
+    check_files(args, (os.path.join(args.files, phone_of(args.mcu).algorithm),))
     s = Session(args, "msid")
     try:
         s.open()
@@ -978,7 +1052,7 @@ def erase_with_bar(s, steps, label="Erasing"):
 
 def cmd_erase(args):
     images = [args.mcu] + (args.image or [])
-    check_files(args, [os.path.join(args.files, ALGORITHM)] + images)
+    check_files(args, [os.path.join(args.files, phone_of(args.mcu).algorithm)] + images)
     parse_ids(args)
     steps = erase_steps(image_areas(images))
     print("%d erase steps over %s" % (len(steps), ", ".join(os.path.basename(p) for p in images)))
@@ -990,6 +1064,7 @@ def cmd_erase(args):
     try:
         s.open()
         rec = s.probe()
+        check_chips(args.files, args.mcu, rec, steps)
         box = unlock(s, args, rec)
         t_all = time.time()
         s.step("Erasing the firmware areas ...")
@@ -1017,7 +1092,7 @@ def cmd_format(args):
     its PM holds start-up reason 105 (see USER_AREA); otherwise the phone
     stops at a white screen until a formatted C: is written (ngdump.py
     areaimage). Leaves the firmware and the PM alone."""
-    check_files(args, (os.path.join(args.files, ALGORITHM),))
+    check_files(args, (os.path.join(args.files, phone_of(args.mcu).algorithm),))
     parse_ids(args)
     steps = erase_steps([USER_AREA])
     print("format: erases the C: drive, flash 0x%08X-0x%08X, in %d steps; all files on C: are lost" % (USER_AREA[0], USER_AREA[1], len(steps)))
@@ -1033,6 +1108,7 @@ def cmd_format(args):
     try:
         s.open()
         rec = s.probe()
+        check_chips(args.files, args.mcu, rec, steps)
         unlock(s, args, rec)
         t0 = time.time()
         s.step("Erasing C: ...")
@@ -1047,7 +1123,7 @@ def cmd_flash(args):
     """Erase the flash areas of all given images, then program their 0x14
     blocks, the way UFS does it. For dead phones (or a known good setup)."""
     images = [args.mcu] + (args.image or [])
-    check_files(args, [os.path.join(args.files, ALGORITHM)] + images)
+    check_files(args, [os.path.join(args.files, phone_of(args.mcu).algorithm)] + images)
     parse_ids(args)
     steps = [x for p in images for x in erase_steps(image_areas([p]))]
     nblocks = sum(1 for p in images for _ in image_blocks(p))
@@ -1058,6 +1134,7 @@ def cmd_flash(args):
     try:
         s.open()
         rec = s.probe()
+        check_chips(args.files, args.mcu, rec, steps)
         box = unlock(s, args, rec)
         # File by file: erase the file's C8 areas, then program its blocks.
         # MCU and PPM files both carry the first 64 KB sector (0x0-0xFFFF)
@@ -1105,7 +1182,7 @@ def cmd_flash(args):
 def cmd_finish(args):
     """Only the step UFS runs after programming (message 18, P_Data), for a
     phone that was already flashed by an ngflash version without it."""
-    check_files(args, (os.path.join(args.files, ALGORITHM),))
+    check_files(args, (os.path.join(args.files, phone_of(args.mcu).algorithm),))
     parse_ids(args)
     if not confirm(args.yes, "This sends the after-flash step (message 18) to the phone."):
         raise BoxError("nothing sent (answer y at the question)")
@@ -1150,8 +1227,9 @@ def main():
     fa.add_argument("msids", nargs="+", help="MSID, 26 hex digits")
     for pr in cmds.values():
         pr.add_argument("--dir", help="folder to look in first for all Nokia files (loaders, MCU, PPM)")
-        pr.add_argument("--files", help="folder with w2_2nd.fia and s2_amd_b.fia (found automatically if left out)")
-        pr.add_argument("--mcu", help="MCU file (default nem440.3c1, found automatically)")
+        pr.add_argument("--files", help="folder with the loader and the algorithm (w2_2nd.fia and s2_amd_b.fia; for a QD w3_2nd.fia and w3_amd.fia; found automatically if left out)")
+        pr.add_argument("--mcu", help="MCU file (default nem440.3c1, or RH2946.0C1 with --qd; found automatically). It decides which phone is expected")
+        pr.add_argument("--qd", action="store_true", help="the phone is an N-Gage QD (RH-29)")
         pr.add_argument("--backend", choices=("auto", "d2xx", "winusb", "pico"), default="auto", help="USB transport (default auto: d2xx, then WinUSB; pico: ngbox on a Raspberry Pi Pico, unverified, docs/PICO-BOX.md)")
         pr.add_argument("--port", help="serial port of the ngbox for --backend pico (default: found by its USB IDs)")
         pr.add_argument("--dll", help="D2XX DLL for --backend d2xx (default ftd2xx.dll)")
