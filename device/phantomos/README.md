@@ -1,6 +1,6 @@
 # PhantomOS
 
-Linux for the N-Gage (NEM-4), started by ngboot (device/ngboot) from the
+Linux for the N-Gage (NEM-4) and the N-Gage QD (RH-29), started by ngboot (device/ngboot) from the
 memory card, with a user interface of its own. What it is for and where it is
 going: docs/LINUX.md. It was called nglinux until the end of 2026. Its folder on the
 memory card, the download `nglinux.zip` and the addresses for updates still are, so that
@@ -91,11 +91,12 @@ The rocker moves, select or 5 opens, the right softkey goes back. C asks
 whether to delete what is chosen or open: a message, a contact, a call, a note, a file
 or folder on the memory card, or whether to end a process; elsewhere it goes back. While something is written C only deletes characters, and
 the right softkey asks before a text that is not kept is lost. In lists
-the left softkey opens too. The home screen has Contacts, Games, Apps, Files,
+the left softkey opens too. The home screen has Contacts, Symbian, Apps, Files,
 Arena, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
-again. Games lists the folders in `nglinux/games` on the memory card, one for
-each game with what the game's own card had. Some commercial games run.
+again. Symbian lists the folders in `nglinux/games` on the memory card, one for
+each game with what the game's own card had. Some commercial games run. C deletes the
+chosen one with the saves in its folder, after a question; what Saves has copied stays.
 Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
@@ -150,7 +151,7 @@ in the emulator.
 
 Files installs SIS files, those for Symbian OS 6 to 8: open one that lies anywhere on the
 card. Each gets a folder of its own in `nglinux/games`, called as the package is, and
-is in Games then; to remove it, delete that folder. All of its files go there, also
+is in Symbian then, where C deletes it. All of its files go there, also
 those for C:, where the program finds them just the same. What it writes to C: itself is
 in `nglinux/c` in the folder, as for a game. Texts, parts to choose, languages (English,
 or the first one), conditions and SIS files in it work; programs that a package wants to
@@ -216,8 +217,10 @@ and which is yours to change. `ui/term.h` is the screen, checked by
 [musl](https://musl.libc.org), and `phantomos.py --busybox DIR` fetches the sources and
 does so, for GNUBoy, too.
 
-Log shows the kernel's messages, errors in red and warnings in orange; its left
-softkey leaves only those.
+Log shows the kernel's messages, errors in red and warnings in orange. Its left
+softkey leaves only those, saves the whole log as `nglinux/log.txt` on the card, or sends
+the end of what is shown, some 5 KB, to a user in Arena. There select opens it in the same
+page, from which it can be saved, too.
 
 Date and time are Symbian's: ngboot hands them over. Settings can change them for
 Linux: digits type over what is there, the rocker goes from one to the next. The
@@ -361,7 +364,7 @@ python ../phantomos.py --app epoc.c CARD
 ```
 
 Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
-a NEM-4, choose Epoc in Apps, and see the Log page. Games starts a program
+a NEM-4, choose Epoc in Apps, and see the Log page. Symbian starts a program
 in `nglinux/games/NAME/system/apps/X/X.exe` without that, with that folder as E:. `threads.cpp` tests the kernel
 calls in `kernel.h`, `files.cpp` the file calls in `files.h`, `window.cpp` the
 window and the keys in `screen.h`, `states.cpp` prints what `phone_state()` in

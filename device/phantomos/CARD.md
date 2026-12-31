@@ -70,7 +70,7 @@ of all folders, then choose Contacts, VCF files.
 
 **SIS files** for Symbian OS 6 to 8 (Series 60, not 3rd Edition): copy one to the memory
 card and open it in Files. The program gets a folder of its own in `nglinux\games` and is
-in Games then; delete the folder to remove it. Not every program runs.
+in Symbian then; C deletes it there. Not every program runs.
 
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
@@ -91,6 +91,8 @@ its name and password, or with a new name to create it; each N-Gage can have one
 - A game has the bridge for itself. While one is open the server keeps your messages, and
   they come when it has ended.
 - Everybody there can see your name and whether you are online, and write to you.
+- System, Options, Log can send what the phone reported to somebody there, for finding a
+  fault; select opens a log that came in. It can also be saved as `nglinux/log.txt`.
 - The messages are in `nglinux/arena` on the card, the last 150. Nothing on the way is
   encrypted between bridge and server.
 
@@ -101,7 +103,7 @@ phone. It needs a bridge, a server that has `sync_tunnel` on, and an N-Gage Aren
 there. The game belongs into `nglinux/games`. Start it, save and end it once. Then
 choose Options, Sync Pocket Kingdom in Link, with the game ended, and give the
 account's name and password. After that the saves are compared each time the
-game starts from Games and when it ends; "Sync with the game" turns that off, and
+game starts from Symbian and when it ends; "Sync with the game" turns that off, and
 the right softkey skips it once. If both saves changed, Link asks which one stays. The phone's
 save that was replaced last is `nglinux/link/save-before.dat`. Tried in the emulator
 only, and not with the game itself.

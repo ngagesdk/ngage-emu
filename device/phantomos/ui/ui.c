@@ -316,7 +316,7 @@ static const char *shown_name(const char *utf)
 static int arena_look(void)
 {
     static int held;
-    int i, game = 0, seen;
+    int i, game = 0, seen, of, id;
 
     for (i = 0; i < 8; i++) {
         game |= programs[i].pid && strstr(programs[i].what, GAMES);
@@ -339,7 +339,9 @@ static int arena_look(void)
                 snprintf(news.line[1], sizeof news.line[1], "The last from %s", shown_name(arena.from));
             } else {
                 snprintf(news.line[0], sizeof news.line[0], "Message from %s", shown_name(arena.from));
-                strlcpy(news.line[1], locked ? "" : m->text, sizeof news.line[1]);
+                strlcpy(news.line[1], locked ? "" : arena_part(m->text, &of, &id) ? "A log"
+                                                                                  : m->text,
+                        sizeof news.line[1]);
             }
             news.waits = 1;
         }
@@ -2716,7 +2718,7 @@ static void sis_file_open(const char *path, const char *title)
         message(s.name, said[s.error]);
         return;
     }
-    snprintf(t, sizeof t, "Installed: %s is in Games now. Its files are in nglinux/games on the memory card; delete the folder to remove it.", s.name);
+    snprintf(t, sizeof t, "Installed: %s is in Symbian now, where C deletes it. Its files are in nglinux/games on the memory card.", s.name);
     message(s.name, t);
 }
 
@@ -3706,11 +3708,26 @@ static const char *cm_trouble(void)
 
 static int cm_same(const Mail *m, const char *who) { return !arena_compare(m->who, who); }
 
+static void log_page(const char *who, const Mail *from);
+
+/* What stands there for a message: a log is one line where its first part is, and nothing
+ * for the others. */
+static const char *cm_text(const Mail *m)
+{
+    int of, id, k = arena_part(m->text, &of, &id);
+
+    return !k ? m->text : k > 1 ? ""
+                                : "A log. Select opens it.";
+}
+
 static int cm_height(const Mail *m)
 {
-    const char *p = m->text;
+    const char *p = cm_text(m);
     int h = CM_LINE + CM_BLOCK, n;
 
+    if (!*p) {
+        return 0;
+    }
     while (*p) {
         p = text_line(p, &n);
         h += LINE;
@@ -3721,7 +3738,7 @@ static int cm_height(const Mail *m)
 static void cm_draw(const Mail *m, int y)
 {
     static const char *const states[] = { "waiting", "sending", "delivered", "kept", "not sent" };
-    const char *p = m->text, *next, *state = m->state < MAIL_NEW ? states[m->state] : "";
+    const char *p = cm_text(m), *next, *state = m->state < MAIL_NEW ? states[m->state] : "";
     int mine = m->state < MAIL_NEW, n;
 
     ng_rect(0, y, NG_W, cm_height(m) - 2, mine ? 0x620 : CM_DARK);
@@ -3749,6 +3766,34 @@ static void cm_write(const char *who)
         }
     }
     write_what = NULL;
+}
+
+/* Opens the log that came or went last, or the chosen one of several; 0 without any */
+static int cm_log(const char *who)
+{
+    static List l;
+    const Mail *log[ROWS], *m;
+    int i, at = 0, of, id, n = 0;
+    char b[NAME];
+
+    l.n = 0;
+    for (i = arena.mails - 1; i >= 0 && n < ROWS; i--) {
+        m = &arena.mail[i];
+        if (cm_same(m, who) && arena_part(m->text, &of, &id) == 1) {
+            log[n++] = m;
+            snprintf(b, sizeof b, "%s %s", m->state < MAIL_NEW ? "You" : shown_name(m->who), m->time);
+            list_add(&l, b);
+        }
+    }
+    if (n > 1) {
+        at = list_run("Logs", &l, &at, "Open", 0);
+    }
+    if (n && at >= 0) {
+        Mail first = *log[at]; /* others can come and move it meanwhile */
+
+        log_page(who, &first);
+    }
+    return n;
 }
 
 static void cm_talk(const char *name)
@@ -3785,7 +3830,7 @@ static void cm_talk(const char *name)
             if (cm_same(m, who)) {
                 int h = cm_height(m);
 
-                if (y + h > 0 && y < NG_H_PX) {
+                if (h && y + h > 0 && y < NG_H_PX) {
                     cm_draw(m, y);
                 }
                 y += h;
@@ -3810,6 +3855,8 @@ static void cm_talk(const char *name)
                 arena_forget(who);
                 arena_save();
             }
+        } else if (key != NG_LSOFT && is_ok(key) && cm_log(who)) {
+            continue;
         } else if (is_ok(key)) {
             cm_write(who);
             up = 0;
@@ -3833,14 +3880,14 @@ static const char *cm_last[ARENA_USERS];
 
 static int cm_fill(int which)
 {
-    int i, k, n = 0;
+    int i, k, n = 0, of, id;
 
     if (which == CM_TALKS) { /* the newest first */
         for (i = arena.mails - 1; i >= 0; i--) {
             for (k = 0; k < n && !cm_same(&arena.mail[i], cm_who[k]); k++) {
             }
             if (k == n) {
-                cm_last[n] = arena.mail[i].text;
+                cm_last[n] = arena_part(arena.mail[i].text, &of, &id) ? "A log" : arena.mail[i].text;
                 cm_who[n++] = arena.mail[i].who;
             }
         }
@@ -3856,6 +3903,8 @@ static int cm_fill(int which)
     }
     return n;
 }
+
+static char *cm_pick; /* the list is there to choose somebody, who gets here */
 
 static void cm_list(int which)
 {
@@ -3912,7 +3961,9 @@ static void cm_list(int which)
         } else {
             strlcpy(title, titles[which], sizeof title);
         }
-        cm_bars(title, n ? "Open" : "", "Back", cm_color());
+        cm_bars(cm_pick ? "Send to" : title, !n ? "" : cm_pick ? "Choose"
+                                                               : "Open",
+                "Back", cm_color());
         ng_show();
         key = ui_key(10000);
         if (key == KEY_UP) {
@@ -3923,6 +3974,9 @@ static void cm_list(int which)
             at = at > ROWS ? at - ROWS : 0;
         } else if (key == KEY_RIGHT) {
             at = at + ROWS < n ? at + ROWS : n - 1;
+        } else if (is_ok(key) && n && cm_pick) {
+            strlcpy(cm_pick, is, ARENA_NAME + 1);
+            return;
         } else if (is_ok(key) && n) {
             cm_talk(is);
         } else if (is_back(key)) {
@@ -4247,12 +4301,165 @@ static int log_rows(int bad_only)
     return n;
 }
 
-static void kernel_log(void)
+/* What Linux has of it now, into text */
+static void log_read(void)
 {
-    static const unsigned short color[] = { NG_TEXT, NG_ACCENT, NG_RED };
-    int n = (int)syscall(__NR_syslog, 3, text, sizeof text - 1), bad_only = 0, rows, top, i, j;
+    int n = (int)syscall(__NR_syslog, 3, text, sizeof text - 1);
 
     text[n > 0 ? n : 0] = 0;
+}
+
+/* The parts that belong to the message; a line says so if one is missing */
+static void log_join(const Mail *from)
+{
+    int of, id, of2, id2, i, k;
+    Mail first = *from;
+
+    text[0] = 0;
+    if (!arena_part(first.text, &of, &id)) {
+        return;
+    }
+    for (k = 1; k <= of; k++) {
+        for (i = 0; i < arena.mails; i++) {
+            const Mail *m = &arena.mail[i];
+
+            if (cm_same(m, first.who) && (m->state < MAIL_NEW) == (first.state < MAIL_NEW) && arena_part(m->text, &of2, &id2) == k && of2 == of && id2 == id) {
+                strlcat(text, strchr(m->text, '\n') + 1, sizeof text);
+                break;
+            }
+        }
+        if (i == arena.mails) {
+            strlcat(text, "<4>[0]A part of the log is missing here.\n", sizeof text);
+        }
+    }
+}
+
+/* A log that came in Arena, from that message on, or the one of this phone: into text */
+static void log_get(const Mail *from)
+{
+    if (from) {
+        log_join(from);
+    } else {
+        log_read();
+    }
+}
+
+/* The whole log, for a computer: nglinux/log.txt */
+static void log_save(const Mail *from)
+{
+    static Store s;
+
+    log_get(from);
+    if (!store_begin(&s)) {
+        store_text(&s, from ? "A log that came in Arena\r\n" : "PhantomOS " PHANTOMOS_VERSION ", " PHANTOMOS_DATE "\r\n");
+        store_text(&s, text);
+        if (!store_end(&s, STORE "log.txt", NULL)) {
+            message("Log", "It is in nglinux/log.txt on the memory card. Attach that file to a report on GitHub, for example.\n\nngage-link gets it without taking the card out.");
+            return;
+        }
+    }
+    message("Log", "The memory card cannot be written.");
+}
+
+/* The end of the log, or of its problems, as messages to somebody in Arena. Each has whole
+ * lines, "<6>[4] mmc0: new MMC card", for the same page to show them there. */
+static void log_send(int bad_only)
+{
+    static char part[ARENA_PARTS][ARENA_WRITE + 1];
+    char who[ARENA_NAME + 1] = "", b[ARENA_WRITE - 30], title[ARENA_NAME + 12];
+    int i, n = 0, id = (int)(ng_ms() % 9000) + 1000, room = ARENA_WRITE - 20, size = 0; /* 20: "Log 20/20 #1234\n" */
+    const char *p, *end;
+
+    if (arena.state != ARENA_ONLINE) {
+        message("Send the log", "Sign in to Arena first: the log goes to one of its users.");
+        return;
+    }
+    log_read();
+    memset(part, 0, sizeof part);
+    /* From the end, so part[0] is the last one and each line goes before the others */
+    for (end = text + strlen(text); end > text; end = p) {
+        const char *q, *time;
+        int level = 6, k;
+
+        for (p = end - 1; p > text && p[-1] != '\n'; p--) {
+        }
+        q = p;
+        if (*q == '<') {
+            level = atoi(q + 1) & 7;
+            for (; q < end && *q != '>'; q++) {
+            }
+            q++;
+        }
+        if (q >= end || level > (bad_only ? 4 : 6)) {
+            continue;
+        }
+        time = *q == '[' ? q + 1 : NULL;
+        for (; time && q < end && *q != ']'; q++) {
+        }
+        q += time != NULL;
+        for (; time && *time == ' '; time++) {
+        }
+        snprintf(b, sizeof b, "<%d>[%d]", level, time ? atoi(time) : 0);
+        k = (int)strlen(b);
+        for (; q < end && *q != '\n' && k < (int)sizeof b - 2; q++) {
+            b[k++] = *q >= ' ' && *q < 127 ? *q : ' ';
+        }
+        b[k++] = '\n';
+        if (k > size) {
+            if (n == ARENA_PARTS) {
+                break;
+            }
+            n++;
+            size = room;
+        }
+        memmove(part[n - 1] + k, part[n - 1], strlen(part[n - 1]) + 1);
+        memcpy(part[n - 1], b, (size_t)k);
+        size -= k;
+    }
+    if (!n) {
+        message("Send the log", bad_only ? "There are no problems to send." : "There is nothing yet.");
+        return;
+    }
+    cm_ground = malloc(sizeof *cm_ground);
+    if (cm_ground) {
+        cm_ground->kind = 0;
+    }
+    cm_pick = who;
+    cm_list(CM_EVERYONE);
+    cm_pick = NULL;
+    free(cm_ground);
+    cm_ground = NULL;
+    if (!who[0]) {
+        return;
+    }
+    message("Send the log", "It says what the phone and its programs did, and can have names of files and of Bluetooth devices. It goes through PhantomLink's server.");
+    snprintf(title, sizeof title, "Send to %s?", shown_name(who));
+    if (!sure(title, "No, do not send it", "Yes, send it")) {
+        return;
+    }
+    for (i = 1; i <= n; i++) {
+        snprintf(b, sizeof b, "Log %d/%d #%d\n", i, n, id);
+        memmove(part[n - i] + strlen(b), part[n - i], strlen(part[n - i]) + 1);
+        memcpy(part[n - i], b, strlen(b));
+        arena_write(who, part[n - i]);
+    }
+    if (arena_save()) {
+        not_kept();
+    }
+    message("Send the log", "It is on its way. It opens there like the log here.");
+}
+
+static void log_page(const char *who, const Mail *from)
+{
+    static const unsigned short color[] = { NG_TEXT, NG_ACCENT, NG_RED };
+    static List l;
+    char title[ARENA_NAME + 8] = "Log";
+    int bad_only = 0, rows, top, i, j;
+
+    if (from) {
+        snprintf(title, sizeof title, "Log: %s", shown_name(who));
+    }
+    log_get(from);
     rows = log_rows(0);
     top = rows; /* the newest, at the end */
     for (;;) {
@@ -4264,7 +4471,7 @@ static void kernel_log(void)
         if (top < 0) {
             top = 0;
         }
-        frame(bad_only ? "Problems" : "Log", bad_only ? "All" : "Problems", "Back");
+        frame(bad_only && !from ? "Problems" : title, "Options", "Back");
         if (!rows) {
             ng_text(&ng_small, 8, TOP + 8, NG_W, NG_DIM, bad_only ? "No problems" : "Nothing yet");
         }
@@ -4301,7 +4508,24 @@ static void kernel_log(void)
         } else if (key == KEY_DOWN || key == KEY_RIGHT) {
             top += key == KEY_DOWN ? 1 : LINES - 1;
         } else if (key == NG_LSOFT) {
-            bad_only = !bad_only;
+            l.n = i = 0;
+            list_add(&l, bad_only ? "Show everything" : "Show problems only");
+            list_add(&l, "Save on the card");
+            if (!from) {
+                list_add(&l, "Send in Arena");
+            }
+            i = list_run("Log", &l, &i, "Choose", 0);
+            if (i < 0) {
+                continue;
+            }
+            if (!i) {
+                bad_only = !bad_only;
+            } else if (i == 1) {
+                log_save(from);
+            } else {
+                log_send(bad_only);
+            }
+            log_get(from); /* other pages use the same memory */
             rows = log_rows(bad_only);
             top = rows;
         } else if (is_back(key)) {
@@ -4309,6 +4533,8 @@ static void kernel_log(void)
         }
     }
 }
+
+static void kernel_log(void) { log_page("", NULL); }
 
 /* The calculator (calc.h). The digits type, the rocker chooses what is on the
  * screen, star is the point and hash is =. */
@@ -4986,7 +5212,7 @@ static void game_start(const char *title, const char *folder)
     }
     i = 0;
     if (!l.n) {
-        message(title, "There is no game in this folder. It needs what the game's card had, with the folder \"system\".");
+        message(title, "There is no program in this folder. It needs what the game's card had, with the folder \"system\".");
         return;
     }
     if (l.n > 1 && (i = list_run(title, &l, &i, "Start", 0)) < 0) {
@@ -5039,6 +5265,23 @@ static void games_find(List *l)
     }
 }
 
+static int saves_free(const char *title);
+static char saves_folder[GAME]; /* the game's */
+
+/* Its folder, with the saves that are in it; not what Saves has copied */
+static void game_ask_delete(const char *title, const char *folder)
+{
+    char path[GAME + 40];
+
+    strlcpy(saves_folder, folder, sizeof saves_folder);
+    if (!saves_free(title) || !sure(title, "No, keep it", "Delete it and its saves")) {
+        return;
+    }
+    snprintf(path, sizeof path, GAMES "/%s", folder);
+    strlcpy(fl.from, path, sizeof fl.from);
+    files_do("Delete", files_delete, 0);
+}
+
 static void games(void)
 {
     static List l;
@@ -5049,10 +5292,14 @@ static void games(void)
 
         games_find(&l);
         if (!l.n) {
-            message("Games", "Put each game's folder into nglinux/games on the memory card, or open a SIS file in Files.");
+            message("Symbian", "Put the folder of each game or program into nglinux/games on the memory card, or open a SIS file in Files.");
             return;
         }
-        i = list_run("Games", &l, &at, "Start", 0);
+        i = list_run_clear("Symbian", &l, &at, "Start", 0);
+        if (i == -3) {
+            game_ask_delete(l.name[at], game_folder[at]);
+            continue;
+        }
         if (i < 0) {
             return;
         }
@@ -5119,8 +5366,6 @@ static void controller(void)
 
 #define SAVES      STORE "saves" /* a folder for each game, in there one for each copy */
 #define SAVES_DATE 20            /* "2026-12-30 15.04.05", the copy's name */
-
-static char saves_folder[GAME]; /* the game's */
 
 static int saves_run(void)
 {
@@ -6442,7 +6687,7 @@ static const Tile tiles[] = {
     { "Phone", phone, ng_icon_phone },
     { "Messages", messages, ng_icon_mail },
     { "Contacts", contact_list, ng_icon_users },
-    { "Games", games, ng_icon_circle_letter_n },
+    { "Symbian", games, ng_icon_circle_letter_s },
     { "Apps", apps, ng_icon_layout_grid },
     { "Files", files, ng_icon_folder },
     { "Arena", arena_app, ng_icon_users_round_collaboration },

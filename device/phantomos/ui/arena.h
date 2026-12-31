@@ -21,6 +21,7 @@
 #define ARENA_WRITE 300 /* characters of an own message: 960 bytes as UTF-8 at most */
 #define ARENA_TEXT  400
 #define ARENA_KEPT  150 /* messages */
+#define ARENA_PARTS 20  /* of a log */
 #define ARENA_IN    20480
 #define ARENA_DIR   STORE "arena/"
 
@@ -165,6 +166,28 @@ static int arena_count_online(void)
 }
 
 /* --- messages, in a file for each account --- */
+
+/* A log goes as several messages that begin with "Log 2/7 #1234" and a new line: which one
+ * this is, or 0 for any other message. The pages show them as one. */
+static int arena_part(const char *t, int *of, int *id)
+{
+    int k;
+
+    if (strncmp(t, "Log ", 4) || (k = atoi(t + 4)) < 1) {
+        return 0;
+    }
+    for (t += 4; *t >= '0' && *t <= '9'; t++) {
+    }
+    *of = *t == '/' ? atoi(t + 1) : 0;
+    for (t++; *of && *t >= '0' && *t <= '9'; t++) {
+    }
+    if (*of < k || *of > ARENA_PARTS || strncmp(t, " #", 2)) {
+        return 0;
+    }
+    *id = atoi(t + 2);
+    t = strchr(t, '\n');
+    return t ? k : 0;
+}
 
 static int arena_unread(const char *who) /* NULL: from all */
 {
@@ -631,7 +654,7 @@ static void arena_login_answer(const char *tag)
 
 static void arena_receipt(const char *state)
 {
-    int i;
+    int i, of, id;
 
     for (i = 0; i < arena.mails; i++) {
         Mail *m = &arena.mail[i];
@@ -639,9 +662,11 @@ static void arena_receipt(const char *state)
         if (m->state == MAIL_SENT && m->id == arena.id) {
             m->state = !strcmp(state, "delivered") ? MAIL_DELIVERED : !strcmp(state, "kept") ? MAIL_KEPT
                                                                                              : MAIL_FAILED;
-            arena.became = (MailState)m->state;
-            strcpy(arena.from, m->who);
-            arena.went++;
+            if (!arena_part(m->text, &of, &id) || arena_part(m->text, &of, &id) == of) { /* one notice for a log */
+                arena.became = (MailState)m->state;
+                strcpy(arena.from, m->who);
+                arena.went++;
+            }
             arena.unsaved = 1;
             arena.version++;
         }
@@ -652,6 +677,7 @@ static void arena_arrived(void)
 {
     Mail *m;
     Date d;
+    int of, id;
 
     arena.body[arena.body_n] = 0;
     if (!arena.sender[0] || !arena.body_n) {
@@ -666,9 +692,13 @@ static void arena_arrived(void)
     } else if (!arena.stamp && clock_now(&d)) {
         arena_time(m, &d);
     }
+    arena.unsaved = 1;
+    if (arena_part(m->text, &of, &id) > 1) { /* the first one is enough of a notice */
+        m->state = MAIL_READ;
+        return;
+    }
     strcpy(arena.from, m->who);
     arena.came++;
-    arena.unsaved = 1;
 }
 
 /* How many characters there are before one of these */
