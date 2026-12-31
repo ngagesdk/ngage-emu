@@ -2,6 +2,7 @@
 #include "ecp.h"
 
 #include "mmccid.h"
+#include "ecp_identity_table.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -84,19 +85,72 @@ int ng_ecp_decrypt(const u8 *nc, size_t nc_n, const u8 *wb, size_t wb_n, u8 plai
     return 1;
 }
 
-int ng_ecp_affine(const u8 plain[16], u8 token[NG_ECP_TOKEN], char *err, int errlen)
+/* SHA-1 of exactly 16 bytes: MID, six product-name bytes, nine table bytes.
+ * The padded message fits in one block. Compare all 20 digest bytes. */
+static u32 ecp_rol(u32 v, unsigned n)
+{
+    return (v << n) | (v >> (32u - n));
+}
+
+static void ecp_digest(const u8 data[16], u8 digest[20])
+{
+    u32 w[80] = { 0 };
+    u32 a = 0x67452301u, b = 0xefcdab89u, c = 0x98badcfeu,
+        d = 0x10325476u, e = 0xc3d2e1f0u;
+    int i;
+    for (i = 0; i < 4; i++) {
+        w[i] = be32(data + 4 * i);
+    }
+    w[4] = 0x80000000u;
+    w[15] = 128;
+    for (i = 16; i < 80; i++) {
+        w[i] = ecp_rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    }
+    for (i = 0; i < 80; i++) {
+        u32 f, k, t;
+        if (i < 20) {
+            f = (b & c) | (~b & d); k = 0x5a827999u;
+        } else if (i < 40) {
+            f = b ^ c ^ d; k = 0x6ed9eba1u;
+        } else if (i < 60) {
+            f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdcu;
+        } else {
+            f = b ^ c ^ d; k = 0xca62c1d6u;
+        }
+        t = ecp_rol(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = ecp_rol(b, 30); b = a; a = t;
+    }
+    w[0] = a + 0x67452301u; w[1] = b + 0xefcdab89u;
+    w[2] = c + 0x98badcfeu; w[3] = d + 0x10325476u;
+    w[4] = e + 0xc3d2e1f0u;
+    for (i = 0; i < 20; i++) {
+        digest[i] = (u8)(w[i / 4] >> (24 - 8 * (i & 3)));
+    }
+}
+
+int ng_ecp_identity(const u8 plain[16], const u8 *digest, size_t digest_n,
+                    u8 token[NG_ECP_TOKEN], int *manufacturer, char *err, int errlen)
 {
     static const u8 prefix[4] = { 0x00, 0x04, 0x00, 0x0B };
-    u8 delta = (u8)(plain[8] - plain[0]), found[NG_ECP_TOKEN];
-    int fam, a, i, hits = 0;
+    static const u8 masks[] = { 2, 0, 6 };
+    u8 delta = (u8)(plain[8] - plain[0]);
+    u8 legacy[NG_ECP_TOKEN], verified[NG_ECP_TOKEN];
+    int fam, a, i, legacy_hits = 0, verified_mid = -1, verified_families = 0;
+    if (manufacturer) {
+        *manufacturer = -1;
+    }
     for (i = 1; i < 8; i++) {
         if ((u8)(plain[i + 8] - plain[i]) != delta) {
             snprintf(err, (size_t)errlen, "the decrypted block's halves do not differ by one constant");
-            return 0;
+            return NG_ECP_NO_IDENTITY;
         }
     }
-    for (fam = 0; fam < 2; fam++) { /* f(i) = i XOR 2, f(i) = i */
-        u8 b = (u8)(plain[0] - (fam ? 0 : 2));
+    /* Do not select by order. Even after a match, check the other families
+     * for a different token/MID pair. Repeated descriptions of the same
+     * verified pair are not ambiguous. */
+    for (fam = 0; fam < 3; fam++) {
+        /* Without independent evidence XOR 6 cannot be selected. */
+        u8 mask = masks[fam], base = (u8)(plain[0] - mask);
         for (a = 1; a < 256; a += 2) {
             u8 inv = 1, t[NG_ECP_TOKEN];
             int ok = 1;
@@ -104,28 +158,77 @@ int ng_ecp_affine(const u8 plain[16], u8 token[NG_ECP_TOKEN], char *err, int err
                 inv++;
             }
             for (i = 0; i < 8; i++) {
-                u8 f = (u8)(fam ? i : i ^ 2);
-                t[i] = (u8)(inv * (u8)(plain[i] - b - f));
+                t[i] = (u8)(inv * (u8)(plain[i] - base - (i ^ mask)));
             }
             if (memcmp(t, prefix, sizeof prefix)) {
                 continue;
             }
             for (i = 0; i < 8 && ok; i++) {
-                u8 l = (u8)(a * t[i] + b + (fam ? i : i ^ 2));
+                u8 l = (u8)(a * t[i] + base + (i ^ mask));
                 ok = l == plain[i] && (u8)(l + delta) == plain[i + 8];
             }
-            if (ok) {
-                memcpy(found, t, sizeof found);
-                hits++;
+            if (!ok) {
+                continue;
+            }
+            if (fam < 2) {
+                memcpy(legacy, t, sizeof legacy);
+                legacy_hits++;
+            }
+            if (digest && digest_n == 20) {
+                u8 input[16], got[20];
+                int mid;
+                memcpy(input + 1, t + 2, 6);
+                memcpy(input + 7, ng_ecp_identity_table + 12 * (t[7] & 127), 9);
+                for (mid = 0; mid < 256; mid++) {
+                    input[0] = (u8)mid;
+                    ecp_digest(input, got);
+                    if (memcmp(got, digest, sizeof got)) {
+                        continue;
+                    }
+                    if (verified_mid >= 0 &&
+                        (verified_mid != mid || memcmp(verified, t, sizeof verified))) {
+                        snprintf(err, (size_t)errlen, "ambiguous nokia.dat identity");
+                        return NG_ECP_NO_IDENTITY;
+                    }
+                    memcpy(verified, t, sizeof verified);
+                    verified_mid = mid;
+                    verified_families |= 1 << fam;
+                }
             }
         }
     }
-    if (hits != 1) {
-        snprintf(err, (size_t)errlen, hits ? "the decrypted block fits %d tokens" : "the decrypted block fits no token",
-                 hits);
+    if (verified_mid >= 0) {
+        memcpy(token, verified, sizeof verified);
+        if (manufacturer) {
+            *manufacturer = verified_mid;
+        }
+        snprintf(err, (size_t)errlen, "VERIFIED_NOKIA_DAT: %s%s%s",
+                 verified_families & 1 ? "i XOR 2 " : "",
+                 verified_families & 2 ? "i " : "",
+                 verified_families & 4 ? "i XOR 6" : "");
+        return NG_ECP_VERIFIED_NOKIA_DAT;
+    }
+    /* Identical to the historic two-family unique-solution gate. */
+    if (legacy_hits != 1) {
+        snprintf(err, (size_t)errlen, legacy_hits ? "the decrypted block fits %d tokens" : "the decrypted block fits no token",
+                 legacy_hits);
+        return NG_ECP_NO_IDENTITY;
+    }
+    memcpy(token, legacy, sizeof legacy);
+    snprintf(err, (size_t)errlen, "UNVERIFIED_LEGACY: %s",
+             digest && digest_n == 20 ? "no nokia.dat match" : "no valid card-root nokia.dat");
+    return NG_ECP_UNVERIFIED_LEGACY;
+}
+
+/* Compatibility API for existing callers, including the desktop frontend.
+ * Without a card-root digest it preserves the previous selection rule. */
+int ng_ecp_affine(const u8 plain[16], u8 token[NG_ECP_TOKEN], char *err, int errlen)
+{
+    char diagnostic[100];
+    if (ng_ecp_identity(plain, NULL, 0, token, NULL, diagnostic, sizeof diagnostic) == NG_ECP_NO_IDENTITY) {
+        snprintf(err, (size_t)errlen, "%s", diagnostic);
         return 0;
     }
-    memcpy(token, found, sizeof found);
     return 1;
 }
 

@@ -50,12 +50,50 @@ static u8 *beside(const char *path, const char *name, int *size)
     return p;
 }
 
-static void ecp_number(const char *path)
+/* Read only the original game's card root, not the APP's directory or
+ * the host phone's card. Require exactly one case-insensitive filename
+ * match and exactly 20 bytes. A missing or malformed file is not evidence. */
+static int ecp_root_digest(const char *folder, u8 digest[20])
+{
+    static const char wanted[] = "NOKIA.DAT";
+    struct dirent entry, *found;
+    char name[sizeof wanted], file[PATH_SIZE + 60];
+    DIR *dir = opendir(folder);
+    int i, hits = 0, fd, n, rc;
+    u8 extra;
+    if (!dir) {
+        return 0;
+    }
+    while (!(rc = readdir_r(dir, &entry, &found)) && found) {
+        for (i = 0; i < (int)sizeof wanted - 1 &&
+             upper((u8)entry.d_name[i]) == (u32)wanted[i]; i++) {
+        }
+        if (i == (int)sizeof wanted - 1 && !entry.d_name[i]) {
+            memcpy(name, entry.d_name, sizeof name);
+            hits++;
+        }
+    }
+    closedir(dir);
+    if (rc || hits != 1 ||
+        snprintf(file, sizeof file, "%s/%s", folder, name) >= (int)sizeof file) {
+        return 0;
+    }
+    fd = open(file, O_RDONLY);
+    if (fd < 0) {
+        return 0;
+    }
+    n = (int)read(fd, digest, 20);
+    i = (int)read(fd, &extra, 1);
+    close(fd);
+    return n == 20 && i == 0;
+}
+
+static void ecp_number(const char *folder, const char *path)
 {
     static const char *const others[] = { "cis.dat", "cwp.dat" };
-    u8 plain[16], token[NG_ECP_TOKEN], *nc, *tables;
+    u8 plain[16], token[NG_ECP_TOKEN], digest[20], *nc, *tables;
     char text[100] = "a file is missing";
-    int i, n, m, ok;
+    int i, n, m, status = NG_ECP_NO_IDENTITY, mid = -1, has_digest;
 
     nc = beside(path, "nc.dat", &n);
     if (!nc) {
@@ -72,14 +110,28 @@ static void ecp_number(const char *path)
         }
         free(p);
     }
-    ok = tables && ng_ecp_decrypt(nc, (size_t)n, tables, (size_t)m, plain, text, sizeof text) && ng_ecp_affine(plain, token, text, sizeof text);
+    if (tables && ng_ecp_decrypt(nc, (size_t)n, tables, (size_t)m, plain, text, sizeof text)) {
+        has_digest = ecp_root_digest(folder, digest);
+        status = ng_ecp_identity(plain, has_digest ? digest : NULL, has_digest ? sizeof digest : 0,
+                                 token, &mid, text, sizeof text);
+    }
     free(nc);
     free(tables);
-    if (!ok) {
+    if (status == NG_ECP_NO_IDENTITY) {
         say("an ECP game, but %s\n", text);
         return;
     }
     card_type = 0;
+    if (status == NG_ECP_VERIFIED_NOKIA_DAT) {
+        say("ECP CID: %s (manufacturer %02X)\n", text, (unsigned)mid);
+        if (card_number[0] != (u8)mid || !ng_ecp_matches(card_number, token)) {
+            card_number[0] = (u8)mid;
+            ng_ecp_apply(card_number, token, number_is_known);
+            say("ECP CID: verified manufacturer and product identity applied\n");
+        }
+        return;
+    }
+    say("ECP CID: %s\n", text);
     if (ng_ecp_matches(card_number, token)) {
         say("an ECP game, and the card's number fits\n");
     } else {
@@ -107,7 +159,7 @@ static void read_card_number(const char *folder, const char *path)
         }
         card_type = 1;
     }
-    ecp_number(path);
+    ecp_number(folder, path);
 }
 
 static int card_driver(struct object *o, u32 number, u32 *a)
