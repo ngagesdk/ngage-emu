@@ -68,6 +68,7 @@ int main(void)
     test_fatcheck();
     test_pksave();
     test_sis();
+    test_upnames();
     test_words();
     test_notes();
     test_image();

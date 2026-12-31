@@ -18,6 +18,7 @@
 
 #include "model.h"
 #include "sync.h"
+#include "upnames.h"
 
 #define UPDATE_INDEX   "/nglinux/index.txt"
 #define UPDATE_PATCHES "/nglinux/patches.txt"
@@ -25,7 +26,6 @@
 #define UPDATE_PIECE   65536
 #define UPDATE_NEW     "/card/ngboot/update.new"
 #define UPDATE_FILES   64
-#define UPDATE_NAME    80
 #define UPDATE_TRIES   5
 
 static struct
@@ -66,50 +66,6 @@ static int update_number(const char **p, unsigned int base, unsigned int *v)
     }
     *p = s + 1;
     return 1;
-}
-
-/* Only what nglinux.zip has, wherever the index comes from */
-/* What the user has made: no update has a say in that */
-static int update_owned(const char *name)
-{
-    static const char *const own[] = { "notes/", "saves/", "games/", "arena/" };
-    const char *p = name + 8;
-    char start[8];
-    unsigned int i, k;
-
-    if (strncmp(name, "nglinux/", 8)) {
-        return 0;
-    }
-    for (i = 0; i < sizeof start - 1 && p[i]; i++) { /* the card makes no difference between them */
-        start[i] = (char)tolower((unsigned char)p[i]);
-    }
-    start[i] = 0;
-    for (k = 0; k < 4 && strncmp(start, own[k], strlen(own[k])); k++) {
-    }
-    if (k == 4 && (!strchr(p, '/') || !strncmp(start, "link/", 5))) { /* contacts, messages, settings, Bluetooth's keys, the account */
-        i = (unsigned int)strlen(p);
-        return i > 4 && p[i - 4] == '.' && (p[i - 3] | 32) == 't' && (p[i - 2] | 32) == 'x' && (p[i - 1] | 32) == 't';
-    }
-    return k < 4;
-}
-
-static int update_allowed(const char *name)
-{
-    static const char *const folders[] = { "System/", "ngboot/", "nglinux/" };
-    const char *p;
-    unsigned int i;
-
-    for (p = name; *p; p++) {
-        if (*p < ' ' || *p > '~' || *p == '\\' || *p == ':' || (*p == '.' && p[1] == '.')) {
-            return 0;
-        }
-    }
-    for (i = 0; i < 3; i++) {
-        if (!strncmp(name, folders[i], strlen(folders[i])) && !update_owned(name)) {
-            return p[-1] != '/' && strlen(name) < UPDATE_NAME - 6;
-        }
-    }
-    return 0;
 }
 
 /* One file from the server, into update.b: its length, or below 0 */
@@ -244,6 +200,9 @@ static const char *update_look(int (*step)(void))
         }
         if (!update_number(&p, 16, &crc) || !update_number(&p, 10, &size) || size > 1 << 24 || !update_allowed(p) || update.n == UPDATE_FILES) {
             return "The server's list is damaged.";
+        }
+        if (update_owned(p)) {
+            continue;
         }
         snprintf(update.file[update.n].name, UPDATE_NAME, "/card/%s", p);
         if (!strcmp(update.file[update.n].name, SYSTEM_OTHER)) {

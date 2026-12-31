@@ -48,6 +48,7 @@ void test_calc(void);
 void test_fatcheck(void);
 void test_pksave(void);
 void test_sis(void);
+void test_upnames(void);
 void test_words(void);
 void test_notes(void);
 void test_image(void);
