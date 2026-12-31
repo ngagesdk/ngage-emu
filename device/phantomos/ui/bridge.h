@@ -64,9 +64,9 @@ static void bridge_found(const u8 *d, int n)
         }
     }
     strlcat(line, "\n", sizeof line);
-    line[12] = 0;
-    old = strstr(bridge.list, line);
-    line[12] = ' ';
+    for (old = bridge.list; *old && memcmp(old, line, 13); old = strchr(old, '\n') + 1) { /* a name can look like one */
+    }
+    old = *old ? old : NULL;
     if (old) {
         if (old[13] != '\n' || line[13] == '\n') {
             return;
@@ -115,19 +115,6 @@ static int bridge_is(const u8 *address)
         put_hex(a + i * 2, &address[5 - i], 1);
     }
     return n == 12 && !memcmp(a, b, 12);
-}
-
-/* Is this device paired by the bridges' PIN only? */
-static int bridge_pairing(const u8 *address)
-{
-    int i;
-
-    for (i = 0; i < key_n; i++) {
-        if (!memcmp(keys[i].address, address, 6)) {
-            return keys[i].pin == sizeof BRIDGE_PIN - 1 && bridge_is(address);
-        }
-    }
-    return bridge_is(address); /* it was paired just now, or not at all */
 }
 
 /* Is it the bridge that wants a PIN, because this side connects to it? Its PIN is no

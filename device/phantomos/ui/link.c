@@ -58,15 +58,15 @@ static int sys_bind(int fd, const void *a, int n)
     return __sysret(my_syscall3(__NR_bind, fd, a, n));
 }
 
-static int sys_accept(int fd)
+static int sys_accept(int fd, int flags)
 {
-    return __sysret(my_syscall3(__NR_accept, fd, 0, 0));
+    return __sysret(my_syscall4(__NR_accept4, fd, 0, 0, flags));
 }
 
 /* A listening socket that takes only links of this security. */
 static int listener(int type, int protocol, const void *address, int n, int security)
 {
-    int fd = sys_socket(AF_BLUETOOTH, type, protocol);
+    int fd = sys_socket(AF_BLUETOOTH, type | O_NONBLOCK, protocol); /* who asked may be gone again */
     u8 s[2] = { (u8)security, 0 };
 
     if (fd < 0) {
@@ -121,6 +121,7 @@ static u32 off_since; /* the kernel restarts a silent module, which can fail; 0:
 #define OFF_MS 10000
 static Key keys[MAX_KEYS];
 static int key_n;
+static int keys_loaded;       /* those on the card are among them */
 static unsigned int pair_end; /* 0: not pairing */
 
 static void mgmt_send(int op, const void *data, int n)
@@ -192,12 +193,15 @@ static char *put_hex(char *p, const u8 *b, int n)
     return p;
 }
 
-/* A line of bt.txt: the address as it is sent, key type and PIN length, key. */
+/* A line of bt.txt: the address as it is sent, key type and PIN length, key. A device
+ * that was paired before the card was there keeps its new one. */
 static void keys_load(void)
 {
     static Store s;
     char line[64];
+    int i;
 
+    keys_loaded = 1;
     if (store_read(&s, KEYS)) {
         return;
     }
@@ -208,16 +212,20 @@ static void keys_load(void)
         if (strlen(line) == 50 && hex(line, k.address, 6) && hex(line + 13, t, 2) && hex(line + 18, k.value, 16)) {
             k.type = t[0];
             k.pin = t[1];
-            keys[key_n++] = k;
+            for (i = 0; i < key_n && memcmp(keys[i].address, k.address, 6); i++) {
+            }
+            if (i == key_n) {
+                keys[key_n++] = k;
+            }
         }
     }
 }
 
 static void keys_save(void)
 {
-    int fd, i;
+    int fd, i, ok = 1;
 
-    if (!store_mounted || store_writable(1)) {
+    if (!keys_loaded || store_broken || store_writable(1)) { /* the file has more than is known here */
         return;
     }
     mkdir("/card/nglinux", 0755);
@@ -231,10 +239,13 @@ static void keys_save(void)
             *p++ = ' ';
             p = put_hex(p, keys[i].value, 16);
             *p++ = '\n';
-            write(fd, line, (size_t)(p - line));
+            ok &= write(fd, line, (size_t)(p - line)) == p - line;
         }
+        ok &= !fsync(fd);
         close(fd);
-        syscall(__NR_rename, STORE "bt.tmp", KEYS);
+        if (!ok || syscall(__NR_rename, STORE "bt.tmp", KEYS)) { /* the old one is better than a part */
+            unlink(STORE "bt.tmp");
+        }
     }
     store_writable(0);
 }
@@ -257,6 +268,11 @@ static int new_pin(char *pin)
 
 #include "bridge.h"
 
+static struct
+{
+    u8 address[6], pin; /* the PIN length that this device was told; the kernel's event has 0 */
+} told;
+
 static void mgmt_event(void)
 {
     static u8 b[1024];
@@ -267,16 +283,25 @@ static void mgmt_event(void)
         return;
     }
     if (event == EV_NEW_KEY && n >= 6 + 26) {
+        if (!keys_loaded && store_open()) {
+            keys_load();
+        }
         for (i = 0; i < key_n && memcmp(keys[i].address, d + 1, 6); i++) {
         }
         if (i == MAX_KEYS) { /* the oldest goes */
             memmove(keys, keys + 1, sizeof keys - sizeof keys[0]);
             i--;
         }
+        if (i == key_n || memcmp(keys[i].address, d + 1, 6)) {
+            keys[i].pin = 0;
+        }
         memcpy(keys[i].address, d + 1, 6);
         keys[i].type = d[8];
         memcpy(keys[i].value, d + 9, 16);
-        keys[i].pin = d[25];
+        if (!memcmp(told.address, d + 1, 6) && told.pin) { /* else it only changed the key */
+            keys[i].pin = told.pin;
+        }
+        told.pin = 0;
         key_n = i == key_n ? i + 1 : key_n;
         keys_save();
         pair_end = 0;
@@ -301,6 +326,8 @@ static void mgmt_event(void)
         } else {
             mgmt_send(PIN_REPLY + 1, r, 7);
         }
+        memcpy(told.address, d, 6);
+        told.pin = r[7];
     } else if (event == EV_SETTINGS && n >= 6 + 4) {
         off_since = d[0] & 1 ? 0 : ng_ms() | 1;
     } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9 && !d[2]) {
@@ -403,6 +430,9 @@ static int uuid_known(const u8 *u, int n)
     u8 full[16] = { 0 };
     unsigned int i;
 
+    if (n != 2 && n != 4 && n != 16) { /* anybody in reach can ask, with any length */
+        return 0;
+    }
     if (n == 16) {
         memcpy(full, u, 16);
     } else {
@@ -856,6 +886,10 @@ static int do_put_end(void)
         put_stop();
         return answer(ERR_CORRUPT, 0);
     }
+    if (fsync(put_fd)) {
+        put_stop();
+        return answer(ERR_DISK_FULL, 0);
+    }
     close(put_fd);
     put_fd = -1;
     system = put_card && !strcmp(put_path, SYSTEM_NAME);
@@ -959,9 +993,11 @@ static int do_start(const char *p, char *args)
 /* A program has ended: an event, with no request before it. */
 static void child_look(void)
 {
-    int s, n;
+    int s, n, pid;
 
-    if (child <= 0 || waitpid(child, &s, WNOHANG) != child) {
+    while ((pid = waitpid(-1, &s, WNOHANG)) > 0 && pid != child) { /* one that was started before that */
+    }
+    if (pid <= 0) {
         return;
     }
     if (host >= 0) {
@@ -1079,17 +1115,39 @@ static void host_end(void)
     status("ready");
 }
 
+/* A computer connects. It is let in only if it was paired with a PIN from this screen:
+ * a bridge's is no secret. Keys of before that was noted have 0 there and stay good. 0 if
+ * it is not, and nothing changes for the one that is there. */
+static int host_welcome(int fd)
+{
+    u8 from[10]; /* struct sockaddr_rc: family, address, channel */
+    int size = sizeof from, i;
+    struct pollfd p = { mgmt, POLLIN, 0 };
+
+    while (poll(&p, 1, 0) > 0 && p.revents & POLLIN) { /* its key may have come just now */
+        mgmt_event();
+    }
+    if (my_syscall3(__NR_getpeername, fd, from, &size)) {
+        return 0;
+    }
+    for (i = 0; i < key_n && memcmp(keys[i].address, from + 2, 6); i++) {
+    }
+    return i < key_n && (!keys[i].pin || keys[i].pin >= LINK_PIN);
+}
+
 int main(void)
 {
     static const u8 l2cap[14] = { AF_BLUETOOTH, 0, 1 }; /* PSM 1, any address */
     static const u8 rfcomm[10] = { AF_BLUETOOTH, 0, 0, 0, 0, 0, 0, 0, CHANNEL };
-    int sdp_wait, rf_wait, sdp_fd = -1, tries;
+    int sdp_wait, rf_wait, sdp_fd = -1, tries, fd;
 
     /* The card takes some seconds to be found; the keys are on it. */
     for (tries = 0; tries < 20 && !store_open(); tries++) {
         sleep(1);
     }
-    keys_load();
+    if (store_mounted) {
+        keys_load();
+    }
     if (!mgmt_open()) {
         status("none");
         return 0;
@@ -1117,26 +1175,26 @@ int main(void)
             if (sdp_fd >= 0) {
                 close(sdp_fd);
             }
-            sdp_fd = sys_accept(sdp_wait);
+            sdp_fd = sys_accept(sdp_wait, O_NONBLOCK);
         }
         if (p[4].revents && !host_read()) {
             host_end();
         }
         if (p[2].revents) {
-            if (host >= 0) {
-                host_end();
-            }
-            host = sys_accept(rf_wait);
-            if (host >= 0) {
-                u8 from[10]; /* struct sockaddr_rc: family, address, channel */
-                int size = sizeof from;
-
-                if (my_syscall3(__NR_getpeername, host, from, &size) || bridge_pairing(from + 2)) {
-                    close(host); /* paired by a PIN that everybody knows */
-                    host = -1;
+            fd = sys_accept(rf_wait, 0);
+            if (fd >= 0 && !host_welcome(fd)) {
+                close(fd);
+            } else if (fd >= 0) {
+                if (host >= 0) {
+                    host_end();
                 }
+                host = fd;
+                status("connected");
             }
-            status(host >= 0 ? "connected" : "ready");
+        }
+        if (!keys_loaded && store_open()) { /* the check of a large card takes a while */
+            keys_load();
+            send_keys();
         }
         if (p[5].revents) {
             bridge_ready(p[5].revents);
