@@ -82,7 +82,7 @@ void test_term(void)
             term_size(&t, i / 5000 % 2 ? TERM_W : 29, i / 5000 % 2 ? TERM_H_ : 17);
         }
         if (t.x < 0 || t.x >= t.w || t.y < 0 || t.y >= t.h || t.top < 0 || t.bottom >= t.h || t.top >= t.bottom) {
-            CHECK(!"the cursor is outside");
+            check_eq(__FILE__, __LINE__, "the cursor is inside", 0, 1);
             break;
         }
     }

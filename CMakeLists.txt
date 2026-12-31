@@ -295,6 +295,9 @@ target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
 if(MSVC)
   # The headers of device/phantomos are for the phone, which has no strcpy_s.
   target_compile_definitions(ngcore-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+else()
+  # They are C11 there, and so is glibc's strchr().
+  set_target_properties(ngcore-tests PROPERTIES C_STANDARD 11)
 endif()
 add_test(NAME ngcore-tests COMMAND ngcore-tests)
 
