@@ -8,7 +8,8 @@
                                      newest build into DIR, the folder "nglinux" in
                                      the www_root of a PhantomLink server
 
-Only files that changed are sent, and the new system last. It takes the place of
+Only files that changed are sent, and the new system last: of that only what is
+different, if the phone has one of the last builds and can do that. It takes the place of
 the old one when it is there completely and its checksum is right, so a lost
 connection harms nothing: start again. Games, saves, settings, notes and contacts
 stay as they are.
@@ -34,10 +35,12 @@ import zlib
 
 NEWEST = "https://github.com/ngagesdk/ngage-emu/releases/download/continuous-integration/nglinux.zip"
 IMAGE = "ngboot/image.bin"
+QD = "ngboot/qd.bin"  # the system of an N-Gage QD
+PATCH = "ngboot/update.pat"
 FOLDERS = ("System/", "ngboot/", "nglinux/")  # all that nglinux.zip has
 CONTROL, FILES, PROGRAMS = 0, 1, 2
 HELLO, BYE = 1, 3
-STAT, PUT, DATA, END, MKDIR = 1, 2, 3, 4, 6
+STAT, PUT, DATA, END, MKDIR, GET = 1, 2, 3, 4, 6, 8
 START = 1
 CHUNK, WINDOW = 8192, 4
 PIECE = 65536  # the most that PhantomLink's server takes for one file
@@ -77,6 +80,14 @@ class Link:
             if number:  # the others are events, of programs that end
                 return struct.unpack("<i", data[:4])[0], data[4:]
 
+    def end_of(self, program):
+        """Waits until a program has ended."""
+        while True:
+            head = self.read(10)
+            data = self.read(struct.unpack("<I", head[6:])[0])
+            if head[2:6] == b"\2\x81\0\0" and struct.unpack("<I", data[:4])[0] == program:
+                return
+
     def ask(self, channel, what, data=b""):
         self.send(channel, what, data)
         return self.answer()
@@ -108,6 +119,37 @@ def is_there(link, name, data):
         return False
     check(error, name)
     return struct.unpack("<II", answer[:8]) == (len(data), zlib.crc32(data))
+
+
+def system_of(link):
+    """The name of this model's system; None if the phone does not say, as in Symbian."""
+    ask = text("C:\\sys\\firmware\\devicetree\\base\\compatible") + struct.pack("<II", 0, 64)
+    error, answer = link.ask(FILES, GET, ask)
+    if error or b"nokia,ngage" not in answer:
+        return None
+    return QD if b"nokia,ngage-rh29" in answer else IMAGE
+
+
+def patched(link, name, data, patches):
+    """Only what is different; True if the phone has the new system then."""
+    error, answer = link.ask(FILES, STAT, text(phone_path(name)))
+    if error or link.ask(FILES, STAT, text("C:\\bin\\patch"))[0]:
+        return False  # no system there, or one that cannot do this yet
+    patch = patches.pop((struct.unpack("<I", answer[4:8])[0], zlib.crc32(data)), None)  # it is tried once
+    if not patch:
+        return False
+    put(link, PATCH, patch)
+    print("  The phone makes the new system of it, that takes a minute or two ...")
+    error, answer = link.ask(PROGRAMS, START, text("C:\\bin\\patch") + text(""))
+    if error:
+        return False
+    link.socket.settimeout(600)
+    link.end_of(struct.unpack("<I", answer[:4])[0])
+    link.socket.settimeout(60)
+    if is_there(link, name, data):
+        return True
+    print("  That did not work: all of it, then.")
+    return False
 
 
 def folders(link, name):
@@ -164,6 +206,21 @@ def files_of(source):
             if name.endswith("BUILD-INFO.txt"):
                 print("  " + "\n  ".join(z.read(name).decode("utf-8", "replace").strip().splitlines()[:4]))
         return [(n, z.read(n)) for n in sorted(names, key=lambda n: (n == IMAGE, n))]
+
+
+def patches_of(source):
+    """{(checksum of the old system, of the new one): patch}, from beside nglinux.zip"""
+    try:
+        if source:
+            with open(os.path.join(os.path.dirname(source), "nglinux-patches.zip"), "rb") as f:
+                data = f.read()
+        else:
+            with urllib.request.urlopen(NEWEST.replace(".zip", "-patches.zip"), timeout=60) as answer:
+                data = answer.read()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return {tuple(int(x, 16) for x in n.split("-")): z.read(n) for n in z.namelist() if re.fullmatch("[0-9a-f]{1,8}-[0-9a-f]{1,8}", n)}
+    except (OSError, zipfile.BadZipFile):
+        return {}  # then all of the system is sent
 
 
 def set_up_device():
@@ -264,18 +321,23 @@ def connector(a):
     return connect
 
 
-def publish(files, folder, build):
-    """What a phone reads (ui/update.h): an index, and the files in pieces."""
+def publish(files, patches, folder, build):
+    """What a phone reads (ui/update.h): an index, a list of the patches, and all in pieces."""
     os.makedirs(folder, exist_ok=True)
-    index, now = "nglinux 1 %s\n" % build, {"index.txt"}
-    for name, data in files:
+    index, listed, now = "nglinux 1 %s\n" % build, "", {"index.txt"}
+    for name, data in files + list(patches.items()):
         crc = zlib.crc32(data)
-        index += "%x %d %s\n" % (crc, len(data), name)
+        if isinstance(name, str):
+            index += "%x %d %s\n" % (crc, len(data), name)
+        else:
+            listed += "%x %x %x %d\n" % (*name, crc, len(data))
         for i in range(0, len(data), PIECE):
             piece = "%x-%d" % (crc, i // PIECE)
             now.add(piece)
             with open(os.path.join(folder, piece), "wb") as f:
                 f.write(data[i:i + PIECE])
+    with open(os.path.join(folder, "patches.txt"), "w", newline="\n") as f:
+        f.write(listed)
     with open(os.path.join(folder, "index.new"), "w", newline="\n") as f:
         f.write(index)
     os.replace(os.path.join(folder, "index.new"), os.path.join(folder, "index.txt"))  # a phone sees all of it or nothing
@@ -285,7 +347,7 @@ def publish(files, folder, build):
     print("%d files in %s" % (len(files), folder))
 
 
-def update(connect, files, only_look):
+def update(connect, files, patches, only_look):
     """Sends what changed; the names of that. A lost connection is made again."""
     sent, checked, tries = [], set(), 0
     link = None
@@ -293,13 +355,14 @@ def update(connect, files, only_look):
         try:
             if not link:
                 link = Link(connect)
-            for name, data in files:
-                if name in checked:
+                system = system_of(link)
+            for name, data in sorted(files, key=lambda f: f[0] == system):
+                if name in checked or (system and name in (IMAGE, QD) and name != system):
                     continue
                 if not is_there(link, name, data):
                     if only_look:
                         print("  %s  %d KB" % (name, (len(data) + 1023) // 1024))
-                    else:
+                    elif name != system or not patched(link, name, data, patches):
                         put(link, name, data)
                     sent.append(name)
                 checked.add(name)
@@ -331,17 +394,18 @@ def main():
         files = files_of(a.source)
     except OSError as e:  # no such file, or no internet
         sys.exit("No update: %s" % e)
+    patches = patches_of(a.source)
     if a.publish:
-        publish(files, a.publish, "Build of " + time.strftime("%Y-%m-%d"))
+        publish(files, patches, a.publish, "Build of " + time.strftime("%Y-%m-%d"))
         return
     print("Comparing with the phone ...")
-    link, sent = update(connect, files, a.check)
+    link, sent = update(connect, files, patches, a.check)
     if a.check or not sent:
         print("Nothing has changed." if not sent else "%d of %d files differ." % (len(sent), len(files)))
         link.close()
         return
     print("Done: %d of %d files were new." % (len(sent), len(files)))
-    if IMAGE not in sent and not a.restart:
+    if not {IMAGE, QD} & set(sent) and not a.restart:
         link.close()
         return
     if not a.restart and sys.stdin.isatty():

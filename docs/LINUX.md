@@ -1198,6 +1198,35 @@ kernel's part of the address space (`VMSPLIT_1G`), so there the kernel has to
 let programs read it and answer the calls. Memory: Symbian's libraries stay in
 the flash, so a program needs its own only.
 
+### Updates that have only what is different
+
+Every build has another `image.bin`: the kernel in it is packed, and after the first
+byte that differs hardly one is the same. Unpacked, two builds are much the same but
+for addresses that moved. So a patch is for the unpacked data, as steps in the way of
+bsdiff: so much of the old system, with these changes, then these new bytes. Between
+neighbouring builds that was 4 to 40 KB, over half a day of changes 160 to 170 KB,
+instead of 1.7 MB. Patches of pieces that are the same (as rsync and zsync do it) would have needed
+95 to 257 KB for some neighbours and all of the system for others.
+
+ngboot and the kernel want the packed system, and an update is only right if its
+checksum is that of the build. So the phone has to pack as the build did, to the last
+byte. gzip cannot promise that, and `ui/pack.h` does: the build gives it to the kernel
+as `KGZIP`, and the phone uses the same source. It looks at fewer
+places than gzip -9, as that took the phone two minutes, and the kernel is 1.3 % larger
+(1684310 bytes to zlib's 1662356). [EMU] An update takes the phone 42 s now: 14 to unpack
+the old system, 28 to pack the new one. Whoever changes what it writes makes the next update a whole
+one, once.
+
+CI makes the patches, from the systems of the last ten builds (`tools/patches.py`), and
+tries each. They are in `nglinux-patches.zip`, called after the checksums of both
+systems. `update.py` asks the phone for the checksum of its system and sends the patch
+for it; a phone that updates itself finds it in the server's `patches.txt`. `/bin/patch`
+unpacks the old system into a file on the card, makes the new one and compares its
+checksum before it takes the old one's place. If anything is wrong, or there is no
+patch, all of the system comes as before.
+
+Both models' systems are in `nglinux.zip`. A phone gets only its own.
+
 ## Which kernel
 
 Use a long-term release, 6.18 or 7.3. Linux is dropping old 32-bit ARM

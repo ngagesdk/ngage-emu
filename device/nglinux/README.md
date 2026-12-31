@@ -44,9 +44,14 @@ python device/nglinux/update.py
 
 This brings a phone that has Linux already up to date without taking the card out.
 It gets the newest `nglinux.zip` from GitHub, compares each file with the one on
-the phone and sends what changed, the system (about 1.7 MB, one to two minutes)
-last. A file takes its place only when it has arrived completely, and the system
+the phone and sends what changed, the system last
+(all of it is about 1.7 MB, one to two minutes). A file takes its place only when it has arrived completely, and the system
 before it stays as `image.old`. If the connection breaks, it goes on from there.
+The system is nearly all of an update. If the phone has one of the last ten builds from
+GitHub, only what is different comes, often less than 100 KB, and the phone makes the
+new system of it and its own. Else, and once for a phone whose system is from before it
+could do this, all of it comes.
+
 At the end it offers to restart the phone. Games, saves, settings, notes and
 contacts are not touched.
 
@@ -76,7 +81,7 @@ python update.py --publish WWW_ROOT/nglinux
 ```
 
 puts the build there: the newest one from GitHub, or the `nglinux.zip` or `image.bin`
-that is named. What is there comes before GitHub's.
+that is named. An `nglinux-patches.zip` beside it goes there, too. What is there comes before GitHub's.
 
 ## The user interface
 
@@ -373,7 +378,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
 | `apps/` | programs that are part of the system, if any |

@@ -105,7 +105,7 @@ static int store_writable(int on)
 }
 
 /* 0, or -1 without the file. */
-static int store_read(Store *s, const char *path)
+__attribute__((unused)) static int store_read(Store *s, const char *path)
 {
     s->n = s->at = 0;
     s->fd = store_mounted ? open(path, O_RDONLY) : -1;
@@ -114,7 +114,7 @@ static int store_read(Store *s, const char *path)
 
 /* The next line without its end, cut to max - 1 characters; 0 after the last
  * one, which closes the file. */
-static int store_line(Store *s, char *line, int max)
+__attribute__((unused)) static int store_line(Store *s, char *line, int max)
 {
     int n = 0, any = 0;
 

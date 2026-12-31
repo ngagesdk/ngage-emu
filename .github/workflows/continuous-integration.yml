@@ -40,6 +40,9 @@ jobs:
           python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
           python3 device/nglinux/nglinux.py --qd --build dist/telephone/qd.bin
           python3 device/nglinux/nglinux.py --busybox dist/telephone/bin
+          # For the release job: it makes patches from the last builds to this one
+          clang -O2 -static -Wall -Wextra -Werror -o dist/telephone/patch device/nglinux/tools/patch.c
+          cp device/nglinux/tools/patches.py dist/telephone/
       # For the phone: with calls, messages and sound. It needs the phone's
       # firmware, so the emulator's packages have the other one.
       - name: Build for the phone
@@ -544,6 +547,14 @@ jobs:
           gh api -H 'Accept: application/vnd.github.raw' repos/ngagesdk/PhantomLink/contents/LICENSE.md > "$card/nglinux/licenses/PhantomLink.txt"
           (cd "$card" && zip -r -9 -X ../nglinux.zip System ngboot nglinux)
           unzip -l dist/nglinux.zip
+          # Phones with one of the last builds get only what is different in the
+          # system. The release that goes now has these builds.
+          mkdir dist/before
+          for f in nglinux.zip nglinux-before.zip; do
+            gh release download "$CI_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir dist/before || echo "the last release has no $f"
+          done
+          chmod +x dist/telephone/patch
+          python3 dist/telephone/patches.py dist/telephone/patch "$card/ngboot" dist/before dist
           api_status() {
             curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -579,10 +590,10 @@ jobs:
             'The source archive includes the patched AaruFormat source used for both.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
-            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage (NEM-4, not the QD) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/nglinux`.' \
+            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage (NEM-4, not the QD) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/nglinux`. `nglinux-patches.zip` is for updates: what is different from the systems of the last builds, which `nglinux-before.zip` has.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \
             dist/ngage-emu-windows-x64-source.zip dist/ngage-emu-macos-universal.zip \
-            dist/device/*.zip dist/nglinux.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz dist/source/gnuboy-*.tar.gz --repo "$GITHUB_REPOSITORY" \
+            dist/device/*.zip dist/nglinux.zip dist/nglinux-patches.zip dist/nglinux-before.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz dist/source/gnuboy-*.tar.gz --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease

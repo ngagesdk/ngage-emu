@@ -17,6 +17,7 @@
 #include "store.h"
 
 #include "link.h"
+#include "model.h"
 
 #define SOCK_STREAM    1
 #define SOCK_RAW       3
@@ -844,8 +845,6 @@ static int do_put_data(int n)
     return answer(0, 0);
 }
 
-#define OLD_SYSTEM "/card/ngboot/image.old"
-
 static int do_put_end(void)
 {
     int error = 0, system;
@@ -859,15 +858,15 @@ static int do_put_end(void)
     }
     close(put_fd);
     put_fd = -1;
-    system = put_card && !strcmp(put_path, "/card/ngboot/image.bin");
+    system = put_card && !strcmp(put_path, SYSTEM_NAME);
     if (system) { /* the one before stays, as nglinux.py keeps it */
-        syscall(__NR_rename, put_path, OLD_SYSTEM);
+        syscall(__NR_rename, put_path, SYSTEM_OLD);
     }
     if (syscall(__NR_rename, put_tmp, put_path)) {
         error = from_errno();
         unlink(put_tmp);
         if (system) {
-            syscall(__NR_rename, OLD_SYSTEM, put_path);
+            syscall(__NR_rename, SYSTEM_OLD, put_path);
         }
     }
     if (put_card) {

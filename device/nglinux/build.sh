@@ -44,6 +44,7 @@ mkdir -p "$out/root/bin" "$out/root/apps"
 prog "$here/ui/init.c" "$out/root/init"
 prog "$here/ui/ui.c" "$out/root/bin/ui"
 prog "$here/ui/link.c" "$out/root/bin/link"
+prog "$here/ui/patch.c" "$out/root/bin/patch"
 prog "$here/symbian/epoc.c" "$out/root/bin/epoc"
 for f in "$here"/apps/*.c; do [ -e "$f" ] || continue; prog "$f" "$out/root/apps/$(basename "$f" .c)"; done
 {
@@ -65,7 +66,14 @@ for f in "$here"/apps/*.c; do [ -e "$f" ] || continue; prog "$f" "$out/root/apps
 		done
 	done
 } > "$out/initramfs.list"
-mk zImage nokia/ngage-nem4.dtb nokia/ngage-rh29.dtb
+# Packed with ui/pack.h and not with gzip, so that a phone can do the same after an
+# update that has only what is different (ui/delta.h)
+clang -O2 -Wall -Wextra -o "$out/ngpatch.new" "$here/tools/patch.c"
+if ! cmp -s "$out/ngpatch.new" "$out/ngpatch"; then
+	cp "$out/ngpatch.new" "$out/ngpatch"
+	rm -f "$out/k/arch/arm/boot/compressed/piggy_data"
+fi
+mk KGZIP="$out/ngpatch" zImage nokia/ngage-nem4.dtb nokia/ngage-rh29.dtb
 cat "$out/k/arch/arm/boot/zImage" "$out/k/arch/arm/boot/dts/nokia/ngage-nem4.dtb" > "$out/image.bin"
 # The same kernel for the QD, but not with ENOS, which is the NEM-4's
 rm -f "$out/qd.bin"

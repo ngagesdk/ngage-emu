@@ -10,6 +10,7 @@
 #include "image.h"
 #include "keyboard.h"
 #include "link.h"
+#include "model.h"
 #include "ngversion.h"
 #include "notes.h"
 #include "pad.h"
@@ -2463,13 +2464,6 @@ static int is_program(const char *path)
 
 /* --- SIS files: sis.h installs them --- */
 
-static int is_qd(void)
-{
-    char b[64]; /* "nokia,ngage-rh29", 0, ... */
-
-    return read_file("/sys/firmware/devicetree/base/compatible", b, sizeof b) >= 0 && !strcmp(b, "nokia,ngage-rh29");
-}
-
 static int is_sis(const char *name)
 {
     return ends_in(name, ".sis");
@@ -3056,8 +3050,12 @@ static int update_step(void)
         shown = ng_ms();
         frame("Update Linux", "", "Back");
         ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
-        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update_text);
-        if (update.bytes) {
+        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update.making ? "Making the new system ..." : update_text);
+        if (update.making) {
+            struct stat s;
+
+            bar(116, "Written", stat(SYSTEM_FRESH, &s) ? 0 : (int)s.st_size / 1024, (update.making + 1023) / 1024, "KB");
+        } else if (update.bytes) {
             bar(116, "Received", update.done / 1024, (update.bytes + 1023) / 1024, "KB");
         }
         ng_show();
