@@ -59,6 +59,24 @@ Python 3.9 on Windows or Linux and nothing else; `update.bat` starts it with a d
 click. If a new system does not start: hold C while the phone starts, which gives
 Symbian, and rename `image.old` back.
 
+### On the phone itself
+
+System, Options, Update Linux gets the newest build without a computer that has
+anything but a PhantomLink bridge: the phone asks the server behind the bridge that
+was chosen in Apps, Link. It compares, says what is new, and asks before it changes
+anything; the rules are those of `update.py`. A game must not run meanwhile, as a
+bridge takes one connection.
+
+The server needs a folder with pages (`www_root` in its settings) and the build in
+it, which
+
+```
+python update.py --publish WWW_ROOT/nglinux
+```
+
+puts there: the newest one from GitHub, or the `nglinux.zip` or `image.bin` that is
+named. A daily job may do that. The server itself needs no change.
+
 ## The user interface
 
 The rocker moves, select or 5 opens, the right softkey goes back. C asks
@@ -307,7 +325,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `apps/` | programs that are part of the system, if any |
 

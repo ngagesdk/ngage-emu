@@ -18,6 +18,7 @@
 #include "saves.h"
 #include "sync.h"
 #include "term.h"
+#include "update.h"
 #include "vcard.h"
 #include <ctype.h>
 #include <linux/reboot.h>
@@ -2442,16 +2443,25 @@ static void kernel_log(void);
 
 static void processes(void);
 
+static void update_page(void);
+
 static void system_more(void)
 {
     static List l;
     int at = 0, i;
 
-    l.n = 0;
-    list_add(&l, "Processes");
-    list_add(&l, "Log");
-    while ((i = list_run("System", &l, &at, "Open", 0)) >= 0) {
-        if (i) {
+    for (;;) {
+        l.n = 0;
+        list_add(&l, "Processes");
+        list_add(&l, "Log");
+        list_add(&l, "Update Linux");
+        i = list_run("System", &l, &at, "Open", 0);
+        if (i < 0) {
+            return;
+        }
+        if (i == 2) {
+            update_page();
+        } else if (i) {
             kernel_log();
         } else {
             processes();
@@ -2745,8 +2755,95 @@ static int sync_step(void)
         ng_text(&ng_small, NG_W / 2 - 9, 112, 30, NG_ACCENT, &"..."[3 - dots]);
         ng_show();
     }
-    key = ui_key(20);
+    key = ui_key(0);
     return !is_back(key);
+}
+
+/* --- a new Linux from the server: update.h --- */
+
+static const char *update_text;
+
+/* As sync_step(), with how far it is */
+static int update_step(void)
+{
+    static unsigned int shown;
+    static const char *was;
+    static int before;
+
+    if (update_text != was || update.done != before || ng_ms() - shown > 1000) {
+        was = update_text;
+        before = update.done;
+        shown = ng_ms();
+        frame("Update Linux", "", "Back");
+        ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
+        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update_text);
+        if (update.bytes) {
+            bar(116, "Received", update.done / 1024, (update.bytes + 1023) / 1024, "KB");
+        }
+        ng_show();
+    }
+    return !is_back(ui_key(0));
+}
+
+static void update_page(void)
+{
+    const char *wrong;
+    int i, games = 0;
+
+    card_look();
+    if (!store_mounted) {
+        message("Update Linux", "There is no memory card.");
+        return;
+    }
+    if (access(BRIDGE_FILE, F_OK)) {
+        message("Update Linux", "Updates come through a PhantomLink bridge. Choose one in Apps, Link. With a computer: update.py, see the README.");
+        return;
+    }
+    for (i = 0; i < 8; i++) {
+        games |= programs[i].pid;
+    }
+    if (games) {
+        message("Update Linux", "End the programs that still run first.");
+        return;
+    }
+    update.b = malloc(UPDATE_PIECE + 1024);
+    if (!update.b) {
+        message("Update Linux", "There is not enough memory.");
+        return;
+    }
+    update.bytes = update.done = 0;
+    update_text = "Looking for an update ...";
+    wrong = update_look(update_step);
+    tunnel_close(); /* the bridge is free while the user thinks */
+    if (!wrong && !update.n) {
+        snprintf(text, sizeof text, "This is the newest one:\n\n%s", update.build);
+        wrong = text;
+    } else if (!wrong) {
+        snprintf(text, sizeof text, "%s\n\n%d new %s, %d KB. It takes some minutes; keep the bridge near.\n\nGames, saves, messages and settings stay as they are.",
+                 update.build, update.n, update.n == 1 ? "file" : "files", (update.bytes + 1023) / 1024);
+        message("Update Linux", text);
+        if (sure("Update now?", "No, later", "Yes, update")) {
+            update_text = "Getting the update ...";
+            wrong = sync_connect(update_step);
+            wrong = wrong ? wrong : update_run(update_step);
+            tunnel_close();
+            if (!wrong && update.system) {
+                if (sure("Restart now?", "No, later", "Yes, restart")) {
+                    reboot(LINUX_REBOOT_CMD_RESTART);
+                }
+                wrong = "The new system starts with the next restart.";
+            } else if (!wrong) {
+                wrong = "Done.";
+            }
+        } else {
+            wrong = "";
+        }
+    }
+    free(update.b);
+    update.b = NULL;
+    if (*wrong) {
+        message("Update Linux", wrong);
+    }
 }
 
 /* Which one stays: 1 the phone's, 0 the server's, -1 none was chosen. */

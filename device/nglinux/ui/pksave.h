@@ -37,9 +37,10 @@ static unsigned char *pk_put(unsigned char *p, int n, unsigned int v)
     return p;
 }
 
-static unsigned int pk_crc(const unsigned char *p, int n)
+/* before is the CRC of what comes before p */
+static unsigned int pk_crc_more(unsigned int before, const unsigned char *p, int n)
 {
-    unsigned int c = ~0u;
+    unsigned int c = ~before;
     int i;
 
     while (n--) {
@@ -50,6 +51,8 @@ static unsigned int pk_crc(const unsigned char *p, int n)
     }
     return ~c;
 }
+
+static unsigned int pk_crc(const unsigned char *p, int n) { return pk_crc_more(0, p, n); }
 
 /* The CRC says at once whether two saves are the same. */
 static unsigned int pk_mark(const unsigned char *save) { return pk_get(save + PK_SAVE - 4, 4); }

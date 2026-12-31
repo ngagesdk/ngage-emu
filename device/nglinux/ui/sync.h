@@ -159,7 +159,7 @@ static const char *sync_request(int put, PkAnswer *a, int (*step)(void))
     }
     memcpy(head + n, "\r\n", 2);
     memcpy(head + n + 2, zip, (size_t)size);
-    n = tunnel_ask(sync_out, n + 2 + size, sync_in, sizeof sync_in, step);
+    n = tunnel_ask(TUNNEL_SAVES, sync_out, n + 2 + size, sync_in, sizeof sync_in, step);
     if (n == TUNNEL_STOPPED) {
         return "";
     }

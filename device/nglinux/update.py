@@ -4,6 +4,9 @@
     python update.py                 the newest build from GitHub
     python update.py nglinux.zip     a downloaded one
     python update.py image.bin       only a system that you have built
+    python update.py --publish DIR   for phones that update themselves: puts the
+                                     newest build into DIR, the folder "nglinux" in
+                                     the www_root of a PhantomLink server
 
 Only files that changed are sent, and the new system last. It takes the place of
 the old one when it is there completely and its checksum is right, so a lost
@@ -37,6 +40,7 @@ HELLO, BYE = 1, 3
 STAT, PUT, DATA, END, MKDIR = 1, 2, 3, 4, 6
 START = 1
 CHUNK, WINDOW = 8192, 4
+PIECE = 65536  # the most that PhantomLink's server takes for one file
 NOT_FOUND = (-1, -12)
 ERRORS = {-1: "not found", -5: "not supported", -12: "not found", -14: "in use", -20: "damaged on the way", -21: "the card is read-only", -26: "the card is full"}
 
@@ -260,6 +264,27 @@ def connector(a):
     return connect
 
 
+def publish(files, folder, build):
+    """What a phone reads (ui/update.h): an index, and the files in pieces."""
+    os.makedirs(folder, exist_ok=True)
+    index, now = "nglinux 1 %s\n" % build, {"index.txt"}
+    for name, data in files:
+        crc = zlib.crc32(data)
+        index += "%x %d %s\n" % (crc, len(data), name)
+        for i in range(0, len(data), PIECE):
+            piece = "%x-%d" % (crc, i // PIECE)
+            now.add(piece)
+            with open(os.path.join(folder, piece), "wb") as f:
+                f.write(data[i:i + PIECE])
+    with open(os.path.join(folder, "index.new"), "w", newline="\n") as f:
+        f.write(index)
+    os.replace(os.path.join(folder, "index.new"), os.path.join(folder, "index.txt"))  # a phone sees all of it or nothing
+    for name in os.listdir(folder):
+        if re.fullmatch(r"[0-9a-f]{1,8}-\d+", name) and name not in now:
+            os.remove(os.path.join(folder, name))
+    print("%d files in %s" % (len(files), folder))
+
+
 def update(connect, files, only_look):
     """Sends what changed; the names of that. A lost connection is made again."""
     sent, checked, tries = [], set(), 0
@@ -297,14 +322,18 @@ def main():
     p.add_argument("--device", metavar="ADDR", help="the phone's Bluetooth address")
     p.add_argument("--emulator", action="store_true", help="ngage-emu on this computer instead of a phone")
     p.add_argument("--check", action="store_true", help="only say what would be sent")
+    p.add_argument("--publish", metavar="DIR", help="put the files where phones get them from PhantomLink's server")
     p.add_argument("--restart", action="store_true", help="restart the phone afterwards without asking")
     a = p.parse_args()
 
-    connect = connector(a)
+    connect = None if a.publish else connector(a)
     try:
         files = files_of(a.source)
     except OSError as e:  # no such file, or no internet
         sys.exit("No update: %s" % e)
+    if a.publish:
+        publish(files, a.publish, "Build of " + time.strftime("%Y-%m-%d"))
+        return
     print("Comparing with the phone ...")
     link, sent = update(connect, files, a.check)
     if a.check or not sent:

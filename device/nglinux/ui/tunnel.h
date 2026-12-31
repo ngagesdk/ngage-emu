@@ -23,6 +23,9 @@
 #define TUNNEL_AGAIN 1500  /* ms between two attempts */
 #define TUNNEL_TRIES 20000 /* no new one after that */
 
+#define TUNNEL_SAVES 9843 /* the server's port for them */
+#define TUNNEL_PAGES 80
+
 enum
 {
     TUNNEL_NO_BRIDGE = -1, /* it is not there */
@@ -38,7 +41,7 @@ static struct
     gc_link link;
     unsigned char out[4096]; /* what Bluetooth did not take yet */
     int waits;
-    unsigned short id;
+    unsigned short id, port;
     unsigned char *answer;
     int n, max, ended, cut;
 } tunnel = { .fd = -1 };
@@ -135,7 +138,7 @@ static int tunnel_send(int type, const unsigned char *d, int n)
     m.addr[0] = 10; /* 10.64.0.1: the server, as the bridge says it for all names */
     m.addr[1] = 64;
     m.addr[3] = 1;
-    m.port = 9843;
+    m.port = tunnel.port;
     m.peer_port = 49152;
     m.how = GCN_CLOSE_FIN;
     m.data = d;
@@ -189,8 +192,8 @@ static void tunnel_state(void *with, int event, int reason)
     }
 }
 
-/* Does what there is to do; below 0 when it is over. step is called before and may
- * wait for a moment; it returns 0 to stop. */
+/* Does what there is to do, and waits a moment for it; below 0 when it is over. step is
+ * called before; it returns 0 to stop. */
 static int tunnel_turn(int (*step)(void))
 {
     static unsigned char b[1024];
@@ -200,7 +203,7 @@ static int tunnel_turn(int (*step)(void))
     if (!step()) {
         return TUNNEL_STOPPED;
     }
-    if (poll(&p, 1, 0) > 0) {
+    if (poll(&p, 1, 20) > 0) {
         if (!tunnel.up) {
             if (tunnel_error() || p.revents & (POLLERR | POLLHUP)) {
                 return TUNNEL_NO_BRIDGE;
@@ -262,6 +265,8 @@ static int tunnel_open(int (*step)(void))
                 r = tunnel.fd < 0 ? TUNNEL_NO_BRIDGE : 0;
             } else if (!step()) {
                 r = TUNNEL_STOPPED;
+            } else {
+                poll(NULL, 0, 20);
             }
         } else {
             up = tunnel.up;
@@ -288,12 +293,13 @@ static int tunnel_open(int (*step)(void))
 
 /* One connection: sends all of it, and takes all until the server ends it. The length, or
  * below 0. */
-static int tunnel_ask(const unsigned char *d, int n, unsigned char *answer, int max, int (*step)(void))
+static int tunnel_ask(int port, const unsigned char *d, int n, unsigned char *answer, int max, int (*step)(void))
 {
     unsigned int start = ng_ms();
     int at = 0, r = 0, k, had = 0;
 
     tunnel.id += 0x100;
+    tunnel.port = (unsigned short)port;
     tunnel.answer = answer;
     tunnel.max = max;
     tunnel.n = tunnel.ended = tunnel.cut = 0;
