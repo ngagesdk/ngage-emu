@@ -124,7 +124,7 @@ def build_busybox(a, result):
         script = f.read().replace("\r", "")
     say("Building GNUBoy ...")
     r = subprocess.run(["bash", "-c", script, "build.sh", tree, os.path.join(work, "out-busybox", "cc"), out,
-                        os.path.join(work, "out-gnuboy"), os.path.join(result, "gnuboy")],
+                        os.path.join(work, "out-gnuboy"), os.path.abspath(os.path.join(result, "gnuboy"))],
                        env=dict(os.environ, NGLINUX_GNUBOY=os.path.join(HERE, "gnuboy")))
     if r.returncode:
         sys.exit("GNUBoy does not build; see above.")
