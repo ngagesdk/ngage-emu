@@ -323,7 +323,7 @@ readings follow. The front-end has it on the Voltages tab, the monitor as
 charge P         what is left at the start, 0-100 % (100)
 capacity MAH     100-5000 (1020, or 1070 on an N-Gage QD; the BL-5C sold with the first N-Gage has 850)
 load MA          a fixed current, 0-2000
-load auto        5 to 120 mA, by how busy the main processor is (the default)
+load auto        5 to 74 mA by how busy the main processor is and how deep it sleeps, up to 148 more for the light (the default)
 speed N          the battery lives N times as fast as the phone, 1-1000 (1)
 charger on|off   plugs the charger in or out (off)
 volts V          the charger's voltage, 0-20 (5.7, the original charger's)
@@ -339,8 +339,8 @@ ngage-emu run --battery "charge 40 charger on speed 5"
 
 The service manual gives 5 mA for an idle N-Gage, 25 with the FM radio, 80
 with MP3 playback and 350 in a call at full power, and for an N-Gage QD 90 mA idle and 250 in a call. `load auto` knows nothing
-of sound, radio or light, so set those yourself. The emulated phone does not
-go into deep sleep, so it idles at more than 5 mA. What is left is not kept
+of sound, the radio or calls, so set those yourself; its numbers are in HARDWARE.md,
+"Battery model". What is left is not kept
 when the run ends. A high `speed` can outrun the firmware, which checks the
 battery every few seconds; 5 or 10 still works for charging.
 

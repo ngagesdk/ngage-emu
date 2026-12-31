@@ -543,7 +543,11 @@ ArmStop ng_machine_run(NgMachine *m, u64 cycles)
         m->asic.run_end = until;
         stop = arm_run(&m->cpu, until > now ? until - now : 1);
         ng_asic_advance(&m->asic, m->cpu.cycles);
-        ng_battery_advance(&m->battery, &m->asic.sense, m->asic.clock32k, m->cpu.cycles, m->cpu.idle_skipped);
+        if (m->battery.on) {
+            NgPowerUse use = { m->asic.clock32k, m->asic.osc_ticks, m->cpu.cycles, m->cpu.idle_skipped,
+                               ng_asic_light(&m->asic) };
+            ng_battery_advance(&m->battery, &m->asic.sense, &use);
+        }
         ds = cdsp_follow(m);
         if (ds != ARM_STOP_NONE) {
             stop = ds;

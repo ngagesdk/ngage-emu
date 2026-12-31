@@ -127,38 +127,58 @@ void ng_battery_init(NgBattery *b, const NgModel *model)
     b->charge = 1.0;
     b->capacity_mah = model->battery_mah;
     b->load_auto = 1;
-    b->load_ma = NG_BATTERY_IDLE_MA;
+    b->load_ma = NG_BATTERY_WAIT_MA;
     b->speed = 1;
     b->charger_mv = NG_CHARGER_MV;
     b->charger_ma = NG_CHARGER_MA;
 }
 
-void ng_battery_advance(NgBattery *b, NgSense *sense, u64 ticks, u64 cycles, u64 idle)
+/* [DEV] What the light adds: 196, 174, 164 and 144 mA in all at the levels 15,
+ * 12, 10 and 8, against 48 without it. [HYP] In between and below in proportion. */
+static double light_ma(unsigned level)
 {
-    double x, sec, ma, amps, share, ohm_s, ohm_l;
-    u64 waited;
+    static const struct
+    {
+        unsigned level;
+        double ma;
+    } at[] = { { 0, 0.0 }, { 8, 96.0 }, { 10, 116.0 }, { 12, 126.0 }, { 15, 148.0 } };
+    unsigned i = 1;
+    level = level > 15u ? 15u : level;
+    while (level > at[i].level) {
+        i++;
+    }
+    return at[i - 1].ma + (at[i].ma - at[i - 1].ma) * (level - at[i - 1].level) / (at[i].level - at[i - 1].level);
+}
+
+static double load_estimate(const NgPowerUse *was, const NgPowerUse *use)
+{
+    double deep = (double)(use->deep - was->deep) / (double)(use->ticks - was->ticks);
+    double idle = (double)(use->idle - was->idle) / (double)(use->cycles - was->cycles);
+    idle = idle > 1.0 ? 1.0 : idle;
+    deep = deep > idle ? idle : deep;
+    return NG_BATTERY_DEEP_MA * deep + NG_BATTERY_WAIT_MA * (idle - deep) + NG_BATTERY_BUSY_MA * (1.0 - idle) +
+           light_ma(use->light);
+}
+
+void ng_battery_advance(NgBattery *b, NgSense *sense, const NgPowerUse *use)
+{
+    double x, sec, ma, amps, ohm_s, ohm_l;
     if (!b->on) {
         return;
     }
-    if (ticks < b->ticks || cycles < b->cycles || idle < b->idle) { /* the phone has started again */
-        b->ticks = ticks;
-        b->cycles = cycles;
-        b->idle = idle;
+    if (use->ticks < b->seen.ticks || use->cycles < b->seen.cycles || use->idle < b->seen.idle ||
+        use->deep < b->seen.deep) { /* the phone has started again */
+        b->seen = *use;
     }
     /* the switch's pulses are seen as they come */
-    if (ticks - b->ticks < STEP_TICKS && sense->charge_switch == b->closed) {
+    if (use->ticks - b->seen.ticks < STEP_TICKS && sense->charge_switch == b->closed) {
         return;
     }
-    sec = (double)(ticks - b->ticks) / TICK_HZ * b->speed;
-    waited = idle - b->idle;
-    if (b->load_auto && cycles > b->cycles) {
-        share = 1.0 - (double)waited / (double)(cycles - b->cycles);
-        share = share < 0.0 ? 0.0 : share;
-        b->load_ma = NG_BATTERY_IDLE_MA + share * (NG_BATTERY_BUSY_MA - NG_BATTERY_IDLE_MA);
+    sec = (double)(use->ticks - b->seen.ticks) / TICK_HZ * b->speed;
+    if (b->load_auto && use->cycles > b->seen.cycles && use->ticks > b->seen.ticks) {
+        b->load_ma = load_estimate(&b->seen, use);
     }
-    b->ticks = ticks;
-    b->cycles = cycles;
-    b->idle = idle;
+    b->seen = *use;
     ma = b->load_ma - b->charging_ma;
     amps = ma / 1000.0;
     b->charge -= ma * sec / 3600.0 / b->capacity_mah;

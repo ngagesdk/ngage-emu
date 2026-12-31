@@ -131,6 +131,11 @@ typedef struct NgAsic
     u32 clock;                      /* 0x120014 sets, 0x120018 clears bits */
     u32 clk_ctrl;                   /* 0x120004 */
     u32 clk_ack;                    /* 0x120020, see asic.c */
+    u32 clk_want;                   /* what 0x120004 asked for and 0x120008 did not give up */
+    int osc_off;                    /* deep sleep: the 26 MHz oscillator stands still */
+    int dpll_slept;                 /* the CPU's DPLL has to lock again after it */
+    u64 osc_ticks;                  /* of clock32k that took */
+    u32 osc_stops, osc_misuses;     /* how often, and how often while something needed it */
     char dbg_line[NG_DBGPORT_LINE]; /* debug-port message being built */
     int dbg_len;
     u32 trace_writes;         /* writes to the trace port */
@@ -312,6 +317,8 @@ int ng_asic_genio(const NgAsic *a, int pin); /* 0 to 31 */
 int ng_asic_gpio(const NgAsic *a, int bit);  /* bit of the register, 0 to 31 */
 int ng_asic_key_row(const NgAsic *a, int n);
 int ng_asic_key_column(const NgAsic *a, int n);
+/* The level of the light behind display and keys, 0 (off) to 15. */
+unsigned ng_asic_light(const NgAsic *a);
 /* Does the current sensor ask for the processor? */
 int ng_asic_zocus_asks(const NgAsic *a);
 

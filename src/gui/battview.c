@@ -37,7 +37,7 @@ static void battery_now(const GuiApp *a, NgBattery *b)
     b->charge = a->opt.battery_charge / 100.0;
     b->capacity_mah = a->opt.battery_mah ? a->opt.battery_mah : gui_client_model(&a->client)->battery_mah;
     b->load_auto = a->opt.battery_load < 0;
-    b->load_ma = b->load_auto ? NG_BATTERY_IDLE_MA : a->opt.battery_load;
+    b->load_ma = b->load_auto ? NG_BATTERY_WAIT_MA : a->opt.battery_load;
     b->speed = a->opt.battery_speed;
     b->charger = a->opt.charger;
     b->charger_mv = a->opt.charger_mv;

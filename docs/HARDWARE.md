@@ -1636,14 +1636,31 @@ The loop runs once without sleeping, which fetches its code into the I-cache.
 
 [ROM] Before that, ENOS asks how long it may sleep (flash 0xADD90 and
 0xADE98): 0x0C150040 / 8 - 0x0C150038 / 8, times 25/32, in frame counter
-ticks, or 0 while group 2 bit 8 (the frame counter's compare) is pending;
+ticks, with 0 in place of +150038 while group 2 bit 8 is pending;
 with a difference of 7 or less it does not sleep. Nothing in the firmware
 writes the two registers. They count TDMA frames [DEV: NEM-4, V4.03's ENOS
 beside Linux]: +150038 / 8 goes up by 10 in 46 ms, and +150040 / 8 stood at 512,
 so that more than 31 frames (0.14 s) were left in 94 % of 1200 looks and more
 than 255 (1.2 s) in half of them. [HYP] It is the DSP's next time to listen for
-calls. The emulator reads 0, so its phone gets as far as this check, idles
-without deep sleep, and the clock status bits never have to clear.
+calls. The emulator has +150040 at 512 frames and +150038 running up to it,
+again and again, 2.36 s a round [HYP].
+
+[ROM] Two bits of interrupt group 2 belong to this. Bit 7 comes when the frame
+counter (+150116) reaches the compare value (+150118): its handler (0x514AE1F4)
+runs the timers that are due and sets +150118 for the next. Bit 8 comes when the
+radio's time reaches +150040: its handler (0x514AE270) sees to the timers that
+may wait. There is no interrupt for each frame.
+
+**The emulator** follows these steps. A clock given up by +120008 stops running
+once nothing else holds it, +120020 says so, and with 0x22100000 cleared in
+the clock control register the oscillator stops with the processor: timers 0 to 4
+stand still, timer 5 and the frame counter go on, and an interrupt starts it all
+again, the processor at 26 MHz until the DPLL has locked. A warning tells when
+DMA, the SIM or a serial line is at work then, and when something uses the SDRAM.
+Nokia's software sleeps this way in the emulator now, several times a second at rest
+[EMU]. For that the emulated SIM had to allow its clock to be stopped (file
+characteristics, bit 0 of byte 14): with a card that forbids it ENOS keeps the
+clock and never sleeps deeply [ROM].
 
 [ROM] Who may forbid it. ENOS's idle function (0x514AF3FC) gets the time it may
 sleep, in 1/64 s, at most 5048, and returns how long it was. It asks two questions:
@@ -1664,9 +1681,9 @@ count 1 all the time, so that one user stood in the way. It was the audio server
 0x8000AF41 has a bit for each reason to keep the sound's path open (0x51658FF4 takes and
 gives the count), and read 5, as while a sound plays [EMU]. [OPEN] What kept it open
 there; in the emulator it is 0 again a second after a sound. Later, with nothing playing,
-the second count was 0 on the same phone, so at rest nobody forbids it. There 0x800092F4, a
-flag of the task at 0x5151370C, holds the count at 1 instead, in Symbian as well;
-on the phone that flag was 0.
+the second count was 0 on the same phone, so at rest nobody forbids it. In the emulator 0x800092F4, a
+flag of the SIM's task at 0x5151370C, held the count at 1 instead as long as the
+card's clock could not be stopped; on the phone that flag was 0.
 
 The set-up also says how the TLBs pick a victim: it writes victim 61 to the
 I-TLB lockdown register and 56 to the D-TLB's (leaving the base), then takes
@@ -1773,10 +1790,18 @@ reaches 4.2 V, so x is 1.095 times the charge here [HYP].
 A check that does not use the label's energy: emptied at 0.2 C (204 mA) to
 3.0 V, the model gives 1004 mAh and 3.82 Wh. The label says 3.8 Wh.
 
-`load auto` is 5 mA plus 115 times the share of the time in which the
-processor does not wait [HYP]. ngbench's 120 mA may include the light; the
-radio, the light and sound are not told apart. The emulated phone does not
-sleep deeply, so it is at about 17 mA when it idles.
+`load auto` adds up what the phone does:
+
+| Part | Current | From |
+|---|---|---|
+| the processor works | 74 mA | [DEV] NEM-4 under PhantomOS, light off |
+| it waits, or is in light sleep | 44 mA | [DEV] medians of 42 to 48 mA; light sleep makes no difference that can be seen |
+| deep sleep | 5 mA | [DOC] the service manual's idle phone; [HYP] that this is deep sleep alone |
+| the light at level 15, 12, 10, 8 | 148, 126, 116, 96 mA more | [DEV] the table above; [HYP] in between and below in proportion |
+
+The first three count for the share of the time spent so. Deep sleep has not
+been measured on its own. Radio, sound, card and Bluetooth are not told apart: what
+they took at rest is in the 44 mA, a call takes more than the model says.
 
 The phone reads the result as raw = (mV - 2562) / 2.6278 on UEM channel 12
 and, from the current sensor, 0x95 = 0x8F x (mA / 2200 + 0.5), ENOS's own
@@ -2617,7 +2642,7 @@ and without an access the emulator does not know.
   firmware they share does not show it.
 - The BL-6C's voltage curve and resistance: the model gives it the BL-5C's
   resistance, and the same other cell's curve.
-- What the phone draws: `load auto` goes by the NEM-4's 5 and 120 mA.
+- What the phone draws: `load auto` goes by the NEM-4's currents.
 - The flash chips' device ID words: `flashid_qd` got the maker of D311 only.
 - Why 156 MHz does not hold, and the limit between 149.5 and 156.
 - What the camera interface's registers at 0x0C121000 read on a phone. The

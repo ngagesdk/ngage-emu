@@ -41,10 +41,11 @@
  *                            and waits for bit 25, then writes 10.
  *                            A running phone reads 0x3E103FF4
  *                            (bits 25-29 set)                  [DEV]
- *                            [HYP] each bit acknowledges its
- *                            request at once and stays set:
- *                            bit 27 = bits 0-1 written together,
- *                            bit 26 = bits 2-3, bit 25 = bit 5
+ *                            Bit 27 = bits 0-1, bit 26 =
+ *                            bits 2-3, bit 28 the oscillator:
+ *                            clear once given up (+120008), see
+ *                            "Deep sleep" in HARDWARE.md.
+ *                            [HYP] bit 25 = bit 5, at once
  *     +120034, +120038       written 8 then 3, and 0C         [ROM]
  *     +120014, +120018       clock control: 1s written to +14  [ROM]
  *                            set bits, 1s written to +18 clear
@@ -97,14 +98,13 @@
  *              value plus a period; the phone read 0x9076 while +116 rose
  *              from 0x8EFE to 0x8F50, so it is a compare value for +116,
  *              the time of the next sleep-clock event [DEV][HYP]. ENOS's
- *              Os_upp.c binds interrupt 17, then acknowledges and enables
- *              bit 8 of interrupt group 2 (flash 0xADD30); its handler
- *              (0xAE270) reads +118 - +116 and acknowledges bit 8. So
- *              [HYP] +116 reaching +118 sets group 2 bit 8, and group 2
- *              is wired to INTC source 17. Group 2 bit 7 is enabled at
- *              the same time; its handler (0xAE1F4) runs ENOS's timers and
- *              reprograms +118, so [HYP] it is raised each time +116
- *              counts: the per-frame tick (about 205 Hz).
+ *              handler of group 2 bit 7 (0xAE1F4) runs the timers that are
+ *              due and sets +118 for the next one, so [HYP] +116 reaching
+ *              +118 raises that bit. Bit 8 has nothing to do with this
+ *              counter: when it comes and +118 is not 2 to 5 counts ago, ENOS
+ *              (0xAE270) asks for a timer 2 counts on. If +118 raised it, that
+ *              would come over and over, and a phone's +118 could not stay
+ *              ahead by some 300 as above. See radio_eighths() for it.
  *     +150002/+150004        set / clear of one latch: a phone read 0042,
  *             (16 bit)       and after 0300 written to +150002 0342
  *                            [DEV]. Bits 3-6 hold ENOS's "system type"
@@ -425,8 +425,8 @@ static const u32 grp_enable[NG_IRQ_GROUPS] = {
 #define CLKMODE_DSP_RUN    0x0001u /* [ROM] Hw_mdi.c writes it once the mailboxes are clear, then waits 200 ms */
 #define CLKMODE_STAYS      0x0002u /* [DEV] this bit does not clear */
 #define FBUS               0x150500u
-#define FRAME_CMP_BIT      0x0100u /* group 2, see the frame counter */
-#define FRAME_TICK_BIT     0x0080u
+#define FRAME_CMP_BIT      0x0080u /* group 2, see the frame counter */
+#define RADIO_BIT          0x0100u /* group 2, see radio_eighths() */
 #define FBUS_STATUS_IDLE   0x01C0u /* [HYP] see the FBUS notes above */
 #define FBUS_EVENTS        0x14u   /* event register, see the FBUS notes */
 #define FBUS_TX_DONE       0x0004u
@@ -1235,6 +1235,13 @@ static void charge_write(NgAsic *a, u32 reg, u32 was)
 
 static void update_lines(NgAsic *a);
 
+/* [DEV] Bits 6 and 7 of UEM 0x10 are 3 with the light on and 1 with it off, and
+ * the low four of 0x0F dim it. */
+unsigned ng_asic_light(const NgAsic *a)
+{
+    return a->sbus_regs[UEM_REG(0x10)] & 0x80u ? a->sbus_regs[UEM_REG(0x0F)] & 0xFu : 0u;
+}
+
 int ng_asic_zocus_asks(const NgAsic *a)
 {
     return (a->sbus_regs[ZOCUS_INT] & ~a->sbus_regs[ZOCUS_MASK] & ZOCUS_INT_DONE) && !a->sbus_fault[ZOCUS_INT >> 5];
@@ -1473,7 +1480,7 @@ static const PlainReg plain_regs[] = {
     { 0x14F012, 2, "[ROM] kernel, called from 514A5718: configuration (write, or read-modify-write)" },
     { 0x14F018, 2, "[ROM] kernel, called from 514A5728: configuration (write, or read-modify-write)" },
     { 0x14F00E, 2, "[ROM] flash driver 0x5167FA8C clears bits 12-13 (read-modify-write, IRQs off); a phone reads 0 [DEV]" },
-    { 0x150038, 2, "[ROM] only read, by ENOS's check before deep sleep (flash 0xADD90, 0xADE98), with +150040: (+40 / 8) - (+38 / 8), 25/32 of a frame counter tick each, is a time left, 0 while group 2 bit 8 (the frame counter's compare) is pending; with 7 or less the phone does not sleep. [HYP] the position and the next event of a counter the DSP or the radio runs; [OPEN] what a phone reads. 0 here, so the phone idles without deep sleep" },
+    { 0x150038, 2, "[ROM] only read, by ENOS's check before deep sleep (flash 0xADD90, 0xADE98), with +150040: (+40 / 8) - (+38 / 8), 25/32 of a frame counter tick each, is a time left, 0 while group 2 bit 8 is pending; with 7 or less the phone does not sleep. They count, see radio_eighths()" },
     { 0x150040, 2, "[ROM] see +150038" },
     { 0x15004A, 2, "[ROM] FBUS code (flash 0x1BDEEA) reads it; 0x1BB6A0 writes 0x10" },
     { 0x15004C, 2, "[ROM] FBUS code (flash 0x1BB5CC) writes 0x10" },
@@ -1716,18 +1723,100 @@ void ng_asic_boot_state(NgAsic *a)
     a->uem_wd_step = UEM_WATCHDOG_KEYS;
 }
 
+/* The radio's time in eighths of a TDMA frame, 60/13 ms each. [DEV] +150038 / 8
+ * goes up by 10 in 46 ms and +150040 / 8 stood at 512 on a phone; [HYP] there it
+ * starts again and raises bit 8 of interrupt group 2: ENOS takes +150040 for the
+ * position while that is pending (flash 0xADDBC), and runs at it the timers that
+ * can wait for the radio (0xAE270). */
+#define RADIO_ROUND 4096u
+static u64 radio_round(u64 clock32k) { return clock32k * 325u / 6144u / RADIO_ROUND; }
+static u16 radio_eighths(const NgAsic *a) { return (u16)(a->clock32k * 325u / 6144u % RADIO_ROUND); }
+
+/* What stands behind the clocks, +120004 asking for them and +120008 giving
+ * them up [ROM: ENOS's deep sleep, docs/HARDWARE.md]: the CPU's DPLL needs
+ * bits 0 and 1 (bit 27 of the state), what it runs on bits 2 and 3 (bit 26).
+ * Once that is given up, stopping the processor's clock stops the 26 MHz
+ * oscillator as well (bit 28), and with it all timers but the slow one, until
+ * an interrupt comes. [HYP] Bit 7 holds the DPLL back after that. How long the
+ * oscillator takes to start is [OPEN]; here it is there at once. */
+#define ACK_OSC   0x10000000u
+#define ACK_DPLL  0x08000000u
+#define ACK_CLOCK 0x04000000u
+#define CLK_HOLD  0x80u
+
+static void clk_dpll_again(NgAsic *a)
+{
+    if (a->dpll_slept && !a->osc_off && !(a->clk_want & CLK_HOLD)) {
+        u32 v = a->dpll[DPLL_CPU], mult = (v >> 7) & 0x1Fu, div = ((v >> 5) & 3u) + 1u;
+        a->dpll_slept = 0;
+        a->dpll_hz = (u32)((u64)SYSCLK_HZ * mult / div);
+        a->dpll_lock_at = a->now + (u64)(div > 1u ? DPLL_LOCK_DIV_US : DPLL_LOCK_US) * (SYSCLK_HZ / 1000000u);
+    }
+}
+
+/* An interrupt starts the oscillator again, and the processor goes on with that
+ * until its DPLL has locked. What it slept still counts in cycles of the clock
+ * from before. */
+static void osc_start(NgAsic *a)
+{
+    a->osc_off = 0;
+    if ((a->dpll[DPLL_CPU] & 1u) || a->dpll_lock_at) {
+        a->dpll_slept = 1;
+        a->dpll[DPLL_CPU] &= ~1u;
+        a->dpll_lock_at = 0;
+        ng_pcm_clock_run(&a->sound, a->now, a->cpu_hz);
+        clocks_changed(a, SYSCLK_HZ);
+    }
+    a->clk_ack |= ACK_OSC;
+    if ((a->clk_want & 0xCu) == 0xCu) {
+        a->clk_ack |= ACK_CLOCK;
+    }
+    clk_dpll_again(a);
+}
+
+static void osc_stop(NgAsic *a)
+{
+    int n, busy = a->sim_next_at || a->fbus_tx_at || a->fbus_rx_at || a->uart_tx_done_at;
+    for (n = 0; n < NG_DMA_CHANNELS; n++) {
+        busy |= a->dma_done_at[n] != 0;
+    }
+    if (busy && a->osc_misuses++ < 10u) {
+        ng_log(NG_LOG_WARN, "asic: the 26 MHz clock stops while DMA or a serial line runs  (pc %08X)", a->cpu->pc);
+    }
+    a->osc_stops++;
+    a->osc_off = 1;
+    a->clk_ack &= ~ACK_OSC;
+    if (a->cpu->irq_line || a->cpu->fiq_line) {
+        osc_start(a);
+    }
+}
+
+static void clk_give_up(NgAsic *a, u32 v)
+{
+    ng_asic_advance(a, a->cpu->cycles);
+    a->clk_want &= ~v;
+    if (v & 0x3u) {
+        a->clk_ack &= ~ACK_DPLL;
+    }
+    if (v & 0xCu) {
+        a->clk_ack &= ~ACK_CLOCK;
+    }
+    clk_dpll_again(a);
+}
+
 static void clk_request(NgAsic *a, u32 v)
 {
     a->clk_ctrl = v;
+    a->clk_want |= v;
     if ((v & CLK_DSP) && !(a->clkmode & CLKMODE_DSP_RUN)) {
         a->cdsp_gate = 1;
         a->dpll[DPLL_DSP] &= ~1u;
     }
-    if ((v & 0x3) == 0x3) {
-        a->clk_ack |= 1u << 27;
+    if ((a->clk_want & 0x3u) == 0x3u) {
+        a->clk_ack |= ACK_DPLL;
     }
-    if ((v & 0xC) == 0xC) {
-        a->clk_ack |= 1u << 26;
+    if ((a->clk_want & 0xCu) == 0xCu && !a->osc_off) {
+        a->clk_ack |= ACK_CLOCK;
     }
     if (v & 0x20) {
         a->clk_ack |= 1u << 25;
@@ -1747,6 +1836,9 @@ static void update_lines(NgAsic *a)
     }
     a->cpu->irq_line = irq;
     a->cpu->fiq_line = fiq;
+    if (a->osc_off && (irq || fiq)) {
+        osc_start(a);
+    }
 }
 
 /* Reads of +14: the lowest pending source among `enable`, plus 1; 0 if
@@ -2793,6 +2885,7 @@ static void advance(NgAsic *a, u64 now)
 {
     u64 d = now > a->now ? now - a->now : 0, slow;
     int n;
+    const int stopped = a->osc_off; /* the interrupt that ends it comes in here */
     a->now = now;
     adsp_advance(a, now);
     fbus_advance(a, now);
@@ -2816,8 +2909,12 @@ static void advance(NgAsic *a, u64 now)
         a->frame_frac += d * TIMER_SLOW_HZ;
         ticks = a->frame_frac / a->cpu_hz;
         a->frame_frac %= a->cpu_hz;
+        if (radio_round(a->clock32k) != radio_round(a->clock32k + ticks)) {
+            grp_raise(a, 2, RADIO_BIT);
+        }
         a->clock32k += ticks;
         slow = ticks;
+        a->osc_ticks += stopped ? ticks : 0u;
         uem_watchdog_check(a);
         asic_watchdog_check(a);
         charge_advance(a);
@@ -2830,13 +2927,15 @@ static void advance(NgAsic *a, u64 now)
             ticks -= (u64)a->frame_count + 1;
             a->frame_count = a->frame_reload;
             a->frames++;
-            grp_raise(a, 2, (u16)(FRAME_TICK_BIT | (a->frames == a->frame_cmp ? FRAME_CMP_BIT : 0u)));
+            if (a->frames == a->frame_cmp) {
+                grp_raise(a, 2, FRAME_CMP_BIT);
+            }
         }
     }
     for (n = 0; n < NG_TIMERS; n++) {
         NgTimer *t = &a->timer[n];
         u64 ticks = slow;
-        if (!timer_runs(t)) {
+        if (!timer_runs(t) || (stopped && n != TIMER_SLOW)) {
             continue;
         }
         if (n != TIMER_SLOW) {
@@ -2896,6 +2995,9 @@ u64 ng_asic_next_event(const NgAsic *a)
         const NgTimer *t = &a->timer[n];
         u64 need, at;
         u64 left;
+        if (a->osc_off && n != TIMER_SLOW) {
+            continue;
+        }
         if (t->mode == 1 && (s32)t->counter >= 0) {
             left = t->counter + 1u;
         } else if (t->mode == 2 && (t->counter || t->reload)) {
@@ -2920,11 +3022,13 @@ u64 ng_asic_next_event(const NgAsic *a)
         }
     }
     {
-        /* The frame counter's next count (the tick, group 2 bit 7) or,
-         * with the tick disabled, its reaching the compare value. */
-        u16 left = (a->grp_en[2] & FRAME_TICK_BIT) ? 1u : (u16)(a->frame_cmp - a->frames);
-        u64 ticks, need, at;
+        /* The frame counter reaching its compare value, and the radio's time
+         * its next round. */
+        u16 left = (u16)(a->frame_cmp - a->frames);
+        u64 ticks, radio, need, at;
         ticks = (u64)a->frame_count + 1u + (u64)(u16)(left - 1u) * ((u64)a->frame_reload + 1u);
+        radio = ((radio_round(a->clock32k) + 1u) * RADIO_ROUND * 6144u + 324u) / 325u - a->clock32k;
+        ticks = radio < ticks ? radio : ticks;
         need = ticks * a->cpu_hz;
         need = need > a->frame_frac ? need - a->frame_frac : 0;
         at = a->now + (need + TIMER_SLOW_HZ - 1) / TIMER_SLOW_HZ;
@@ -3377,6 +3481,9 @@ static void clock_pair_write(NgAsic *a, u32 off, u32 v)
          * the controller lets through, whether the CPSR does or not. */
         if (v & CLOCK_CPU) {
             a->cpu->wfi = 1;
+            if (!(a->clk_ack & ACK_CLOCK)) {
+                osc_stop(a);
+            }
         }
     }
     own_clock_div(a);
@@ -3928,6 +4035,10 @@ static u32 periph_read(void *ctx, u32 off, int size)
             }
         }
     }
+    if (size == 2 && (off == 0x150038 || off == 0x150040)) {
+        ng_asic_advance(a, a->cpu->cycles);
+        return off == 0x150040 ? RADIO_ROUND : radio_eighths(a);
+    }
     if (size == 2 && off == 0x150004) {
         return a->reg_150004;
     }
@@ -4359,6 +4470,7 @@ static void periph_write(void *ctx, u32 off, u32 v, int size)
         }
         if (off == 0x120008) {
             a->clk_08 = v;
+            clk_give_up(a, v);
             if ((v & CLK_DSP) && a->cdsp_gate) {
                 a->cdsp_gate = 0;
                 dpll_write(a, DPLL_DSP, a->dpll[DPLL_DSP]);
@@ -4801,6 +4913,8 @@ void ng_asic_reset(NgAsic *a)
      * [HYP] the others, which nothing in the ROM writes, are its reset
      * value, and those five read as set before they are written */
     a->clock = 0x2A118480u;
+    a->clk_ack = ACK_OSC;
+    bus->sdram_asleep = 0;
     arm_set_clock(cpu, bus_div(a));
     /* [DEV] GPIO pin 23, an input, reads high on a running NEM-4 (no cable
      * or charger), pins 18 and 19 on an RH-29; [HYP] pulled up */

@@ -1428,6 +1428,7 @@ ArmStop arm_run(ArmCpu *c, u64 budget)
                 if (c->irq_line || c->fiq_line) {
                     c->wfi = 0;
                 } else {
+                    c->idle_skipped += end - c->cycles;
                     c->cycles = end;
                     break;
                 }

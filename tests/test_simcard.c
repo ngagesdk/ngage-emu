@@ -147,7 +147,7 @@ static void test_chv(void)
     CHECK_EQ("a PIN with a letter", ng_simcard_set_pin(&card, "246a"), -1);
     CHECK_EQ("a PIN", ng_simcard_set_pin(&card, "2468"), 0);
     apdu(status, NULL, 0);
-    CHECK_EQ("STATUS: CHV1 on", got[1 + 13], 0x30);
+    CHECK_EQ("STATUS: CHV1 on", got[1 + 13], 0x31);
     apdu(select, ef_iccid, 2);
     apdu(read9, NULL, 0);
     sw("ICCID without the PIN", 0x90, 0x00);
@@ -227,7 +227,7 @@ void test_simcard(void)
     apdu(status, NULL, 0);
     CHECK_EQ("STATUS length", got_n, 1 + 22 + 2);
     CHECK_EQ("STATUS file id", (got[1 + 4] << 8) | got[1 + 5], 0x7F20);
-    CHECK_EQ("STATUS: 3 V and 1.8 V card, CHV1 off", got[1 + 13], 0xB0);
+    CHECK_EQ("STATUS: 3 V and 1.8 V card, CHV1 off", got[1 + 13], 0xB1);
     sw("STATUS SW", 0x90, 0x00);
 
     /* IMSI: select, GET RESPONSE, READ BINARY */

@@ -281,8 +281,9 @@ static int df_response(NgSimCard *c, const NgSimFile *f, u8 *r)
     r[6] = f->type;
     r[12] = 9; /* bytes that follow */
     /* File characteristics: CHV1 disabled if b8, 1.8 V and 3 V technology
-     * (b6, b5) [SPEC: GSM 11.11 9.2.1, GSM 11.18]; clock stop not allowed. */
-    r[13] = c->chv[0].enabled ? 0x30 : 0xB0;
+     * (b6, b5) [SPEC: GSM 11.11 9.2.1, GSM 11.18]; its clock may stop at any
+     * level (b1), without which ENOS never goes into deep sleep. */
+    r[13] = c->chv[0].enabled ? 0x31 : 0xB1;
     r[14] = (u8)ndf;
     r[15] = (u8)nef;
     r[16] = 4;                /* CHVs, unblock CHVs, admin */

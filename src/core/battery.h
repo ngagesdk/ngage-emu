@@ -20,7 +20,7 @@
  *   capacity MAH   100-5000; a BL-5C has 1020, the one sold with the first
  *                  N-Gage 850, and a BL-6C 1070
  *   load MA        the current drawn, 0-2000
- *   load auto      estimated from how busy the main processor is
+ *   load auto      by what the processor does, how deep it sleeps, and the light
  *   speed N        the battery lives N times as fast as the phone, 1-1000
  *   charger on|off plugs a charger in or out
  *   volts V        the charger's voltage, 0-20
@@ -34,12 +34,25 @@
 
 #include "asic.h"
 
-#define NG_BATTERY_IDLE_MA 5   /* [DOC: NEM-4 service manual] */
-#define NG_BATTERY_BUSY_MA 120 /* [DEV] with ngbench running */
+/* What a NEM-4 draws, see "Battery model" in docs/HARDWARE.md. The processor's
+ * light sleep saves nothing against plain waiting [DEV]. */
+#define NG_BATTERY_BUSY_MA 74 /* [DEV] under PhantomOS, without the light */
+#define NG_BATTERY_WAIT_MA 44 /* [DEV] the same */
+#define NG_BATTERY_DEEP_MA 5  /* [DOC: NEM-4 service manual] idle; [HYP] all of it in deep sleep */
 #define NG_BATTERY_TEXT    160
 
 #define NG_CHARGER_MV 5700 /* the N-Gage's own, from its label */
 #define NG_CHARGER_MA 800
+
+/* What the phone has done since its start. */
+typedef struct NgPowerUse
+{
+    u64 ticks;      /* of its 32768 Hz clock */
+    u64 deep;       /* those of them without the 26 MHz clock */
+    u64 cycles;     /* of the processor */
+    u64 idle;       /* those in which it only waited, asleep or not */
+    unsigned light; /* now: the light's level, 0 off to 15 */
+} NgPowerUse;
 
 typedef struct NgBattery
 {
@@ -56,7 +69,7 @@ typedef struct NgBattery
     double charger_ma;     /* at most */
     double charging_ma;    /* what flows from it now */
     /* What the last step saw. */
-    u64 ticks, cycles, idle;
+    NgPowerUse seen;
     int closed; /* the charge switch, NgSense's charge_switch */
 } NgBattery;
 
@@ -67,9 +80,8 @@ void ng_battery_init(NgBattery *b, const NgModel *model);
 int ng_battery_set(NgBattery *b, NgSense *sense, const char *text, char *err, int errlen);
 /* Is it such a text? */
 int ng_battery_check(const char *text, char *err, int errlen);
-/* Brings the battery up to the phone's time: ticks of its 32768 Hz clock,
- * CPU cycles, and those of them the CPU only waited. */
-void ng_battery_advance(NgBattery *b, NgSense *sense, u64 ticks, u64 cycles, u64 idle);
+/* Brings the battery up to the phone's time. */
+void ng_battery_advance(NgBattery *b, NgSense *sense, const NgPowerUse *use);
 /* Is it one of the ADC channels whose readings the model sets when it is on:
  * the voltages of battery and charger, the charging current? */
 int ng_battery_channel(unsigned channel);

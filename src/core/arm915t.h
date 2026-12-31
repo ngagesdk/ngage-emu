@@ -317,7 +317,7 @@ typedef struct ArmCpu
      * full path only). Not architectural state. */
     u64 miss_fetch, miss_read, miss_write;
     ArmFault fault;
-    u64 idle_skipped;     /* cycles the idle skip counted instead of running */
+    u64 idle_skipped;     /* cycles the idle skip counted instead of running, and those of waits for interrupts */
     struct JitState *jit; /* the JIT's memory; NULL: interpreter */
 } ArmCpu;
 

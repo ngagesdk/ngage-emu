@@ -250,6 +250,82 @@ static void test_dpll_clock_transition(void)
     CHECK_EQ("timer event at the new rate", ng_asic_next_event(&a_asic) <= 13624u + 22595u * 4u, 1);
 }
 
+static u32 clocks_read(u32 off) { return ng_bus_read(&a_bus, 0x0C120000u + off, 4, NULL); }
+static void clocks_write(u32 off, u32 v) { ng_bus_write(&a_bus, 0x0C120000u + off, v, 4, NULL); }
+
+/* ENOS's deep sleep: the clocks given up one after the other, and the slow
+ * timer's interrupt after 100 ticks. */
+static void test_deep_sleep(void)
+{
+    const u32 slow = TIMER0 + 5 * 0x20;
+    u64 before;
+    u32 fast;
+    ng_bus_init(&a_bus);
+    ng_asic_init(&a_asic, &a_bus, &a_cpu);
+    a_cpu.cycles = 0;
+    a_cpu.wfi = 0;
+    ng_asic_reset(&a_asic);
+    ng_asic_boot_state(&a_asic);
+    dpll_wait();
+    CHECK_EQ("deep sleep: all clocks run", clocks_read(0x20) & 0x1C000000u, 0x1C000000u);
+    ng_bus_write(&a_bus, TIMER0 + 0x10, 0x7FFFFFFFu, 4, NULL);
+    ng_bus_write(&a_bus, TIMER0 + 0x04, 1, 4, NULL);
+    ng_bus_write(&a_bus, slow + 0x04, 1, 4, NULL);
+    ng_bus_write(&a_bus, slow + 0x10, 100, 4, NULL);
+    clocks_write(0x108, 0x20);
+    clocks_write(0x08, 1);
+    clocks_write(0x08, 2);
+    clocks_write(0x04, 0x80);
+    CHECK_EQ("deep sleep: the DPLL's clock is given up", clocks_read(0x20) & 0x1C000000u, 0x14000000u);
+    clocks_write(0x08, 4);
+    clocks_write(0x08, 0x408);
+    CHECK_EQ("deep sleep: and the one before it", clocks_read(0x20) & 0x1C000000u, 0x10000000u);
+    fast = ng_bus_read(&a_bus, TIMER0 + 0x10, 4, NULL);
+    before = a_asic.clock32k;
+    clocks_write(0x18, 0x22100000u);
+    CHECK_EQ("deep sleep: the processor waits", (u32)a_cpu.wfi, 1u);
+    CHECK_EQ("deep sleep: without the oscillator", clocks_read(0x20) & 0x1C000000u, 0u);
+    a_cpu.cycles += a_asic.cpu_hz / 32768u * 50u;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+    CHECK_EQ("deep sleep: it goes on", (u32)a_asic.osc_off, 1u);
+    CHECK_EQ("deep sleep: the fast timer stands still", a_asic.timer[0].counter, fast);
+    a_cpu.cycles = ng_asic_next_event(&a_asic);
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+    CHECK_EQ("deep sleep: the slow one ends it", (u32)a_asic.osc_off, 0u);
+    CHECK_EQ("deep sleep: after its ticks", (u32)(a_asic.clock32k - before) - 100u <= 1u, 1);
+    CHECK_EQ("deep sleep: counted", (u32)(a_asic.osc_ticks - (a_asic.clock32k - before)) + 1u <= 1u, 1);
+    clocks_write(0x04, 0x408);
+    clocks_write(0x04, 4);
+    clocks_write(0x14, 0x22100000u);
+    CHECK_EQ("deep sleep: the clock is back", clocks_read(0x20) & 0x1C000000u, 0x14000000u);
+    CHECK_EQ("deep sleep: the DPLL is held", (u32)(a_asic.dpll_lock_at != 0), 0u);
+    clocks_write(0x08, 0x80);
+    CHECK_EQ("deep sleep: at the oscillator's rate", a_asic.cpu_hz, 26000000u);
+    dpll_wait();
+    CHECK_EQ("deep sleep: and at the DPLL's", a_asic.cpu_hz, 104000000u);
+    clocks_write(0x04, 3);
+    CHECK_EQ("deep sleep: all clocks are back", clocks_read(0x20) & 0x1C000000u, 0x1C000000u);
+    CHECK_EQ("deep sleep: nothing was in the way", a_asic.osc_misuses, 0u);
+    a_cpu.wfi = 0;
+
+    /* The frame counter's compare value and the radio's time */
+    ng_bus_write(&a_bus, 0x0C150100u, 0x180u, 2, NULL);
+    ng_bus_write(&a_bus, 0x0C150118u, ng_bus_read(&a_bus, 0x0C150116u, 2, NULL) + 3u, 2, NULL);
+    a_cpu.cycles += a_asic.cpu_hz / 205u * 2u;
+    CHECK_EQ("frames: not yet", ng_bus_read(&a_bus, 0x0C150100u, 2, NULL) & 0x180u, 0u);
+    a_cpu.cycles += a_asic.cpu_hz / 205u * 2u;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+    CHECK_EQ("frames: the compare value", ng_bus_read(&a_bus, 0x0C150100u, 2, NULL) & 0x180u, 0x80u);
+    CHECK_EQ("radio: its round", ng_bus_read(&a_bus, 0x0C150040u, 2, NULL), 512u * 8u);
+    a_cpu.cycles = (u64)a_asic.cpu_hz * 235u / 100u;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+    CHECK_EQ("radio: near its end", ng_bus_read(&a_bus, 0x0C150038u, 2, NULL) > 500u * 8u, 1);
+    CHECK_EQ("radio: not over", ng_bus_read(&a_bus, 0x0C150100u, 2, NULL) & 0x100u, 0u);
+    a_cpu.cycles += a_asic.cpu_hz / 50u;
+    ng_asic_advance(&a_asic, a_cpu.cycles);
+    CHECK_EQ("radio: the next one", ng_bus_read(&a_bus, 0x0C150100u, 2, NULL) & 0x100u, 0x100u);
+}
+
 /* As ngbench measured timers 2 and 3 on a phone, with one tick a cycle. */
 static void test_timer_modes(void)
 {
@@ -997,6 +1073,7 @@ void test_asic(void)
     test_cpu_clock();
     test_slow_timer_read();
     test_timer_modes();
+    test_deep_sleep();
     test_usb_pin();
     test_uem_imei();
     test_charging();

@@ -27,13 +27,17 @@ static void start(const char *text)
     CHECK_EQ(text, set(text), 1);
 }
 
+static u64 deep;
+static unsigned sleeps, light;
+
 /* Lets it run, the processor waiting for `idle` of 100 cycles. */
 static void run(double seconds, unsigned idle)
 {
     u64 end = ticks + (u64)(seconds * SECOND);
     while (ticks < end) {
         ticks += SECOND / 4u;
-        ng_battery_advance(&b, &s, ticks, ticks * 100u, ticks * idle);
+        deep += SECOND / 4u * sleeps;
+        ng_battery_advance(&b, &s, &(NgPowerUse){ ticks, deep, ticks * 100u, ticks * idle, light });
     }
 }
 
@@ -134,22 +138,35 @@ void test_battery(void)
     run(1800.0, 0);
     CHECK_EQ("battery: recovers", near_to(b.open_mv, b.mv, 0.1), 1);
 
-    /* The estimate: 5 mA waiting, 120 mA busy. */
+    /* The estimate: 44 mA waiting, 74 mA busy, 5 in deep sleep, and the light. */
     start("charge 50 load auto");
     ticks = 0;
     run(1.0, 100);
     run(1.0, 100);
-    CHECK_EQ("battery: waits", (int)(b.load_ma + 0.5), 5);
-    b.idle = b.cycles = b.ticks = ticks = 0;
+    CHECK_EQ("battery: waits", (int)(b.load_ma + 0.5), 44);
+    light = 15;
+    run(1.0, 100);
+    CHECK_EQ("battery: with the light", (int)(b.load_ma + 0.5), 192);
+    light = 9;
+    run(1.0, 100);
+    CHECK_EQ("battery: with less light", (int)(b.load_ma + 0.5), 150);
+    light = 0;
+    sleeps = 1;
+    run(1.0, 100);
+    CHECK_EQ("battery: deep sleep", (int)(b.load_ma + 0.5), 5);
+    sleeps = 0;
+    memset(&b.seen, 0, sizeof b.seen);
+    deep = ticks = 0;
     run(1.0, 0);
-    CHECK_EQ("battery: busy", (int)(b.load_ma + 0.5), 120);
+    CHECK_EQ("battery: busy", (int)(b.load_ma + 0.5), 74);
 
     /* A restart sets the phone's clocks back; the battery goes on. */
     start("charge 50 load 100");
     ticks = 0;
     run(10.0, 0);
     ticks = 0;
-    ng_battery_advance(&b, &s, 0, 0, 0);
+    deep = 0;
+    ng_battery_advance(&b, &s, &(NgPowerUse){ 0, 0, 0, 0, 0 });
     run(10.0, 0);
     CHECK_EQ("battery: through a restart", near_to((0.5 - b.charge) * 1020.0 * 36.0, 20.0, 0.1), 1);
 
