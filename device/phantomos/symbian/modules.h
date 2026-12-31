@@ -167,7 +167,7 @@ static u32 float_function(u32 library, u32 ordinal)
 /* What the games' library for the light, LIGHTDRV.DLL, uses of DSCLIENT.DLL: close,
  * close the light, connect, open the light, switch it. The server behind it wants
  * NOSDRIVER, the way to ENOS, which is not there; Warhammer 40,000 then ended at once.
- * The light is nglinux's own, so all of them do nothing and say that it went well. */
+ * The light is PhantomOS's own, so all of them do nothing and say that it went well. */
 #define DSCLIENT 0x101f6efbu
 static u32 light_went_well(void) { return 0; }
 

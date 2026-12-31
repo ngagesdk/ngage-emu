@@ -1,13 +1,15 @@
-# nglinux
+# PhantomOS
 
 Linux for the N-Gage (NEM-4), started by ngboot (device/ngboot) from the
 memory card, with a user interface of its own. What it is for and where it is
-going: docs/LINUX.md.
+going: docs/LINUX.md. It was called nglinux until the end of 2026. Its folder on the
+memory card, the download `nglinux.zip` and the addresses for updates still are, so that
+phones and servers that have it find their files and the next version.
 
 ## Create or update
 
 ```
-python device/nglinux/nglinux.py E:/
+python device/phantomos/phantomos.py E:/
 ```
 
 `E:/` is the card in a reader, or a folder that serves as the emulator's card.
@@ -39,7 +41,7 @@ toolchain is set up (`NGAGESDK`), else the one built before is taken.
 ### Over Bluetooth
 
 ```
-python device/nglinux/update.py
+python device/phantomos/update.py
 ```
 
 This brings a phone that has Linux already up to date without taking the card out.
@@ -56,7 +58,7 @@ At the end it offers to restart the phone. Games, saves, settings, notes and
 contacts are not touched.
 
 `update.py nglinux.zip` sends a downloaded one, `update.py image.bin` only a system
-that you built with `nglinux.py --telephone --build image.bin`. `--check` only says
+that you built with `phantomos.py --telephone --build image.bin`. `--check` only says
 what would be sent. The computer has to be paired with the phone, see "ngage-link"
 below, whose protocol this is. The phone is the one that `ngage-link setup` found,
 else the N-Gage among the paired devices, or `--device` says its address. It needs
@@ -66,14 +68,14 @@ Symbian, and rename `image.old` back.
 
 ### On the phone itself
 
-System, Options, Update Linux gets the newest build without a computer that has
+System, Options, Update PhantomOS gets the newest build without a computer that has
 anything but a PhantomLink bridge: the phone asks the server behind the bridge that
 was chosen in Apps, Link. It compares, says what is new, and asks before it changes
 anything; the rules are those of `update.py`. A game must not run meanwhile, as a
 bridge takes one connection.
 
 PhantomLink's server gets the newest build from GitHub when a phone asks, see "Updates
-for nglinux" in its `docs/BUILD.md`. For another build, or with a server from before it
+for PhantomOS" in its `docs/BUILD.md`. For another build, or with a server from before it
 could do that, the server needs a folder with pages (`www_root` in its settings), and
 
 ```
@@ -95,7 +97,7 @@ There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
 Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Link (PhantomLink's bridge, for games with several players and for
-N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update Linux.
+N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
@@ -211,7 +213,7 @@ and up to 150 lines that have gone up. The card is read-only until `rw` is enter
 again after `ro`; both are in `nglinux/bin/profile`, which the shell reads at its start
 and which is yours to change. `ui/term.h` is the screen, checked by
 `tests/test_term.c`. `busybox/build.sh` builds BusyBox with the C library
-[musl](https://musl.libc.org), and `nglinux.py --busybox DIR` fetches the sources and
+[musl](https://musl.libc.org), and `phantomos.py --busybox DIR` fetches the sources and
 does so, for GNUBoy, too.
 
 Log shows the kernel's messages, errors in red and warnings in orange; its left
@@ -299,7 +301,7 @@ smooth edges, for `ng_icon()`.
 ## ngage-link
 
 Linux answers [ngage-link](https://github.com/ngagesdk/ngage-toolchain) over
-Bluetooth, under the name "N-Gage Linux". Choose System, Options, Bluetooth, then
+Bluetooth, under the name "PhantomOS". Choose System, Options, Bluetooth, then
 Pair, and pair the computer within two minutes: the page shows the PIN it asks
 for. Outside those two minutes the phone cannot be found and pairs with nobody.
 The keys are on the card, in `nglinux/bt.txt`: who has that file can connect
@@ -330,13 +332,13 @@ on the card of the emulator and starts that, in a few seconds, as Linux itself
 is not built again:
 
 ```
-python device/nglinux/nglinux.py --app device/nglinux/examples/stopwatch.c --run
+python device/phantomos/phantomos.py --app device/phantomos/examples/stopwatch.c --run
 ```
 
 With `--send` instead it goes to the card in a phone, through
 ngage-link, and with a drive or a folder to the card there. The home screen
 shows what is in `nglinux/apps` on the card as soon as it is there. A program in
-`device/nglinux/apps/` becomes part of the system instead.
+`device/phantomos/apps/` becomes part of the system instead.
 
 `ui/ng.h` has the screen, text and keys: `ng_open()` first, then draw into
 `ng_px` and call `ng_show()`, and `ng_key()` for the keys. Programs use the
@@ -350,12 +352,12 @@ flash. Programs that draw on the whole screen themselves, like SDL games, work i
 the emulator, and so do some commercial games, which use Symbian's user interface.
 Sound needs the version with a telephone.
 [docs/LINUX.md](../../docs/LINUX.md#symbians-programs) has what is missing. With
-the N-Gage toolchain, in `device/nglinux/symbian`:
+the N-Gage toolchain, in `device/phantomos/symbian`:
 
 ```
 cmake -G Ninja -B out -DCMAKE_TOOLCHAIN_FILE=$NGAGESDK/cmake/ngage-toolchain.cmake
 cmake --build out
-python ../nglinux.py --app epoc.c CARD
+python ../phantomos.py --app epoc.c CARD
 ```
 
 Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
@@ -370,7 +372,7 @@ folder `nglinux/c` on it.
 
 | Path | What |
 | --- | --- |
-| `nglinux.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
+| `phantomos.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
 | `update.py`, `update.bat` | bring a phone up to date over Bluetooth |
 | `examples/` | a program to start from |
 | `symbian/` | starts a Symbian program, among them some commercial games |
@@ -390,13 +392,13 @@ them, `ui/icons/LICENSE` (ISC, some MIT).
 
 ## In the emulator without a firmware
 
-`ngage-emu` starts `nglinux.bin` next to it when no firmware is installed, and
+`ngage-emu` starts `phantomos.bin` next to it when no firmware is installed, and
 `--linux FILE` starts any `image.bin`. It then does what ngboot and the phone's
 boot code do before Linux: the image at its place in the SDRAM, the processor
 at 104 MHz, the UEM's watchdog ready to be set. CI builds the image with every
 change and puts it into the packages.
 
-`nglinux.py --qd` builds the system for an N-Gage QD, `qd.bin`. It has
+`phantomos.py --qd` builds the system for an N-Gage QD, `qd.bin`. It has
 started on a real one; docs/LINUX.md ("Emulator and N-Gage QD") says what it lacks.
 
 ## With the phone's cellular software
@@ -430,14 +432,14 @@ by `tests/test_words.c`.
 The Send key calls the chosen contact at once. On the home screen, or on the Phone
 tile while no number is typed, it opens the list of the last calls (`<` came in, `>`
 went out, `!` missed), and calls the chosen one there. `*#06#` shows the IMEI and
-`*#0000#` the versions of nglinux and the kernel.
+`*#0000#` the versions of PhantomOS and the kernel.
 
 A version is like `0.1.0+03d991e`: the project's (in `CMakeLists.txt`), and the commit
-that it was built from, as GitHub shows it. `.local` behind that is a build with changes
+that it was built from, as GitHub shows it. `.dev` behind that is a build with changes
 that are not committed. System shows it too, also on a QD, which has no telephone.
 
 On a NEM-4 it finds the network, receives messages and takes calls, with speech.
-Calling somebody and sending messages have been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`
+Calling somebody and sending messages have been tried in the emulator only. `phantomos.py --telephone` builds it, and the released `nglinux.zip`
 has it. The emulator's packages have the version without, which needs no firmware.
 
 The telephone knows firmware V4.03 of the NEM-4 only (Symbian's games are to run with others,

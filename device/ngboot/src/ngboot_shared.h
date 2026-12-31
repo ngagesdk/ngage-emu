@@ -13,7 +13,7 @@
 #define NGBOOT_TIME_IN   0x4000u     /* so far from the end */
 
 /* There as well: after this mark comes room for what the system before noted in the
- * on-chip RAM (nglinux: how it ended). ngboot's own code goes over it there. */
+ * on-chip RAM (PhantomOS: how it ended). ngboot's own code goes over it there. */
 #define NGBOOT_NOTE_MARK  0x3145474Eu /* "NGE1" */
 #define NGBOOT_NOTE_WORDS 48u
 

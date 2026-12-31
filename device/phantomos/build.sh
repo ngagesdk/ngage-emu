@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds image.bin for ngboot, and qd.bin for an N-Gage QD: build.sh KERNEL-TREE OUT-DIR [FILES-DIR], on
-# Linux with clang, lld and the LLVM tools (LLVM=1). nglinux.py does this and
+# Linux with clang, lld and the LLVM tools (LLVM=1). phantomos.py does this and
 # the rest. The tree is a plain Linux 6.18; the N-Gage's files are copied into
 # it and a few lines changed (tools/edit.py). Only what changed is built again.
-# What is in FILES-DIR goes into the system as it is. NGLINUX_CONFIG can hold
+# What is in FILES-DIR goes into the system as it is. PHANTOMOS_CONFIG can hold
 # more lines for the kernel's configuration.
 set -e
 # Not the names of whoever builds it
@@ -21,7 +21,7 @@ done
 python3 "$here/tools/edit.py" "$tree"
 mk() { make -C "$tree" O="$out/k" ARCH=arm LLVM=1 -s -j"${JOBS:-$(nproc)}" "$@"; }
 
-{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; echo "$NGLINUX_CONFIG"
+{ tr -d '\r' < "$here/ngage.config"; echo "CONFIG_INITRAMFS_SOURCE=\"$out/initramfs.list\""; echo "$PHANTOMOS_CONFIG"
 	# which can change what there is to configure
 	echo "# edit.py $(tr -d '\r' < "$here/tools/edit.py" | cksum)"; } > "$out/fragment"
 if ! cmp -s "$out/fragment" "$out/fragment.used"; then
@@ -33,16 +33,16 @@ mk headers
 python3 "$here/tools/fonts.py" "$tree" > "$out/ngfonts.h"
 python3 "$here/tools/icons.py" "$here/ui/icons" > "$out/ngicons.h"
 # What *#0000# and System show: the project's version, the commit and its day, if git
-# knows them. ".local" is a build with changes that are not committed.
+# knows them. ".dev" is a build with changes that are not committed.
 here_git() { git -c safe.directory='*' -C "$here" "$@" 2> /dev/null || true; }
 commit=$(here_git log -1 --format=%H | cut -c1-7)
-[ -z "$commit" ] || commit="+$commit$(here_git status --porcelain -uno -- . ../../src ../../CMakeLists.txt | sed -n '1s/.*/.local/p')"
+[ -z "$commit" ] || commit="+$commit$(here_git status --porcelain -uno -- . ../../src ../../CMakeLists.txt | sed -n '1s/.*/.dev/p')"
 {
-	echo "#define NGLINUX_VERSION \"$(sed -n 's/^project(ngage-emu VERSION \([0-9.]*\).*/\1/p' "$here/../../CMakeLists.txt")$commit\""
-	echo "#define NGLINUX_DATE \"$(here_git log -1 --format=%cs)\""
+	echo "#define PHANTOMOS_VERSION \"$(sed -n 's/^project(ngage-emu VERSION \([0-9.]*\).*/\1/p' "$here/../../CMakeLists.txt")$commit\""
+	echo "#define PHANTOMOS_DATE \"$(here_git log -1 --format=%cs)\""
 } > "$out/ngversion.h"
 tr -d '\r' < "$here/prog.sh" > "$out/prog.sh"
-prog() { NGLINUX=$here bash "$out/prog.sh" "$tree" "$out" "$1" "$2"; } # source, result
+prog() { PHANTOMOS=$here bash "$out/prog.sh" "$tree" "$out" "$1" "$2"; } # source, result
 rm -rf "${out:?}/root"
 mkdir -p "$out/root/bin" "$out/root/apps"
 prog "$here/ui/init.c" "$out/root/init"

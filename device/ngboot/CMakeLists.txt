@@ -58,7 +58,7 @@ ngage_exe(ngboot_autostart UID3 0x0E4E5068 STACK 0x4000 HEAP 0x1000 0x10000)
 target_compile_definitions(ngboot_autostart PRIVATE NGBOOT_AUTOSTART)
 set_target_properties(ngboot_autostart PROPERTIES OUTPUT_NAME SharedDataServer)
 
-# Saves and wipes C:, when nglinux's Repair asks for it. The autostart runs it
+# Saves and wipes C:, when PhantomOS's Repair asks for it. The autostart runs it
 # first, as it stands where ngreset would.
 add_executable(repair ../ngreset/src/ngreset.cpp)
 ngage_gcc2_sources(../ngreset/src/ngreset.cpp)

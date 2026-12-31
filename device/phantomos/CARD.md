@@ -1,4 +1,4 @@
-# Linux for the N-Gage
+# PhantomOS
 
 Runs Linux with a user interface of its own on a Nokia N-Gage (NEM-4) from
 its memory card, in place of Symbian. Nothing in the phone's own memory is
@@ -144,5 +144,5 @@ If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.
 
 `README.md` beside this file has the rest, for those who want to change it. The source is at
-https://github.com/ngagesdk/ngage-emu in `device/nglinux` and
+https://github.com/ngagesdk/ngage-emu in `device/phantomos` and
 `device/ngboot`, and the kernel's in the same release as this file.

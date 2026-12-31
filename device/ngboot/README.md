@@ -59,7 +59,7 @@ up as usual,
 A card has room for one such program: ngreset's uses the same name. So that both
 can be on a card, the build also makes `repair.exe`, from ngreset's source. It
 goes to `E:\ngboot\`, and the autostart runs it first if there is a file
-`E:\ngreset\armed.txt`. nglinux's Repair writes that: "save" to copy the files of
+`E:\ngreset\armed.txt`. PhantomOS's Repair writes that: "save" to copy the files of
 C: to `E:\ngreset\C` and then wipe C:, "only" to copy them and no more.
 It does so on a NEM-4 only.
 

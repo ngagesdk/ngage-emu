@@ -16,7 +16,7 @@ def main():
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--dependencies", type=Path, help="dependency source directory (default: BUILD/_deps)")
-    parser.add_argument("--linux", type=Path, help="folder with nglinux.bin and its licenses, to go with the program")
+    parser.add_argument("--linux", type=Path, help="folder with phantomos.bin and its licenses, to go with the program")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -37,7 +37,7 @@ def main():
             for name, path in {**NOTICES, **GUI_NOTICES}.items():
                 archive.write(deps / path, "licenses/" + name)
             if args.linux:
-                archive.write(args.linux / "nglinux.bin", "nglinux.bin")
+                archive.write(args.linux / "phantomos.bin", "phantomos.bin")
                 for name, path in LINUX_NOTICES.items():
                     archive.write(args.linux / path, "licenses/" + name)
 

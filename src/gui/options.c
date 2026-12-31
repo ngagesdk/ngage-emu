@@ -313,7 +313,7 @@ void gui_linux_path(const GuiOptions *o, char *out, size_t cap)
             name = p + 1;
         }
     }
-    SDL_snprintf(out, cap, "%.*snglinux.bin", (int)(name - o->emulator), o->emulator);
+    SDL_snprintf(out, cap, "%.*sphantomos.bin", (int)(name - o->emulator), o->emulator);
 }
 
 const char *gui_battery_text(const GuiOptions *o, char *out, int cap)

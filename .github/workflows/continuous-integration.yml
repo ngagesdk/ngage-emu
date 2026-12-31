@@ -17,10 +17,10 @@ env:
   CLANG_FORMAT_VERSION: 22.1.3
 
 jobs:
-  # Linux for the phone (device/nglinux): what the emulator starts when no
+  # Linux for the phone (device/phantomos): what the emulator starts when no
   # firmware is installed. The packages below take it from here. The kernel's
   # source goes into the release beside them, as its license asks.
-  nglinux:
+  phantomos:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -29,75 +29,75 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/ngage-linux/dl
-          key: linux-source-${{ hashFiles('device/nglinux/nglinux.py') }}
+          key: linux-source-${{ hashFiles('device/phantomos/phantomos.py') }}
       - uses: actions/cache@v6
         with:
           path: ~/ngage-linux/words
-          key: words-${{ hashFiles('device/nglinux/tools/words.py') }}
+          key: words-${{ hashFiles('device/phantomos/tools/words.py') }}
       - name: Build
         run: |
-          python3 device/nglinux/tools/words.py dist/nglinux/words ~/ngage-linux/words
-          python3 device/nglinux/nglinux.py --build dist/nglinux/nglinux.bin
-          python3 device/nglinux/nglinux.py --qd --build dist/telephone/qd.bin
-          python3 device/nglinux/nglinux.py --busybox dist/telephone/bin
+          python3 device/phantomos/tools/words.py dist/phantomos/words ~/ngage-linux/words
+          python3 device/phantomos/phantomos.py --build dist/phantomos/phantomos.bin
+          python3 device/phantomos/phantomos.py --qd --build dist/telephone/qd.bin
+          python3 device/phantomos/phantomos.py --busybox dist/telephone/bin
           # For the release job: it makes patches from the last builds to this one
-          clang -O2 -static -Wall -Wextra -Werror -o dist/telephone/patch device/nglinux/tools/patch.c
-          cp device/nglinux/tools/patches.py dist/telephone/
+          clang -O2 -static -Wall -Wextra -Werror -o dist/telephone/patch device/phantomos/tools/patch.c
+          cp device/phantomos/tools/patches.py dist/telephone/
       # For the phone: with calls, messages and sound. It needs the phone's
       # firmware, so the emulator's packages have the other one.
       - name: Build for the phone
-        run: python3 device/nglinux/nglinux.py --telephone --build dist/telephone/image.bin
+        run: python3 device/phantomos/phantomos.py --telephone --build dist/telephone/image.bin
       - name: Package
         run: |
           set -euo pipefail
           tree=$(echo ~/ngage-linux/tree-*)
-          test -s dist/nglinux/nglinux.bin
+          test -s dist/phantomos/phantomos.bin
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
           test -s dist/telephone/bin/busybox
           test -s dist/telephone/bin/gnuboy
-          mkdir -p dist/nglinux/licenses dist/source
-          cp "$tree/COPYING" dist/nglinux/licenses/Linux.txt
-          cp "$tree/LICENSES/preferred/GPL-2.0" dist/nglinux/licenses/GPL-2.0.txt
-          cp ~/ngage-linux/busybox-*/LICENSE dist/nglinux/licenses/BusyBox.txt
-          cp ~/ngage-linux/musl-*/COPYRIGHT dist/nglinux/licenses/musl.txt
-          cp ~/ngage-linux/gnuboy-*/COPYING dist/nglinux/licenses/gnuboy.txt
-          cp device/nglinux/ui/icons/LICENSE dist/nglinux/licenses/Lucide.txt
-          cp device/nglinux/update.py device/nglinux/update.bat device/nglinux/README.md device/nglinux/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/nglinux/
+          mkdir -p dist/phantomos/licenses dist/source
+          cp "$tree/COPYING" dist/phantomos/licenses/Linux.txt
+          cp "$tree/LICENSES/preferred/GPL-2.0" dist/phantomos/licenses/GPL-2.0.txt
+          cp ~/ngage-linux/busybox-*/LICENSE dist/phantomos/licenses/BusyBox.txt
+          cp ~/ngage-linux/musl-*/COPYRIGHT dist/phantomos/licenses/musl.txt
+          cp ~/ngage-linux/gnuboy-*/COPYING dist/phantomos/licenses/gnuboy.txt
+          cp device/phantomos/ui/icons/LICENSE dist/phantomos/licenses/Lucide.txt
+          cp device/phantomos/update.py device/phantomos/update.bat device/phantomos/README.md device/phantomos/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/phantomos/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
             "commit: $GITHUB_SHA" \
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
-            "        the build script are in device/nglinux of ngage-emu's source" \
-            > dist/nglinux/BUILD-INFO.txt
+            "        the build script are in device/phantomos of ngage-emu's source" \
+            > dist/phantomos/BUILD-INFO.txt
           cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz ~/ngage-linux/dl/gnuboy-*.tar.gz dist/source/
-          ls -l dist/nglinux dist/source
+          ls -l dist/phantomos dist/source
       - uses: actions/upload-artifact@v7
         with:
-          name: ngage-emu-nglinux
-          path: dist/nglinux
+          name: ngage-emu-phantomos
+          path: dist/phantomos
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: ngage-emu-nglinux-telephone
+          name: ngage-emu-phantomos-telephone
           path: dist/telephone
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: ngage-emu-nglinux-source
+          name: ngage-emu-phantomos-source
           path: dist/source
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
 
   windows:
-    needs: nglinux
+    needs: phantomos
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: ngage-emu-nglinux
-          path: nglinux
+          name: ngage-emu-phantomos
+          path: phantomos
       - name: Install pinned LLVM
         shell: pwsh
         run: |
@@ -132,15 +132,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp nglinux/nglinux.bin build/
+          cp phantomos/phantomos.bin build/
           mkdir -p "$RUNNER_TEMP/no-firmware"
           NGAGE_EMU_DATA="$RUNNER_TEMP/no-firmware" build/ngage-emu.exe run --headless --cycles 6000000000 \
             --screenshot linux.bmp 2>&1 | tee linux.log
-          grep -q 'starting .*nglinux.bin' linux.log
+          grep -q 'starting .*phantomos.bin' linux.log
           grep -q 'ran 6000000000 cycles' linux.log
           python -c "d = open('linux.bmp', 'rb').read()[54:]; n = len(set(zip(d[::4], d[1::4], d[2::4]))); print(n, 'colors'); assert n > 5"
       - name: Package executable and corresponding source
-        run: python tools/package-windows.py --build build --linux nglinux --output dist
+        run: python tools/package-windows.py --build build --linux phantomos --output dist
       - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-windows-x64
@@ -219,14 +219,14 @@ jobs:
   # meanwhile, and says so. To have it again, take out the "if".
   macos:
     if: false
-    needs: nglinux
+    needs: phantomos
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: ngage-emu-nglinux
-          path: nglinux
+          name: ngage-emu-phantomos
+          path: phantomos
       - name: Configure, build and test
         run: |
           set -euo pipefail
@@ -240,7 +240,7 @@ jobs:
             fi
           done
       - name: Package application
-        run: python3 tools/package-macos.py --build build-arm64 build-x86_64 --linux nglinux --output dist
+        run: python3 tools/package-macos.py --build build-arm64 build-x86_64 --linux phantomos --output dist
       - name: Check packaged application
         run: |
           set -euo pipefail
@@ -421,13 +421,13 @@ jobs:
     if: >-
       always() &&
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      needs.nglinux.result == 'success' &&
+      needs.phantomos.result == 'success' &&
       needs.windows.result == 'success' &&
       needs.linux-tests.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
       needs.device.result == 'success' &&
       needs.ngbox.result == 'success'
-    needs: [nglinux, windows, linux-tests, macos-arm64-tests, macos, device, ngbox]
+    needs: [phantomos, windows, linux-tests, macos-arm64-tests, macos, device, ngbox]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -486,8 +486,8 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-nglinux
-          path: dist/nglinux
+          name: ngage-emu-phantomos
+          path: dist/phantomos
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
@@ -496,12 +496,12 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-nglinux-telephone
+          name: ngage-emu-phantomos-telephone
           path: dist/telephone
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-nglinux-source
+          name: ngage-emu-phantomos-source
           path: dist/source
       - name: Publish rolling pre-release
         if: steps.latest.outputs.publish == 'true'
@@ -520,7 +520,7 @@ jobs:
             test -s "${mac[0]}"
           fi
           for p in ngbench ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
-          test -s dist/nglinux/nglinux.bin
+          test -s dist/phantomos/phantomos.bin
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
           test -s dist/source/linux-*.tar.xz
@@ -539,12 +539,12 @@ jobs:
           mv dist/ngboot/SharedDataServer.exe "$card/System/Programs/"
           mv dist/ngboot/ngboot.exe dist/ngboot/repair.exe "$card/ngboot/"
           mv dist/telephone/image.bin dist/telephone/qd.bin "$card/ngboot/"
-          rm dist/nglinux/nglinux.bin
-          mv dist/nglinux "$card/nglinux"
+          rm dist/phantomos/phantomos.bin
+          mv dist/phantomos "$card/nglinux"
           mv dist/telephone/bin "$card/nglinux/bin"
           mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"
           # PhantomLink's GameComms for games with several players, one for each
-          # version that games have, see device/nglinux/symbian/link.h.
+          # version that games have, see device/phantomos/symbian/link.h.
           gh release download continuous-integration --repo ngagesdk/PhantomLink --pattern PhantomLink.zip --dir dist/link
           unzip -q dist/link/PhantomLink.zip -d dist/link
           mkdir "$card/nglinux/link"
@@ -601,7 +601,7 @@ jobs:
             'The source archive includes the patched AaruFormat source.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
             '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
-            '' 'Without a firmware installed, the emulator starts Linux (`nglinux.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage or N-Gage QD (the QD without telephone and sound) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/nglinux`. `nglinux-patches.zip` is for updates: what is different from the systems of the last builds, which `nglinux-before.zip` has.' \
+            '' 'Without a firmware installed, the emulator starts Linux (`phantomos.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage or N-Gage QD (the QD without telephone and sound) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/phantomos`. `nglinux-patches.zip` is for updates: what is different from the systems of the last builds, which `nglinux-before.zip` has.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \

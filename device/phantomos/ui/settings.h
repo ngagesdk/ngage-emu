@@ -15,6 +15,7 @@ static struct
 {
     char tune[SET_NAME]; /* of ring.h, or a file in nglinux/tones; empty: the first */
     int volume;          /* 0 is off */
+    int message;         /* the same for a message's sound */
     int light;           /* seconds */
     int bright;          /* the light, 1 to 5 */
     int mhz;             /* the processor's clock while a game runs */
@@ -146,7 +147,7 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[180];
+    char b[200];
 
     if (store_begin(&s)) {
         return -1;

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Creates the N-Gage's Linux system on a memory card, or updates it.
 
-    python nglinux.py E:/              the card in a reader
-    python nglinux.py out/card         a folder, as the card of ngage-emu
-    python nglinux.py --app my.c --run      only one program, and starts ngage-emu
-    python nglinux.py --app my.c --send     the same to a phone with ngage-link
+    python phantomos.py E:/              the card in a reader
+    python phantomos.py out/card         a folder, as the card of ngage-emu
+    python phantomos.py --app my.c --run      only one program, and starts ngage-emu
+    python phantomos.py --app my.c --send     the same to a phone with ngage-link
 
 Fetches the kernel's source on the first run and checks it, builds what is new
 or changed, and puts ngboot and the system on the card. Nothing else on the
@@ -112,7 +112,7 @@ def build_busybox(a, result):
     os.makedirs(result, exist_ok=True)
     say("Building BusyBox ...")
     r = subprocess.run(["bash", "-c", script, "build.sh"] + trees + [headers, os.path.join(work, "out-busybox"), os.path.join(result, "busybox")],
-                       env=dict(os.environ, NGLINUX_BUSYBOX=os.path.join(HERE, "busybox")))
+                       env=dict(os.environ, PHANTOMOS_BUSYBOX=os.path.join(HERE, "busybox")))
     if r.returncode:
         sys.exit("BusyBox does not build; see above.")
     with open(os.path.join(HERE, "busybox", "profile"), newline="") as f, open(os.path.join(result, "profile"), "w", newline="") as g:
@@ -125,7 +125,7 @@ def build_busybox(a, result):
     say("Building GNUBoy ...")
     r = subprocess.run(["bash", "-c", script, "build.sh", tree, os.path.join(work, "out-busybox", "cc"), out,
                         os.path.join(work, "out-gnuboy"), os.path.abspath(os.path.join(result, "gnuboy"))],
-                       env=dict(os.environ, NGLINUX_GNUBOY=os.path.join(HERE, "gnuboy")))
+                       env=dict(os.environ, PHANTOMOS_GNUBOY=os.path.join(HERE, "gnuboy")))
     if r.returncode:
         sys.exit("GNUBoy does not build; see above.")
 
@@ -145,10 +145,10 @@ def build(a):
     # Git on Windows gives the scripts line ends that bash does not take.
     with open(os.path.join(HERE, "build.sh"), newline="") as f:
         script = f.read().replace("\r", "")
-    script = script.replace('here=$(cd "$(dirname "$0")" && pwd)', "here=$NGLINUX")
+    script = script.replace('here=$(cd "$(dirname "$0")" && pwd)', "here=$PHANTOMOS")
     say("Building (the first time takes 5 to 10 minutes) ...")
     r = subprocess.run(["bash", "-c", script, "build.sh", tree, out] + ([a.files] if a.files else []),
-                       env=dict(os.environ, NGLINUX=HERE, **({"NGLINUX_CONFIG": TELEPHONE} if a.telephone else {})))
+                       env=dict(os.environ, PHANTOMOS=HERE, **({"PHANTOMOS_CONFIG": TELEPHONE} if a.telephone else {})))
     if r.returncode:
         sys.exit("The build failed; see above.")
     return os.path.join(out, "qd.bin" if a.qd else "image.bin")
@@ -162,7 +162,7 @@ def build_app(a, result):
         build(a)
     with open(os.path.join(HERE, "prog.sh"), newline="") as f:
         script = f.read().replace("\r", "")
-    r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, a.app, result], env=dict(os.environ, NGLINUX=HERE))
+    r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, a.app, result], env=dict(os.environ, PHANTOMOS=HERE))
     if r.returncode:
         sys.exit("%s does not build; see above." % os.path.basename(a.app))
 
@@ -272,7 +272,7 @@ def main():
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox and GNUBoy, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
-    p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/nglinux/out/card if none is given")
+    p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/phantomos/out/card if none is given")
     p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
     a = p.parse_args()
     if (a.run or a.send) and not a.app:

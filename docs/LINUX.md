@@ -5,7 +5,7 @@ everyday phone, with programs, and without flashing it if possible. The memory c
 does that; Linux in the flash, from power-on, is the other way and stays open.
 
 State on 2026-12-29: **Linux 6.18.71 runs in the emulator**, started from the
-memory card by device/ngboot, with the port in device/nglinux. The processor is
+memory card by device/ngboot, with the port in device/phantomos. The processor is
 one that Linux already supports, there is enough memory for a small system, and
 the way in writes nothing to the phone's flash. It has a user interface of its
 own. **It also runs on a phone**, a NEM-4: "Linux on a phone" below. There it
@@ -98,7 +98,7 @@ What a phone may do otherwise:
   after its last write, but another program could be writing to C: just then.
 
 **A phone whose Symbian stops at a white screen** still comes as far as the
-autostart, so nglinux runs on it. Its Repair (Apps) reads the flash of C:, 4 MB at
+autostart, so PhantomOS runs on it. Its Repair (Apps) reads the flash of C:, 4 MB at
 0x02400000, into a file on the card, and restarts. The autostart then runs
 `repair.exe`, ngreset with one step more: Symbian's file server copies the files of
 C: to the card before the wipe. Nothing is wiped if the copy fails. With a C:
@@ -108,7 +108,7 @@ damaged Symbian came to the time prompt of a first start [EMU].
 
 ## Linux in the emulator
 
-[EMU] NEM-4, V4.03, device/nglinux, an image of 1.6 MB with its programs
+[EMU] NEM-4, V4.03, device/phantomos, an image of 1.6 MB with its programs
 built in:
 
 - from the takeover to a prompt in under a second of the phone's time;
@@ -173,7 +173,7 @@ Nothing ready-made replaces the whole of Symbian's in 16 MB. The toolkits that
 would fit, [LVGL](https://github.com/lvgl/lvgl) (MIT licence, runs on a frame
 buffer) and [Nano-X](https://github.com/ghaerr/microwindows), draw windows and
 buttons but bring no phone, and need a C library, which the system does not
-have. So device/nglinux/ui is a launcher of our own, 18 KB large. Programs
+have. So device/phantomos/ui is a launcher of our own, 18 KB large. Programs
 are separate files, so a toolkit can come later for those that want one.
 
 ## Calls: ENOS beside Linux
@@ -215,7 +215,7 @@ starts its scheduler (0x514A6C08) before it returns. Apart from registers it
 makes about 40 calls until then. From the next interrupt on its tasks run.
 
 **What Linux does for it** [EMU]. The driver is mach-ngage/enos.c, off unless
-the kernel is built with it (device/nglinux/README.md). With it ENOS gets
+the kernel is built with it (device/phantomos/README.md). With it ENOS gets
 through its start-up, starts the DSP and exchanges the same three first
 messages with it as under Symbian, and its tasks run beside Linux, whose user
 interface works as before; over a minute of phone time without an error.
@@ -386,7 +386,7 @@ four, contents:
   third byte after the 15 is 08 (TP-DCS: UCS-2), and both lengths are in bytes: the simulated network got a Russian message right;
 - 0x08: `08 04 01 A7`, how long the centre may try (A7: a day).
 
-The user interface (device/nglinux/ui/phone.h, sms.h) uses these: it shows
+The user interface (device/phantomos/ui/phone.h, sms.h) uses these: it shows
 network and signal, dials, takes calls, also while a program runs, and has text
 messages and contacts, which it keeps on the memory card. On a NEM-4 with a SIM
 card it registered, a text message arrived, and a call from another phone could be
@@ -491,7 +491,7 @@ Open before that:
 
 **Memory** [EMU], with the user interface running, of 16384 KB: 13192 are left
 once the kernel is in, 11028 free and 10360 available to programs; before it was
-11876, 9204 and 8640. What it took (device/nglinux/ngage.config):
+11876, 9204 and 8640. What it took (device/phantomos/ngage.config):
 
 | Left out | Kernel's code and constants |
 | --- | --- |
@@ -503,7 +503,7 @@ telephone's build: 12296 KB are left once the kernel is in, before 12040. Left o
 pairing of Bluetooth Low Energy, which the module does not have, with the elliptic curves,
 ciphers and random numbers that only it used; the settings of Ethernet cards; and the
 tables for the list of callers after a crash, which were addresses only
-(`device/nglinux/tools/edit.py`). `/sys` would be another 60 KB, but battery, light,
+(`device/phantomos/tools/edit.py`). `/sys` would be another 60 KB, but battery, light,
 clock and vibration go through it.
 
 The rest is in tables that now start small (`BASE_SMALL`, `SLUB_TINY`). Without
@@ -515,7 +515,7 @@ of time.
 
 ## What Linux needs
 
-1. **Done in device/nglinux:** the machine and its device tree, interrupt
+1. **Done in device/phantomos:** the machine and its device tree, interrupt
    controller, clock event and clock source, the UEM's watchdog, restart and
    power off, FBUS as serial port, the NEM-4's display, its light and keys
    with the power key, memory card with DMA, the Bluetooth module, by which ngage-link reaches it
@@ -527,7 +527,7 @@ of time.
 
 Some N-Gage games run on it, too: see the next section.
 
-Changed in Linux' own code (device/nglinux/tools/edit.py):
+Changed in Linux' own code (device/phantomos/tools/edit.py):
 
 - **Cleaning the D-cache by index.** On the N-Gage bit 31 selects the way
   [HYP] (arm915t.c), and the ARM925 code goes through the 256 lines only
@@ -595,7 +595,7 @@ A program consists of its own code and calls into Symbian's libraries, which are
 in the phone's flash at fixed addresses, ready to run. All of them reach the
 kernel through `euser.dll`, by 229 SWI instructions in one table at 0x503AC504
 (V4.03) [ROM]. So Linux needs neither the libraries nor their source, only its
-own answers to these calls. `device/nglinux/symbian/epoc.c` shows the
+own answers to these calls. `device/phantomos/symbian/epoc.c` shows the
 flash at its Symbian address in a process, puts branches to its own code in a
 copy of the table's page, loads the program, sets its imports and starts it.
 `kernel.h` there has the answers, `files.h` those about files, `servers.h`
@@ -887,7 +887,7 @@ What games count on [EMU, unless noted]:
 - **The light.** The games' library for it, `LIGHTDRV.DLL`, goes through
   `DSCLIENT.DLL` to a server that wants a driver of ENOS. Without it Warhammer 40,000
   used an object that was not there and ended at once. The five functions that the
-  library uses do nothing now and say that it went well: the light is nglinux's own.
+  library uses do nothing now and say that it went well: the light is PhantomOS's own.
 - **Categories of characters.** `TChar::GetCategory` knew only ASCII. Symbian's text
   layout draws what is no separator, so the U+2029 that ends the text of an editor was
   a box behind the name in the login for N-Gage Arena (Pocket Kingdom), which nobody

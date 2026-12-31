@@ -1,4 +1,4 @@
-/* SIS files in the Linux user interface (device/nglinux/ui/sis.h). The one here is from
+/* SIS files in the Linux user interface (device/phantomos/ui/sis.h). The one here is from
  * the SDK's makesis, out of made-up files, with this .pkg file:
  *
  * &FR,EN
@@ -59,7 +59,7 @@ static int next_entry(DIR *d, struct dirent *e, struct dirent **p)
 }
 #define readdir_r next_entry
 
-#include "../device/nglinux/ui/sis.h"
+#include "../device/phantomos/ui/sis.h"
 
 static const unsigned char package[] = {
     0x57, 0x34, 0x12, 0x01, 0x12, 0x3a, 0x00, 0x10, 0x19, 0x04, 0x00, 0x10, 0x28, 0xb7, 0xa8, 0x5a,

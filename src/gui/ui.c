@@ -234,13 +234,13 @@ static void controller_option(struct nk_context *ctx, char *where, size_t cap)
                                                                           : NONE;
     int now = is;
     choice_row(ctx, "N-Gage as controller", phones, (int)SDL_arraysize(phones), &now,
-               "Play with the keys of a real N-Gage that runs nglinux: open Gamepad there, under Apps, and start here.");
+               "Play with the keys of a real N-Gage that runs PhantomOS: open Gamepad there, under Apps, and start here.");
     if (now != is) {
         SDL_strlcpy(where, now == PAIRED ? "auto" : "", cap);
     }
     by_address = now == ADDRESS;
     if (by_address) {
-        text_row(ctx, "Its address", where, cap, "Such as 00:60:57:12:34:56. nglinux shows it on its Bluetooth page.");
+        text_row(ctx, "Its address", where, cap, "Such as 00:60:57:12:34:56. PhantomOS shows it on its Bluetooth page.");
     }
 }
 

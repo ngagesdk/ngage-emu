@@ -1,5 +1,5 @@
 """A Bluetooth controller for the emulator, with a computer in reach of it that
-pairs with nglinux and uses its ngage-link (ui/link.c).
+pairs with PhantomOS and uses its ngage-link (ui/link.c).
 
     python btsim.py 5601 5602 [KEYFILE]
     ngage-emu run --linux image.bin --bluetooth tcp:127.0.0.1:5601 ...

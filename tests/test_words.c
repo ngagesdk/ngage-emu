@@ -1,10 +1,10 @@
-/* Writing with the number keys in the Linux user interface (device/nglinux/ui/words.h), and
+/* Writing with the number keys in the Linux user interface (device/phantomos/ui/words.h), and
  * the alphabet of its text messages (gsm7.h) and contacts in files (vcard.h). The words here are made up for this. */
 #include "test.h"
 
-#include "../device/nglinux/ui/gsm7.h"
-#include "../device/nglinux/ui/vcard.h"
-#include "../device/nglinux/ui/words.h"
+#include "../device/phantomos/ui/gsm7.h"
+#include "../device/phantomos/ui/vcard.h"
+#include "../device/phantomos/ui/words.h"
 
 #include <stdio.h>
 #include <string.h>

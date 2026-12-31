@@ -62,7 +62,7 @@ static void choose_linux(GuiApp *a, const char *path)
 /* Is it one, by its name? In a folder: is one there? */
 static int find_linux(const char *path, char *out, size_t cap, int *folder)
 {
-    static const char name[] = "nglinux.bin";
+    static const char name[] = "phantomos.bin";
     const size_t len = SDL_strlen(path), n = sizeof name - 1;
     SDL_PathInfo info;
     *folder = SDL_GetPathInfo(path, &info) && info.type == SDL_PATHTYPE_DIRECTORY;
@@ -272,7 +272,7 @@ void gui_firmware_card(GuiApp *a, int arg)
         gui_note(ctx, "Linux in the place of Symbian, with a menu of its own. It has no telephone this way, and what happens in the phone's flash is not kept. "
                       "Contacts are kept on a memory card folder that changes are written back to.",
                  gui_color(GUI_MUTED));
-        gui_fields(ctx, "Image", "Another Linux image. Empty: nglinux.bin next to the emulator.", field, 2);
+        gui_fields(ctx, "Image", "Another Linux image. Empty: phantomos.bin next to the emulator.", field, 2);
         gui_cell(ctx);
         nk_edit_string_zero_terminated(ctx, NK_EDIT_FIELD, o->linux_image, (int)sizeof o->linux_image, nk_filter_default);
         gui_cell(ctx);
@@ -306,12 +306,12 @@ void gui_firmware_card(GuiApp *a, int arg)
     if (gui_button(ctx, "Install from a folder", !f->tool)) {
         gui_browse(a, f->paths, GUI_BROWSE_FOLDER);
     }
-    gui_hint(ctx, where, "A folder with one firmware: the MCU file, a language pack and the audio DSP's image. It goes next to those installed. Or one with Linux: nglinux.bin.");
+    gui_hint(ctx, where, "A folder with one firmware: the MCU file, a language pack and the audio DSP's image. It goes next to those installed. Or one with Linux: phantomos.bin.");
     where = gui_cell(ctx);
     if (gui_button(ctx, "Install files", !f->tool)) {
         gui_browse(a, f->paths, GUI_BROWSE_FILES);
     }
-    gui_hint(ctx, where, "The files themselves, such as nem440.3c1, nem440.326 and E403A400H450.USB: choose all of them at once. Or Linux: nglinux.bin.");
+    gui_hint(ctx, where, "The files themselves, such as nem440.3c1, nem440.326 and E403A400H450.USB: choose all of them at once. Or Linux: phantomos.bin.");
     where = gui_cell(ctx);
     if (gui_button(ctx, "Remove", it && off && !f->tool) && sure_to_remove(a, it)) {
         change(a, it->number, NULL, 1);

@@ -158,10 +158,10 @@ static void test_options(void)
     o.run_linux = 1;
     check_command("gui: another Linux", &o, "ngage-emu run --linux other.bin --monitor 2347");
     o.linux_image[0] = 0;
-    check_command("gui: Linux", &o, "ngage-emu run --linux nglinux.bin --monitor 2347");
+    check_command("gui: Linux", &o, "ngage-emu run --linux phantomos.bin --monitor 2347");
     SDL_strlcpy(o.emulator, "C:\\a b/bin\\ngage-emu.exe", sizeof o.emulator);
     check_command("gui: Linux next to the program", &o,
-                  "\"C:\\a b/bin\\ngage-emu.exe\" run --linux \"C:\\a b/bin\\nglinux.bin\" --monitor 2347");
+                  "\"C:\\a b/bin\\ngage-emu.exe\" run --linux \"C:\\a b/bin\\phantomos.bin\" --monitor 2347");
     SDL_strlcpy(o.app, "game.app", sizeof o.app);
     CHECK("gui: Linux with an application", refused(&o), 1);
 

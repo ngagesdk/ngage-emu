@@ -1,6 +1,6 @@
-/* Pocket Kingdom's save in the Linux user interface (device/nglinux/ui/pksave.h).
+/* Pocket Kingdom's save in the Linux user interface (device/phantomos/ui/pksave.h).
  * Nothing here is from a phone or a player: the save and the IMEI are made up. */
-#include "../device/nglinux/ui/pksave.h"
+#include "../device/phantomos/ui/pksave.h"
 #include "test.h"
 
 #include <stdio.h>

@@ -21,10 +21,10 @@
 // file it starts the ROM's SharedDataServer.exe and the phone starts as
 // usual.
 //
-// With NGRESET_REPAIR it is repair.exe of device/ngboot, which nglinux's Repair
+// With NGRESET_REPAIR it is repair.exe of device/ngboot, which PhantomOS's Repair
 // starts through the card. If armed.txt begins with "save" or "only", it first
 // copies C: to E:\\ngreset\\C, file by file. If a C: that opens cannot be copied,
-// nothing is wiped. "only" ends there. nglinux has put the flash of C: into
+// nothing is wiped. "only" ends there. PhantomOS has put the flash of C: into
 // C.bin by then, for a C: that does not open (medint.pdd lets nobody read it).
 //
 // The request is the "AUX start-up reason" 105. EStart formats a C: that it

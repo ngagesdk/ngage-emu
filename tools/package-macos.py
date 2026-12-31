@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True, nargs="+", help="build directories, one per processor")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--linux", type=Path, help="folder with nglinux.bin and its licenses, to go with the program")
+    parser.add_argument("--linux", type=Path, help="folder with phantomos.bin and its licenses, to go with the program")
     args = parser.parse_args()
 
     root = Path(__file__).resolve().parent.parent
@@ -41,7 +41,7 @@ def main():
         run("lipo", "-create", *[build / APP / PROGRAM for build in builds], "-output", app / PROGRAM)
         if args.linux: # SDL_GetBasePath gives an application's Resources
             (app / "Contents/Resources").mkdir(exist_ok=True)
-            shutil.copy(args.linux / "nglinux.bin", app / "Contents/Resources/nglinux.bin")
+            shutil.copy(args.linux / "phantomos.bin", app / "Contents/Resources/phantomos.bin")
         # An ad hoc signature: Apple silicon runs nothing unsigned. It names
         # no developer, so Gatekeeper still asks about a downloaded copy.
         run("codesign", "--force", "--sign", "-", app)

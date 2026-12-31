@@ -1,9 +1,9 @@
-/* Pictures in the Linux user interface (device/nglinux/ui/image.h). The files here are
+/* Pictures in the Linux user interface (device/phantomos/ui/image.h). The files here are
  * made for this, 4 x 3 pixels of red, green, blue and white in slanting lines, and for
  * JPEG 16 x 8 pixels: red on the left, blue on the right, to be turned clockwise. */
 #include "test.h"
 
-#include "../device/nglinux/ui/image.h"
+#include "../device/phantomos/ui/image.h"
 
 #define CHECK(x) CHECK_EQ(#x, !(x), 0)
 

@@ -1,5 +1,5 @@
-/* The Linux user interface's check of the memory card (device/nglinux/ui/fatcheck.h). */
-#include "../device/nglinux/ui/fatcheck.h"
+/* The Linux user interface's check of the memory card (device/phantomos/ui/fatcheck.h). */
+#include "../device/phantomos/ui/fatcheck.h"
 #include "test.h"
 
 #define CHECK(what) CHECK_EQ("fatcheck: " #what, what, 1)

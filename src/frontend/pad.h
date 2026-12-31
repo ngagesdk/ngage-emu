@@ -1,5 +1,5 @@
-/* ngage-emu: a real N-Gage with nglinux as the controller. Its app Controller
- * (device/nglinux/ui/pad.h) sends the keys over Bluetooth to a paired computer.
+/* ngage-emu: a real N-Gage with PhantomOS as the controller. Its app Controller
+ * (device/phantomos/ui/pad.h) sends the keys over Bluetooth to a paired computer.
  *
  * Where (the --controller option):
  *   auto               the first paired phone called "N-Gage ..." (Windows)

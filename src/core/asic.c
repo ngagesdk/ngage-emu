@@ -3533,7 +3533,7 @@ static void dma_finish(NgAsic *a, int ch)
 }
 
 /* [DEV] For the controller the peripherals are at 0x10000000. A NEM-4 that was
- * told to write to the display at 0x0C121208 (nglinux did) never ended the
+ * told to write to the display at 0x0C121208 (PhantomOS did) never ended the
  * transfer, and after it was stopped the card's channel moved nothing either
  * and the cellular DSP waited for ever for its first word of the flash. At
  * 0x10121208 all three work. [HYP] It is the same for reads and for every

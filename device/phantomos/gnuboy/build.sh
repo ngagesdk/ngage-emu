@@ -1,11 +1,11 @@
 #!/bin/bash
 # Builds gnuboy for the N-Gage: build.sh GNUBOY CC FONTS OUT RESULT [TEST], on Linux with
 # clang, lld and the LLVM tools. GNUBOY is the unpacked source, CC the compiler with musl
-# that busybox/build.sh makes, FONTS the folder with ngfonts.h (OUT-DIR of nglinux's
-# build.sh). nglinux.py --busybox does this. TEST gets a program that compares the ARM
+# that busybox/build.sh makes, FONTS the folder with ngfonts.h (OUT-DIR of PhantomOS's
+# build.sh). phantomos.py --busybox does this. TEST gets a program that compares the ARM
 # code with gnuboy's own C.
 set -e
-here=${NGLINUX_GNUBOY:-$(cd "$(dirname "$0")" && pwd)}
+here=${PHANTOMOS_GNUBOY:-$(cd "$(dirname "$0")" && pwd)}
 src=$1 cc=$2 fonts=$3 out=$4 result=$5 test=$6
 rm -rf "$out"
 mkdir -p "$out/src"

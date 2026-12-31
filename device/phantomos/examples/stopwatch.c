@@ -1,6 +1,6 @@
 /* A stopwatch, as an example of a program for the N-Gage's Linux:
  *
- *     python nglinux.py --app examples/stopwatch.c --run
+ *     python phantomos.py --app examples/stopwatch.c --run
  *
  * Select starts and stops, the left softkey sets it to zero, and the right
  * softkey ends it. ui/ng.h has the screen, the text and the keys. */

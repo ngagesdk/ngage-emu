@@ -2,9 +2,9 @@
 # Builds BusyBox for the N-Gage, as one program with nothing beside it:
 # build.sh BUSYBOX MUSL HEADERS OUT RESULT, on Linux with clang, lld and the LLVM tools.
 # BUSYBOX and MUSL are the unpacked sources, HEADERS the kernel's for programs
-# (build.sh of nglinux leaves them in OUT-DIR/k/usr/include). nglinux.py --busybox does this.
+# (build.sh of PhantomOS leaves them in OUT-DIR/k/usr/include). phantomos.py --busybox does this.
 set -e
-here=${NGLINUX_BUSYBOX:-$(cd "$(dirname "$0")" && pwd)}
+here=${PHANTOMOS_BUSYBOX:-$(cd "$(dirname "$0")" && pwd)}
 bb=$1 musl=$2 headers=$3 out=$4 result=$5
 jobs=${JOBS:-$(nproc)}
 export SOURCE_DATE_EPOCH=1727395200 # the day of its source, so that it is the same each time

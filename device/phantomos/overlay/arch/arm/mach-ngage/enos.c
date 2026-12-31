@@ -127,7 +127,7 @@ static struct map_desc enos_map[] __initdata = {
 static bool running;
 
 /*
- * Symbian's programs (device/nglinux/symbian/epoc.c in ngage-emu) use the
+ * Symbian's programs (device/phantomos/symbian/epoc.c in ngage-emu) use the
  * libraries in the flash, at their addresses there. Those are the kernel's
  * here, so it lets every program read them. The page of euser.dll with the
  * kernel calls is a copy, in which each one goes to ROM_CALL in the program,

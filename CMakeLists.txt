@@ -293,7 +293,7 @@ target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
 if(MSVC)
-  # The headers of device/nglinux are for the phone, which has no strcpy_s.
+  # The headers of device/phantomos are for the phone, which has no strcpy_s.
   target_compile_definitions(ngcore-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 add_test(NAME ngcore-tests COMMAND ngcore-tests)

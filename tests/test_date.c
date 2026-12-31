@@ -1,5 +1,5 @@
-/* The dates of the Linux user interface (device/nglinux/ui/date.h). */
-#include "../device/nglinux/ui/date.h"
+/* The dates of the Linux user interface (device/phantomos/ui/date.h). */
+#include "../device/phantomos/ui/date.h"
 #include "test.h"
 
 #define CHECK(what) CHECK_EQ("date: " #what, what, 1)

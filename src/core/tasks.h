@@ -1,5 +1,5 @@
 /* ngage-emu: the processes and threads of the Symbian kernel, or of Linux
- * (device/nglinux), read from the running phone's memory, and the CPU time
+ * (device/phantomos), read from the running phone's memory, and the CPU time
  * each thread gets. Nothing of the phone changes by it.
  *
  * Where the Symbian kernel keeps them is in docs/KERNEL-OBJECTS.md. The addresses

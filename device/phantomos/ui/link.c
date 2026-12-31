@@ -334,7 +334,7 @@ static void mgmt_event(void)
 
 static int mgmt_open(void)
 {
-    static u8 name[249 + 11] = "N-Gage Linux";
+    static u8 name[249 + 11] = "PhantomOS";
     u16 a[3] = { AF_BLUETOOTH, NO_INDEX, MGMT_CHANNEL };
 
     mgmt = sys_socket(AF_BLUETOOTH, SOCK_RAW, BTPROTO_HCI);
@@ -859,7 +859,7 @@ static int do_put_end(void)
     close(put_fd);
     put_fd = -1;
     system = put_card && !strcmp(put_path, SYSTEM_NAME);
-    if (system) { /* the one before stays, as nglinux.py keeps it */
+    if (system) { /* the one before stays, as phantomos.py keeps it */
         syscall(__NR_rename, put_path, SYSTEM_OLD);
     }
     if (syscall(__NR_rename, put_tmp, put_path)) {

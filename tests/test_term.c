@@ -1,7 +1,7 @@
-/* The terminal in the Linux user interface (device/nglinux/ui/term.h) */
+/* The terminal in the Linux user interface (device/phantomos/ui/term.h) */
 #include "test.h"
 
-#include "../device/nglinux/ui/term.h"
+#include "../device/phantomos/ui/term.h"
 
 #define CHECK(x) CHECK_EQ(#x, !(x), 0)
 

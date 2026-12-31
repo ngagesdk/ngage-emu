@@ -1,7 +1,7 @@
-/* Notes and lists in the Linux user interface (device/nglinux/ui/notes.h) */
+/* Notes and lists in the Linux user interface (device/phantomos/ui/notes.h) */
 #include "test.h"
 
-#include "../device/nglinux/ui/notes.h"
+#include "../device/phantomos/ui/notes.h"
 
 #include <string.h>
 

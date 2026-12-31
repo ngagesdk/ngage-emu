@@ -145,7 +145,7 @@ static int symbian(ArmCpu *cpu, List *processes, List *threads, List *chunks, u3
 
 /* ---- Linux ---- */
 
-/* The kernel's table (device/nglinux, mach-ngage/tasks.c), as it is there. */
+/* The kernel's table (device/phantomos, mach-ngage/tasks.c), as it is there. */
 typedef struct Linux
 {
     u32 magic[3], self, version;

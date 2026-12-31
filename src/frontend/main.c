@@ -168,7 +168,7 @@ static void usage(void)
             "                   run only (see ngage-emu modem)\n"
             "  --bluetooth WHERE  the host's Bluetooth controller for this run only (see\n"
             "                   ngage-emu bluetooth)\n"
-            "  --controller WHERE  a real N-Gage with nglinux's app Gamepad sends its keys:\n"
+            "  --controller WHERE  a real N-Gage with PhantomOS's app Gamepad sends its keys:\n"
             "                   its Bluetooth address, or auto (Windows) for a paired one\n"
             "  --network on|off  connect the phone to this computer's network, or not, for\n"
             "                   this run only (see ngage-emu network)\n"
@@ -181,8 +181,8 @@ static void usage(void)
             "                   write-protected, stays writable)\n"
             "  --firmware NAME  run this installed firmware, by its name or number, instead of\n"
             "                   the selected one, for this run only\n"
-            "  --linux FILE     start this Linux image (device/nglinux) instead of a firmware; without\n"
-            "                   any firmware installed, nglinux.bin next to the program is started\n"
+            "  --linux FILE     start this Linux image (device/phantomos) instead of a firmware; without\n"
+            "                   any firmware installed, phantomos.bin next to the program is started\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
             "  --screenshot F   save the screen to the BMP file F when the run ends\n"
@@ -2245,13 +2245,13 @@ static int net_to_phone(void *ctx, const u8 *pkt, u32 n)
     return ng_gprs_ip_in((NgGprs *)ctx, pkt, n);
 }
 
-/* Linux for the phone (device/nglinux), next to the program. NULL if it is not there. */
+/* Linux for the phone (device/phantomos), next to the program. NULL if it is not there. */
 static char *program_linux(void)
 {
     const char *base = SDL_GetBasePath();
     char *path = NULL;
     SDL_PathInfo pi;
-    if (base && SDL_asprintf(&path, "%snglinux.bin", base) >= 0 && SDL_GetPathInfo(path, &pi) && pi.type == SDL_PATHTYPE_FILE) {
+    if (base && SDL_asprintf(&path, "%sphantomos.bin", base) >= 0 && SDL_GetPathInfo(path, &pi) && pi.type == SDL_PATHTYPE_FILE) {
         return path;
     }
     SDL_free(path);

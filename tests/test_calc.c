@@ -1,5 +1,5 @@
-/* The calculator of the Linux user interface (device/nglinux/ui/calc.h). */
-#include "../device/nglinux/ui/calc.h"
+/* The calculator of the Linux user interface (device/phantomos/ui/calc.h). */
+#include "../device/phantomos/ui/calc.h"
 #include "test.h"
 
 #include <stdio.h>

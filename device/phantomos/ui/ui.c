@@ -97,7 +97,7 @@ static void message(const char *title, const char *s);
 static void card_wait(void)
 {
     frame("Memory card", "", "");
-    ng_text(&ng_small, 8, 24, NG_W, NG_TEXT, "Linux was not shut down.");
+    ng_text(&ng_small, 8, 24, NG_W, NG_TEXT, "PhantomOS was not shut down.");
     ng_text(&ng_small, 8, 38, NG_W, NG_TEXT, "Checking the card ...");
     ng_show();
 }
@@ -1209,7 +1209,7 @@ static int phone_code(const char *number)
         message("Serial number", b[0] ? b : "It cannot be read.");
     } else if (!strcmp(number, "*#0000#")) {
         uname(&u);
-        snprintf(b, sizeof b, "nglinux %s\n%s\n%s %s", NGLINUX_VERSION, NGLINUX_DATE, u.sysname, u.release);
+        snprintf(b, sizeof b, "PhantomOS %s\n%s\n%s %s", PHANTOMOS_VERSION, PHANTOMOS_DATE, u.sysname, u.release);
         message("Version", b);
     } else {
         return 0;
@@ -2871,7 +2871,7 @@ static void system_more(void)
         list_add(&l, "Bluetooth");
         list_add(&l, "Processes");
         list_add(&l, "Log");
-        list_add(&l, "Update Linux");
+        list_add(&l, "Update PhantomOS");
         i = list_run("System", &l, &at, "Open", 0);
         if (i < 0) {
             return;
@@ -2918,7 +2918,8 @@ static void system_info(void)
         ng_text(&ng_large, x, 24, NG_W, NG_TEXT, "-Gage");
         bar(48, "Memory", total - meminfo(b, "MemAvailable"), total, "KB");
         bar(76, "Processor", percent, 100, "%");
-        row(100, "nglinux", NGLINUX_VERSION);
+        ng_text(&ng_small, 8, 100, 60, NG_DIM, "PhantomOS"); /* the name needs more room */
+        ng_text(&ng_small, 68, 100, NG_W - 68, NG_TEXT, PHANTOMOS_VERSION);
         row(113, u.sysname, u.release);
         row(126, "Machine", u.machine);
         row(139, "Chip", "ARM915T, 104 MHz");
@@ -3045,7 +3046,7 @@ static void bluetooth(void)
             more = "can connect.";
         } else if (!strcmp(s, "pairing")) {
             text = "Pair the computer with";
-            more = "\"N-Gage Linux\" now.";
+            more = "\"PhantomOS\" now.";
         } else if (!strncmp(s, "pin ", 4)) {
             text = "Type this PIN on the";
             more = "computer:";
@@ -3193,7 +3194,7 @@ static int update_step(void)
         was = update_text;
         before = update.done;
         shown = ng_ms();
-        frame("Update Linux", "", "Back");
+        frame("Update PhantomOS", "", "Back");
         ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
         ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update.making ? "Making the new system ..." : update_text);
         if (update.making) {
@@ -3215,23 +3216,23 @@ static void update_page(void)
 
     card_look();
     if (!store_mounted) {
-        message("Update Linux", "There is no memory card.");
+        message("Update PhantomOS", "There is no memory card.");
         return;
     }
     if (access(BRIDGE_FILE, F_OK)) {
-        message("Update Linux", "Updates come through a PhantomLink bridge. Choose one in Apps, Link. With a computer: update.py, see the README.");
+        message("Update PhantomOS", "Updates come through a PhantomLink bridge. Choose one in Apps, Link. With a computer: update.py, see the README.");
         return;
     }
     for (i = 0; i < 8; i++) {
         games |= programs[i].pid;
     }
     if (games) {
-        message("Update Linux", "End the programs that still run first.");
+        message("Update PhantomOS", "End the programs that still run first.");
         return;
     }
     update.b = malloc(UPDATE_PIECE + 1024);
     if (!update.b) {
-        message("Update Linux", "There is not enough memory.");
+        message("Update PhantomOS", "There is not enough memory.");
         return;
     }
     update.bytes = update.done = 0;
@@ -3245,7 +3246,7 @@ static void update_page(void)
     } else if (!wrong) {
         snprintf(text, sizeof text, "%s\n\n%d new %s, %d KB. It takes some minutes; keep the bridge near.\n\nGames, saves, messages and settings stay as they are.",
                  update.build, update.n, update.n == 1 ? "file" : "files", (update.bytes + 1023) / 1024);
-        message("Update Linux", text);
+        message("Update PhantomOS", text);
         if (sure("Update now?", "No, later", "Yes, update")) {
             update_text = "Getting the update ...";
             wrong = sync_connect(update_step);
@@ -3267,7 +3268,7 @@ static void update_page(void)
     free(update.b);
     update.b = NULL;
     if (*wrong) {
-        message("Update Linux", wrong);
+        message("Update PhantomOS", wrong);
     }
 }
 
@@ -3637,6 +3638,7 @@ static void cm_dot(int x, int y, int color)
 static void unread_sign(int x, int y, int n)
 {
     char t[8];
+    int w;
 
     snprintf(t, sizeof t, "%d", n > 99 ? 99 : n);
     ng_rect(x, y, (int)strlen(t) * 6 + 3, 11, NG_RED);
@@ -3975,7 +3977,7 @@ static int cm_refused(void)
 static void cm_welcome(void)
 {
     cm_clear(2);
-    ng_icon((NG_W - 24) / 2, 30, ng_icon_persons_holding_hands, CM_GOLD);
+    ng_icon((NG_W - 24) / 2, 30, ng_icon_users_round_collaboration, CM_GOLD);
     text_box(68, NG_TEXT, "Meet everybody who plays over PhantomLink: see who is online and write to them.\n\nUse the name and password of your N-Gage Arena account. A new name makes a new account.");
     cm_bars("Arena", "Sign in", "Back", cm_color());
     ng_show();
@@ -4054,7 +4056,7 @@ static void cm_home(void)
         const unsigned char *icon;
         signed char x, y;
     } tiles[] = {
-        { "Online", ng_icon_persons_holding_hands, 0, 0 },
+        { "Online", ng_icon_users_round_collaboration, 0, 0 },
         { "Messages", ng_icon_message_circle, 0, -1 },
         { "Everyone", ng_icon_users, -1, 0 },
         { "Account", ng_icon_circle_user_round, 1, 0 },
@@ -6429,7 +6431,7 @@ static const Tile tiles[] = {
     { "Games", games, ng_icon_circle_letter_n },
     { "Apps", apps, ng_icon_layout_grid },
     { "Files", files, ng_icon_folder },
-    { "Arena", arena_app, ng_icon_persons_holding_hands },
+    { "Arena", arena_app, ng_icon_users_round_collaboration },
     { "Settings", settings, ng_icon_settings },
     { "System", system_info, ng_icon_cpu },
 };
