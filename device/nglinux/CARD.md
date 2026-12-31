@@ -68,6 +68,10 @@ Settings has the language, and a second one to mix with it.
 Contacts of another phone or a PC: copy them as a `.vcf` file to the memory card, outside
 of all folders, then choose Contacts, VCF files.
 
+**SIS files** for Symbian OS 6 to 8 (Series 60, not 3rd Edition): copy one to the memory
+card and open it in Files. The program gets a folder of its own in `nglinux\games` and is
+in Games then; delete the folder to remove it. Not every program runs.
+
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
 a bridge, such as PhantomLink's app on an Android phone, and that to a server.

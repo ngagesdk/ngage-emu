@@ -16,6 +16,7 @@
 #include "phone.h"
 #include "ring.h"
 #include "saves.h"
+#include "sis.h"
 #include "sync.h"
 #include "term.h"
 #include "update.h"
@@ -2328,6 +2329,132 @@ static int is_program(const char *path)
     return read_file(path, b, sizeof b) == 4 && (!memcmp(b, "\177ELF", 4) || !memcmp(b, "#!", 2));
 }
 
+/* --- SIS files: sis.h installs them --- */
+
+static int is_qd(void)
+{
+    char b[64]; /* "nokia,ngage-rh29", 0, ... */
+
+    return read_file("/sys/firmware/devicetree/base/compatible", b, sizeof b) >= 0 && !strcmp(b, "nokia,ngage-rh29");
+}
+
+static int is_sis(const char *name)
+{
+    int n = (int)strlen(name);
+
+    return n > 4 && name[n - 4] == '.' && tolower((unsigned char)name[n - 3]) == 's' && tolower((unsigned char)name[n - 2]) == 'i' && tolower((unsigned char)name[n - 1]) == 's';
+}
+
+static int sis_shows(char *s, int question)
+{
+    int r;
+
+    strlcpy(text, s, sizeof text);
+    view("Installation");
+    r = !question || sure("Go on?", "No", "Yes");
+    store_writable(1); /* a message that came in ended that */
+    return r;
+}
+
+static int sis_asks(const char *name)
+{
+    int r = !sure(name, "Install this part", "Leave it out");
+
+    store_writable(1);
+    return r;
+}
+
+static int sis_step(const char *file, unsigned int kb)
+{
+    static unsigned int last;
+    char t[40];
+    int key;
+
+    if (ng_ms() - last < 300) {
+        return 0;
+    }
+    last = ng_ms();
+    frame("Installation", "", "Cancel");
+    ng_text(&ng_small, 8, 24, NG_W - 14, NG_TEXT, file);
+    snprintf(t, sizeof t, "%d KB", (int)kb);
+    ng_text(&ng_small, 8, 40, NG_W - 14, NG_DIM, t);
+    ng_show();
+    key = ui_key(0);
+    if (key == UI_REDRAW) {
+        store_writable(1);
+    }
+    return is_back(key);
+}
+
+static void sis_file_open(const char *path, const char *title)
+{
+    static const char *const said[] = {
+        "", "Cancelled.", "This is no SIS file for Symbian OS 6 to 8.", "This is for newer phones, with Symbian 9.", "This file is damaged. Copy it again.",
+        "The memory card is full, or cannot be written.", "The memory card cannot be written. It may have errors.", "There is not enough memory. End a program first: hold the menu key."
+    };
+    static Sis s;
+    static char t[200];
+    struct stat st;
+    int there, i;
+
+    memset(&s, 0, sizeof s);
+    s.phone = is_qd() ? 0x101fb2b1 : 0x101f8c19;
+    s.text = sis_shows;
+    s.option = sis_asks;
+    s.step = sis_step;
+    s.fd = open(path, O_RDONLY);
+    if (s.fd < 0) {
+        message(title, "This file cannot be read.");
+        return;
+    }
+    if (sis_open(&s)) {
+        close(s.fd);
+        message(title, said[s.error]);
+        return;
+    }
+    snprintf(s.folder, sizeof s.folder, GAMES "/%s", s.name);
+    there = !stat(s.folder, &st);
+    snprintf(t, sizeof t, "%s/", s.folder);
+    for (i = 0; i < 8; i++) {
+        if (there && programs[i].pid && !strncmp(programs[i].what, t, strlen(t))) {
+            close(s.fd);
+            message(s.name, "This program is running. End it first: hold the menu key.");
+            return;
+        }
+    }
+    snprintf(t, sizeof t, "%s %d.%d", s.name, s.major, s.minor);
+    if (!sure(t, "No, do not install", there ? "Yes, install it again" : "Yes, install it")) {
+        close(s.fd);
+        return;
+    }
+    if (store_writable(1)) {
+        close(s.fd);
+        message(s.name, "The memory card cannot be written.");
+        return;
+    }
+    no_tasks++;
+    no_power++;
+    mkdir(GAMES, 0755);
+    mkdir(s.folder, 0755);
+    sis_install(&s);
+    if (s.error && !there) { /* nothing is left of it */
+        store_writable(1);
+        strlcpy(fl.from, s.folder, sizeof fl.from);
+        fl.step = NULL;
+        fl_delete();
+    }
+    no_tasks--;
+    no_power--;
+    close(s.fd);
+    store_writable(0);
+    if (s.error) {
+        message(s.name, said[s.error]);
+        return;
+    }
+    snprintf(t, sizeof t, "Installed: %s is in Games now. Its files are in nglinux/games on the memory card; delete the folder to remove it.", s.name);
+    message(s.name, t);
+}
+
 static void files(void)
 {
     static List l;
@@ -2399,6 +2526,8 @@ static void files(void)
             run_with(l.name[i], path, NULL);
         } else if (S_ISREG(st.st_mode) && is_picture(path)) {
             picture_view(path, l.name[i], 0);
+        } else if (S_ISREG(st.st_mode) && is_sis(path)) {
+            sis_file_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_vcf(path)) {
             if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
                 contacts_import(path);
@@ -3958,7 +4087,7 @@ static void games(void)
 
         games_find(&l);
         if (!l.n) {
-            message("Games", "Put each game's folder into nglinux/games on the memory card.");
+            message("Games", "Put each game's folder into nglinux/games on the memory card, or open a SIS file in Files.");
             return;
         }
         i = list_run("Games", &l, &at, "Start", 0);
@@ -4446,13 +4575,6 @@ static int repair_sure(void)
         key = ui_key(-1);
     } while (key != NG_LSOFT && !is_back(key));
     return key == NG_LSOFT;
-}
-
-static int is_qd(void)
-{
-    char b[64]; /* "nokia,ngage-rh29", 0, ... */
-
-    return read_file("/sys/firmware/devicetree/base/compatible", b, sizeof b) >= 0 && !strcmp(b, "nokia,ngage-rh29");
 }
 
 static void repair(void)

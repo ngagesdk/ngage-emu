@@ -395,6 +395,38 @@ static void from_rom(char *to, const u16 *s, int n)
     }
 }
 
+/* What a SIS file installed is all in the program's folder, its E:, what it had for C:,
+ * too (ui/sis.h). So a file or folder that is not on such a program's C: is looked for
+ * there, and so is the folder of a new one. */
+static void installed_path(char *path)
+{
+    static int from_sis = -1;
+    static char other[PATH_SIZE], up[PATH_SIZE];
+    u32 n = (u32)strlen(c_folder);
+    struct stat t;
+    char *p;
+    int i;
+
+    if (from_sis < 0) {
+        snprintf(other, sizeof other, "%s/nglinux/sis.txt", card_folder);
+        from_sis = !stat(other, &t);
+    }
+    if (!from_sis || !path[n] || !stat(path, &t) || snprintf(other, sizeof other, "%s%s", card_folder, path + n) >= (int)sizeof other) {
+        return;
+    }
+    if (stat(other, &t)) {
+        for (i = 0; i < 2; i++) { /* the folder: on C:, then on E: */
+            strlcpy(up, i ? other : path, sizeof up);
+            p = strrchr(up, '/');
+            *p = 0;
+            if ((stat(up, &t) == 0) != i) {
+                return;
+            }
+        }
+    }
+    strlcpy(path, other, PATH_SIZE);
+}
+
 /* Linux' path for the first n characters of a whole name */
 static int linux_path(char *to, const u16 *s, int n)
 {
@@ -422,6 +454,9 @@ static int linux_path(char *to, const u16 *s, int n)
                                                  : '?';
     }
     *p = 0;
+    if (upper(s[0]) == 'C') {
+        installed_path(to);
+    }
     return s[0] ? 0 : E_BAD_NAME;
 }
 

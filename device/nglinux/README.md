@@ -138,6 +138,16 @@ which a PC can copy as well. Files that Symbian makes there for every game stay 
 saves are deleted. A game that runs has to be ended first. `ui/saves.h` does it, tried
 in the emulator.
 
+Files installs SIS files, those for Symbian OS 6 to 8: open one that lies anywhere on the
+card. Each gets a folder of its own in `nglinux/games`, called as the package is, and
+is in Games then; to remove it, delete that folder. All of its files go there, also
+those for C:, where the program finds them just the same. What it writes to C: itself is
+in `nglinux/c` in the folder, as for a game. Texts, parts to choose, languages (English,
+or the first one), conditions and SIS files in it work; programs that a package wants to
+run as it is installed do not run, and signatures are not checked. Programs run as well as
+`epoc.c` knows what they need, which is mostly what games do. `ui/sis.h` does it, checked
+by `tests/test_sis.c` and in the emulator.
+
 Pictures lists the BMP, JPEG and PNG files on the card, but not those in `System` and
 in the games' folders; Files opens each of them, too. Left and right, or star and hash, go to
 the next picture; OK comes closer, three or four times, and then shows all of it again;
@@ -331,7 +341,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `update.h` a new system from that server, `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `apps/` | programs that are part of the system, if any |
 
