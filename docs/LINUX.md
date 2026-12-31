@@ -556,7 +556,7 @@ battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of 
 time. The processor waits 98 % of the time then. What helps is the chip's deep
 sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
-**Deep sleep** is written and off: depth 3 below. It has run in the emulator only
+**Deep sleep** is written and off: depth 3 below. It has run in the emulator and on a phone
 (first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 
 - ENOS has to agree. Its own two counts and the time until the radio listens next
@@ -575,8 +575,13 @@ In the emulator, with the network on and the light off, the phone is in deep sle
 time, 5 to 6 times a second, and also 88 % with the bridge connected over Bluetooth. A text
 message, a call, a message over Bluetooth and keys come through as before, and
 Linux's clock stays right [EMU]. The emulator's battery then gives some 9 mA instead of 44; that
-is worked out from the manual's 5 mA (HARDWARE.md, "Battery model"), not measured. [OPEN] All of it on a phone: whether
-it wakes up, keeps the network, and whether the Bluetooth module can do without the 26 MHz clock.
+is worked out from the manual's 5 mA (HARDWARE.md, "Battery model"), not measured.
+
+On a phone, light off and on battery, in turns of 0 and 3 over about 5 minutes: 0 took 41 mA in the
+median (half of the readings 38 to 49), 3 took 25 (22 to 28). In one minute it was in deep sleep
+404 times, and each time it woke up again [DEV: NEM-4, 2026-12-31]. That is more than the emulator
+says. [OPEN] Why, and whether a call, a text message and Bluetooth wake it on a phone as well; it stays off until
+that has been tried.
 
 ENOS's light sleep is a smaller step. `mach-ngage/idle.c` has it as well, and
 `/sys/module/idle/parameters/depth` chooses: 0 waits for an interrupt (c7, c0, 4), as
@@ -588,7 +593,7 @@ save nothing that can be seen: at rest on battery, without the bridge and in tur
 for 4 minutes, 0 took 42 mA in the median, 1 took 44 and 2 took 44, half of the readings
 within 3 mA of that. More than half of all readings were left out, being above 140 mA as
 with the light on; [OPEN] why so many. With 2 the SDRAM was seldom left alone, 1854 times
-against 29193 of 1 [DEV: NEM-4, 2026-12-31]. So it stays at 0, until deep sleep (3) has been tried on a phone.
+against 29193 of 1 [DEV: NEM-4, 2026-12-31]. So it stays at 0.
 
 The light has five levels in the settings, a fifth of it each. Some time after it the
 display goes off as well (`lcd.c`), not while a program or a call is in front, and at

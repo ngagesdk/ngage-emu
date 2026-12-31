@@ -5,7 +5,8 @@
  * processor's clock as well, 2 also leaves the SDRAM to its self-refresh, unless
  * a DMA channel or the DSP may want it. ENOS's light sleep is 2. 3 is its deep
  * sleep, without the 26 MHz clock, if ENOS and Linux's drivers can do without it
- * for a while, else 2; on the first N-Gage only, and not tried on a phone yet.
+ * for a while, else 2; on the first N-Gage only, and off as calls have not been
+ * tried with it on a phone.
  * See "Power" in docs/LINUX.md of ngage-emu.
  */
 #include <linux/init.h>

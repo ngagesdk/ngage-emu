@@ -1800,7 +1800,8 @@ A check that does not use the label's energy: emptied at 0.2 C (204 mA) to
 | the light at level 15, 12, 10, 8 | 148, 126, 116, 96 mA more | [DEV] the table above; [HYP] in between and below in proportion |
 
 The first three count for the share of the time spent so. Deep sleep has not
-been measured on its own. Radio, sound, card and Bluetooth are not told apart: what
+been measured on its own; at rest under PhantomOS with it a phone took 25 mA in the median, and 41
+without [DEV: NEM-4], more than the model says. Radio, sound, card and Bluetooth are not told apart: what
 they took at rest is in the 44 mA, a call takes more than the model says.
 
 The phone reads the result as raw = (mV - 2562) / 2.6278 on UEM channel 12
