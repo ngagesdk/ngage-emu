@@ -9,7 +9,7 @@
 #include "store.h"
 
 #define CONTACTS     200
-#define CONTACT_NAME 24
+#define CONTACT_NAME 36 /* a letter that only Vietnamese has counts twice */
 
 typedef struct Contact
 {
@@ -42,7 +42,12 @@ static int is_number(const char *s)
 static int name_order(const char *a, const char *b)
 {
     for (;; a++, b++) {
-        int x = letter_base(*a), y = letter_base(*b);
+        int x, y;
+
+        a += letter_sign(*a);
+        b += letter_sign(*b);
+        x = letter_base(*a);
+        y = letter_base(*b);
 
         x = x > 1 ? x : (unsigned char)letter_small(*a);
         y = y > 1 ? y : (unsigned char)letter_small(*b);
@@ -128,6 +133,9 @@ static void contacts_load(void)
         q = store_field(&p);
         text_from_utf8(q);
         strlcpy(c.name, q, sizeof c.name);
+        if (strlen(q) >= sizeof c.name) {
+            c.name[letter_cut(q, sizeof c.name - 1)] = 0;
+        }
         q = store_field(&p);
         for (k = 0; *q && k < (int)sizeof c.number - 1; q++) {
             if (!strchr(" -/().", *q)) { /* as people write them */

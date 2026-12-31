@@ -80,6 +80,10 @@ typedef struct NgFont
     int w, h;
 } NgFont;
 
+/* The two signs of letters.h: with the letter before they are one of the ng_signed, which
+ * the fonts have after their 256 characters. */
+#define NG_SIGN(c) ((c) == '\t' || (c) == '\r')
+
 static const NgFont ng_small = { ng_font_6x10, 6, 10 };
 static const __attribute__((unused)) NgFont ng_tiny = { ng_font_4x6, 4, 6 };
 static const NgFont ng_large = { ng_font_8x16, 8, 16 };
@@ -142,8 +146,19 @@ static __attribute__((unused)) int ng_text(const NgFont *f, int x, int y, int w,
         right = NG_W;
     }
     for (; *s && x + f->w <= right; s++, x += f->w) {
-        const unsigned char *g = f->bits + (unsigned char)*s * f->h;
+        int at = (unsigned char)*s;
+        const unsigned char *g;
 
+        if (NG_SIGN(s[1])) {
+            for (i = 0; i < NG_SIGNED; i++) {
+                if (ng_signed[i][0] == at && ng_signed[i][1] == s[1]) {
+                    at = 256 + i;
+                    break;
+                }
+            }
+            s++;
+        }
+        g = f->bits + at * f->h;
         for (j = 0; j < f->h; j++) {
             for (i = 0; i < f->w; i++) {
                 if (g[j] & (0x80 >> i) && y + j >= 0 && y + j < NG_H_PX && x + i >= 0) {
@@ -155,9 +170,20 @@ static __attribute__((unused)) int ng_text(const NgFont *f, int x, int y, int w,
     return x;
 }
 
+/* How many characters wide a text is */
+static __attribute__((unused)) int ng_cells(const char *s)
+{
+    int n = 0;
+
+    for (; *s; s++) {
+        n += !NG_SIGN(*s);
+    }
+    return n;
+}
+
 static __attribute__((unused)) void ng_text_mid(const NgFont *f, int x, int y, int w, int color, const char *s)
 {
-    int n = (int)strlen(s) * f->w;
+    int n = ng_cells(s) * f->w;
 
     ng_text(f, n < w ? x + (w - n) / 2 : x, y, w, color, s);
 }

@@ -62,15 +62,15 @@ typedef struct GsmText
 } GsmText;
 
 /* How a message can be sent. A long one with accents that the alphabet does not have
- * is sent without those; there is no such way for Cyrillic. */
+ * is sent without those, also in Vietnamese; there is no such way for Cyrillic. */
 static void gsm_text(GsmText *t, const char *s)
 {
     unsigned char two[2];
-    int i, k, length = (int)strlen(s), missing = 0, cyrillic = 0;
+    int i, k, length = letter_count(s), missing = 0, cyrillic = 0;
 
     memset(t, 0, sizeof *t);
-    for (i = 0; i < length; i++) {
-        int n = gsm_codes(s[i], two);
+    for (i = 0; s[i]; i += 1 + letter_sign(s[i + 1])) {
+        int n = letter_sign(s[i + 1]) ? 0 : gsm_codes(s[i], two);
 
         if (!n) {
             missing = 1;

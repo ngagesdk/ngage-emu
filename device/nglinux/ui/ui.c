@@ -612,10 +612,11 @@ static const char *next_line(const char *p)
 {
     int i;
 
-    for (i = 0; i < CHARS && *p; i++) {
-        if (*p++ == '\n') {
-            return p;
+    for (i = 0; (i < CHARS || letter_sign(*p)) && *p; p++) {
+        if (*p == '\n') {
+            return p + 1;
         }
+        i += !letter_sign(*p);
     }
     return *p == '\n' ? p + 1 : p;
 }
@@ -624,7 +625,12 @@ static void view(const char *title)
 {
     int total = 0, top, i, j;
     const char *p;
+    char *c;
 
+    for (c = text; *c; c++) { /* a file as it is: only ASCII */
+        *c = *c == '\n' || (*c >= ' ' && *c < 127) ? *c : *c == '\t' ? ' '
+                                                                     : '.';
+    }
     for (p = text; *p; p = next_line(p)) {
         total++;
     }
@@ -641,8 +647,7 @@ static void view(const char *title)
             char b[CHARS + 1];
 
             for (j = 0; j < CHARS && p + j < n && p[j] != '\n'; j++) {
-                b[j] = p[j] >= ' ' && p[j] < 127 ? p[j] : p[j] == '\t' ? ' '
-                                                                       : '.';
+                b[j] = p[j];
             }
             b[j] = 0;
             ng_text(&ng_small, 1, TOP + 1 + i * LINE, NG_W, NG_TEXT, b);
@@ -666,8 +671,19 @@ static void view(const char *title)
     }
 }
 
+/* How many places n bytes of a text take */
+static int text_cells(const char *s, int n)
+{
+    int cells = 0;
+
+    while (n--) {
+        cells += !letter_sign(*s++);
+    }
+    return cells;
+}
+
 /* A line of a text that is broken between words: where the next one is, and in n how
- * many characters this one has. */
+ * many bytes this one has. */
 static const char *text_line(const char *s, int *n)
 {
     const char *next = next_line(s);
@@ -681,12 +697,12 @@ static const char *text_line(const char *s, int *n)
         next = w > s ? w : next;
     }
     *n = (int)(next - s) - (next[-1] == '\n');
-    return next + (*n == CHARS && *next == ' '); /* the end of the line is space enough */
+    return next + (*next == ' ' && text_cells(s, *n) == CHARS); /* the end of the line is space enough */
 }
 
 static void text_draw(int y, int color, const char *s, int n)
 {
-    char line[CHARS + 1];
+    char line[2 * CHARS + 1];
 
     memcpy(line, s, n);
     line[n] = 0;
@@ -719,7 +735,7 @@ static int text_place(const char *s, int at, int *column)
             break;
         }
     }
-    *column = (int)(s + at - p);
+    *column = text_cells(p, (int)(s + at - p));
     *column = *column > CHARS ? CHARS : *column;
     return line;
 }
@@ -736,7 +752,10 @@ static int text_at(const char *s, int line, int column)
             if (line > 0 && next[-1] == '\n') {
                 return (int)(next - s);
             }
-            return (int)(p - s) + (column < n ? column : n);
+            for (line = 0; line < n && (column || letter_sign(p[line])); line++) {
+                column -= !letter_sign(p[line]);
+            }
+            return (int)(p - s) + line;
         }
     }
     return 0;
@@ -1191,7 +1210,7 @@ static void show_hits(const Writer *w)
 
     ng_rect(0, y, NG_W, 14, NG_PANEL);
     for (i = w->at, width = 0; i >= 0 && i < all; i--) {
-        width += (int)strlen(i < w->n ? w->hits[i].word : spell) * 6 + 8;
+        width += ng_cells(i < w->n ? w->hits[i].word : spell) * 6 + 8;
         if (width > NG_W && i < w->at) {
             break;
         }
@@ -1205,7 +1224,7 @@ static void show_hits(const Writer *w)
             writer_word(w, word, 1);
             s = word;
         }
-        width = (int)strlen(s) * 6;
+        width = ng_cells(s) * 6;
         if (i == w->at) {
             ng_rect(x - 2, y + 1, width + 4, 12, NG_SELECT);
         }
@@ -1247,7 +1266,7 @@ static int write_text(char *s, const char *ok, int max, int kind)
             strcpy(text, s);
             strlcat(text, k->tail, sizeof text);
             gsm_text(&gsm, text);
-            room = gsm.room;
+            room = gsm.room < room ? gsm.room : room;
         }
         w->max = n + (room > 0 ? room : 0);
         if (w->last >= 0 && ng_ms() - since >= 1000) {
@@ -4527,19 +4546,18 @@ static int note_load(Notes *notes, const char *file)
 static void note_save(Notes *notes, const char *file)
 {
     const char *p;
-    char one[2] = "", utf[4];
+    char utf[4];
 
     if (store_begin(&notes->file)) {
         not_kept();
         return;
     }
     mkdir(NOTES, 0755);
-    for (p = notes->b; *p; p++) {
+    for (p = notes->b; *p;) {
         if (*p == '\n') {
             store_char(&notes->file, '\r');
         }
-        one[0] = *p;
-        text_to_utf8(utf, one);
+        p = letter_to_utf8(utf, p);
         store_text(&notes->file, utf);
     }
     if (store_end(&notes->file, note_path(file), NULL)) {

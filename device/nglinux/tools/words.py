@@ -6,10 +6,13 @@ from the subtitles of OpenSubtitles 2018; its content is under CC BY-SA 4.0, and
 the files that this makes. Those that are not in the folder are downloaded."""
 import math
 import os
+import re
 import struct
 import sys
 import unicodedata
 import urllib.request
+
+import vietnamese
 
 COMMIT = "0e18d96445b6cb9a8ca34ab2f88b5056785ac378"
 URL = "https://raw.githubusercontent.com/hermitdave/FrequencyWords/%s/content/2018/%s/%s"
@@ -27,11 +30,19 @@ LANGUAGES = {
     "tr": ("T\u00fcrk\u00e7e", "o"),
     "pt": ("Portugu\u00eas", "aoe\u00e9\u00e0\u00f3"),
     "ro": ("Rom\u00e2n\u0103", "aeo\u0219i"),
+    "vi": ("Ti\u1ebfng Vi\u1ec7t", "\u00e0\u00e1\u1ea1\u1eeb\u01a1\u1edf\u00f4\u1ed3\u1ed5\u00fd\u1ef7\u00ea\u1ebf\u00f2\u1ee7\u1edd\u1eeba\u1ea3oy"),
     "uk": ("\u0423\u043a\u0440\u0430\u0457\u043d\u0441\u044c\u043a\u0430", "\u0430\u0431\u0432\u0436\u0437\u0439\u043e\u0443\u044f\u0454\u0456"),
 }
 UKRAINIAN = "\u0404\u0406\u0407\u0490\u0454\u0456\u0457\u0491"  # from 1 on, there too
 TURKISH = "\u011e\u015e\u0130\u011f\u015f\u0131"  # from 0x19 on
 ROMANIAN = dict(zip("\u0102\u0218\u021a\u0103\u0219\u021b", (0x0b, 0x0e, 0x1f, 0x0c, 0x0f, 0x7f)))
+VIETNAMESE = {c: bytes((base, sign)) for c, base, sign in vietnamese.letters()}
+# A syllable without its tone: what it begins with, the vowels, what it ends with
+SYLLABLE = re.compile("(b|ch?|d|\u0111|gh?|gi|h|kh?|l|m|n|ngh?|nh|ph?|qu|r|s|th?|tr|v|x)?"
+                      "(i[a\u00ea]?|y[a\u00ea]?|u[a\u00ea\u00f4\u01a1iy]?|uy[a\u00ea]|o[aeio\u0103]?|\u01b0[a\u01a1iu]?|a[iouy]?|\u0103|\u00e2[uy]?|eo?|\u00eau?|\u00f4i?|\u01a1i?"
+                      "|i\u00eau|y\u00eau|iu|o[a\u0103][iyo]|oeo|u\u00e2y?|u\u00f4i|\u01b0\u01a1[iu]|uyu)"
+                      "(ch?|m|ng?|nh|p|t)?")
+TONES = "\u0300\u0301\u0303\u0309\u0323"
 ONLY_RUSSIAN = "\u044b\u044d\u0451\u044a"
 # The list has no word with an apostrophe
 APOSTROPHE = """п'ять ім'я сім'я сім'ї сім'ю пам'ять пам'яті пам'ятаю пам'ятаєш пам'ятає пам'ятаєте пам'ятай запам'ятай
@@ -76,6 +87,11 @@ DEUTSCH = """montag dienstag mittwoch donnerstag freitag samstag sonntag januar 
     weihnachten gl\u00fcck angst""".split()
 
 
+def data(text):
+    """A text's bytes: one a character, or two (ui/letters.h)"""
+    return b"".join(VIETNAMESE.get(c) or bytes([code(c)]) for c in text)
+
+
 def code(c):
     """A character's byte, as letter_from() in ui/letters.h; 0 without one"""
     u = ord(c)
@@ -104,7 +120,7 @@ def key(c):
         return "3"
     if c in UKRAINIAN:
         return "34423442"[UKRAINIAN.index(c)]
-    c = {"\u00e6": "a", "\u00f0": "d", "\u00f8": "o", "\u00fe": "t", "\u00df": "s", "\u0131": "i"}.get(c, unicodedata.normalize("NFD", c)[0])
+    c = {"\u00e6": "a", "\u00f0": "d", "\u00f8": "o", "\u00fe": "t", "\u00df": "s", "\u0131": "i", "\u0111": "d"}.get(c, unicodedata.normalize("NFD", c)[0])
     return "22233344455566677778889999"[ord(c) - 97] if "a" <= c <= "z" else ""
 
 
@@ -141,6 +157,16 @@ def ukrainian(rows, russian):
     return out + [(w, 400) for w in APOSTROPHE]
 
 
+def syllable(word):
+    """Can this be Vietnamese? The list has the syllables one by one, as they are written, and
+    the English words and names of the subtitles."""
+    parts = unicodedata.normalize("NFD", word)
+    tones = [c for c in parts if c in TONES]
+    fits = SYLLABLE.fullmatch(unicodedata.normalize("NFC", "".join(c for c in parts if c not in TONES)))
+    closed = fits and fits[3] in ("c", "ch", "p", "t")  # those have one of two tones
+    return bool(fits) and (tones in (["\u0301"], ["\u0323"]) if closed else len(tones) < 2)
+
+
 def german(word, all_words):
     single = word
     if word.endswith("en") and word[:-2] in all_words:
@@ -159,6 +185,11 @@ def words(language, rows):
         word = word.replace("\u0153", "oe").replace("\u0130", "i")
         if language == "ro":  # old programs have s and t with a cedilla
             word = word.replace("\u015f", "\u0219").replace("\u0163", "\u021b")
+        if language == "vi":
+            if count < 20 or not syllable(word) or (len(word) == 1 and word not in single):
+                continue
+            out[word] = out.get(word, 0) + count
+            continue
         if i >= SHORT.get(len(word), len(rows)) and "'" not in word:
             continue
         if language in ("ru", "uk"):
@@ -219,13 +250,13 @@ def make(language, folder):
     at = 64 + 4 * len(rows)
     parts, texts = [], []
     for _, weight, word in rows:
-        data = bytes(code(c) for c in word) + b"\0"
+        coded = data(word) + b"\0"
         parts.append(struct.pack("<I", at | -weight << 24))
-        texts.append(data)
-        at += len(data)
+        texts.append(coded)
+        at += len(coded)
     index, text = b"".join(parts), b"".join(texts)
-    head = struct.pack("<4sIII16s32s", b"NGW1", len(rows), at, {"ru": 1, "uk": 2, "tr": 3, "ro": 4}.get(language, 0),
-                       bytes(code(c) for c in name)[:15], bytes(code(c) for c in marks(fetch(folder, language, "ignored"))))
+    head = struct.pack("<4sIII16s32s", b"NGW1", len(rows), at, {"ru": 1, "uk": 2, "tr": 3, "ro": 4, "vi": 5}.get(language, 0),
+                       data(name)[:15], data(marks(fetch(folder, language, "ignored"))))
     return head + index + text, len(rows)
 
 
@@ -235,10 +266,10 @@ def main():
     os.makedirs(sys.argv[1], exist_ok=True)
     os.makedirs(sys.argv[2], exist_ok=True)
     for language in sys.argv[3:] or LANGUAGES:
-        data, n = make(language, sys.argv[2])
+        made, n = make(language, sys.argv[2])
         with open(os.path.join(sys.argv[1], language + ".ngw"), "wb") as f:
-            f.write(data)
-        print("%s: %d words, %d bytes" % (language, n, len(data)))
+            f.write(made)
+        print("%s: %d words, %d bytes" % (language, n, len(made)))
 
 
 if __name__ == "__main__":

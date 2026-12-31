@@ -197,6 +197,95 @@ static void test_romanian(void)
     }
 }
 
+/* What was written, in UTF-8 */
+static const char *utf8(const char *s)
+{
+    static char to[600];
+
+    text_to_utf8(to, s);
+    return to;
+}
+
+#define TIENG "ti\xE1\xBA\xBFng" /* Vietnamese, the language */
+
+static void test_vietnamese(void)
+{
+    static unsigned char d[WORDS_HEAD + 4 + 7] = "NGW1";
+    static const unsigned short last[] = { 0x111, 0x1A1, 0x1B0, 0x129, 0x169 };
+    char s[200], back[600], *p;
+    const char *q;
+    int i, k, seen = 0;
+    GsmText t;
+
+    for (i = 0; i < 2 * LETTER_SIGNS; i++) { /* each letter is there and back again, and different */
+        unsigned int u = i < 90 ? 0x1EA0u + (unsigned int)i : last[(i - 90) / 2] - (i & 1 ? 0u : 1u);
+        int code = letter_from(u);
+        char one[3], other[3];
+
+        CHECK(code >> 8 && letter_put(one, code) == 2 && letter_sign(one[1]) && !letter_sign(one[0]));
+        q = one;
+        CHECK(letter_next(&q) == u && q == one + 2 && letter_count(one) == 1);
+        CHECK(letter_base(one[0]) > 1 && letter_key(one[0]) && !letter_key(one[1]));
+        letter_put(other, letter_from(i & 1 ? u - 1 : u + 1)); /* its capital or small one */
+        CHECK(letter_small(one[0]) == letter_small(other[0]) && one[1] == other[1]);
+        for (k = 0; k < i && k < 90; k++) {
+            CHECK(letter_from(0x1EA0u + (unsigned int)k) != code);
+        }
+        text_to_utf8(back, one);
+        text_from_utf8(back);
+        CHECK(!strcmp(back, one));
+    }
+
+    strcpy(s, "a"); /* the tones, and back to none */
+    for (i = 0; i < 6; i++) {
+        letter_put(s, letter_tone(s));
+        seen |= 1 << i;
+    }
+    CHECK(seen == 63 && !strcmp(s, "a") && !letter_tone("b") && !letter_tone(""));
+
+    strcpy(s, TIENG);
+    text_from_utf8(s);
+    CHECK(strlen(s) == 6);
+    put(d + 4, 1);
+    put(d + 8, sizeof d);
+    put(d + 12, 5);
+    put(d + WORDS_HEAD, 100u << 24 | (WORDS_HEAD + 4));
+    memcpy(d + WORDS_HEAD + 4, s, 7);
+    CHECK(words_open(&words, d, sizeof d) && words.letters == 5);
+    memset(&own, 0, sizeof own);
+    start(60, WRITE_WORDS);
+    CHECK(!strcmp(utf8(type("84364=")), "Ti\xE1\xBA\xBFng "));
+    type("84"); /* a word that is not known: with the key for its tone */
+    CHECK(w.n == 1);
+    type(">");
+    type("=");
+    CHECK(w.spelling);
+    type("888 444 33333*****8=");
+    CHECK(!strcmp(utf8(text), "Ti\xE1\xBA\xBFng vi\xE1\xBB\x87t "));
+    CHECK(own.n && letter_count(own.w[own.n - 1].word) == 4);
+    CHECK(!strcmp(utf8(type("8438=")), "Ti\xE1\xBA\xBFng vi\xE1\xBB\x87t vi\xE1\xBB\x87t "));
+
+    start(60, WRITE_SMALL);
+    CHECK(!strcmp(utf8(type("3333")), "\xC4\x90") && strlen(text) == 2); /* D with its stroke */
+    CHECK(!strcmp(utf8(type("3")), "\xC3\x8A") && !strcmp(utf8(type("33")), "D"));
+    CHECK(!strcmp(utf8(type(" 66666*")), "D\xE1\xBB\x9B") && !strcmp(type("c"), "D"));
+    CHECK(!strcmp(type("*"), "D+"));
+    start(2, WRITE_SMALL); /* no half a letter */
+    type("2 3333");
+    CHECK(strlen(text) < 3 && !letter_sign(text[1]));
+
+    strcpy(s, TIENG); /* a message: two bytes each, or without the tones if it is long */
+    text_from_utf8(s);
+    gsm_text(&t, s);
+    CHECK(t.wide && t.n == 5 && t.room == 155);
+    for (p = s + strlen(s); p < s + 100; p++) {
+        *p = 'x';
+    }
+    *p = 0;
+    gsm_text(&t, s);
+    CHECK(!t.wide && t.n == 99 && !memcmp(t.code, "tiengx", 6));
+}
+
 static int cards(const char *vcf, VCard *all, int max)
 {
     VCard v;
@@ -441,5 +530,6 @@ void test_words(void)
     test_letters_mode();
     test_utf8();
     test_turkish();
+    test_vietnamese();
     test_alphabet();
 }

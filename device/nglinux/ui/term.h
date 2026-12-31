@@ -122,6 +122,9 @@ static void term_put(Term *t, unsigned int u)
         t->full = 0;
         term_down(t);
     }
+    if (c >> 8) { /* it has room for one byte: without the accent */
+        c = letter_base((char)c) - (letter_small((char)c) != (char)c ? 32 : 0);
+    }
     c = c ? c : '?';
     t->c[t->y][t->x] = t->turned ? TERM_CELL(c, t->back, t->color & 7) : TERM_CELL(c, color, t->back);
     if (t->x == t->w - 1) {

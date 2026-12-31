@@ -118,6 +118,9 @@ static void kb_cursor(Keyboard *k, int at)
 
     at = at < 0 ? 0 : at > all ? all
                                : at;
+    if (letter_sign(at < n ? s[at] : k->tail[at - n])) { /* not between a letter and its sign */
+        at += at > n ? 1 : -1;
+    }
     if (at < n) {
         memmove(k->tail + n - at, k->tail, strlen(k->tail) + 1);
         memcpy(k->tail, s + at, n - at);

@@ -94,7 +94,7 @@ static void sms_load(void)
             if (c == '\\' && p[1]) { /* \n is a new line, \\ the character itself */
                 c = *++p == 'n' ? '\n' : *p;
             }
-            m->text[k++] = c == '\n' || letter_from(letter_unicode(c)) ? c : '?';
+            m->text[k++] = c == '\n' || letter_sign(c) || letter_from(letter_unicode(c)) ? c : '?';
         }
         sms.n++;
     }
@@ -111,7 +111,7 @@ static int sms_save(void)
     for (i = 0; i < sms.n; i++) {
         const Sms *m = &sms.box[i];
         const char *p;
-        char utf[3 * (PH_DIGITS + 2)], one[2] = "";
+        char utf[3 * (PH_DIGITS + 2)];
 
         store_text(&s, m->sent ? "sent\t" : m->unread ? "new\t"
                                                       : "read\t");
@@ -120,12 +120,12 @@ static int sms_save(void)
         text_to_utf8(utf, m->number);
         store_text(&s, utf);
         store_char(&s, '\t');
-        for (p = m->text; *p; p++) {
+        for (p = m->text; *p;) {
             if (*p == '\n' || *p == '\\') {
-                store_char(&s, '\\');
+                store_text(&s, *p++ == '\n' ? "\\n" : "\\\\");
+                continue;
             }
-            one[0] = *p == '\n' ? 'n' : *p;
-            text_to_utf8(utf, one);
+            p = letter_to_utf8(utf, p);
             store_text(&s, utf);
         }
         store_text(&s, "\r\n");
@@ -185,6 +185,9 @@ static void sms_deliver(const unsigned char *p, int n)
             int c = letter_from(w == 2 ? (unsigned int)(p[i] << 8 | p[i + 1]) : p[i]);
 
             s->text[k++] = (char)(c ? c : '?');
+            if (c >> 8 && k < SMS_TEXT) {
+                s->text[k++] = (char)(c >> 8);
+            }
         }
     } else if ((len * 7 + 7) / 8 <= n && len <= SMS_TEXT) {
         if (p[-(at + 10)] & 0x40) { /* a header first: one part of a longer message */
@@ -255,8 +258,10 @@ static int sms_send(const char *number, const char *s)
         m[12] = 0x08; /* the coding scheme: UCS-2 */
     }
     for (i = 0; i < t.n && t.wide; i++) {
-        m[n + 4 + 2 * i] = (unsigned char)(letter_unicode(s[i]) >> 8);
-        m[n + 5 + 2 * i] = (unsigned char)letter_unicode(s[i]);
+        unsigned int u = letter_next(&s);
+
+        m[n + 4 + 2 * i] = (unsigned char)(u >> 8);
+        m[n + 5 + 2 * i] = (unsigned char)u;
     }
     for (i = 0; i < t.n && !t.wide; i++) {
         int v = t.code[i] << (i * 7 % 8), at = n + 4 + i * 7 / 8;

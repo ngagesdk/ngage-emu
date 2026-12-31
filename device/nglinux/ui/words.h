@@ -5,7 +5,7 @@
  *
  * Text has one byte a character, as the font (letters.h). The file, all numbers with
  * the lowest byte first:
- *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian, 3 for Turkish, 4 for Romanian; 16 bytes with the language's name; 32
+ *   "NGW1", number of words, size, 1 for Russian, 2 for Ukrainian, 3 for Turkish, 4 for Romanian, 5 for Vietnamese; 16 bytes with the language's name; 32
  *   with the marks of key 1;
  *   for each word: where it is (24 bits), how frequent (8 bits, a logarithm);
  *   the words, each with a 0 at its end, in the order of their keys. */
@@ -16,13 +16,13 @@
 
 #define WORDS_HEAD 64
 #define WORD_MAX   25 /* with the 0 */
-#define WORDS_HITS 10
+#define WORDS_HITS 16 /* Vietnamese has many words on the same keys */
 #define OWN_WORDS  300
 
 typedef struct Words
 {
     const unsigned char *d;
-    int n, size, letters /* 1 Russian, 2 Ukrainian, 3 Turkish, 4 Romanian */; /* n is 0: there are none */
+    int n, size, letters /* 1 Russian, 2 Ukrainian, 3 Turkish, 4 Romanian, 5 Vietnamese */; /* n is 0: there are none */
 } Words;
 
 /* What the user has written. The oldest first; words by themselves have before[0] '-'. */
@@ -349,7 +349,7 @@ static int writer_before(const Writer *w, int end, char *word)
     if (!end || is_end(w->s[end - 1])) {
         return 1;
     }
-    for (i = end; i && (letter_base(w->s[i - 1]) || w->s[i - 1] == '\''); i--) {
+    for (i = end; i && (letter_base(w->s[i - 1]) || w->s[i - 1] == '\'' || letter_sign(w->s[i - 1])); i--) {
     }
     if (i == end || end - i >= WORD_MAX) {
         return 0;
@@ -454,7 +454,7 @@ static void writer_learn(Writer *w, int at, int known)
         n--;
     }
     for (i = at; i < n; i++) {
-        if (!letter_base(w->s[i]) && w->s[i] != '\'') {
+        if (!letter_base(w->s[i]) && w->s[i] != '\'' && !letter_sign(w->s[i])) {
             return;
         }
         letters += letter_base(w->s[i]) != 0;
@@ -532,6 +532,7 @@ static const char *words_characters(const Words *w, int digit, int plain_ones)
                                              "tuv\x7f"
                                              "8",
                                              "wxyz9" };
+    static const char *const vietnamese[8] = { "abc\14\3422", "defd\t\3523", "ghi4", "jkl5", "mno\364\366\t6", "pqrs7", "tuv\374\t8", "wxyz9" };
     static const char *const russian[8] = { "\xa0\xa1\xa2\xa3"
                                             "2abc",
                                             "\xa4\xa5\xf7\xa6\xa7"
@@ -569,11 +570,23 @@ static const char *words_characters(const Words *w, int digit, int plain_ones)
         return !digit ? " 0\n" : plain_ones || !w->n ? ".,?!1'@-:/()&%+=*#$_[]"
                                                      : (const char *)w->d + 32;
     }
-    return (plain_ones ? plain : w->letters == 4 ? romanian
+    return (plain_ones ? plain : w->letters == 5 ? vietnamese
+                             : w->letters == 4   ? romanian
                              : w->letters == 3   ? turkish
                              : w->letters == 2   ? ukrainian
                              : w->letters        ? russian
                                                  : latin)[digit - 2];
+}
+
+/* Is a character, with its sign if it has one, in a text? */
+static int letter_in(const char *s, const char *letter)
+{
+    for (; *s; s++) {
+        if (*s == *letter && (letter_sign(s[1]) ? s[1] : 0) == (letter_sign(letter[1]) ? letter[1] : 0)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* The same with those that the second language has besides, in to. */
@@ -583,24 +596,55 @@ static void writer_characters(const Writer *w, int digit, char *to, int max)
     int n;
 
     strcpy(to, words_characters(w->words, digit, w->plain));
-    for (n = (int)strlen(to); digit > 1 && *more && n < max - 1; more++) {
-        if (!strchr(to, *more)) {
+    for (n = (int)strlen(to); digit > 1 && *more && n < max - 2; more += 1 + letter_sign(more[1])) {
+        if (!letter_in(to, more)) {
             to[n++] = *more;
+            if (letter_sign(more[1])) {
+                to[n++] = more[1];
+            }
             to[n] = 0;
         }
     }
+}
+
+/* Takes the last character away */
+static void writer_drop(Writer *w)
+{
+    int n = writer_length(w);
+
+    n -= n > 1 && letter_sign(w->s[n - 1]);
+    if (n) {
+        w->s[n - 1] = 0;
+    }
+}
+
+/* Another tone for the vowel at the end, for Vietnamese. 0 if there is none. */
+static int writer_tone(Writer *w)
+{
+    int n = writer_length(w), next;
+
+    if (w->plain || !((w->words->n && w->words->letters == 5) || (w->second->n && w->second->letters == 5))) {
+        return 0;
+    }
+    n -= 1 + (n > 1 && letter_sign(w->s[n - 1]));
+    next = n >= 0 ? letter_tone(w->s + n) : 0;
+    if (next && n + 1 + (next >> 8 != 0) <= w->max) {
+        letter_put(w->s + n, next);
+    }
+    return next;
 }
 
 /* A key for one character: again and soon, it is the next one of its characters. */
 static void writer_tap(Writer *w, int key)
 {
     char all[40], c;
-    int n = writer_length(w);
+    int n = writer_length(w), next;
 
     writer_characters(w, key - '0', all, sizeof all);
     if (key == w->last && n) {
-        w->turn = all[w->turn + 1] && (all[w->turn + 1] != '\n' || w->lines) ? w->turn + 1 : 0;
-        w->s[n - 1] = 0;
+        next = w->turn + 1 + letter_sign(all[w->turn + 1]);
+        w->turn = all[next] && (all[next] != '\n' || w->lines) ? next : 0;
+        writer_drop(w);
     } else {
         w->turn = 0;
     }
@@ -608,7 +652,9 @@ static void writer_tap(Writer *w, int key)
     if (w->mode == WRITE_CAPITAL || (w->mode != WRITE_DIGITS && !w->plain && writer_starts(w))) {
         c = letter_capital(c);
     }
-    writer_put(w, c);
+    if (writer_put(w, c) && w->mode != WRITE_DIGITS && letter_sign(all[w->turn + 1]) && !writer_put(w, all[w->turn + 1])) {
+        writer_drop(w); /* room for only half of it */
+    }
     w->last = w->mode == WRITE_DIGITS ? -1 : key;
 }
 
@@ -645,10 +691,10 @@ static void writer_key(Writer *w, int key)
     } else if (key == WRITE_CLEAR) {
         if (n) {
             w->keys[n - 1] = 0;
-        } else if ((n = writer_length(w)) != 0) {
-            w->s[n - 1] = 0;
+        } else if (writer_length(w)) {
+            writer_drop(w);
             w->space = 0;
-            if (w->spelling && n - 1 <= w->spelled) {
+            if (w->spelling && writer_length(w) <= w->spelled) {
                 w->spelling = 0;
             }
         }
@@ -674,7 +720,7 @@ static void writer_key(Writer *w, int key)
         }
         return;
     } else if (key == '*') {
-        if (!n) {
+        if (!n && !writer_tone(w)) {
             writer_put(w, '+');
         }
     } else if (key == WRITE_OK) {

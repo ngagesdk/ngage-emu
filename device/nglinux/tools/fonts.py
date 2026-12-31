@@ -1,8 +1,11 @@
 """Makes ngfonts.h out of the kernel's fonts: fonts.py <tree>. 256 characters, one byte
-a line, in the order of ui/letters.h. The kernel's fonts have code page 437; what that
+a line, in the order of ui/letters.h, and after them those of ng_signed, for Vietnamese.
+The kernel's fonts have code page 437; what that
 has not is put together from its letters, or drawn here."""
 import re
 import sys
+
+import vietnamese
 
 MARKS = "\u00bf\u00a1\u00a3\u00a7\u20ac\u00b0\u00a5\u00ab\u00bb"  # from 0x10 on
 UKRAINIAN = "\u0404\u0406\u0407\u0490\u0454\u0456\u0457\u0491"  # from 1 on
@@ -121,6 +124,58 @@ def glyph(b, h, c):
     return out
 
 
+# What is above a letter, in lines from the top. 6x10: small letters have three lines for it
+# and capitals, which are made lower, two; 8x16: five and four. A tone beside a hat: right of it.
+TONES = {
+    10: {0x301: "...#. ..#..", 0x300: ".#... ..#..", 0x309: ".##.. ..#..", 0x303: ".#.#. #.#.."},
+    16: {0x301: "....##.. ...##... ..##....", 0x300: ".##..... ..##.... ...##...", 0x309: "..###... ....##.. ...##...", 0x303: ".###.##. ##.###.."},
+}
+BESIDE = {
+    10: {0x301: ".....# ....#.", 0x300: "....#. .....#", 0x309: "....## .....#", 0x303: "...#.# ..#.#."},
+    16: {0x301: "......## .....##.", 0x300: ".....##. ......##", 0x309: ".....##. ......## .....##.", 0x303: ".###.##. ##.###.."},
+}
+HATS = {
+    10: {0x302: ".#... #.#..", 0x306: "#.#.. .#..."},
+    16: {0x302: "..##.... .#..#...", 0x306: ".#..#... ..##...."},
+}
+
+
+def signed(b, h, c):
+    """A letter of Vietnamese: the Latin one, a hat, a horn or a stroke, and a tone"""
+    import unicodedata
+
+    def put(lines, at):
+        for i, line in enumerate(lines.split()):
+            if 0 <= at + i < h:
+                out[at + i] |= sum(0x80 >> k for k, x in enumerate(line) if x == "#")
+
+    parts = unicodedata.normalize("NFD", {"\u0111": "d", "\u0110": "D"}.get(c, c))
+    marks = [ord(x) for x in parts[1:]]
+    small, low = parts[0].islower(), h == 10
+    out = list(glyph(b, h, "\u0131" if parts[0] == "i" else parts[0]))
+    if c in "\u0111\u0110":
+        put(("..####" if low else "..#####.") if small else "###.." if low else "####....", (2 if low else 3) if small else 4 if low else 6)
+        return out
+    hat = [m for m in marks if m in HATS[h]]
+    tone = [m for m in marks if m in TONES[h]]
+    if not small and (hat or tone):  # lower, for the marks
+        lines = out[1:8] if low else out[2:12]
+        out[:8 if low else 12] = [0, 0] + [lines[i] for i in (0, 1, 2, 4, 5, 6)] if low else [0] * 4 + [lines[i] for i in (0, 1, 2, 4, 5, 7, 8, 9)]
+    top = 0 if low else 0 if not small else 1
+    if hat:
+        put(HATS[h][hat[0]], (1 if small else 0) if low else 2 if small else 1)
+        for m in tone:
+            put(BESIDE[h][m], 0)
+    else:
+        for m in tone:
+            put(TONES[h][m], top)
+    if 0x31b in marks:
+        put(".....# ....#." if low else "......## ......## .....##.", (2 if small else 1 if not tone else 2) if low else (4 if small else 1 if not tone else 3))
+    if 0x323 in marks:
+        put(("....#." if parts[0] == "y" else "..#...") if low else (".....##. .....##." if parts[0] == "y" else "...##... ...##..."), 9 if low else 13)
+    return out
+
+
 def tiny(b, c):
     """4 x 6: a letter without its accent, where the font has none with it"""
     import unicodedata
@@ -135,7 +190,10 @@ def tiny(b, c):
 
 
 def main():
+    more = vietnamese.letters()
     print("/* From the kernel's lib/fonts, GPL-2.0, and tools/fonts.py. */")
+    print("#define NG_SIGNED %d" % len(more))
+    print("static const unsigned char ng_signed[NG_SIGNED][2] = { %s };" % ", ".join("{ 0x%02x, 0x%02x }" % (c, sign) for _, c, sign in more))
     for name, h in (("6x10", 10), ("8x16", 16), ("mini_4x6", 6)):
         with open("%s/lib/fonts/font_%s.c" % (sys.argv[1], name)) as f:
             s = f.read()
@@ -144,9 +202,12 @@ def main():
         if len(b) != 256 * h:
             sys.exit("font %s: %d bytes" % (name, len(b)))
         if h == 6:
-            print("static const unsigned char ng_font_4x6[] = { %s };" % ", ".join("0x%02x" % (v & 0xf0) for c in range(256) for v in (tiny(b, character(c)) if c >= 0x7f or c < 32 else b[c * 6:c * 6 + 6])))
+            out = [v for c in range(256) for v in (tiny(b, character(c)) if c >= 0x7f or c < 32 else b[c * 6:c * 6 + 6])]
+            out += [v for c, _, _ in more for v in tiny(b, {"\u0111": "d", "\u0110": "D"}.get(c, c))]
+            print("static const unsigned char ng_font_4x6[] = { %s };" % ", ".join("0x%02x" % (v & 0xf0) for v in out))
             continue
         out = [v for c in range(256) for v in (glyph(b, h, character(c)) if c >= 0x80 or c in ROMANIAN or 1 <= c <= 8 or 0x19 <= c <= 0x1e or c - 0x10 in range(len(MARKS)) else b[c * h:c * h + h])]
+        out += [v for c, _, _ in more for v in signed(b, h, c)]
         print("static const unsigned char ng_font_%s[] = { %s };" % (name, ", ".join("0x%02x" % v for v in out)))
 
 

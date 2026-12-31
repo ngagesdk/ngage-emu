@@ -194,11 +194,17 @@ it can be, longer ones after those with as many letters:
 
 Before a word is begun the line has those that you wrote after the last one before.
 Messages and notes start with words, names of contacts with letters. Settings chooses the
-language: English, German, French, Spanish, Portuguese, Romanian, Russian, Ukrainian and Turkish
-are in `nglinux.zip`. With "Mixed with" there it suggests the words of a second one, too:
+language: English, German, French, Spanish, Portuguese, Romanian, Russian, Ukrainian, Turkish
+and Vietnamese are in `nglinux.zip`. With "Mixed with" there it suggests the words of a second one, too:
 after a word that only one of them has, those of that one come first. What you wrote is
-then kept with the first language. A file
-of another one can be made with `tools/words.py`; `nglinux/words/en.ngw` is where
+then kept with the first language.
+
+In Vietnamese a word is typed without regard to accents and tones, and the suggestions
+have them: `84364` is `tiếng`. Where a word is spelled, and with small letters or capitals,
+`*` changes the tone of the vowel before the cursor: none, `á`, `à`, `ả`, `ã`, `ạ`. The words are
+single syllables, as the list has them; nobody who speaks the language has checked them.
+
+A file of another language can be made with `tools/words.py`; `nglinux/words/en.ngw` is where
 English is. The words stay on the card and are read only while something is written.
 What you wrote is in `words/en.txt` beside them, also parts of messages; delete the
 file to forget it. Names and passwords for servers are not kept there.
@@ -357,7 +363,8 @@ a new PIN.
 The Messages tile lists the text messages, reads, answers, writes and deletes
 them. The title has how many characters are left: 160, or 70 with Cyrillic letters. Up to 70
 characters go out with all accents, too; a longer message without those that text
-messages do not have, such as the Turkish `ğ`, `ı` and `ş` or the Romanian `ă`, `ș` and `ț`. An envelope in the title bar
+messages do not have, such as the Turkish `ğ`, `ı` and `ş` or the Romanian `ă`, `ș` and `ț`
+and the tones of Vietnamese. An envelope in the title bar
 shows that there is an unread one. When there are 200, a new one takes the
 oldest one's place. A longer message comes in its parts, and characters that
 the font does not have show as the nearest letter or `?`.

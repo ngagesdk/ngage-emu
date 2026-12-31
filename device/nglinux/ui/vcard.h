@@ -6,7 +6,7 @@
 
 #include "letters.h"
 
-#define VC_NAME    25 /* with the 0 */
+#define VC_NAME    37 /* with the 0 */
 #define VC_NUMBER  32
 #define VC_NUMBERS 6
 #define VC_TEXT    1024 /* the most that vcard_text() writes */
@@ -101,6 +101,7 @@ static void vc_name(VCard *v, char *text)
     for (; *text && n < VC_NAME - 1; text++) {
         v->name[n++] = (char)(*text == '\n' ? ' ' : *text);
     }
+    n -= n && letter_sign(*text); /* no room for the sign */
     while (n && v->name[n - 1] == ' ') {
         n--;
     }
@@ -240,6 +241,7 @@ static void vc_name_of(const VCard *v, int i, char *to)
     for (; v->name[n] && n < room; n++) {
         to[n] = v->name[n];
     }
+    n = letter_cut(v->name, n);
     if (*kind) {
         to[n++] = ' ';
         strcpy(to + n, kind);
