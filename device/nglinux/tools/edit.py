@@ -118,6 +118,11 @@ edit(t + "mm/pgd.c", [("	if (!vectors_high()) {\n", "	if (!vectors_high() || IS_
                        "	if (IS_ENABLED(CONFIG_NGAGE_ENOS))\n"
                        "		memcpy(new_pgd + pgd_index(0x0c000000), init_pgd + pgd_index(0x0c000000), sizeof(pgd_t));\n\n"
                        "	clean_dcache_area(new_pgd, PTRS_PER_PGD * sizeof(pgd_t));\n")])
+# Symbian's programs read address 0 and up, where null pointers point (symbian/epoc.c).
+# Without ENOS nothing is there, and the vectors are at the other end
+edit(t + "include/asm/mman.h", [("#define arch_memory_deny_write_exec_supported arch_memory_deny_write_exec_supported\n",
+                                 "#define arch_memory_deny_write_exec_supported arch_memory_deny_write_exec_supported\n\n"
+                                 "#if defined(CONFIG_ARCH_NGAGE) && !defined(CONFIG_NGAGE_ENOS)\n#undef arch_mmap_check\n#endif\n")])
 with open(t + "boot/dts/Makefile") as f:
     s = f.read()
 if "nokia" not in s:

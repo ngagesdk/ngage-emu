@@ -1,5 +1,5 @@
 /* Starts a Symbian (EKA1) program on Linux: for the firmwares of the
- * NEM-4. Tried with V4.03; what is elsewhere in others is found by content. See docs/LINUX.md, "Symbian's programs".
+ * NEM-4 and the N-Gage QD. Tried with V4.03; what is elsewhere in others is found by content. See docs/LINUX.md, "Symbian's programs".
  *
  * The program's libraries are the ones in the phone's flash. They reach the
  * kernel through one table of SWI instructions in euser.dll; a copy of that
@@ -95,7 +95,7 @@ static void known_rom(void)
 {
     u32 at = ((u32 *)ROM_HEADER)[37], version;
 
-    if (!(at & 0xfff) && at >= ROM && at < 0x50700000) {
+    if (!(at & 0xfff) && at >= ROM && at < ROM_END) {
         rom_root = ((u32 *)at)[2];
         rom_root = rom_root >= ROM && rom_root < ROM_END && !(rom_root & 3) ? rom_root : 0;
     }
@@ -133,6 +133,26 @@ static void known_calls(const u32 *stub)
     }
 }
 
+/* On Symbian the kernel's page with the vectors is at address 0, twice, and games
+ * read it through null pointers. It begins with seven times the same instruction.
+ * With ENOS the kernel puts it there (enos.c). */
+static void null_page(int memory)
+{
+    u32 at, i;
+
+    for (at = ROM + 0x10000; at < ROM + 0x40000; at += 0x1000) {
+        for (i = 0; i < 7 && ((u32 *)at)[i] == 0xe59ff028; i++) {
+        }
+        if (i == 7) {
+            for (i = 0; i < 0x2000; i += 0x1000) {
+                map(i, 0x1000, PROT_READ, MAP_SHARED | MAP_FIXED, memory, at - 0x50000000);
+            }
+            return;
+        }
+    }
+    say("no page for address 0 in this firmware\n");
+}
+
 static void libraries(void)
 {
     int fd = open("/dev/mem", O_RDONLY);
@@ -160,11 +180,17 @@ static void libraries(void)
         known_calls((const u32 *)STUBS_ENOS);
         return;
     }
-    /* The ROM's three parts, one in each flash chip */
-    map(ROM, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
-    map(0x50700000, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
-    map(0x50b00000, ROM_END - 0x50b00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x04000000);
+    /* The ROM's parts, one in each flash chip: an N-Gage QD has two, the first of 16 MB */
+    if (is_qd) {
+        map(ROM, 0x50f00000 - ROM, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
+        map(0x50f00000, ROM_END - 0x50f00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
+    } else {
+        map(ROM, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x300000);
+        map(0x50700000, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
+        map(0x50b00000, ROM_END - 0x50b00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x04000000);
+    }
     known_rom();
+    null_page(fd);
     /* Its calls: more than 200 SWI instructions, one after the other */
     for (a = rom_euser, n = 0; n < 200; a += 4) {
         n = ((u32 *)a)[0] >> 24 == 0xef ? n + 1 : 0;

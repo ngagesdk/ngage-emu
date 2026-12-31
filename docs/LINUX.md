@@ -720,7 +720,9 @@ What games count on [EMU, unless noted]:
 - **What is at address 0.** Any program may read 0 to 0x1FFF on Symbian, where the
   kernel's page with the vectors is, twice [EMU, on Symbian]. Worms World Party does,
   through null pointers, and goes on with what it finds. `enos.c` puts that page
-  there for the program that asks for it.
+  there for the program that asks for it. Without ENOS, as on a QD, `epoc.c` maps it
+  itself, for which `tools/edit.py` takes out ARM's rule against that; before, the
+  game ended there.
 - **What is below the stack pointer.** Symbian's kernel has a stack of its own. A
   routine of Worms World Party that copies pictures keeps seven registers below the
   stack pointer, and Linux put those of an interrupted thread there. They are
@@ -994,7 +996,7 @@ What a call costs, in the emulator, whose timing is approximate [DEV]:
 **Speed.** Tony Hawk's Pro Skater asks for the time and has timers so often that
 the first version spent more on that than on the game: from the choice of a
 course to the end of the loading it took 60 to 190 s, now 43 s [EMU]. `epoc` reads the
-time from the hardware's counter (timer 2, 26 MHz) instead of asking Linux, has
+time from the hardware's counter (timer 2) and asks Linux ten times a second only, has
 lists of the threads and of the timers that run. In its level Linux itself still takes a quarter of the time, ENOS a
 tenth.
 
@@ -1141,7 +1143,8 @@ The steps from here [HYP], each of use by itself:
    the phone's own servers for it run (see above). More games have to be tried,
    and the version with the telephone needs a place for the window server.
 
-Other firmwares: only the way the ROM lies in the flash chips is taken to be V4.03's.
+Other firmwares: only the way the ROM lies in the flash chips is taken to be V4.03's,
+or a QD's V4.60's.
 What is in it is found by content: the ROM's header has at
 0x94 where its folders are, and with them `euser.dll`; the calls are the only place with
 200 SWI instructions or more in a row; the page for address 0 is the one that begins
@@ -1190,8 +1193,13 @@ ngboot takes `qd.bin` on any machine but the NEM-4, whose UID it knows, and its
 driver then asks for the ASIC revision that a QD has. What is missing:
 
 - Calls, messages and sound: ENOS's addresses are those of V4.03 for the NEM-4.
-- Symbian's games: symbian/epoc.c finds its libraries by content now, but maps the
-  flash as the NEM-4 has it. Not tried with the QD's.
+- Symbian's games have run only on an emulated QD whose flash held the NEM-4's
+  V4.03, laid out over two chips as on a QD (`ROM` to 0x50EFFFFF in the first, the
+  rest in the second), as there was no firmware of a QD at hand. There [EMU] FIFA
+  2005 played a match and eight others started, without sound.
+  Before, `epoc.c` took the flash for three chips, and a game ended with signal 11
+  at its first library. The game's clock ran a third too fast, too: it now measures
+  how fast the counter goes.
 - Repair, which has not been tried there.
 
 `ngage-emu run --linux qd.bin` starts it on an emulated QD: the name in the

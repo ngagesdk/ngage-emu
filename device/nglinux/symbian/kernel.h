@@ -171,15 +171,21 @@ static int protect(void *at, u32 size, int how) { return my_syscall3(__NR_mprote
 static struct timespec stood; /* how long it stood still behind another program */
 static volatile int goes_on, forget_keys, keys_there, clock_set = 1;
 
-/* The counter that Linux takes the time from, which goes down 26 times in a
- * microsecond. A program here wants to know the time some 1000 times a second,
- * and asking Linux takes much longer. 0: there is none. */
+/* The counter that Linux takes the time from. It goes down 26 times in a
+ * microsecond, on an N-Gage QD 34.67 times, and at some clocks of the processor
+ * less often. A program here wants to know the time some 1000 times a second, and
+ * asking Linux takes much longer: so that is done ten times a second, which also
+ * gives the counter's speed. 0: there is none. */
 static const volatile u32 *counter;
+static int is_qd; /* an N-Gage QD */
 
 static void open_counter(int memory)
 {
+    static const char qd[] = "nokia,ngage-rh29";
+    char name[sizeof qd];
     int fd = open("/proc/device-tree/compatible", O_RDONLY);
     if (fd >= 0) { /* so this is the phone, not a try on a PC */
+        is_qd = read(fd, name, sizeof name) == (long)sizeof name && !memcmp(name, qd, sizeof qd);
         void *at = mmap(0, 0x1000, PROT_READ, MAP_SHARED, memory, 0x0c120000);
         close(fd);
         if (at != MAP_FAILED) {
@@ -188,29 +194,65 @@ static void open_counter(int memory)
     }
 }
 
+/* (us << 24) / steps, without a division of 64 bits */
+static u32 clock_speed(u32 us, u32 steps)
+{
+    u32 speed = 0, rest = us; /* us < steps < 2^25 */
+    int i;
+
+    for (i = 0; i < 24; i++) {
+        rest <<= 1;
+        speed <<= 1;
+        if (rest >= steps) {
+            rest -= steps;
+            speed |= 1;
+        }
+    }
+    return speed;
+}
+
+#define CLOCK_ASK 100000 /* us, after which Linux is asked again */
+
 static void read_clock(struct timespec *t)
 {
-    static u32 last, rest, seconds, part; /* rest: less than a microsecond, part: than a second */
-    u32 is, passed;
-    if (!counter) {
-        clock_gettime(CLOCK_MONOTONIC, t);
-        return;
+    static struct timespec asked, last; /* what Linux said, and the last answer here */
+    static u32 at, speed;               /* the counter then; us for each of its steps, << 24, or 0 */
+    u32 passed, us;
+
+    if (counter && speed) {
+        passed = at - *counter;
+        us = (u32)((u64)passed * speed >> 24);
+        if (us < CLOCK_ASK) {
+            t->tv_sec = asked.tv_sec;
+            t->tv_nsec = asked.tv_nsec + (long)us * 1000;
+            if (t->tv_nsec >= 1000000000) {
+                t->tv_nsec -= 1000000000;
+                t->tv_sec++;
+            }
+            goto forward;
+        }
     }
-    is = *counter;
-    passed = last - is;
-    if (passed > 0xffffffffu - 26) {
-        passed = 0xffffffffu - 26;
+    passed = at;
+    if (counter) {
+        at = *counter;
     }
-    passed += rest;
-    last = is;
-    rest = passed % 26;
-    part += passed / 26;
-    while (part >= 1000000) {
-        part -= 1000000;
-        seconds++;
+    clock_gettime(CLOCK_MONOTONIC, t);
+    if (counter) {
+        /* 10 to 500 ms: long enough to measure by, and the product fits */
+        us = t->tv_sec - asked.tv_sec > 1 ? 0 : (u32)((t->tv_sec - asked.tv_sec) * 1000000 + (t->tv_nsec - asked.tv_nsec) / 1000);
+        passed -= at;
+        if (!asked.tv_sec && !asked.tv_nsec) {
+            speed = (1u << 24) / (is_qd ? 35 : 26); /* the first time */
+        } else if (us >= 10000 && us <= 500000 && passed / 20 > us && passed / 40 < us) {
+            speed = clock_speed(us, passed);
+        }
+        asked = *t;
     }
-    t->tv_sec = (long)seconds;
-    t->tv_nsec = (long)(part * 1000);
+forward: /* it never goes back */
+    if (t->tv_sec < last.tv_sec || (t->tv_sec == last.tv_sec && t->tv_nsec < last.tv_nsec)) {
+        *t = last;
+    }
+    last = *t;
 }
 
 /* The time without that, so that a game does not notice */
