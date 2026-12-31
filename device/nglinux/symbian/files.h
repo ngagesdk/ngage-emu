@@ -274,7 +274,7 @@ static u32 rom_file(u32 folder, const u16 *name, int length)
 
 static u32 rom_path(const char *path) /* "system/libs" */
 {
-    u32 at = ((u32 *)0x50317000)[2]; /* the first root folder */
+    u32 at = rom_root;
     u16 name[80];
     int n;
     while (at && *path) {
@@ -290,7 +290,7 @@ static u32 rom_path(const char *path) /* "system/libs" */
 /* Where a file of the ROM is; 0: it is not one */
 static u32 in_rom(const u16 *s, int n)
 {
-    u32 at = ((u32 *)0x50317000)[2];
+    u32 at = rom_root;
     int i, k;
     if (upper(s[0]) != 'Z') {
         return 0;
@@ -341,7 +341,7 @@ static void rom_stub(const char *path, u32 size)
  * the folder, or with a \\ at the end all that is in the folder. */
 static void from_rom(char *to, const u16 *s, int n)
 {
-    u32 folder = ((u32 *)0x50317000)[2], at = 0, file, end;
+    u32 folder = rom_root, at = 0, file, end;
     char *p = to + strlen(to);
     u8 *e = 0;
     int i, k, all = s[n - 1] == '\\';

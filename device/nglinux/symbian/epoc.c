@@ -1,5 +1,5 @@
-/* Starts a Symbian (EKA1) program on Linux: a proof of concept, for firmware
- * V4.03 of the NEM-4. See docs/LINUX.md, "Symbian's programs".
+/* Starts a Symbian (EKA1) program on Linux: for the firmwares of the
+ * NEM-4. Tried with V4.03; what is elsewhere in others is found by content. See docs/LINUX.md, "Symbian's programs".
  *
  * The program's libraries are the ones in the phone's flash. They reach the
  * kernel through one table of SWI instructions in euser.dll; a copy of that
@@ -27,10 +27,8 @@ typedef unsigned char u8;
 
 #define GC_API_ARENA 3 /* its gc_arena.h */
 
-#define SWIS       0x503ac504u
-#define SWIS_END   0x503ac898u
 #define STUBS      0x51900000u
-#define EUSER      0x50397d20u
+#define STUBS_ENOS 0x51a00000u /* the same, but the kernel's: enos.c */
 #define ROM_HEADER 0x50000000u
 #define ROM        0x50300000u
 #define ROM_END    0x51300000u
@@ -64,6 +62,8 @@ static void say(const char *f, ...)
 }
 
 static u32 calls[0x100];
+static u32 rom_root, rom_euser; /* the first folder of Z:, and EUSER.DLL */
+#define EUSER rom_euser
 
 static void *map(u32 at, u32 size, int prot, int flags, int fd, u32 off)
 {
@@ -90,18 +90,53 @@ static u32 export(u32 header, u32 ordinal) { return ((u32 *)((u32 *)header)[16])
 
 #include "vibra.h"
 
+/* The ROM's header has where its folders are, on every version */
 static void known_rom(void)
 {
-    if (((u32 *)EUSER)[2] != 0x100039e5) {
-        say("no firmware V4.03 in the flash\n");
+    u32 at = ((u32 *)ROM_HEADER)[37], version;
+
+    if (!(at & 0xfff) && at >= ROM && at < 0x50700000) {
+        rom_root = ((u32 *)at)[2];
+        rom_root = rom_root >= ROM && rom_root < ROM_END && !(rom_root & 3) ? rom_root : 0;
+    }
+    rom_euser = rom_path("system/libs/euser.dll");
+    if (!rom_euser || ((u32 *)EUSER)[2] != 0x100039e5) {
+        say("no firmware of an N-Gage that I know in the flash (%x, %x, %x)\n", at, rom_root, rom_euser);
         exit(1);
+    }
+    /* V 4.03, 26-11-2003, NEM-4: for reports of what does not work */
+    version = rom_path("system/versions/sw.txt");
+    if (version) {
+        const u8 *s = (const u8 *)version;
+        int i, step = s[0] == 0xff ? 2 : 1; /* 16 bits a character, after a mark */
+
+        s += step == 2 ? 2 : 0;
+        say("firmware ");
+        for (i = 0; i < 26 && s[i * step]; i++) {
+            say("%c", s[i * step] > ' ' && s[i * step] < 127 ? s[i * step] : ' ');
+        }
+        say("\n");
+    }
+}
+
+/* The numbers of the kernel calls have to be those that kernel.h knows. */
+static void known_calls(const u32 *stub)
+{
+    u32 sum = 0;
+    int n;
+
+    for (n = 0; n < 254 && stub[4 * n] == 0xe59fc000; n++) {
+        sum = sum * 31 + stub[4 * n + 2];
+    }
+    if (n != 229 || sum != 0x91b3537du) {
+        say("other kernel calls than in V4.03: %d, %x\n", n, sum);
     }
 }
 
 static void libraries(void)
 {
     int fd = open("/dev/mem", O_RDONLY);
-    u32 page = SWIS & ~0xfffu, *copy, *stub, a, i;
+    u32 page, *copy, *stub, a, i, n;
 
     if (fd < 0) {
         say("no /dev/mem\n");
@@ -117,10 +152,12 @@ static void libraries(void)
         /* And it puts there what Symbian has at address 0, for null pointers */
         i = (u32)open("/sys/module/enos/parameters/symbian", O_WRONLY);
         if ((int)i < 0 || write((int)i, "1", 1) != 1) {
-            say("nothing at address 0\n");
+            say("the kernel did not find what programs need in this firmware\n");
+            exit(1);
         }
         close((int)i);
         known_rom();
+        known_calls((const u32 *)STUBS_ENOS);
         return;
     }
     /* The ROM's three parts, one in each flash chip */
@@ -128,10 +165,22 @@ static void libraries(void)
     map(0x50700000, 0x400000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x02000000);
     map(0x50b00000, ROM_END - 0x50b00000, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED, fd, 0x04000000);
     known_rom();
-    copy = map(0, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    memcpy(copy, (void *)page, 0x1000);
+    /* Its calls: more than 200 SWI instructions, one after the other */
+    for (a = rom_euser, n = 0; n < 200; a += 4) {
+        n = ((u32 *)a)[0] >> 24 == 0xef ? n + 1 : 0;
+        if (a > rom_euser + 0x40000) {
+            say("no kernel calls in EUSER\n");
+            exit(1);
+        }
+    }
+    for (; ((u32 *)a)[0] >> 24 == 0xef && n < 254; a += 4, n++) {
+    }
+    a -= n * 4;
+    page = a & ~0xfffu;
+    copy = map(0, 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    memcpy(copy, (void *)page, 0x2000);
     stub = map(STUBS, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    for (a = SWIS, i = 0; a < SWIS_END; a += 4, i += 4) {
+    for (i = 0; i < 4 * n; a += 4, i += 4) {
         u32 *p = &copy[(a - page) / 4];
         stub[i] = 0xe59fc000;     /* ldr r12, the number */
         stub[i + 1] = 0xe59ff000; /* ldr pc, entered */
@@ -139,9 +188,10 @@ static void libraries(void)
         stub[i + 3] = (u32)entered;
         *p = 0xea000000 | (((STUBS + i * 4 - a - 8) >> 2) & 0xffffff);
     }
-    map(page, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    memcpy((void *)page, copy, 0x1000);
-    flush(page, page + 0x1000);
+    known_calls(stub);
+    map(page, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    memcpy((void *)page, copy, 0x2000);
+    flush(page, page + 0x2000);
     flush(STUBS, STUBS + 0x2000);
 }
 

@@ -98,8 +98,7 @@ static struct map_desc enos_map[] __initdata = {
 	FLASH(0x50280000, 0x50300000, 0x780000),
 	FLASH(0x50300000, 0x50347000, 0x300000),
 	FLASH(0x50347000, 0x50349000, PAGES_PHYS),
-	FLASH(0x50349000, 0x503ac000, 0x349000),
-	FLASH(0x503ad000, 0x503cc000, 0x3ad000),
+	FLASH(0x50349000, 0x503cc000, 0x349000),
 	FLASH(0x503cc000, 0x503cd000, PAGES_PHYS + 0x2000),
 	FLASH(0x503cd000, 0x50700000, 0x3cd000),
 	FLASH(0x50700000, 0x50b00000, 0x02000000), /* only for Symbian's programs, */
@@ -133,14 +132,18 @@ static bool running;
  * here, so it lets every program read them. The page of euser.dll with the
  * kernel calls is a copy, in which each one goes to ROM_CALL in the program,
  * with its number in r12.
+ * This does not need ENOS and works with every firmware that has its libraries
+ * where V4.03 has them, give or take: the calls are found by what they are, one
+ * SWI after the other, 229 of them in V4.03. Nothing else has more than 8.
  */
 #define ROM_CALL    0x003f0000
-#define CALLS_PAGE  0x503ac000
-#define CALLS_FIRST (0x504 / 4)
-#define CALLS_LAST  (0x898 / 4)
+#define ROM_FIRST   0x50349000 /* where to look, all of it in single pages */
+#define ROM_PAGES   0x50400000
 #define ROM_LAST    0x51300000
+#define CALLS_LEAST 200
+#define CALLS_MOST  ((PAGE_SIZE - 32) / 16) /* that STUBS has room for */
 #define STUBS       0x51a00000 /* not in the same 2 MB as sections */
-static u32 rom_pages[5][PAGE_SIZE / 4] __page_aligned_bss;
+static u32 rom_pages[6][PAGE_SIZE / 4] __page_aligned_bss;
 
 /*
  * The pages with the routines by which ENOS restarts the phone and switches it
@@ -175,7 +178,6 @@ static void __init rom_readable(u32 at, u32 end)
 static void __init rom_map(void)
 {
 	struct map_desc pages[] = {
-		FLASH(CALLS_PAGE, CALLS_PAGE + PAGE_SIZE, __pa(rom_pages[0])),
 		FLASH(STUBS, STUBS + PAGE_SIZE, __pa(rom_pages[1])),
 		FLASH(RESTART_PAGE, RESTART_PAGE + 2 * PAGE_SIZE, __pa(rom_pages[2])),
 		FLASH(LOG_PAGE, LOG_PAGE + PAGE_SIZE, __pa(rom_pages[4])),
@@ -202,20 +204,61 @@ static u32 __init rom_new(u32 programs, void *function)
 	return STUBS + PAGE_SIZE - 32;
 }
 
-static void __init rom_for_programs(const u32 *page)
+/* Another page of memory at an address in the ROM */
+static void __init rom_page(u32 at, const u32 *page)
 {
-	u32 *copy = rom_pages[0], *stub = rom_pages[1], i;
+	pte_t *pte = pte_offset_kernel(pmd_off_k(at), at);
 
-	memcpy(copy, page, PAGE_SIZE);
-	for (i = CALLS_FIRST; i < CALLS_LAST; i++, stub += 4) {
-		u32 from = CALLS_PAGE + i * 4 + 8, to = STUBS + (stub - rom_pages[1]) * 4;
+	set_pte_ext(pte, __pte((pte_val(*pte) & ~PAGE_MASK) | __pa(page)), 0);
+}
+
+static bool __init is_call(const u32 *at)
+{
+	return *at >> 24 == 0xef;
+}
+
+static bool calls_found;
+
+static void __init rom_for_programs(void)
+{
+	const u32 *rom = (const u32 *)ROM_FIRST, *end = (const u32 *)ROM_PAGES, *first, *last;
+	u32 *stub = rom_pages[1], page, i, n;
+
+	for (;; rom = last) {
+		while (rom < end && !is_call(rom))
+			rom += CALLS_LEAST / 2;
+		if (rom >= end) {
+			pr_err("enos: no kernel calls in the flash, so no Symbian programs\n");
+			return;
+		}
+		for (first = rom; first > (const u32 *)ROM_FIRST && is_call(first - 1); first--)
+			;
+		for (last = rom + 1; last < end && is_call(last); last++)
+			;
+		n = last - first;
+		if (n >= CALLS_LEAST && n <= CALLS_MOST)
+			break;
+	}
+	page = (u32)first & PAGE_MASK;
+	memcpy(rom_pages[0], (const void *)page, PAGE_SIZE);
+	memcpy(rom_pages[5], (const void *)(page + PAGE_SIZE), PAGE_SIZE);
+	for (i = 0; i < n; i++, stub += 4) {
+		u32 from = (u32)(first + i), to = STUBS + i * 16;
+		u32 *copy = rom_pages[from >= page + PAGE_SIZE ? 5 : 0] + offset_in_page(from) / 4;
 
 		stub[0] = 0xe59fc000; /* ldr r12, the number */
 		stub[1] = 0xe59ff000; /* ldr pc, ROM_CALL */
-		stub[2] = copy[i] & 0xffffff;
+		stub[2] = *copy & 0xffffff;
 		stub[3] = ROM_CALL;
-		copy[i] = 0xea000000 | ((to - from) >> 2 & 0xffffff);
+		*copy = 0xea000000 | ((to - from - 8) >> 2 & 0xffffff);
 	}
+	flush_cache_all();
+	rom_page(page, rom_pages[0]);
+	if ((u32)(last - 1) >= page + PAGE_SIZE)
+		rom_page(page + PAGE_SIZE, rom_pages[5]);
+	local_flush_tlb_all();
+	calls_found = true;
+	pr_info("enos: %u kernel calls at %08x\n", n, (u32)first);
 }
 
 /*
@@ -225,11 +268,30 @@ static void __init rom_for_programs(const u32 *page)
  * others keep the start of the flash, which only the kernel can read. ENOS needs
  * that one for its call of the chip's ROM, and puts it there itself, for that
  * time: enos_tables() gives it the program's own page table for this.
+ * That page is 0x50321000 in V4.03, and begins with seven times the same instruction.
  */
-#define VECTORS_PFN   (0x00321000 >> PAGE_SHIFT)
+#define VECTORS_FIRST 0x50310000
+#define VECTORS_LAST  0x50340000
+#define VECTORS       0xe59ff028 /* ldr pc, [pc, #40] */
 #define PROGRAM_TABLE (SYM_TABLES + PAGE_SIZE)
 
 static phys_addr_t program_table; /* the processor's one, for the first MB */
+static unsigned long vectors_pfn;
+
+static void __init vectors_find(void)
+{
+	u32 at, i;
+
+	for (at = VECTORS_FIRST; at < VECTORS_LAST; at += PAGE_SIZE) {
+		for (i = 0; i < 7 && ((const u32 *)at)[i] == VECTORS; i++)
+			;
+		if (i == 7) {
+			vectors_pfn = __phys_to_pfn(at - 0x50000000);
+			return;
+		}
+	}
+	pr_warn("enos: no page for address 0 in the flash\n");
+}
 
 static int symbian_set(const char *text, const struct kernel_param *kp)
 {
@@ -240,9 +302,13 @@ static int symbian_set(const char *text, const struct kernel_param *kp)
 	phys_addr_t table = __pa(pte) + PTE_HWTABLE_OFF;
 	unsigned long flags;
 
+	if (!calls_found)
+		return -ENODEV;
+	if (!vectors_pfn)
+		return 0;
 	local_irq_save(flags);
-	set_pte_ext(pte, pfn_pte(VECTORS_PFN, prot), 0);
-	set_pte_ext(pte + 1, pfn_pte(VECTORS_PFN, prot), 0);
+	set_pte_ext(pte, pfn_pte(vectors_pfn, prot), 0);
+	set_pte_ext(pte + 1, pfn_pte(vectors_pfn, prot), 0);
 	set_pte_ext(pte_offset_kernel(pmd_off_k(PROGRAM_TABLE), PROGRAM_TABLE),
 	            pfn_pte(__phys_to_pfn(table), kernel), 0);
 	program_table = table;
@@ -1053,13 +1119,7 @@ static int __init enos_start(void)
 	void __iomem *rom;
 	int i, k;
 
-	if (header[1] != ENOS_UID || header[4] != ENOS_ENTRY) {
-		pr_err("enos: not the firmware I know\n");
-		return -ENODEV;
-	}
-	memset((void *)RAM_VIRT, 0, PAGES - RAM_VIRT);
-	((struct block *)HEAP)->size = TABLES - HEAP;
-	*(u32 *)SYM_DIRECTORY = 1; /* a page table, number 0 */
+	/* Symbian's programs need three of these pages, too, with any firmware. */
 	for (i = 0; i < ARRAY_SIZE(pages); i++) {
 		rom = ioremap(pages[i], PAGE_SIZE);
 		if (!rom)
@@ -1067,6 +1127,16 @@ static int __init enos_start(void)
 		memcpy_fromio((void *)PAGES + i * PAGE_SIZE, rom, PAGE_SIZE);
 		iounmap(rom);
 	}
+	flush_cache_all();
+	rom_for_programs();
+	vectors_find();
+	if (header[1] != ENOS_UID || header[4] != ENOS_ENTRY) {
+		pr_err("enos: not V4.03, so no telephone and no sound\n");
+		return -ENODEV;
+	}
+	memset((void *)RAM_VIRT, 0, PAGES - RAM_VIRT);
+	((struct block *)HEAP)->size = TABLES - HEAP;
+	*(u32 *)SYM_DIRECTORY = 1; /* a page table, number 0 */
 	for (i = 0; i < ARRAY_SIZE(missing); i++)
 		import(missing[i], &enos_import_stubs[2 * missing[i]]);
 	for (i = 0; i < ARRAY_SIZE(own); i++)
@@ -1079,11 +1149,6 @@ static int __init enos_start(void)
 	*(void **)ENOS_LOCALE = enos_locale;
 	*(void **)ENOS_TRAP = enos_trap;
 	*(void **)ENOS_UNTRAP = enos_untrap;
-	rom = ioremap(CALLS_PAGE - 0x50000000, PAGE_SIZE);
-	if (!rom)
-		return -ENOMEM;
-	rom_for_programs((const u32 __force *)rom);
-	iounmap(rom);
 	rom = ioremap(LOG_PAGE - 0x51400000, 6 * PAGE_SIZE);
 	if (!rom)
 		return -ENOMEM;

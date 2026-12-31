@@ -311,7 +311,7 @@ python ../nglinux.py --app epoc.c CARD
 ```
 
 Copy `out/hello.exe` to `nglinux/symbian` on the card, start Linux with ngboot on
-firmware V4.03, choose Epoc in Apps, and see the Log page. Games starts a program
+a NEM-4, choose Epoc in Apps, and see the Log page. Games starts a program
 in `nglinux/games/NAME/system/apps/X/X.exe` without that, with that folder as E:. `threads.cpp` tests the kernel
 calls in `kernel.h`, `files.cpp` the file calls in `files.h`, `window.cpp` the
 window and the keys in `screen.h`, `states.cpp` prints what `phone_state()` in
@@ -387,5 +387,6 @@ On a NEM-4 it finds the network, receives messages and takes calls, with speech.
 Calling somebody and sending messages have been tried in the emulator only. `nglinux.py --telephone` builds it, and the released `nglinux.zip`
 has it. The emulator's packages have the version without, which needs no firmware.
 
-It knows firmware V4.03 of the NEM-4 only, takes 1 MB of memory, and Linux has
+The telephone knows firmware V4.03 of the NEM-4 only (Symbian's games are to run with others,
+too, without sound, but were not tried on one), takes 1 MB of memory, and Linux has
 no serial console then. ENOS's settings go to a copy in memory, not to the flash.

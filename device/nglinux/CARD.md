@@ -17,7 +17,9 @@ telephone, no sound and no Symbian games, and Repair is not for it.
 
 On the first N-Gage, phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
 shows it), because Linux uses the phone software in the phone's flash; with
-another one it runs without them. Linux works without a SIM card. With one it
+another one it runs without them, and games have no sound. Games were not tried with
+another firmware yet; if one does not start, the Log page (System, Log) says which firmware
+it found. Linux works without a SIM card. With one it
 switches the radio on, also if Symbian is in its offline mode.
 
 ## Install

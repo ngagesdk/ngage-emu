@@ -1141,8 +1141,16 @@ The steps from here [HYP], each of use by itself:
    the phone's own servers for it run (see above). More games have to be tried,
    and the version with the telephone needs a place for the window server.
 
-Open points: the addresses hold for V4.03 only, but can be found by content on
-the other versions. A Linux with the telephone has the flash's addresses in the
+Other firmwares: only the way the ROM lies in the flash chips is taken to be V4.03's.
+What is in it is found by content: the ROM's header has at
+0x94 where its folders are, and with them `euser.dll`; the calls are the only place with
+200 SWI instructions or more in a row; the page for address 0 is the one that begins
+with seven times `ldr pc, [pc, #40]`. If the calls have other numbers than in V4.03, or
+there are not 229, the log says so. [EMU] Tried with V4.03's flash, changed so that ENOS
+is not known and the folders and the page for address 0 are elsewhere: four games
+started, without sound. **No other version was tried**, as there was none at hand.
+
+Open points: calls, messages and sound still need V4.03, for ENOS's addresses. A Linux with the telephone has the flash's addresses in the
 kernel's part of the address space (`VMSPLIT_1G`), so there the kernel has to
 let programs read it and answer the calls. Memory: Symbian's libraries stay in
 the flash, so a program needs its own only.
@@ -1182,8 +1190,8 @@ ngboot takes `qd.bin` on any machine but the NEM-4, whose UID it knows, and its
 driver then asks for the ASIC revision that a QD has. What is missing:
 
 - Calls, messages and sound: ENOS's addresses are those of V4.03 for the NEM-4.
-- Symbian's games: symbian/epoc.c calls into the same firmware. It needs the
-  addresses of the QD's.
+- Symbian's games: symbian/epoc.c finds its libraries by content now, but maps the
+  flash as the NEM-4 has it. Not tried with the QD's.
 - Repair, which has not been tried there.
 
 `ngage-emu run --linux qd.bin` starts it on an emulated QD: the name in the

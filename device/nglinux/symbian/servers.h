@@ -354,10 +354,17 @@ static int load_library(u32 *info)
     u32 *d = file_of(info), at;
     struct object *o;
     u32 *folder = (u32 *)((u8 *)text_of(info) + 0x460);
-    int error, i;
+    static u16 last[64];
+    static int last_length;
+    int error, i, n = (int)length_of(d);
 
-    say("library ");
-    text16(text_of(d), length_of(d));
+    /* Once: without sound a game asks for the same one again and again */
+    if (n != last_length || n > 64 || memcmp(last, text_of(d), (u32)n * 2)) {
+        say("library ");
+        text16(text_of(d), length_of(d));
+        last_length = n;
+        memcpy(last, text_of(d), (u32)(n < 64 ? n : 64) * 2);
+    }
     at = ((u16 *)text_of(d))[1] == ':' ? 0 : in_folders(text_of(folder), length_of(folder), text_of(d), length_of(d));
     if (!at) {
         at = header_of(text_of(d), length_of(d), "system/libs", &error);
