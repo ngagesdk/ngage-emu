@@ -576,9 +576,12 @@ ENOS's light sleep is a smaller step before that. `mach-ngage/idle.c` has it, an
 before and as set, 1 stops the processor's clock, 2 also leaves the SDRAM to its own
 refresh unless DMA, sound or the DSP may want it; `slept` counts each. The emulator says
 if something uses the SDRAM meanwhile, and nothing did, at a start, with a message coming
-in and on the QD's version [EMU]. All three run on a phone [DEV: NEM-4]. [OPEN] What they
-save: with the light off 0 took 51 mA in the median and 1 took 43, but both swing by more
-than that, and for 2 the light was on.
+in and on the QD's version [EMU]. All three run on a phone [DEV: NEM-4]. They
+save nothing that can be seen: at rest on battery, without the bridge and in turns of 5 s
+for 4 minutes, 0 took 42 mA in the median, 1 took 44 and 2 took 44, half of the readings
+within 3 mA of that. More than half of all readings were left out, being above 140 mA as
+with the light on; [OPEN] why so many. With 2 the SDRAM was seldom left alone, 1854 times
+against 29193 of 1 [DEV: NEM-4, 2026-12-31]. So it stays at 0, and only deep sleep is left.
 
 The light has five levels in the settings, a fifth of it each. Some time after it the
 display goes off as well (`lcd.c`), not while a program or a call is in front, and at
