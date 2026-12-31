@@ -22,6 +22,10 @@
  * the server. So it is asked again. */
 #define TUNNEL_AGAIN 1500  /* ms between two attempts */
 #define TUNNEL_TRIES 20000 /* no new one after that */
+/* The server keeps a connection that was lost for 20 s, and refuses a phone that it
+ * still has, with the same answer as for a wrong access key. So it is asked again. */
+#define TUNNEL_REFUSALS  6
+#define TUNNEL_ASK_AGAIN 5000 /* ms */
 
 #define TUNNEL_SAVES 9843 /* the server's port for them */
 #define TUNNEL_PAGES 80
@@ -44,6 +48,8 @@ static struct
     unsigned short id, port;
     unsigned char *answer;
     int n, max, ended, cut;
+    int refusals, asks_again;
+    unsigned int refused; /* when */
 } tunnel = { .fd = -1 };
 
 #ifndef TUNNEL_TEST /* a test on a PC has its own */
@@ -153,7 +159,10 @@ static void tunnel_message(void *with, const gc_u8 *d, size_t n)
     gc_msg g;
 
     (void)with;
-    if (n && d[0] == GC_MT_REGISTERED && gc_msg_decode(d, n, &g)) {
+    if (n && d[0] == GC_MT_REGISTERED && gc_msg_decode(d, n, &g) && g.u.registered.result == GC_R_REJECTED && ++tunnel.refusals < TUNNEL_REFUSALS) {
+        tunnel.asks_again = 1;
+        tunnel.refused = ng_ms();
+    } else if (n && d[0] == GC_MT_REGISTERED && gc_msg_decode(d, n, &g)) {
         tunnel.registered = g.u.registered.result == GC_R_OK;
         tunnel.result = tunnel.registered ? 0 : g.u.registered.result == GC_R_UNAVAILABLE ? TUNNEL_NO_SERVER
                                                                                           : TUNNEL_REFUSED;
@@ -170,23 +179,29 @@ static void tunnel_message(void *with, const gc_u8 *d, size_t n)
     }
 }
 
-static void tunnel_state(void *with, int event, int reason)
+static void tunnel_register(void)
 {
     unsigned char b[256];
     gc_msg m;
     size_t n;
 
+    tunnel.asks_again = 0;
+    memset(&m, 0, sizeof m);
+    m.type = GC_MT_REGISTER;
+    m.u.reg.api = GC_API_ARENA; /* the bridge adds the phone's address */
+    strcpy(m.u.reg.name, "N-Gage (Linux)");
+    n = gc_msg_encode(&m, b, sizeof b);
+    gc_link_send(&tunnel.link, b, n, ng_ms());
+}
+
+static void tunnel_state(void *with, int event, int reason)
+{
     (void)with;
     (void)reason;
     if (event == GC_LE_UP_FRESH) { /* whoever is there knows nothing of before */
         tunnel.ended = tunnel.cut = 1;
         tunnel.registered = 0;
-        memset(&m, 0, sizeof m);
-        m.type = GC_MT_REGISTER;
-        m.u.reg.api = GC_API_ARENA; /* the bridge adds the phone's address */
-        strcpy(m.u.reg.name, "N-Gage (Linux)");
-        n = gc_msg_encode(&m, b, sizeof b);
-        gc_link_send(&tunnel.link, b, n, ng_ms());
+        tunnel_register();
     } else if (event == GC_LE_CLOSED || event == GC_LE_DOWN) {
         tunnel.result = TUNNEL_CUT;
     }
@@ -220,6 +235,9 @@ static int tunnel_turn(int (*step)(void))
         }
     }
     if (tunnel.up) {
+        if (tunnel.asks_again && ng_ms() - tunnel.refused > TUNNEL_ASK_AGAIN) {
+            tunnel_register();
+        }
         gc_link_poll(&tunnel.link, ng_ms());
         tunnel_flush();
     }
@@ -254,7 +272,7 @@ static int tunnel_open(int (*step)(void))
     cfg.ka_ms = 5000;
     cfg.dead_ms = 20000;
     cfg.hello_ms = 2000;
-    tunnel.up = tunnel.registered = 0;
+    tunnel.up = tunnel.registered = tunnel.refusals = tunnel.asks_again = 0;
     while (!r && !tunnel.registered) {
         if (tunnel.fd < 0) {
             if ((int)(ng_ms() - again) >= 0) {
@@ -279,7 +297,9 @@ static int tunnel_open(int (*step)(void))
         if (r == TUNNEL_NO_BRIDGE || r == TUNNEL_CUT || r == TUNNEL_NO_SERVER) {
             tunnel_close();
             if (ng_ms() - first > TUNNEL_TRIES) {
-                return r == TUNNEL_CUT ? TUNNEL_NO_BRIDGE : r;
+                /* After some wrong keys the server closes the bridge's connection */
+                return tunnel.refusals ? TUNNEL_REFUSED : r == TUNNEL_CUT ? TUNNEL_NO_BRIDGE
+                                                                          : r;
             }
             r = 0;
             again = ng_ms() + TUNNEL_AGAIN;

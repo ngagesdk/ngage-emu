@@ -15,6 +15,9 @@
 #define NET_OWN_ADDRESS 0x0a400002u /* 10.64.0.2: what the bridge gives a phone with Symbian */
 #define NET_RETRY       3000000     /* microseconds until the bridge is tried again */
 #define NET_PATIENCE    30000000    /* so long without the server is no connection */
+#define NET_REFUSALS    6           /* of the server until it means it */
+#define NET_ASK_AGAIN   5000000
+#define NET_UNUSED      30000000 /* one that dialled by itself ends when no socket is open for so long */
 
 enum
 {
@@ -64,11 +67,13 @@ static struct net_socket
 
 static struct
 {
-    int wanted, fd, open, registered, error;
-    u64 since, again; /* wanted since; when to try again */
+    int wanted, fd, open, registered, error, by_itself; /* the last: no program asked for it */
+    u64 since, again, unused;                           /* wanted since; when to try again; the last socket closed */
     gc_link link;
     u8 out[4096]; /* what Bluetooth did not take yet */
     int waits;
+    int refusals;
+    u64 ask_again;                            /* when, 0: not */
     u16 part_id, parts, parts_port, parts_to; /* a datagram in pieces */
     int parts_length;
     u8 part[GCN_UDP_MAX];
@@ -165,6 +170,12 @@ static void net_message(void *ctx, const gc_u8 *d, size_t length)
         return;
     }
     if (d[0] == GC_MT_REGISTERED && gc_msg_decode(d, length, &g)) {
+        /* It keeps a connection that was lost for 20 s, and refuses a phone that it still
+         * has, with the same answer as for a wrong access key */
+        if (g.u.registered.result == GC_R_REJECTED && ++net.refusals < NET_REFUSALS) {
+            net.ask_again = now() + NET_ASK_AGAIN;
+            return;
+        }
         net.registered = g.u.registered.result == GC_R_OK;
         net.error = net.registered ? 0 : E_COULD_NOT_CONNECT;
         say("PhantomLink's server %s\n", net.registered ? "is there" : "refused");
@@ -238,22 +249,28 @@ static void net_all_break(void)
     }
 }
 
-static void net_link_is(void *ctx, int event, int reason)
+static void net_register(void)
 {
     gc_msg m;
     u8 b[256];
     size_t n;
 
+    net.ask_again = 0;
+    memset(&m, 0, sizeof m);
+    m.type = GC_MT_REGISTER;
+    m.u.reg.api = GC_API_ARENA; /* the bridge adds the phone's address */
+    strcpy(m.u.reg.name, "N-Gage (Linux)");
+    n = gc_msg_encode(&m, b, sizeof b);
+    gc_link_send(&net.link, b, n, net_ms());
+}
+
+static void net_link_is(void *ctx, int event, int reason)
+{
     (void)ctx;
     if (event == GC_LE_UP_FRESH) { /* whoever is there knows nothing of before */
         net_all_break();
         net.registered = 0;
-        memset(&m, 0, sizeof m);
-        m.type = GC_MT_REGISTER;
-        m.u.reg.api = GC_API_ARENA; /* the bridge adds the phone's address */
-        strcpy(m.u.reg.name, "N-Gage (Linux)");
-        n = gc_msg_encode(&m, b, sizeof b);
-        gc_link_send(&net.link, b, n, net_ms());
+        net_register();
     } else if (event == GC_LE_CLOSED) {
         say("PhantomLink's bridge closed the connection: %d\n", reason);
     }
@@ -309,7 +326,8 @@ static void net_start(void)
     cfg.hello_ms = 2000;
     gc_link_init(&net.link, &cfg, &ops, 0);
     net.wanted = 1;
-    net.registered = net.error = 0;
+    net.registered = net.error = net.refusals = 0;
+    net.ask_again = 0;
     net.parts_length = -1;
     net.since = now();
     net_dial();
@@ -323,7 +341,7 @@ static void net_stop(void)
         }
         net_all_break();
         net_hang_up();
-        net.wanted = net.registered = 0;
+        net.wanted = net.registered = net.by_itself = 0;
     }
 }
 
@@ -441,6 +459,12 @@ static void net_try_write(struct net_socket *s)
 
     m.id = s->id;
     if (s->type == DATAGRAM) {
+        if (!net.registered) { /* it waits for the connection */
+            if (net.error) {
+                net_done(s, &s->writing, E_NOT_READY);
+            }
+            return;
+        }
         m.type = GCN_MT_UDP;
         net_split(m.addr, s->write_address);
         m.port = s->write_port;
@@ -492,6 +516,9 @@ static void net_look(void)
         net_read_link();
     }
     if (net.open) {
+        if (net.ask_again && now() > net.ask_again) {
+            net_register();
+        }
         gc_link_poll(&net.link, net_ms());
         net_flush();
     }
@@ -499,6 +526,14 @@ static void net_look(void)
         net.since = now();
     } else if (!net.error && now() - net.since > NET_PATIENCE) {
         net.error = E_TIMED_OUT;
+    }
+    if (net.by_itself) { /* and nobody else ends it */
+        for (s = net_sockets; s < net_sockets + NET_SOCKETS && !s->used; s++) {
+        }
+        if (s == net_sockets + NET_SOCKETS && now() - net.unused > NET_UNUSED) {
+            net_stop();
+            return;
+        }
     }
     for (s = net_sockets; s < net_sockets + NET_SOCKETS; s++) {
         if (s->used && s->reading) {
@@ -587,9 +622,14 @@ static u32 net_call(u32 what, u32 *a)
         s->write_address = a[3];
         s->write_port = (u16)a[4];
         s->written = 0;
-        if (!net.registered || (s->type == STREAM && !s->open)) {
+        if (s->type == STREAM && (!net.registered || !s->open)) {
             net_done(s, &s->writing, E_NOT_READY);
         } else {
+            /* On Symbian the first datagram dials, if the program has not: SSX counts on it */
+            if (!net.wanted) {
+                net_start();
+                net.by_itself = 1;
+            }
             net_try_write(s);
         }
         return 0;
@@ -608,6 +648,7 @@ static u32 net_call(u32 what, u32 *a)
             net_send(&m);
         }
         s->used = 0;
+        net.unused = now();
         return 0;
     }
     return 0;
@@ -852,6 +893,12 @@ static int net_set_port(u32 *socket, u32 port)
     }
     return 0;
 }
+/* RSocket::Bind: the same with an address, of which the port counts. The program that
+ * connects SSX to Arena wants port 0, any, for its datagrams. */
+static int net_bind(u32 *socket, u32 *name)
+{
+    return net_is_ours(socket) ? net_set_port(socket, ((u32 *)text_of(name))[1] & 0xffff) : NET_SYMBIAN(net_f3, 23)(socket, (u32)name, 0);
+}
 static int net_local_port(u32 *socket)
 {
     return net_is_ours(socket) ? net_sockets[NET_OWN(socket)].local : NET_SYMBIAN(net_f1, 109)(socket);
@@ -969,6 +1016,16 @@ static void net_get_by_name(u32 *resolver, u32 *name, u32 *entry, u32 *status)
         (resolver, (u32)name, (u32)entry, (u32)status);
     }
 }
+/* The other way round nobody needs a name: there is none */
+static void net_get_by_address(u32 *resolver, u32 *name, u32 *entry, u32 *status)
+{
+    if (net_is_ours(resolver)) {
+        net_ask(NET_ANSWER, (u32)status, (u32)E_NAME_NOT_FOUND, 0, 0, 0, 0);
+    } else {
+        NET_SYMBIAN(net_f4, 77)
+        (resolver, (u32)name, (u32)entry, (u32)status);
+    }
+}
 static int net_get_by_name_now(u32 *resolver, u32 *name, u32 *entry)
 {
     return net_is_ours(resolver) ? net_find(name, entry) : NET_SYMBIAN(net_f3, 78)(resolver, (u32)name, (u32)entry);
@@ -1051,7 +1108,8 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
         u32 uid, ordinal;
         const void *own;
     } functions[] = {
-        { 0x10003d3f, 25, (void *)net_cancel_accept }, /* ESOCK */
+        { 0x10003d3f, 23, (void *)net_bind }, /* ESOCK */
+        { 0x10003d3f, 25, (void *)net_cancel_accept },
         { 0x10003d3f, 26, (void *)net_cancel_all },
         { 0x10003d3f, 27, (void *)net_cancel_connect },
         { 0x10003d3f, 29, (void *)net_cancel_read },
@@ -1063,6 +1121,7 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
         { 0x10003d3f, 45, (void *)net_close },
         { 0x10003d3f, 49, (void *)net_connect },
         { 0x10003d3f, 62, (void *)net_find_protocol },
+        { 0x10003d3f, 77, (void *)net_get_by_address },
         { 0x10003d3f, 78, (void *)net_get_by_name_now },
         { 0x10003d3f, 79, (void *)net_get_by_name },
         { 0x10003d3f, 86, (void *)net_host_name },

@@ -185,7 +185,7 @@ static const char *sync_connect(int (*step)(void))
            : r == TUNNEL_STOPPED   ? ""
            : r == TUNNEL_NO_BRIDGE ? "The bridge does not answer. Is it on and near?"
            : r == TUNNEL_NO_SERVER ? "The bridge does not reach the server."
-           : r == TUNNEL_REFUSED   ? "The server refuses this bridge."
+           : r == TUNNEL_REFUSED   ? "The server refuses this bridge. Is the access key right?"
                                    : "The connection was lost.";
 }
 
