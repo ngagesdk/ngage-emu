@@ -35,10 +35,13 @@ static void ls(const char *path)
 }
 
 /* Several processes at once, each with work of its own. */
+static volatile int forking;
+
 static void forks(void)
 {
     int pids[8], i, status, good = 0;
 
+    forking = 1;
     for (i = 0; i < 8; i++) {
         pids[i] = fork();
         if (!pids[i]) {
@@ -60,6 +63,7 @@ static void forks(void)
             good += !status;
         }
     }
+    forking = 0;
     printf("%d of 8 processes well\n", good);
 }
 
@@ -74,7 +78,9 @@ static void start(int i)
 {
     char *argv[2] = { kept[i].path, NULL }, *envp[1] = { NULL };
 
-    kept[i].pid = fork();
+    while ((kept[i].pid = fork()) < 0) { /* no memory now */
+        sleep(1);
+    }
     if (!kept[i].pid) {
         unsigned long none[2] = { 0, 0 };
 
@@ -87,18 +93,20 @@ static void start(int i)
 /* SIGCHLD. A process for each that only waits would take some 40 KB. */
 static void ended(int number)
 {
-    int i, status;
+    int i, status, pid;
 
     (void)number;
-    for (i = 0; i < 2; i++) {
-        if (kept[i].pid <= 0 || waitpid(kept[i].pid, &status, WNOHANG) != kept[i].pid) {
-            continue;
-        }
-        kept[i].pid = 0;
-        if (status) {
-            printf("\n%s ended (%d), starting it again\n", kept[i].path, status);
-            sleep(2);
-            start(i);
+    while (!forking && (pid = waitpid(-1, &status, WNOHANG)) > 0) { /* also those whose parent has ended */
+        for (i = 0; i < 2; i++) {
+            if (kept[i].pid != pid) {
+                continue;
+            }
+            kept[i].pid = 0;
+            if (status) {
+                printf("\n%s ended (%d), starting it again\n", kept[i].path, status);
+                sleep(2);
+                start(i);
+            }
         }
     }
 }

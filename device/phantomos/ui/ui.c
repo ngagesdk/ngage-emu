@@ -98,7 +98,7 @@ static void card_wait(void)
 {
     frame("Memory card", "", "");
     ng_text(&ng_small, 8, 24, NG_W, NG_TEXT, "PhantomOS was not shut down.");
-    ng_text(&ng_small, 8, 38, NG_W, NG_TEXT, "Checking the card ...");
+    ng_text(&ng_small, 8, 38, NG_W, NG_TEXT, "Checking the card...");
     ng_show();
 }
 
@@ -115,18 +115,19 @@ static void arena_begin(void)
 }
 
 /* Looks for the card, some times after the start, and reads what is on it. */
+static int card_tries = 20; /* that are left */
+
 static void card_look(void)
 {
-    static int tries = 20;
     int came = sms.n, added = contacts.n; /* before the card was there */
 
-    if (!tries) {
+    if (!card_tries) {
         return;
     }
-    tries--;
+    card_tries--;
     store_wait = card_wait;
     if (store_open()) {
-        tries = 0;
+        card_tries = 0;
         if (store_check == FAT_BROKEN) {
             message("Memory card", "The card has errors. Check it on a PC.");
         }
@@ -152,11 +153,13 @@ static void card_look(void)
 #define UI_REDRAW (-1) /* no key, but something on the screen may be different */
 
 static void take_call(void);
+static void not_kept(void);
 static int calling; /* the call's own screen is up */
 static void tasks(void);
 static void power(void);
 static int no_tasks; /* they are on the screen, or the keys are locked */
 static int no_power;
+static int busy;    /* a long job shows how far it is: nothing else gets the screen */
 static int program; /* the one that runs in front */
 
 /* Programs that have been started. All but the one in front stand still, until
@@ -175,6 +178,8 @@ static Program *chosen;     /* the one to go to */
 
 static int follow(Program *p);
 
+#define GAMES STORE "games" /* a folder for each, with what its own card had */
+
 /* It has ended. */
 static void gone(Program *p)
 {
@@ -182,6 +187,10 @@ static void gone(Program *p)
 
     snprintf(b, sizeof b, "/tmp/clock.%d", (int)p->pid);
     unlink(b);
+    if (strstr(p->what, GAMES)) {
+        unlink(LINK_GAME); /* it may have asked for the bridge just then */
+    }
+    store_writable(0); /* it may have ended in the middle of a save */
     p->pid = 0;
     free(p->picture);
     p->picture = NULL;
@@ -212,8 +221,6 @@ static void bring_back(Program *p)
     ioctl(ng_keys, EVIOCGRAB, 0);
     kill(p->pid, SIGCONT);
 }
-
-#define GAMES STORE "games" /* a folder for each, with what its own card had */
 
 /* Without regard to capitals */
 static int ends_in(const char *name, const char *end)
@@ -274,8 +281,13 @@ static int phone_says(void)
         return 0;
     }
     if (sms.came) {
+        static int told;
+
         sms.came = 0;
-        sms_save();
+        if (sms_save() && !told && !program && !calling && !busy) {
+            told = 1; /* once is enough */
+            not_kept();
+        }
         if (ph.call == PH_NONE) {
             ring_message(RING_SMS);
         }
@@ -402,9 +414,40 @@ static int news_show(void)
 
 static int sooner(int a, int b) { return a < 0 || (b >= 0 && b < a) ? b : a; }
 
-/* As ng_key. */
+/* The charger, as uem.c numbers it. */
+enum
+{
+    NO_CHARGER,
+    CHARGING,
+    CHARGED,
+    NOT_CHARGING
+};
+static int charger;
+static unsigned int key_time; /* when a key was pressed last */
 
-static int wait_key(int ms)
+static int battery(int *mv);
+
+#define MOVES 5000 /* ms from which on a page counts as idle; see list_run() */
+
+/* Whether somebody may be looking: soon after a key, or while it is charged */
+static int lit(void) { return charger != NO_CHARGER || ng_ms() - key_time < (unsigned int)set.light * 1000 + 3000; }
+
+/* 1 if the bar at the top has something new: the minute, or the charger */
+static int bar_changed(void)
+{
+    static int minute, had;
+    int now = (int)(time(NULL) / 60), changed;
+
+    battery(NULL);
+    changed = now != minute || charger != had;
+    minute = now;
+    had = charger;
+    return changed;
+}
+
+/* As ng_key. An idle page only waits: it is drawn again when the bar changes, and in the
+ * dark that is looked at less often. */
+static int wait_key(int ms, int idle)
 {
     unsigned int start = ng_ms();
 
@@ -419,7 +462,7 @@ static int wait_key(int ms)
             return UI_REDRAW;
         }
         news_left = news_show();
-        if (!news_left) {
+        if (!news_left || (idle && bar_changed())) {
             return UI_REDRAW;
         }
         if (arena.state != ARENA_OFF && tunnel.up) {
@@ -428,6 +471,9 @@ static int wait_key(int ms)
         past = (int)(ng_ms() - start);
         left = ms < 0 ? -1 : past < ms ? ms - past
                                        : 0;
+        if (idle) {
+            left = sooner(left, lit() ? 1000 : 5000);
+        }
         if (poll(p, 3, sooner(left, sooner(news_left, arena_rests()))) <= 0) {
             if (ms >= 0 && (int)(ng_ms() - start) >= ms) {
                 return 0;
@@ -447,6 +493,16 @@ static int wait_key(int ms)
     }
 }
 
+/* What the page on the screen has set for its list. Another page that comes over it
+ * begins without that, and gives it back. */
+static struct
+{
+    int clear_ends;   /* C does not leave the list, which gives -3 */
+    int calls;        /* the green key gives -5 */
+    const char *left; /* what the left softkey does instead of opening: -4 */
+    const char *what; /* the title over a text that is written */
+} way;
+
 /* The same, and two keys work anywhere: the menu key held opens the tasks, as in
  * Nokia's software, and the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
@@ -454,24 +510,25 @@ static void lock(void);
 
 static int ui_key(int ms)
 {
-    static unsigned int last; /* when a key was pressed */
     int key, left = 0x7fffffff;
     void (*page)(void);
     Program *p;
 
-    if (!set.lock || locked || program || calling || !last) {
-        last = ng_ms() | 1;
+    if (!set.lock || locked || program || calling || busy || !key_time) {
+        if (busy || !key_time) {
+            key_time = ng_ms() | 1;
+        }
     } else {
-        left = set.lock * 60000 - (int)(ng_ms() - last);
+        left = set.lock * 60000 - (int)(ng_ms() - key_time);
     }
     if (left > 0) {
-        key = wait_key(left < ms || (ms < 0 && left != 0x7fffffff) ? left : ms);
+        key = wait_key(left < ms || (ms < 0 && left != 0x7fffffff) ? left : ms, (ms < 0 || ms >= MOVES) && !program);
     } else {
         key = UI_REDRAW;
         lock();
     }
     if (left <= 0 || (key && key != UI_REDRAW)) {
-        last = ng_ms() | 1;
+        key_time = ng_ms() | 1;
     } else if (!key && (ms < 0 || left < ms)) {
         key = UI_REDRAW; /* it is time to lock */
     }
@@ -481,11 +538,14 @@ static int ui_key(int ms)
     if (key != NG_TASKS && key != KEY_POWER) {
         return key;
     }
-    if (key == NG_TASKS ? !no_tasks : !no_power) {
+    if (!busy && (key == NG_TASKS ? !no_tasks : !no_power)) {
+        typeof(way) was = way;
+
         if (p) {
             put_away(p);
         }
         program = 0; /* else a call would let it go on */
+        memset(&way, 0, sizeof way);
         page();
         if (p) {
             program = p->pid;
@@ -501,9 +561,13 @@ static int ui_key(int ms)
         } else if (chosen) {
             follow(chosen);
         }
+        way = was;
     }
     return UI_REDRAW;
 }
+
+/* For a page that shows something that changes by itself */
+static int ui_tick(void) { return ui_key(lit() ? 1000 : 10000); }
 
 /* --- frame: status bar, softkeys --- */
 
@@ -523,16 +587,6 @@ static void signal_bars(int x, int y)
         ng_rect(x + i * 3, y + 6 - i * 2, 2, 4 + i * 2, on ? NG_ACCENT : 0x666);
     }
 }
-
-/* The charger, as uem.c numbers it. */
-enum
-{
-    NO_CHARGER,
-    CHARGING,
-    CHARGED,
-    NOT_CHARGING
-};
-static int charger;
 
 /* Bars, 0 to 7, and mV or 0; looked at every 10 s, and the charger every second. */
 static int battery(int *mv)
@@ -654,6 +708,7 @@ static int is_ok(int key)
 typedef struct List
 {
     int n;
+    int is; /* one more than the item that has a tick, 0 for none */
     char name[ITEMS][NAME];
 } List;
 
@@ -664,14 +719,23 @@ static void list_add(List *l, const char *s)
     }
 }
 
-static int clear_ends;        /* C does not leave the list, which gives -3 */
-static int list_calls;        /* the green key gives -5 */
-static const char *list_left; /* what the left softkey does instead of opening: -4 */
-static int asking;            /* no notes on top of a question */
+static int asking; /* no notes on top of a question */
+
+/* A setting's list: a tick for what it is now */
+static void tick(int x, int y, int color)
+{
+    int i;
+
+    for (i = 0; i < 5; i++) {
+        ng_rect(x + i, y + (i < 2 ? 2 + i : 5 - i), 1, 2, color);
+    }
+}
 
 static void notes_key(void);
 
-/* With ms the list comes back with -2 after that time, to be filled anew. */
+/* With ms the list comes back with -2 after that time, to be filled anew, and with
+ * MOVES also when another item is chosen. */
+
 static int list_run(const char *title, const List *l, int *at, const char *ok, int ms)
 {
     for (;;) {
@@ -681,8 +745,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             *at = l->n ? l->n - 1 : 0;
         }
         first = *at - *at % ROWS;
-        frame(title, list_left ? list_left : l->n ? ok
-                                                  : "",
+        frame(title, way.left ? way.left : l->n ? ok
+                                                : "",
               "Back");
         if (!l->n) {
             ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Nothing here");
@@ -694,14 +758,18 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
                 ng_rect(0, y, NG_W - 3, ROW, NG_SELECT);
                 ng_rect(0, y, 3, ROW, NG_ACCENT);
             }
-            ng_text(&ng_small, 8, y + 2, NG_W - 14, NG_TEXT, l->name[i]);
+            ng_text(&ng_small, 8, y + 2, NG_W - 14 - (i + 1 == l->is ? 12 : 0), NG_TEXT, l->name[i]);
+            if (i + 1 == l->is) {
+                tick(NG_W - 16, y + 3, NG_ACCENT);
+            }
         }
         if (l->n > ROWS) {
             ng_rect(NG_W - 2, TOP + AREA * first / l->n, 2, AREA * ROWS / l->n, NG_DIM);
         }
         ng_show();
+        i = *at;
         key = ui_key(ms ? ms : -1);
-        if (!key) {
+        if (!key || (ms && key == UI_REDRAW)) {
             return -2;
         } else if (key == KEY_UP) {
             *at = *at ? *at - 1 : l->n - 1;
@@ -712,20 +780,23 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
         } else if (key == KEY_RIGHT) {
             *at = *at + ROWS < l->n ? *at + ROWS : l->n ? l->n - 1
                                                         : 0;
-        } else if (key == NG_CLEAR && clear_ends) {
+        } else if (key == NG_CLEAR && way.clear_ends) {
             return -3;
-        } else if (key == KEY_SEND && list_calls && l->n) {
+        } else if (key == KEY_SEND && way.calls && l->n) {
             return -5;
         } else if (key == NG_PENCIL && !asking) {
             notes_key();
         } else if (is_back(key)) {
             return -1;
-        } else if (key == NG_LSOFT && list_left) {
-            if (*list_left) {
+        } else if (key == NG_LSOFT && way.left) {
+            if (*way.left) {
                 return -4;
             }
         } else if (is_ok(key) && l->n) {
             return *at;
+        }
+        if (ms == MOVES && *at != i) {
+            return -2;
         }
     }
 }
@@ -734,20 +805,17 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
 static int sure(const char *title, const char *no, const char *yes)
 {
     static List l;
-    const char *left = list_left;
-    int at = 0, clear = clear_ends, calls = list_calls, r;
+    typeof(way) was = way;
+    int at = 0, r;
 
     l.n = 0;
     list_add(&l, no);
     list_add(&l, yes);
-    list_left = NULL;
-    clear_ends = list_calls = 0;
+    memset(&way, 0, sizeof way);
     asking++;
     r = list_run(title, &l, &at, "Choose", 0) == 1;
     asking--;
-    list_left = left;
-    clear_ends = clear;
-    list_calls = calls;
+    way = was;
     return r;
 }
 
@@ -758,9 +826,9 @@ static int list_run_clear(const char *title, const List *l, int *at, const char 
 {
     int r;
 
-    clear_ends = 1;
+    way.clear_ends = 1;
     r = list_run(title, l, at, ok, ms);
-    clear_ends = 0;
+    way.clear_ends = 0;
     return r;
 }
 
@@ -979,12 +1047,14 @@ static int run_with(const char *name, const char *path, const char *arg)
     ioctl(ng_keys, EVIOCGRAB, 0);
     pid = fork();
     if (!pid) {
-        close(ng_fb);
-        close(ng_keys);
+        for (pid = 3; pid < 32; pid++) { /* the connections are the menu's */
+            close(pid);
+        }
         execve(path, argv, envp);
         exit(127);
     }
     if (pid < 0) {
+        ioctl(ng_keys, EVIOCGRAB, 1);
         message("Error", "Not enough memory for another program.");
         return 0;
     }
@@ -1054,7 +1124,7 @@ static int follow(Program *p)
         return NOT_YET;
     }
     if (WIFEXITED(status) && WEXITSTATUS(status)) {
-        snprintf(b, sizeof b, "The program ended with error %d.", WEXITSTATUS(status));
+        snprintf(b, sizeof b, WEXITSTATUS(status) == 127 ? "This file cannot be started." : "The program ended with error %d.", WEXITSTATUS(status));
         message("Error", b);
     } else if (WIFSIGNALED(status) && WTERMSIG(status) != SIGKILL) {
         snprintf(b, sizeof b, "The program crashed (signal %d).", WTERMSIG(status));
@@ -1092,7 +1162,7 @@ static void call_screen(void)
         }
         frame(in ? "Incoming call" : "Call", in ? "Answer" : voice < 2 ? ""
                                                          : loud        ? "Handset"
-                                                                       : "Loudsp.",
+                                                                       : "Loudspeaker",
               in ? "Reject" : "End");
         ng_text_mid(&ng_large, 0, 70, NG_W, NG_TEXT, name ? name : ph.number[0] ? ph.number
                                                                                 : "No number");
@@ -1176,7 +1246,7 @@ static char digit(int key)
 static int place_call(const char *number)
 {
     if (!registered() || ph_dial(number)) {
-        message("Phone", "No call is possible now: there is no network.");
+        message("Phone", registered() ? "This number cannot be called now." : "No call is possible now: there is no network.");
         return 0;
     }
     call_screen();
@@ -1361,7 +1431,6 @@ enum
     TEXT_SMS = 8,
     TEXT_KEPT = 16 /* what is there at the start is kept somewhere */
 };
-static const char *write_what; /* a line that says what to write */
 
 /* The suggestions, so that the chosen one can be seen. */
 static void show_hits(const Writer *w)
@@ -1444,8 +1513,8 @@ static int write_text(char *s, const char *ok, int max, int kind)
         text_edit(TOP + 4, NG_H_PX - BOTTOM - 14, text, n, w->last < 0);
         if (w->n || w->keys[0]) {
             show_hits(w);
-        } else if (write_what) {
-            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, write_what);
+        } else if (way.what) {
+            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, way.what);
         }
         ng_show();
         key = ui_key(w->last < 0 ? -1 : 100);
@@ -1534,8 +1603,29 @@ static int ask_number(char *to, const char *title, const char *ok, int from_cont
 /* The card did not take it. */
 static void not_kept(void)
 {
-    message("Memory card", store_mounted ? "The memory card cannot be written. This is lost when the phone is switched off."
+    message("Memory card", store_mounted ? "The memory card cannot be written to. This is lost when the phone is switched off."
                                          : "There is no memory card. This is lost when the phone is switched off.");
+}
+
+/* After something was saved that the user has just changed */
+static void kept(int r)
+{
+    if (r) {
+        not_kept();
+    }
+}
+
+/* The phone goes off or starts again: with all that is written on the card. */
+static void (*before_off)(void); /* what a page still has to write */
+
+static void go_down(int how)
+{
+    if (before_off) {
+        before_off();
+    }
+    store_writable(0);
+    syscall(__NR_sync);
+    reboot(how);
 }
 
 /* Asks for what c does not have yet, and adds it. */
@@ -1553,16 +1643,23 @@ static void new_contact(Contact *c)
     }
 }
 
-/* Writes a message and sends it; to: the number, or empty to ask for it. */
-static void new_message(const char *to)
+/* Writes a message and sends it; to: the number, or empty to ask for it. The text can be
+ * one that was sent before. */
+static void new_message(const char *to, const char *text_so_far)
 {
-    char s[SMS_TEXT + 1] = "", number[PH_DIGITS + 2];
+    char s[SMS_TEXT + 1], number[PH_DIGITS + 2];
     char t[DATE_TEXT];
     unsigned int start;
     Date d;
     Sms *m;
+    int i;
 
+    if (*to && !is_number(to)) {
+        message("Messages", "This sender has a name and no number: it cannot be answered.");
+        return;
+    }
     strlcpy(number, to, sizeof number);
+    strlcpy(s, text_so_far, sizeof s);
     for (;;) {
         if (!write_text(s, *to ? "Send" : "Next", SMS_TEXT, TEXT_LINES | TEXT_WORDS | TEXT_SMS)) {
             return;
@@ -1601,13 +1698,16 @@ static void new_message(const char *to)
         memcpy(m->time, t, 6);
         strlcpy(m->time + 6, t + 10, sizeof m->time - 6);
     }
-    sms_save();
+    i = sms_save();
     frame("Messages", "", "");
     ng_icon((NG_W - 24) / 2, 60, ng_icon_mail, NG_ACCENT);
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_TEXT, "Sent");
     ng_show();
     ui_key(1500);
+    kept(i);
 }
+
+static void call_number(const char *number);
 
 /* m is a copy: another message may have come in and moved them. */
 static void message_delete(const Sms *m)
@@ -1618,7 +1718,7 @@ static void message_delete(const Sms *m)
     }
     if (i < sms.n) {
         sms_delete(i);
-        sms_save();
+        kept(sms_save());
     }
 }
 
@@ -1626,49 +1726,66 @@ static void message_delete(const Sms *m)
 static void show_message(int i)
 {
     Sms m = sms.box[i];
-    int asked = 0;
+    int top = 0, writes = is_number(m.number);
 
     if (sms.box[i].unread) {
         sms.box[i].unread = 0;
         sms_save();
     }
     for (;;) {
-        const char *name = contact_name(m.number);
-        int key;
+        const char *name = contact_name(m.number), *p = m.text;
+        int key, lines = 0, rows, y = TOP + 37, n, adds = !name && writes;
 
-        frame(m.sent ? "Sent message" : "Message", asked ? "Delete" : m.sent ? "Again"
-                                                                             : "Reply",
+        frame(m.sent ? "Sent message" : "Message", !writes ? "" : m.sent ? "Again"
+                                                                         : "Reply",
               "Back");
-        ng_text(&ng_large, 2, TOP + 4, NG_W, NG_TEXT, name ? name : m.number);
+        ng_text(&ng_large, 2, TOP + 4, NG_W - 4, NG_TEXT, name ? name : m.number);
         ng_text(&ng_small, 2, TOP + 21, 80, NG_DIM, m.sent && !m.time[0] ? "sent" : m.time);
         if (name) {
             ng_text(&ng_small, NG_W - 2 - (int)strlen(m.number) * 6, TOP + 21, NG_W, NG_DIM, m.number);
         }
         ng_rect(0, TOP + 33, NG_W, 1, NG_SELECT);
-        text_box(TOP + 38, NG_TEXT, m.text);
-        ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, asked ? NG_ACCENT : NG_DIM, asked ? "Delete this message?" : name || !is_number(m.number) ? "C: delete"
-                                                                                                                                                         : "C: delete  *: add contact");
+        rows = (NG_H_PX - BOTTOM - (adds ? 16 : 0) - y) / LINE;
+        for (; *p; lines++) {
+            const char *next = text_line(p, &n);
+
+            if (lines >= top && lines < top + rows) {
+                text_draw(y + (lines - top) * LINE, NG_TEXT, p, n);
+            }
+            p = next;
+        }
+        if (lines > rows) {
+            ng_rect(NG_W - 2, y + rows * LINE * top / lines, 2, rows * LINE * rows / lines, NG_DIM);
+        }
+        if (adds) {
+            ng_text_mid(&ng_small, 0, NG_H_PX - BOTTOM - 14, NG_W, NG_DIM, "*: add to contacts");
+        }
         ng_show();
         key = ui_key(-1);
-        if (is_ok(key) && asked) {
-            message_delete(&m);
+        if (key == KEY_UP || key == KEY_LEFT) {
+            top -= key == KEY_UP ? 1 : rows - 1;
+        } else if (key == KEY_DOWN || key == KEY_RIGHT) {
+            top += key == KEY_DOWN ? 1 : rows - 1;
+        } else if (is_ok(key) && writes) {
+            new_message(m.number, m.sent ? m.text : "");
             return;
-        } else if (is_ok(key)) {
-            new_message(m.number);
-            return;
-        } else if (key == KEY_NUMERIC_STAR && !name && is_number(m.number)) {
+        } else if (key == KEY_SEND && writes) {
+            call_number(m.number);
+        } else if (key == KEY_NUMERIC_STAR && adds) {
             Contact c = { "", "" };
 
             strlcpy(c.number, m.number, sizeof c.number);
             new_contact(&c);
-        } else if (key == NG_CLEAR && !asked) {
-            asked = 1;
-        } else if (is_back(key)) {
-            if (!asked) {
+        } else if (key == NG_CLEAR) {
+            if (sure_delete("Delete?")) {
+                message_delete(&m);
                 return;
             }
-            asked = 0;
+        } else if (is_back(key)) {
+            return;
         }
+        top = top > lines - rows ? lines - rows : top;
+        top = top < 0 ? 0 : top;
     }
 }
 
@@ -1682,11 +1799,11 @@ static void messages(void)
         return;
     }
     for (;;) {
-        int n = sms.n;
+        int all = sms.all, came;
 
         l.n = 0;
         list_add(&l, "Write a message");
-        for (i = 0; i < n; i++) {
+        for (i = 0; i < sms.n; i++) {
             const char *name = contact_name(sms.box[i].number);
             char t[NAME];
 
@@ -1701,22 +1818,28 @@ static void messages(void)
             }
             list_add(&l, t);
         }
-        i = list_run_clear("Messages", &l, &at, "Open", 1000);
-        if (at && sms.n > n) {
-            at += sms.n - n; /* stay on the same one */
+        i = list_run_clear("Messages", &l, &at, "Open", 60000);
+        came = sms.all - all;
+        if (at && came) { /* stay on the same one */
+            at += came;
+            i = i > 0 ? i + came : i;
+            if (at > sms.n) { /* it had to go, as there is room for so many */
+                at = sms.n;
+                continue;
+            }
         }
         if (i == -1) {
             return;
         } else if (i == -3 && at) {
             Sms m = sms.box[at - 1];
 
-            if (sure_delete("Delete message?")) {
+            if (sure_delete("Delete?")) {
                 message_delete(&m);
             }
         } else if (!i) {
-            new_message("");
+            new_message("", "");
         } else if (i > 0) {
-            show_message(i - 1 + (sms.n > n ? sms.n - n : 0));
+            show_message(i - 1);
         }
     }
 }
@@ -1744,14 +1867,14 @@ static void write_to(const char *number)
     }
     sim_code();
     if (ph.code == PH_NO_CODE) {
-        new_message(number);
+        new_message(number, "");
     }
 }
 
 /* 1 if it is gone */
 static int contact_ask_delete(int i)
 {
-    if (!sure_delete("Delete contact?")) {
+    if (!sure_delete("Delete?")) {
         return 0;
     }
     contact_delete(i);
@@ -1777,9 +1900,9 @@ static void show_contact(int i)
         list_add(&l, "Change the name");
         list_add(&l, "Change the number");
         list_add(&l, "Delete");
-        list_calls = 1;
+        way.calls = 1;
         k = list_run_clear(c.name, &l, &at, "Choose", 0);
-        list_calls = 0;
+        way.calls = 0;
         switch (k) {
         case -5:
         case 0:
@@ -1872,7 +1995,9 @@ static void contacts_import(const char *path)
     if (n[2]) {
         snprintf(more, sizeof more, " There is no room for %d.", n[2]);
     }
-    snprintf(t, sizeof t, n[0] + n[1] + n[2] ? "%d added. %d were there already.%s" : "There is no telephone number in this file.", n[0], n[1], more);
+    snprintf(t, sizeof t, fd < 0 ? "This file cannot be read." : n[0] + n[1] + n[2] ? "Added: %d. Already there: %d.%s"
+                                                                                    : "There is no telephone number in this file.",
+             n[0], n[1], more);
     message("Contacts", t);
 }
 
@@ -1888,7 +2013,7 @@ static void contacts_export(void)
         return;
     }
     if (store_begin(&s)) {
-        message("Contacts", "The memory card cannot be written.");
+        message("Contacts", "The memory card cannot be written to.");
         return;
     }
     for (i = 0; i < contacts.n; i++) {
@@ -1896,10 +2021,10 @@ static void contacts_export(void)
         store_text(&s, t);
     }
     if (store_end(&s, CONTACTS_VCF, NULL)) {
-        message("Contacts", "The memory card is full, or cannot be written.");
+        message("Contacts", "The memory card is full or cannot be written to.");
         return;
     }
-    snprintf(t, sizeof t, "%d contacts are in contacts.vcf now, on the memory card outside of all folders.", contacts.n);
+    snprintf(t, sizeof t, contacts.n == 1 ? "%d contact is in contacts.vcf now, on the memory card outside of all folders." : "%d contacts are in contacts.vcf now, on the memory card outside of all folders.", contacts.n);
     message("Contacts", t);
 }
 
@@ -1961,9 +2086,9 @@ static void contact_list(void)
         for (i = 0; i < contacts.n; i++) {
             list_add(&l, contacts.c[i].name);
         }
-        list_calls = 1;
+        way.calls = 1;
         i = list_run_clear("Contacts", &l, &at, "Open", 0);
-        list_calls = 0;
+        way.calls = 0;
         if (i == -5) {
             if (at > 1) {
                 call_number(contacts.c[at - 2].number);
@@ -1993,14 +2118,14 @@ static int call_ask_delete(const Call *c)
 {
     int i;
 
-    if (!sure_delete("Delete call?")) {
+    if (!sure_delete("Delete?")) {
         return 0;
     }
     for (i = 0; i < calls.n && (c->kind != calls.c[i].kind || strcmp(c->time, calls.c[i].time) || strcmp(c->number, calls.c[i].number)); i++) {
     }
     if (i < calls.n) {
         memmove(calls.c + i, calls.c + i + 1, (size_t)(--calls.n - i) * sizeof calls.c[0]);
-        calls_save();
+        kept(calls_save());
     }
     return 1;
 }
@@ -2046,9 +2171,9 @@ static int show_call(int i)
             what[l.n] = NOTHING;
             list_add(&l, t);
         }
-        list_calls = some;
+        way.calls = some;
         k = list_run_clear(title, &l, &at, "Choose", 0);
-        list_calls = 0;
+        way.calls = 0;
         if (k == -1) {
             return 0;
         }
@@ -2077,7 +2202,7 @@ static int show_call(int i)
         case DELETE_ALL:
             if (sure("Delete all?", "No, keep them", "Yes, delete them")) {
                 calls.n = 0;
-                calls_save();
+                kept(calls_save());
                 return 1;
             }
             break;
@@ -2093,7 +2218,7 @@ static void call_list(void)
     int at = 0, i;
 
     for (;;) {
-        int n = calls.n;
+        int all = calls.all, came;
         char t[NAME];
 
         l.n = 0;
@@ -2101,20 +2226,27 @@ static void call_list(void)
             call_line(&calls.c[i], t, sizeof t);
             list_add(&l, t);
         }
-        list_calls = 1;
-        i = list_run_clear("Calls", &l, &at, "Open", 1000);
-        list_calls = 0;
+        way.calls = 1;
+        i = list_run_clear("Calls", &l, &at, "Open", 60000);
+        way.calls = 0;
+        came = calls.all - all;
+        if (came && l.n) { /* stay on the same one */
+            at += came;
+            i = i >= 0 ? i + came : i;
+            if (at >= calls.n) { /* it had to go, as there is room for so many */
+                at = 0;
+                continue;
+            }
+        }
         if (i == -1 || (i >= 0 && show_call(i))) {
             return;
         } else if (i == -5 && calls.c[at].number[0]) {
             call_number(calls.c[at].number);
             at = 0;
         } else if (i == -3 && at < calls.n) {
-            Call c = calls.c[at + (calls.n > n ? calls.n - n : 0)];
+            Call c = calls.c[at];
 
             call_ask_delete(&c);
-        } else if (calls.n > n) {
-            at = 0;
         }
     }
 }
@@ -2138,6 +2270,50 @@ static void list_more(const char *path, List *l)
     closedir(d);
 }
 
+/* Whether a comes after b, without regard to capitals */
+static int later(const char *a, const char *b)
+{
+    while (*a && (*a | 32) == (*b | 32)) {
+        a++;
+        b++;
+    }
+    return (*a | 32) > (*b | 32);
+}
+
+/* As list_dir, folders first and each kind by name; order says which one in the folder an
+ * item is, for fl_name(). */
+static void list_sorted(const char *path, List *l, unsigned short *order)
+{
+    static char folder[ITEMS], whole[FL_PATH];
+    DIR *d = opendir(path);
+    struct dirent e, *p;
+    int i, n = 0;
+
+    l->n = 0;
+    while (d && l->n < ITEMS && !readdir_r(d, &e, &p) && p) {
+        struct stat st;
+        char is;
+
+        if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, "..")) {
+            continue;
+        }
+        strlcpy(whole, path, sizeof whole);
+        strlcat(whole, e.d_name, sizeof whole);
+        is = !stat(whole, &st) && S_ISDIR(st.st_mode);
+        for (i = l->n++; i && (is > folder[i - 1] || (is == folder[i - 1] && later(l->name[i - 1], e.d_name))); i--) {
+            memcpy(l->name[i], l->name[i - 1], NAME);
+            folder[i] = folder[i - 1];
+            order[i] = order[i - 1];
+        }
+        strlcpy(l->name[i], e.d_name, NAME);
+        folder[i] = is;
+        order[i] = (unsigned short)n++;
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
 static void list_dir(const char *path, List *l)
 {
     l->n = 0;
@@ -2147,20 +2323,21 @@ static void list_dir(const char *path, List *l)
 static const char *files_doing;
 
 /* While files are copied or deleted: shows how far it is, and Back stops it. */
+static unsigned int files_shown;
+
 static int files_step(void)
 {
-    static unsigned int last;
     const char *name = strrchr(fl.from, '/');
     char t[40];
     int key;
 
-    if (fl.files && ng_ms() - last < 200) {
+    if (ng_ms() - files_shown < 200) {
         return 0;
     }
-    last = ng_ms();
+    files_shown = ng_ms();
     frame(files_doing, "", "Cancel");
     ng_text(&ng_small, 8, 24, NG_W - 14, NG_TEXT, name ? name + 1 : "");
-    snprintf(t, sizeof t, fl.kb ? "%d files, %d KB" : "%d files", fl.files, (int)fl.kb);
+    snprintf(t, sizeof t, fl.kb ? "Files: %d, %d KB" : "Files: %d", fl.files, (int)fl.kb);
     ng_text(&ng_small, 8, 40, NG_W - 14, NG_DIM, t);
     ng_show();
     key = ui_key(0);
@@ -2170,29 +2347,30 @@ static int files_step(void)
     return is_back(key);
 }
 
-static void files_do(const char *doing, int (*what)(int), int move)
+/* What came of it; the user has been told of an error */
+static int files_do(const char *doing, int (*what)(int), int move)
 {
     static const char *const said[] = {
         "", "There is already something of this name here.", "A folder cannot go into itself.", "The names are too long together.",
-        "Cancelled.", "The memory card is full, or cannot be written.", "This does not work for all of it. The memory card may have errors."
+        "Cancelled.", "The memory card is full or cannot be written to.", "This does not work for all of it. The memory card may have errors."
     };
     int r;
 
     if (store_writable(1)) {
-        message(doing, "The memory card cannot be written.");
-        return;
+        message(doing, "The memory card cannot be written to.");
+        return FL_FULL;
     }
     files_doing = doing;
+    files_shown = ng_ms() - 200;
     fl.step = files_step;
-    no_tasks++;
-    no_power++;
+    busy++;
     r = what(move);
-    no_tasks--;
-    no_power--;
+    busy--;
     store_writable(0);
     if (r && r != FL_CANCEL) {
         message(doing, said[r]);
     }
+    return r;
 }
 
 static int files_delete(int unused)
@@ -2338,14 +2516,15 @@ static int picture_view(const char *path, const char *title, int more)
         image_free(&p->m);
         free(p);
         if (!w) {
-            frame(title, "", "Back");
-            text_box(TOP + 6, NG_TEXT, error);
-            ng_show();
-            while (!is_back(key = ui_key(-1))) {
+            do {
+                frame(title, "", "Back");
+                text_box(TOP + 6, NG_TEXT, error);
+                ng_show();
+                key = ui_key(-1);
                 if (more && (key == KEY_LEFT || key == KEY_RIGHT)) {
                     return key == KEY_LEFT ? -1 : 1;
                 }
-            }
+            } while (!is_back(key));
         }
         return 0;
     }
@@ -2642,7 +2821,11 @@ static int sis_step(const char *file, unsigned int kb)
     }
     last = ng_ms();
     frame("Installation", "", "Cancel");
-    ng_text(&ng_small, 8, 24, NG_W - 14, NG_TEXT, file);
+    strlcpy(t, file, sizeof t);
+    if (ends_in(t, SIS_FRESH)) {
+        t[strlen(t) - sizeof SIS_FRESH + 1] = 0;
+    }
+    ng_text(&ng_small, 8, 24, NG_W - 14, NG_TEXT, t);
     snprintf(t, sizeof t, "%d KB", (int)kb);
     ng_text(&ng_small, 8, 40, NG_W - 14, NG_DIM, t);
     ng_show();
@@ -2657,7 +2840,7 @@ static void sis_file_open(const char *path, const char *title)
 {
     static const char *const said[] = {
         "", "Cancelled.", "This is no SIS file for Symbian OS 6 to 8.", "This is for newer phones, with Symbian 9.", "This file is damaged. Copy it again.",
-        "The memory card is full, or cannot be written.", "The memory card cannot be written. It may have errors.", "There is not enough memory. End a program first: hold the menu key."
+        "The memory card is full or cannot be written to.", "The memory card cannot be written to. It may have errors.", "There is not enough memory. End a program first: hold the menu key."
     };
     static Sis s;
     static char t[200];
@@ -2696,11 +2879,10 @@ static void sis_file_open(const char *path, const char *title)
     }
     if (store_writable(1)) {
         close(s.fd);
-        message(s.name, "The memory card cannot be written.");
+        message(s.name, "The memory card cannot be written to.");
         return;
     }
-    no_tasks++;
-    no_power++;
+    busy++;
     mkdir(GAMES, 0755);
     mkdir(s.folder, 0755);
     sis_install(&s);
@@ -2710,8 +2892,7 @@ static void sis_file_open(const char *path, const char *title)
         fl.step = NULL;
         fl_delete();
     }
-    no_tasks--;
-    no_power--;
+    busy--;
     close(s.fd);
     store_writable(0);
     if (s.error) {
@@ -2725,7 +2906,8 @@ static void sis_file_open(const char *path, const char *title)
 static void files(void)
 {
     static List l;
-    static char path[FL_PATH], source[FL_PATH];
+    static char path[FL_PATH], source[FL_PATH], from[NAME]; /* the last: the folder that was left */
+    static unsigned short order[ITEMS];
     int at = 0, i, take = 0; /* source is to be 1 copied, 2 moved */
 
     strcpy(path, "/");
@@ -2734,17 +2916,21 @@ static void files(void)
         char name[256];
         int n = (int)strlen(path), card = store_mounted && !strncmp(path, "/card/", 6);
 
-        list_dir(path, &l);
+        list_sorted(path, &l, order);
+        for (i = 0; from[0] && i < l.n; i++) {
+            at = strcmp(l.name[i], from) ? at : i;
+        }
+        from[0] = 0;
         /* Only the card can be changed: the rest is in memory until the next start */
-        list_left = !card ? (take ? "" : NULL) : take == 1 ? "Copy here"
-                                             : take        ? "Move here"
-                                             : l.n         ? "Options"
-                                                           : NULL;
-        clear_ends = take || card;
+        way.left = !card ? (take ? "" : NULL) : take == 1 ? "Copy here"
+                                            : take        ? "Move here"
+                                            : l.n         ? "Options"
+                                                          : NULL;
+        way.clear_ends = take || (card && l.n);
         i = list_run(path, &l, &at, "Open", 0);
-        list_left = NULL;
-        clear_ends = 0;
-        if (i == -3 && (take || !l.n)) { /* C: neither copy nor move */
+        way.left = NULL;
+        way.clear_ends = 0;
+        if (i == -3 && take) { /* C: neither copy nor move */
             take = 0;
             continue;
         }
@@ -2759,7 +2945,7 @@ static void files(void)
             continue;
         }
         if (i == -4 || i == -3) {
-            if (fl_name(path, at, name, sizeof name) && n + (int)strlen(name) < (int)sizeof path) {
+            if (at < l.n && fl_name(path, order[at], name, sizeof name) && n + (int)strlen(name) < (int)sizeof path) {
                 strlcat(path, name, sizeof path);
                 if (i == -3) {
                     files_ask_delete(path);
@@ -2776,11 +2962,12 @@ static void files(void)
                 return;
             }
             path[n - 1] = 0; /* up: cut "name/" */
+            strlcpy(from, strrchr(path, '/') + 1, sizeof from);
             strrchr(path, '/')[1] = 0;
             at = 0;
             continue;
         }
-        if (!fl_name(path, i, name, sizeof name) || n + (int)strlen(name) + 2 > (int)sizeof path) {
+        if (!fl_name(path, order[i], name, sizeof name) || n + (int)strlen(name) + 2 > (int)sizeof path) {
             continue;
         }
         strlcat(path, name, sizeof path); /* the list can have it cut */
@@ -2901,13 +3088,6 @@ static void system_info(void)
     for (;;) {
         int total, key, percent, x;
 
-        key = ui_key(1000);
-        if (is_back(key)) {
-            return;
-        }
-        if (is_ok(key) || key == NG_LSOFT) {
-            system_more();
-        }
         read_file("/proc/meminfo", b, sizeof b);
         total = meminfo(b, "MemTotal");
         cpu_time(&busy, &all);
@@ -2941,6 +3121,13 @@ static void system_info(void)
         uptime(b, sizeof b);
         row(178, "Running", b);
         ng_show();
+        key = ui_tick();
+        if (is_back(key)) {
+            return;
+        }
+        if (is_ok(key)) {
+            system_more();
+        }
     }
 }
 
@@ -2966,13 +3153,15 @@ static void tasks(void)
             }
         }
         list_add(&l, "Menu");
-        clear_ends = 1;
+        way.clear_ends = 1;
         i = list_run("Tasks", &l, &at, "Open", 0);
-        clear_ends = 0;
+        way.clear_ends = 0;
         if (i == -3 && at < n) {
-            kill(which[at]->pid, SIGKILL);
-            waitpid(which[at]->pid, &status, 0);
-            gone(which[at]);
+            if (sure("End it?", "No, let it run", "Yes, end it") && which[at]->pid) {
+                kill(which[at]->pid, SIGKILL);
+                waitpid(which[at]->pid, &status, 0);
+                gone(which[at]);
+            }
         } else if (i >= 0) {
             chosen = i < n ? which[i] : MENU;
         }
@@ -3011,7 +3200,7 @@ static void processes(void)
                 list_add(&l, s);
             }
         }
-        i = list_run_clear("Processes", &l, &at, "End", 2000);
+        i = list_run_clear("Processes", &l, &at, "End", lit() ? 2000 : 30000);
         if (i == -1) {
             no_tasks--;
             return;
@@ -3034,7 +3223,7 @@ static void bluetooth(void)
     char was[32] = "", s[32], address[20];
 
     for (;;) {
-        const char *text = "Starting ...", *more = "";
+        const char *text = "Starting...", *more = "";
         int key, fd, usable = 1;
 
         if (read_file(LINK_STATUS, s, sizeof s) <= 0) {
@@ -3072,7 +3261,7 @@ static void bluetooth(void)
             ng_text_mid(&ng_small, 0, 170, NG_W, NG_TEXT, address);
         }
         ng_show();
-        key = ui_key(1000);
+        key = ui_tick();
         if (is_back(key)) {
             return;
         }
@@ -3106,7 +3295,7 @@ static void link_search(void)
     put_text(LINK_FIND, "");
     for (;;) {
         static char found[2048];
-        const char *line = "Looking for the bridge ...";
+        const char *line = "Looking for the bridge...";
         int key;
 
         if (read_file(LINK_STATE, state, sizeof state) <= 0) {
@@ -3118,18 +3307,18 @@ static void link_search(void)
         }
         if (!strcmp(state, "lost") || !strcmp(state, "none") || !strcmp(state, "card")) {
             message("Link", state[0] == 'l' ? "It does not answer." : state[0] == 'n' ? "This is no PhantomLink bridge."
-                                                                                      : "Cannot write to the memory card.");
+                                                                                      : "The memory card cannot be written to.");
             return;
         }
         if (!strcmp(state, "ask")) {
-            line = "Asking the bridge ...";
+            line = "Asking the bridge...";
         } else if (read_file(LINK_FOUND, found, sizeof found) > 0 && found[0]) {
             l.n = 0;
             for (p = found; *p && (next = strchr(p, '\n')) != NULL; p = next + 1) {
                 *next = 0;
                 list_add(&l, strlen(p) > 13 ? p + 13 : p);
             }
-            i = list_run(strcmp(state, "found") ? "Looking ..." : "Choose", &l, &at, "Select", 2000);
+            i = list_run(strcmp(state, "found") ? "Looking..." : "Choose", &l, &at, "Choose", 2000);
             if (i == -2) {
                 continue;
             }
@@ -3198,7 +3387,7 @@ static int update_step(void)
         shown = ng_ms();
         frame("Update PhantomOS", "", "Back");
         ng_icon((NG_W - 24) / 2, 60, ng_icon_ghost, NG_ACCENT);
-        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update.making ? "Making the new system ..." : update_text);
+        ng_text_mid(&ng_small, 0, 98, NG_W, NG_TEXT, update.making ? "Making the new system..." : update_text);
         if (update.making) {
             struct stat s;
 
@@ -3238,9 +3427,11 @@ static void update_page(void)
         return;
     }
     update.bytes = update.done = 0;
-    update_text = "Looking for an update ...";
+    update_text = "Looking for an update...";
     arena_hold(1);
+    busy++;
     wrong = update_look(update_step);
+    busy--;
     tunnel_close(); /* the bridge is free while the user thinks */
     if (!wrong && !update.n) {
         snprintf(text, sizeof text, "This is the newest one:\n\n%s", update.build);
@@ -3250,13 +3441,15 @@ static void update_page(void)
                  update.build, update.n, update.n == 1 ? "file" : "files", (update.bytes + 1023) / 1024);
         message("Update PhantomOS", text);
         if (sure("Update now?", "No, later", "Yes, update")) {
-            update_text = "Getting the update ...";
+            update_text = "Getting the update...";
+            busy++;
             wrong = sync_connect(update_step);
             wrong = wrong ? wrong : update_run(update_step);
+            busy--;
             tunnel_close();
             if (!wrong && update.system) {
                 if (sure("Restart now?", "No, later", "Yes, restart")) {
-                    reboot(LINUX_REBOOT_CMD_RESTART);
+                    go_down(LINUX_REBOOT_CMD_RESTART);
                 }
                 wrong = "The new system starts with the next restart.";
             } else if (!wrong) {
@@ -3308,20 +3501,20 @@ static int sync_account(void)
     int ok = 0;
 
     strlcpy(name, sync_.name, sizeof name);
-    write_what = "Name of the Arena account";
+    way.what = "Name of the Arena account";
     while (write_text(name, "Next", SYNC_NAME, TEXT_PLAIN | TEXT_KEPT)) {
         if (strchr(name, ':')) {
             message("Link", "A name with a colon does not work here.");
             continue;
         }
-        write_what = "Its password";
+        way.what = "Its password";
         if (write_text(pass, "Save", SYNC_PASS, TEXT_PLAIN)) {
             ok = 1;
             break;
         }
-        write_what = "Name of the Arena account";
+        way.what = "Name of the Arena account";
     }
-    write_what = NULL;
+    way.what = NULL;
     if (ok) {
         strlcpy(sync_.name, name, sizeof sync_.name);
         strlcpy(sync_.pass, pass, sizeof sync_.pass);
@@ -3469,7 +3662,7 @@ static void link_options(void)
             return;
         } else if (i == 0) {
             if (!sync_find()) {
-                message("Pocket Kingdom", "The game is not on the memory card. It belongs into nglinux/games.");
+                message("Pocket Kingdom", "The game is not on the memory card. It belongs in nglinux/games.");
             } else if (sync_.name[0] || sync_account()) {
                 sync_now(0);
             }
@@ -3512,7 +3705,7 @@ static void phantom_link(void)
             ng_text_mid(&ng_small, 0, 112, NG_W, NG_TEXT, usable ? "visible, then search." : "start.");
         }
         ng_show();
-        key = ui_key(1000);
+        key = ui_tick();
         if (is_back(key)) {
             return;
         }
@@ -3697,11 +3890,11 @@ static const char *cm_state(void)
 {
     return arena.state == ARENA_ONLINE         ? "Online"
            : !arena.wanted                     ? "Signed out"
-           : arena.state != ARENA_OFF          ? "Connecting ..."
+           : arena.state != ARENA_OFF          ? "Connecting..."
            : arena.trouble == TUNNEL_NO_BRIDGE ? "No bridge near"
            : arena.trouble == TUNNEL_NO_SERVER ? "No server"
            : arena.trouble == TUNNEL_REFUSED   ? "Bridge refused"
-                                               : "Connecting ...";
+                                               : "Connecting...";
 }
 
 static const char *cm_trouble(void)
@@ -3711,7 +3904,7 @@ static const char *cm_trouble(void)
            : arena.trouble == TUNNEL_NO_SERVER ? "The bridge does not reach the server. This phone tries again by itself."
            : arena.trouble == TUNNEL_REFUSED   ? "The server refuses this bridge. Is the access key right?"
            : arena.trouble                     ? "The connection was lost. This phone tries again by itself."
-                                               : "Connecting to the server ...";
+                                               : "Connecting to the server...";
 }
 
 /* --- talking to one of them --- */
@@ -3768,21 +3961,22 @@ static void cm_write(const char *who)
 
     snprintf(to, sizeof to, "To %s", shown_name(who));
     draft[0] = 0;
-    write_what = to;
+    way.what = to;
     if (write_text(draft, "Send", ARENA_WRITE, TEXT_LINES | TEXT_WORDS)) {
         arena_write(who, draft);
         if (arena_save()) {
             not_kept();
         }
     }
-    write_what = NULL;
+    way.what = NULL;
 }
 
 /* Opens the log that came or went last, or the chosen one of several; 0 without any */
 static int cm_log(const char *who)
 {
     static List l;
-    const Mail *log[ROWS], *m;
+    static Mail log[ROWS]; /* others can come and move them meanwhile */
+    const Mail *m;
     int i, at = 0, of, id, n = 0;
     char b[NAME];
 
@@ -3790,7 +3984,7 @@ static int cm_log(const char *who)
     for (i = arena.mails - 1; i >= 0 && n < ROWS; i--) {
         m = &arena.mail[i];
         if (cm_same(m, who) && arena_part(m->text, &of, &id) == 1) {
-            log[n++] = m;
+            log[n++] = *m;
             snprintf(b, sizeof b, "%s %s", m->state < MAIL_NEW ? "You" : shown_name(m->who), m->time);
             list_add(&l, b);
         }
@@ -3799,7 +3993,7 @@ static int cm_log(const char *who)
         at = list_run("Logs", &l, &at, "Open", 0);
     }
     if (n && at >= 0) {
-        Mail first = *log[at]; /* others can come and move it meanwhile */
+        Mail first = log[at];
 
         log_page(who, &first);
     }
@@ -3860,10 +4054,12 @@ static void cm_talk(const char *name)
             up += 3 * LINE;
         } else if (key == KEY_DOWN) {
             up -= 3 * LINE;
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            up += key == KEY_LEFT ? AREA - 2 * LINE : 2 * LINE - AREA;
         } else if (key == NG_CLEAR) {
-            if (all && sure_delete("Delete all with them?")) {
+            if (all && sure("Delete all?", "No, keep them", "Yes, delete them")) {
                 arena_forget(who);
-                arena_save();
+                kept(arena_save());
             }
         } else if (key != NG_LSOFT && is_ok(key) && cm_log(who)) {
             continue;
@@ -3962,8 +4158,8 @@ static void cm_list(int which)
             } else if (arena.state != ARENA_ONLINE) {
                 text_box(TOP + 8, NG_TEXT, cm_trouble());
             } else {
-                text_box(TOP + 8, NG_TEXT, !arena.listed ? "Getting the list ..." : which == CM_ONLINE ? "Nobody else is online now.\n\nThose in Everyone get a message when they are."
-                                                                                                       : "You are the first one here!");
+                text_box(TOP + 8, NG_TEXT, !arena.listed ? "Getting the list..." : which == CM_ONLINE ? "Nobody else is online now.\n\nThose in Everyone get a message when they are."
+                                                                                                      : "You are the first one here!");
             }
         }
         if (n) {
@@ -3976,7 +4172,15 @@ static void cm_list(int which)
                 "Back", cm_color());
         ng_show();
         key = ui_key(10000);
-        if (key == KEY_UP) {
+        if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) { /* the list may be another one by now */
+            n = cm_fill(which);
+            for (i = 0; i < n && arena_compare(cm_who[i], is); i++) {
+            }
+            at = i < n ? i : 0;
+        }
+        if (!n) {
+            at = 0;
+        } else if (key == KEY_UP) {
             at = at ? at - 1 : n - 1;
         } else if (key == KEY_DOWN) {
             at = at + 1 < n ? at + 1 : 0;
@@ -3984,6 +4188,14 @@ static void cm_list(int which)
             at = at > ROWS ? at - ROWS : 0;
         } else if (key == KEY_RIGHT) {
             at = at + ROWS < n ? at + ROWS : n - 1;
+        }
+        if (n && (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT)) {
+            strlcpy(is, cm_who[at], sizeof is);
+        } else if (key == NG_CLEAR && n && which == CM_TALKS) {
+            if (sure("Delete all?", "No, keep them", "Yes, delete them")) {
+                arena_forget(is);
+                kept(arena_save());
+            }
         } else if (is_ok(key) && n && cm_pick) {
             strlcpy(cm_pick, is, ARENA_NAME + 1);
             return;
@@ -3991,9 +4203,6 @@ static void cm_list(int which)
             cm_talk(is);
         } else if (is_back(key)) {
             return;
-        }
-        if (n && at >= 0) {
-            strlcpy(is, cm_who[at], sizeof is);
         }
     }
 }
@@ -4014,13 +4223,13 @@ static int cm_refused(void)
     if (!strcmp(was, "unknown")) {
         snprintf(text, sizeof text, "There is no account \"%s\" yet.\n\nA new one belongs to this N-Gage and is the same in every N-Gage Arena game that plays over PhantomLink.", sync_.name);
         message("New account", text);
-        if (sure("Create the account?", "No, change the name", "Yes, create it")) {
-            write_what = "The password once more";
+        if (sure("New account?", "No, change the name", "Yes, create it")) {
+            way.what = "The password once more";
             if (!write_text(again, "Create", SYNC_PASS, TEXT_PLAIN)) {
-                write_what = NULL;
+                way.what = NULL;
                 return 0;
             }
-            write_what = NULL;
+            way.what = NULL;
             if (!strcmp(again, sync_.pass)) {
                 arena_start(1);
                 return 1;
@@ -4096,9 +4305,9 @@ static void cm_options(void)
             }
             return;
         } else if (i == 1) {
-            if (sure_delete("Delete all messages?")) {
+            if (sure("Delete all?", "No, keep them", "Yes, delete them")) {
                 arena_forget(NULL);
-                arena_save();
+                kept(arena_save());
             }
         } else if (i == 2) {
             phantom_link();
@@ -4366,7 +4575,7 @@ static void log_save(const Mail *from)
             return;
         }
     }
-    message("Log", "The memory card cannot be written.");
+    message("Log", "The memory card cannot be written to.");
 }
 
 /* The end of the log, or of its problems, as messages to somebody in Arena. Each has whole
@@ -4707,6 +4916,7 @@ static void ringtone(void)
             at = i;
         }
     }
+    l.is = at + 1;
     while ((i = list_run("Ringtone", &l, &at, "Choose", 0)) >= 0) {
         char path[sizeof RING_DIR + NAME];
 
@@ -4717,6 +4927,7 @@ static void ringtone(void)
             continue;
         }
         strlcpy(set.tune, l.name[i], sizeof set.tune);
+        l.is = i + 1;
         ring_try();
     }
     ring_stop();
@@ -4734,8 +4945,10 @@ static void volume(int message)
         snprintf(b, sizeof b, "%d", i);
         list_add(&l, b);
     }
+    l.is = at + 1;
     while ((i = list_run(message ? "Message volume" : "Ringtone volume", &l, &at, "Choose", 0)) >= 0) {
         *is = i;
+        l.is = i + 1;
         if (message) {
             ring_message(RING_SMS);
         } else {
@@ -4770,8 +4983,10 @@ static void vibration(void)
     for (i = 0; i <= VIBRATION_MOST; i++) {
         list_add(&l, vibration_name(i));
     }
+    l.is = at + 1;
     while ((i = list_run("Vibration", &l, &at, "Choose", 0)) >= 0) {
         set.vibration = i;
+        l.is = i + 1;
         vibrate_once(vibration_strength[i]);
     }
 }
@@ -4791,6 +5006,7 @@ static void light_time(void)
             at = i;
         }
     }
+    l.is = at + 1;
     i = list_run("Light", &l, &at, "Choose", 0);
     if (i >= 0) {
         set_light(seconds[i]);
@@ -4809,11 +5025,12 @@ static void brightness(void)
         snprintf(b, sizeof b, "%d of 5", i);
         list_add(&l, b);
     }
+    l.is = at + 1;
     do {
         if (at + 1 != set.bright) { /* each time turns the light on for longer */
             set_bright(at + 1);
         }
-        i = list_run("Brightness", &l, &at, "Choose", 200);
+        i = list_run("Brightness", &l, &at, "Choose", MOVES);
     } while (i == -2);
     set_bright(i >= 0 ? i + 1 : was);
 }
@@ -4838,6 +5055,7 @@ static void screen_time(void)
             at = i;
         }
     }
+    l.is = at + 1;
     i = list_run("Screen off", &l, &at, "Choose", 0);
     if (i >= 0) {
         set.screen = seconds[i];
@@ -4846,9 +5064,9 @@ static void screen_time(void)
 
 static const char *lock_name(int minutes)
 {
-    return !minutes ? "by hand" : minutes == 1 ? "after 1 minute"
-                              : minutes == 2   ? "after 2 minutes"
-                                               : "after 5 minutes";
+    return !minutes ? "by hand" : minutes == 1 ? "1 minute"
+                              : minutes == 2   ? "2 minutes"
+                                               : "5 minutes";
 }
 
 static void lock_time(void)
@@ -4864,6 +5082,7 @@ static void lock_time(void)
             at = i;
         }
     }
+    l.is = at + 1;
     i = list_run("Keypad lock", &l, &at, "Choose", 0);
     if (i >= 0) {
         set.lock = minutes[i];
@@ -4932,6 +5151,7 @@ static void game_speed(void)
             at = i;
         }
     }
+    l.is = at + 1;
     i = list_run("Speed of games", &l, &at, "Choose", 0);
     if (i >= 0) {
         set.mhz = mhz[i];
@@ -4975,6 +5195,7 @@ static void writing(int second)
             at = i + 1;
         }
     }
+    l.is = at + 1;
     i = list_run(second ? "Mixed with" : "Writing", &l, &at, "Choose", 0);
     if (i >= 0) {
         strlcpy(is, i ? all[i - 1].file : "", sizeof set.words);
@@ -5055,7 +5276,7 @@ static void settings(void)
             volume(i == 12);
         }
         if (memcmp(was, &set, sizeof set) || change != clock_change) {
-            set_save();
+            kept(set_save());
         }
     }
 }
@@ -5064,8 +5285,14 @@ static void settings(void)
 
 static void power(void)
 {
+    enum
+    {
+        OFF,
+        RESTART,
+        SYMBIAN
+    };
     static List l;
-    int at = 0, fd;
+    int at = 0, i, fd, running = 0;
 
     no_power++;
     l.n = 0;
@@ -5074,27 +5301,25 @@ static void power(void)
     if (store_mounted && !access(AUTOSTART, F_OK)) {
         list_add(&l, "Symbian");
     }
-    switch (list_run("Power", &l, &at, "Choose", 0)) {
-    case 0:
-        reboot(LINUX_REBOOT_CMD_POWER_OFF);
-        break;
-    case 1:
-        reboot(LINUX_REBOOT_CMD_RESTART);
-        break;
-    case 2: /* the autostart deletes the file and lets Symbian start, once */
+    for (i = 0; i < 8; i++) {
+        running += programs[i].pid != 0;
+    }
+    i = list_run("Power", &l, &at, "Choose", 0);
+    if (i >= 0 && running && !sure(running > 1 ? "End programs?" : "End program?", running > 1 ? "No, they still run" : "No, one still runs", i == OFF ? "Yes, switch off" : "Yes, restart")) {
+        i = -1; /* what it has not saved would be lost */
+    }
+    if (i == SYMBIAN) { /* the autostart deletes the file and lets Symbian start, once */
         fd = store_writable(1) ? -1 : open("/card/ngboot/symbian.txt", O_WRONLY | O_CREAT, 0644);
         if (fd >= 0) {
             close(fd);
+        } else {
+            store_writable(0);
+            message("Power", "The memory card cannot be written to. Hold C while the phone starts to get Symbian.");
+            i = -1;
         }
-        store_writable(0);
-        if (fd < 0) {
-            message("Power", "The card cannot be written. Hold C while the phone starts to get Symbian.");
-            break;
-        }
-        reboot(LINUX_REBOOT_CMD_RESTART);
-        break;
-    default:
-        break;
+    }
+    if (i >= 0) {
+        go_down(i == OFF ? LINUX_REBOOT_CMD_POWER_OFF : LINUX_REBOOT_CMD_RESTART);
     }
     no_power--;
 }
@@ -5140,9 +5365,9 @@ static int tile_move(int key, int at, int n)
     case KEY_RIGHT:
         return at + 1 < n ? at + 1 : 0;
     case KEY_UP:
-        return at >= COLS ? at - COLS : at;
+        return at >= COLS ? at - COLS : (n - 1 - at) / COLS * COLS + at; /* round to the last row that has one there */
     case KEY_DOWN:
-        return at + COLS < n ? at + COLS : at;
+        return at + COLS < n ? at + COLS : at % COLS;
     default:
         return at < n ? at : 0;
     }
@@ -5153,15 +5378,6 @@ static int tile_move(int key, int at, int n)
 #define MOST 64
 
 static char game_folder[MOST][GAME]; /* sorted by name, as the list is */
-
-static int later(const char *a, const char *b)
-{
-    while (*a && (*a | 32) == (*b | 32)) {
-        a++;
-        b++;
-    }
-    return (*a | 32) > (*b | 32);
-}
 
 /* The folder's name without anything in brackets: "Name (v1.0) (MMC-ID ...)" is "Name" */
 static void game_title(char *to, const char *folder)
@@ -5336,7 +5552,7 @@ static void controller(void)
             frame("Gamepad", "", "");
             ng_icon((NG_W - 24) / 2, 40, ng_icon_gamepad, was ? NG_ACCENT : NG_DIM);
             ng_text_mid(&ng_small, 0, 76, NG_W, NG_TEXT, was ? "The keys go to ngage-emu." : "Waiting for ngage-emu on");
-            ng_text_mid(&ng_small, 0, 90, NG_W, NG_TEXT, was ? "" : "a paired computer ...");
+            ng_text_mid(&ng_small, 0, 90, NG_W, NG_TEXT, was ? "" : "a paired computer...");
             ng_rect(8, 126, NG_W - 16, 44, NG_PANEL);
             ng_text_mid(&ng_small, 0, 132, NG_W, NG_ACCENT, "To leave:");
             ng_text_mid(&ng_small, 0, 144, NG_W, NG_TEXT, "hold both softkeys");
@@ -5417,10 +5633,10 @@ static void saves_copies(List *names, List *l)
 
 static int saves_result;
 
-static int saves_do_backup(int unused) { return (void)unused, saves_result = saves_backup(); }
-static int saves_do_restore(int unused) { return (void)unused, saves_result = saves_restore(); }
-static int saves_do_delete(int unused) { return (void)unused, saves_result = saves_delete(); }
-static int saves_do_clear(int unused) { return (void)unused, saves_result = fl_delete(); }
+static int saves_do_backup(int unused) { return (void)unused, saves_backup(); }
+static int saves_do_restore(int unused) { return (void)unused, saves_restore(); }
+static int saves_do_delete(int unused) { return (void)unused, saves_delete(); }
+static int saves_do_clear(int unused) { return (void)unused, fl_delete(); }
 
 /* Copies what saves_look() has found: 1 if it worked */
 static int saves_keep(void)
@@ -5440,7 +5656,7 @@ static int saves_keep(void)
     date[13] = date[16] = '.';
     date[19] = 0;
     snprintf(sv.copy, sizeof sv.copy, SAVES "/%s/%s", saves_folder, date);
-    files_do("Back up", saves_do_backup, 0);
+    saves_result = files_do("Back up", saves_do_backup, 0);
     return !saves_result;
 }
 
@@ -5470,7 +5686,7 @@ static int saves_free(const char *title)
 
 static void saves_ask_delete(const char *title)
 {
-    if (saves_free(title) && sure_delete("Delete saves?")) {
+    if (saves_free(title) && sure("Delete saves?", "No, keep them", "Yes, delete them")) {
         files_do("Delete", saves_do_delete, 0);
     }
 }
@@ -5521,8 +5737,7 @@ static void saves_of(const char *title)
             break;
         case 2:
             if (saves_free(title) && saves_choose("Restore", "Restore") && sure(have ? "Replace saves?" : "Restore?", have ? "No, keep them" : "No", have ? "Yes, replace them" : "Yes, restore them")) {
-                files_do("Restore", saves_do_restore, 0);
-                if (!saves_result) {
+                if (!files_do("Restore", saves_do_restore, 0)) {
                     message(title, "The saves are as they were in this backup.");
                 }
             }
@@ -5623,7 +5838,7 @@ static void saves_all(const List *games_there)
         }
     }
     if (!saves_result) {
-        snprintf(t, sizeof t, left ? "%d games backed up. One that is running was left out." : "%d games backed up.", n);
+        snprintf(t, sizeof t, left ? "Backed up: %d. One that is running was left out." : "Backed up: %d.", n);
         message("Saves", t);
     }
 }
@@ -5773,9 +5988,9 @@ static void repair_start(const char *what, int wipe)
     }
     store_writable(0);
     if (r) {
-        message("Repair", "C: could not be saved: the memory card is full or cannot be written. Nothing was changed.");
+        message("Repair", "C: could not be saved: the memory card is full or cannot be written to. Nothing was changed.");
     } else {
-        reboot(LINUX_REBOOT_CMD_RESTART);
+        go_down(LINUX_REBOOT_CMD_RESTART);
     }
 }
 
@@ -5822,7 +6037,9 @@ static void repair(void)
         } else if (!repair_room()) {
             message("Repair", "The memory card needs 9 MB of free space for the copy of C:. Nothing was changed.");
         } else if (i == 2) {
-            repair_start("only", 0);
+            if (sure("Restart now?", "No, later", "Yes, save C:")) {
+                repair_start("only", 0);
+            }
         } else if (repair_sure()) {
             repair_start("save", 1);
         }
@@ -5880,14 +6097,15 @@ static int note_load(Notes *notes, const char *file)
     return strlen(notes->b) <= NOTE_MAX;
 }
 
-static void note_save(Notes *notes, const char *file)
+/* -1 if it is not on the card, which the user is told */
+static int note_save(Notes *notes, const char *file)
 {
     const char *p;
     char utf[4];
 
     if (store_begin(&notes->file)) {
         not_kept();
-        return;
+        return -1;
     }
     mkdir(NOTES, 0755);
     for (p = notes->b; *p;) {
@@ -5899,7 +6117,9 @@ static void note_save(Notes *notes, const char *file)
     }
     if (store_end(&notes->file, note_path(file), NULL)) {
         not_kept();
+        return -1;
     }
+    return 0;
 }
 
 /* A name that no file has: 1.txt and so on */
@@ -5956,27 +6176,37 @@ static void notes_look(Notes *notes)
 /* 1 if it is gone */
 static int note_delete(const char *file, const char *title)
 {
-    if (!sure_delete(title) || store_writable(1)) {
+    int gone;
+
+    if (!sure_delete(title)) {
         return 0;
     }
-    unlink(note_path(file));
+    gone = !store_writable(1) && !unlink(note_path(file));
     store_writable(0);
-    return 1;
+    if (!gone) {
+        message("Notes", "The memory card cannot be written to.");
+    }
+    return gone;
 }
 
 /* Things to do, one after the other until nothing more is written. */
-static void note_more(Notes *notes)
+static void note_more(Notes *notes, const char *file)
 {
     char what[NOTE_ITEM + 1];
 
-    write_what = "One more, or Back";
+    way.what = "One more, or Back";
     for (what[0] = 0; write_text(what, "Add", NOTE_ITEM, TEXT_WORDS); what[0] = 0) {
         if (!note_add(notes->b, what)) {
             message("Notes", "This list is full.");
             break;
         }
+        way.what = NULL;
+        if (note_save(notes, file)) {
+            break;
+        }
+        way.what = "One more, or Back";
     }
-    write_what = NULL;
+    way.what = NULL;
 }
 
 /* What the left softkey has for a list. 1 if the list is gone. */
@@ -5999,7 +6229,7 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
     }
     switch (list_run(title, &l, &i, "Choose", 0)) {
     case 0:
-        note_more(notes);
+        note_more(notes, file);
         break;
     case 1:
         note_line(what, sizeof what, notes->b);
@@ -6013,7 +6243,9 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
     case 2:
         return note_delete(file, "Delete list?");
     case 3:
-        note_remove_done(notes->b);
+        if (sure("Remove them?", "No, keep them", "Yes, remove what is done")) {
+            note_remove_done(notes->b);
+        }
         break;
     case 4:
         note_line(what, sizeof what, item);
@@ -6028,7 +6260,9 @@ static int list_options(Notes *notes, const char *file, const char *title, int *
         *at = note_move(notes->b, *at, 1);
         break;
     case 7:
-        note_remove(item);
+        if (sure_delete("Delete?")) {
+            note_remove(item);
+        }
         break;
     default:
         break;
@@ -6044,6 +6278,19 @@ static void check_box(int x, int y, int on)
     ng_rect(x + 1, y + 1, 7, 7, NG_BACK);
     for (i = 0; i < 5 && on; i++) {
         ng_rect(x + 2 + i, y + (i < 2 ? 4 + i : 7 - i), 1, 2, NG_ACCENT);
+    }
+}
+
+static struct
+{
+    Notes *notes;
+    const char *file;
+} list_open; /* the list on the screen, if it has something that is not on the card */
+
+static void list_flush(void)
+{
+    if (list_open.notes) {
+        note_save(list_open.notes, list_open.file);
     }
 }
 
@@ -6086,7 +6333,11 @@ static void list_page(Notes *notes, const char *file)
         }
         ng_show();
         now = strcmp(saved, notes->b);
+        list_open.notes = now ? notes : NULL;
+        list_open.file = file;
+        before_off = list_flush;
         key = ui_key(now ? 3000 : -1);
+        before_off = NULL;
         if (key == KEY_UP) {
             at = at ? at - 1 : n - 1;
         } else if (key == KEY_DOWN) {
@@ -6099,14 +6350,16 @@ static void list_page(Notes *notes, const char *file)
             }
         } else if (is_ok(key) && n) {
             note_toggle(note_item(notes->b, at));
-        } else if (key == NG_CLEAR) {
-            if (note_delete(file, "Delete list?")) {
-                return;
+        } else if (key == NG_CLEAR && n) { /* the one on the line; Options have the whole list */
+            if (sure_delete("Delete?")) {
+                note_remove(note_item(notes->b, at));
             }
         } else if (is_back(key) || (!key && now)) { /* also when nothing was pressed for some time */
             if (now) {
-                note_save(notes, file);
-                was = 1;
+                was = 1; /* with an error it is only said once */
+                if (note_save(notes, file) && is_back(key)) {
+                    continue;
+                }
             }
             if (is_back(key)) {
                 return;
@@ -6117,11 +6370,12 @@ static void list_page(Notes *notes, const char *file)
 
 static void note_write(Notes *notes, const char *file)
 {
-    if (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT)) {
-        note_save(notes, file);
-    } else {
-        note_load(notes, file); /* as it was */
+    while (write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT)) {
+        if (!note_save(notes, file)) {
+            return;
+        }
     }
+    note_load(notes, file); /* as it was */
 }
 
 /* A note: OK changes it. 1 if it is a list now. */
@@ -6225,18 +6479,21 @@ static void notes_app(void)
         }
         if (i < 2) {
             notes->b[0] = 0;
-            write_what = i ? "The title of the list" : NULL;
+            way.what = i ? "The title of the list" : NULL;
             done = write_text(notes->b, i ? "Next" : "Save", i ? NAME - 1 : NOTE_MAX, i ? TEXT_WORDS : TEXT_LINES | TEXT_WORDS);
-            write_what = NULL;
+            way.what = NULL;
+            if (!done) {
+                continue;
+            }
+            note_new_file(file);
+            while (note_save(notes, file) && (done = !i && write_text(notes->b, "Save", NOTE_MAX, TEXT_LINES | TEXT_WORDS | TEXT_KEPT))) {
+            }
             if (!done) {
                 continue;
             }
             if (i) {
-                note_more(notes);
-                note_count(notes->b, &done);
+                note_more(notes, file);
             }
-            note_new_file(file);
-            note_save(notes, file);
         } else {
             strcpy(file, notes->f[i - 2].file);
             if (!note_load(notes, file)) {
@@ -6255,21 +6512,16 @@ static void notes_app(void)
 /* The pencil key: to the notes from the home screen, Apps and every list, and back there */
 static void notes_key(void)
 {
-    const char *left = list_left, *what = write_what;
-    int clear = clear_ends, calls = list_calls;
+    typeof(way) was = way;
     static int here;
 
     if (here) {
         return;
     }
     here = 1;
-    list_left = write_what = NULL;
-    clear_ends = list_calls = 0;
+    memset(&way, 0, sizeof way);
     notes_app();
-    list_left = left;
-    write_what = what;
-    clear_ends = clear;
-    list_calls = calls;
+    way = was;
     here = 0;
 }
 
@@ -6365,10 +6617,18 @@ static int shell_open(void)
 
 static void shell_close(void)
 {
+    int i;
+
     if (shell) {
         close(shell->fd); /* what runs in it gets a signal */
         kill(shell->pid, SIGHUP);
-        waitpid(shell->pid, NULL, 0);
+        for (i = 0; i < 10 && waitpid(shell->pid, NULL, WNOHANG) != shell->pid; i++) {
+            poll(NULL, 0, 50);
+        }
+        if (i == 10) { /* it does not listen to that */
+            kill(shell->pid, SIGKILL);
+            waitpid(shell->pid, NULL, 0);
+        }
         free(shell);
         shell = NULL;
     }
@@ -6588,14 +6848,15 @@ static void terminal(void)
         return;
     }
     for (;;) {
-        struct pollfd p[2] = { { shell->fd, POLLIN, 0 }, { ng_keys, POLLIN, 0 } };
+        struct pollfd p[4] = { { shell->fd, POLLIN, 0 }, { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 }, { arena.state != ARENA_OFF && tunnel.up ? tunnel.fd : -1, POLLIN, 0 } };
         int n = 0, all = 0;
 
         if (draw) {
             shell_draw();
             draw = 0;
         }
-        poll(p, 2, shell->letters ? 100 : 500);
+        poll(p, 4, shell->letters ? 100 : lit() ? 500
+                                                : 5000);
         while (all < 16384 && poll(p, 1, 0) > 0 && (n = (int)read(shell->fd, b, sizeof b)) > 0) {
             shell->t.answer[0] = 0;
             term_write(&shell->t, b, n);
@@ -6671,7 +6932,7 @@ static void apps(void)
             tile(i, at, i < OWN_APPS ? own_apps[i].name : l.name[i - OWN_APPS], i < OWN_APPS ? own_apps[i].icon : NULL);
         }
         ng_show();
-        key = ui_key(1000);
+        key = ui_key(card_tries ? 1000 : -1);
         if (is_back(key)) {
             return;
         }
@@ -6755,8 +7016,7 @@ static void lock(void)
     no_tasks++;
     no_power++;
     for (;;) {
-        unsigned int minute;
-        int key, was;
+        int key;
 
         lock_page("Unlock", asked ? "Now press *" : "Keypad locked");
         if (asked) {
@@ -6771,12 +7031,7 @@ static void lock(void)
             asked = 0;
             continue;
         }
-        do { /* the phone lies like this for hours: a new picture only for a new minute, or the charger */
-            minute = (unsigned int)time(NULL) / 60;
-            was = charger;
-            key = ui_key(1000);
-            battery(NULL);
-        } while (!key && charger == was && (unsigned int)time(NULL) / 60 == minute);
+        key = ui_key(-1); /* the phone lies like this for hours */
         asked = key == NG_LSOFT;
     }
 }
@@ -6786,7 +7041,7 @@ static void home(void)
     static int at, asked;
 
     for (;;) {
-        int i, key, tel = ph.fd >= 0;
+        int i, key, unread, tel = ph.fd >= 0;
         const char *name;
         char first[2] = "";
         const Tile *t = tel ? tiles : tiles + TEL;
@@ -6805,12 +7060,14 @@ static void home(void)
         }
         for (i = 0; i < n; i++) {
             tile(i, at, t[i].name, t[i].icon);
-            if (t[i].open == arena_app && arena_unread(NULL)) {
-                unread_sign(i % COLS * CELL_W + 42, TOP + 5 + i / COLS * CELL_H, arena_unread(NULL));
+            unread = t[i].open == arena_app ? arena_unread(NULL) : t[i].open == messages ? sms_unread()
+                                                                                         : 0;
+            if (unread) {
+                unread_sign(i % COLS * CELL_W + 42, TOP + 5 + i / COLS * CELL_H, unread);
             }
         }
         ng_show();
-        key = ui_key(1000); /* the time in the corner moves */
+        key = ui_key(card_tries ? 1000 : -1);
         at = tile_move(key, at, n);
         if (tel && (digit(key) || key == KEY_SEND)) {
             if (key == KEY_SEND && ph.code == PH_NO_CODE) {

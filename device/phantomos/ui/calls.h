@@ -24,7 +24,7 @@ typedef struct Call
 
 static struct
 {
-    int n;
+    int n, all; /* so many were ever put there: tells how far the others moved */
     Call c[CALLS];
 } calls;
 
@@ -81,6 +81,7 @@ static void call_add(CallKind kind, const char *number)
     calls.n -= calls.n == CALLS;
     memmove(calls.c + 1, calls.c, (size_t)calls.n * sizeof calls.c[0]);
     calls.n++;
+    calls.all++;
     calls.c[0].kind = kind;
     calls.c[0].time[0] = 0;
     if (clock_now(&d) && clock_dated(&d)) {

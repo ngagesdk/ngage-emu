@@ -273,7 +273,7 @@ static __attribute__((unused)) void ng_light(void)
 static __attribute__((unused)) int ng_open(void)
 {
     ng_fb = open("/dev/fb0", O_RDWR);
-    ng_keys = open("/dev/input/event0", O_RDONLY);
+    ng_keys = open("/dev/input/event0", O_RDWR); /* to write: a test can press keys with it */
     return ng_fb < 0 || ng_keys < 0 ? -1 : 0;
 }
 
