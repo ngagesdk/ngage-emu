@@ -66,7 +66,8 @@ static u32 stream_new_for_games(u32 *callback);
  * for it, see vibra.h. If a game has that library, the phone is a later model. */
 #define VIBRA_LIBRARY 0x101fb429u
 #define HAL           0x100039e8u
-#define HAL_MODEL     5
+#define HAL_MODEL     4 /* the library asks for this one, SSX and GAMEUTILS.DLL for the next */
+#define HAL_MACHINE   5
 #define NGAGE         0x101f8c19u
 #define LATER_NGAGE   0x101fb2b0u /* "GD102" in GAMEUTILS.DLL */
 
@@ -77,7 +78,7 @@ static int hal_get_for_games(int what, u32 *value)
 {
     int error = ((int (*)(int, u32 *))hal_get)(what, value);
 
-    if (what == HAL_MODEL && !error && has_vibration && *value == NGAGE) {
+    if ((what == HAL_MODEL || what == HAL_MACHINE) && !error && has_vibration && *value == NGAGE) {
         *value = LATER_NGAGE;
     }
     return error;

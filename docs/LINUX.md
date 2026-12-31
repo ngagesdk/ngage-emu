@@ -842,19 +842,21 @@ What games count on [EMU, unless noted]:
   closed at once [DEV]. `hide_old_focus()` in `servers.h` drops what is older than
   the first event.
 - **Vibration.** The games' library for it, `VIBRACTRL.DLL`, does nothing on an
-  N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll`
-  from the ROM. `vibra.h` is that driver on both. It ends each vibration after 15 s;
-  the kernel does so after 16, and when the game ends. The library asks `HAL::Get`
-  for the phone's model, and so do games that leave their vibration out by
-  themselves: SSX Out of Bounds in its own code, Mile High Pinball through
-  `GAMEUTILS.DLL`, where the first model is "GD101" [ROM]. For a game that has the
-  library, `modules.h` answers with a later model there. These call the library: Mile
-  High Pinball, SSX, The Roots, WWE Aftershock and Worms World Party. Call of Duty,
-  Habbo Islands and Xanadu Next bring it along and never use it, and Rifts has none.
-  In Pinball it vibrates for a second or two at some events of a table; with its own
-  call moved to every hit, the values arrive in the UEM's register, on and off again
-  [EMU]. The motor of a NEM-4 runs when the driver is asked to [DEV]; no game has
-  been felt to do it yet.
+  N-Gage, although the phone has a motor. On an N-Gage QD it loads `vbrdrv.dll` from
+  the ROM. `vibra.h` is that driver on both. It ends each vibration after 15 s; the
+  kernel does so after 16, and when the game ends. The library asks `HAL::Get` for
+  attribute 4 and does nothing if that is the first N-Gage; attribute 5 is for games
+  that leave their vibration out by themselves: SSX Out of Bounds in its own code,
+  Mile High Pinball through `GAMEUTILS.DLL`, where the first model is "GD101" [ROM].
+  For a game that has the library, `modules.h` answers with a later model to both.
+  With 5 alone, games offer the option and the library still does nothing. These call
+  the library: Mile High Pinball, SSX, The Roots, WWE Aftershock and Worms World
+  Party. Call of Duty, Habbo Islands and Xanadu Next bring it along and never use it,
+  and Rifts has none. In Pinball it vibrates for a second or two at some events of a
+  table; with its own call moved to every hit, the values arrive in the UEM's
+  register, on and off again [EMU]. The motor of a NEM-4 runs when the driver is asked
+  to [DEV]; no game has been felt to do it yet. In the emulator SSX and WWE Aftershock
+  switch it on when they start [EMU].
 - **The telephone line.** SSX Out of Bounds asks the telephone server for the number
   of lines, for the state of the line and to be told when it changes. `phone.h`
   has one line, which stays idle; what waits for a change ends when it is cancelled.
