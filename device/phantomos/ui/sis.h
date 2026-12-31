@@ -508,7 +508,7 @@ static int sis_file(Sis *s, unsigned int at, int *skip)
 
         strcpy(from, s->path);
         s->path[l] = 0;
-        if (syscall(__NR_rename, from, s->path)) {
+        if (fl_rename(from, s->path)) {
             s->error = SIS_FAILED;
         }
         strcpy(s->path, from);
