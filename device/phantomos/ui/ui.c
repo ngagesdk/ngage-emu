@@ -4182,6 +4182,10 @@ static void cm_home(void)
         if (key == KEY_UP || key == KEY_DOWN || key == KEY_LEFT || key == KEY_RIGHT) {
             int x = tiles[at].x + (key == KEY_RIGHT) - (key == KEY_LEFT), y = tiles[at].y + (key == KEY_DOWN) - (key == KEY_UP);
 
+            if (x && y) { /* no tile in the corners: on to the outer one that way */
+                x -= tiles[at].x;
+                y -= tiles[at].y;
+            }
             for (i = 0; i < 5; i++) {
                 if (tiles[i].x == x && tiles[i].y == y) {
                     at = i;
