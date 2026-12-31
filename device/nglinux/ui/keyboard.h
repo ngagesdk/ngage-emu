@@ -105,7 +105,8 @@ static Keyboard *kb_open(char *text, int max, int plain, int words)
         kb_path(k->path, sizeof k->path, set.words, ".txt");
         kb_own_load(k);
     }
-    writer_begin(&k->w, text, max, &k->words, &k->second, &k->own, words ? WRITE_WORDS : WRITE_SMALL);
+    writer_begin(&k->w, text, max, &k->words, &k->second, &k->own, !words ? WRITE_SMALL : set.t9 ? WRITE_T9
+                                                                                                 : WRITE_WORDS);
     k->w.plain = plain;
     return k;
 }
@@ -135,6 +136,10 @@ static void kb_cursor(Keyboard *k, int at)
 
 static void kb_close(Keyboard *k)
 {
+    if (by_words(k->w.mode) && set.t9 != (k->w.mode == WRITE_T9)) { /* the next text begins so, too */
+        set.t9 = !set.t9;
+        set_save();
+    }
     letter_dots = 0;
     if (k->own.changed) {
         kb_own_save(k);

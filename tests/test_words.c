@@ -419,6 +419,43 @@ static void test_own_words(void)
     CHECK(own.n == OWN_WORDS && !strcmp(own.w[0].word, "aaf"));
 }
 
+static void test_t9_mode(void)
+{
+    char shown[WORD_MAX];
+    int i;
+
+    memset(&own, 0, sizeof own);
+    start(160, WRITE_T9);
+    type("46");
+    CHECK(w.n == 2); /* go and ho, what longer words begin with, each of them once */
+    writer_shown(&w, shown);
+    CHECK(!strcmp(shown, "Go"));
+    type("63");
+    CHECK(w.n == 4); /* good, home, gone and hood, not goodness and homework */
+    for (i = 0; i < w.n; i++) {
+        CHECK(w.hits[i].whole && strlen(w.hits[i].word) == 4);
+    }
+    CHECK(!strcmp(type(">="), "Home "));
+    CHECK(!strcmp(type("22810"), "Home act. "));
+    start(160, WRITE_T9);
+    type("4663=228=");
+    start(160, WRITE_T9);
+    type("4663=");
+    CHECK(!w.n); /* what came next before is not suggested, as with words */
+    CHECK(!strcmp(type("=4663="), "Good good "));
+    start(160, WRITE_T9);
+    CHECK(!strcmp(type("2378="), "C'est "));
+    type("99=");
+    CHECK(w.spelling && !strcmp(type("99 999 0"), "C'est xy "));
+    CHECK(!strcmp(type("99=#2"), "C'est xy xy a")); /* small letters are next */
+    CHECK(w.mode == WRITE_SMALL);
+    CHECK(!strcmp(type("####"), "C'est xy xy a") && w.mode == WRITE_T9);
+    words.n = 0;
+    start(20, WRITE_T9);
+    CHECK(w.mode == WRITE_SMALL);
+    words.n = WORDS_N;
+}
+
 static void test_letters_mode(void)
 {
     memset(&own, 0, sizeof own);
@@ -527,6 +564,7 @@ void test_words(void)
     test_vcard();
     test_words_mode();
     test_own_words();
+    test_t9_mode();
     test_letters_mode();
     test_utf8();
     test_turkish();

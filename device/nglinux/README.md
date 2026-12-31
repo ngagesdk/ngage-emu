@@ -67,15 +67,16 @@ was chosen in Apps, Link. It compares, says what is new, and asks before it chan
 anything; the rules are those of `update.py`. A game must not run meanwhile, as a
 bridge takes one connection.
 
-The server needs a folder with pages (`www_root` in its settings) and the build in
-it, which
+PhantomLink's server gets the newest build from GitHub when a phone asks, see "Updates
+for nglinux" in its `docs/BUILD.md`. For another build, or with a server from before it
+could do that, the server needs a folder with pages (`www_root` in its settings), and
 
 ```
 python update.py --publish WWW_ROOT/nglinux
 ```
 
-puts there: the newest one from GitHub, or the `nglinux.zip` or `image.bin` that is
-named. A daily job may do that. The server itself needs no change.
+puts the build there: the newest one from GitHub, or the `nglinux.zip` or `image.bin`
+that is named. What is there comes before GitHub's.
 
 ## The user interface
 
@@ -226,7 +227,11 @@ it can be, longer ones after those with as many letters:
 | `0` | takes as many letters as were typed, and a space |
 | `1` | takes the word and writes `.`, again: `,` and other marks |
 | `#` within a word | a capital instead of a small letter, or back |
-| `#` | words, small letters, capitals, digits |
+| `#` | words, T9, small letters, capitals, digits |
+
+T9 has only words with exactly as many letters as keys were pressed, and suggests
+nothing before the first key. The next text begins with the one of the two, words or
+T9, that was used last.
 
 Before a word is begun the line has those that you wrote after the last one before.
 Messages and notes start with words, names of contacts with letters. Settings chooses the
@@ -270,7 +275,7 @@ while the phone is off:
 | `calls.txt` | `in`, `out` or `missed`, time, number, with tabs between them; the latest first, 50 at most |
 | `notes/1.txt` | a note or a list, see above |
 | `saves/GAME/DATE` | a backup of a game's saves, see above |
-| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `clock` the seconds by which Linux' clock differs from Symbian's |
+| `settings.txt` | a name, a tab and a value: `ringtone` (a built-in tone or a file in `tones`), `volume` 0 to 5, `light` in seconds, `bright` 1 to 5, `screen` the seconds after the light until the screen goes off or -1, `lock` the minutes until the keypad locks itself or 0, `speed` 104, 123, 130 or 147 for games, `fps` 1 or 0, `words` the language to write in, `words2` the one it is mixed with, `t9` 1 if writing begins with T9, `clock` the seconds by which Linux' clock differs from Symbian's |
 
 The card is open for writing only while one of them is written, and the new
 file takes the place of the old one when it is complete. If `contacts.txt` has

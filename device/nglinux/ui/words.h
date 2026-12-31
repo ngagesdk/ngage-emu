@@ -291,6 +291,7 @@ static void own_add(OwnWords *own, const char *before, const char *word)
 typedef enum WriteMode
 {
     WRITE_WORDS,
+    WRITE_T9, /* only words with as many letters as were typed, and none before the first key */
     WRITE_SMALL,
     WRITE_CAPITAL, /* the first letter of a sentence is one in WRITE_SMALL, too */
     WRITE_DIGITS
@@ -321,6 +322,8 @@ typedef struct Writer
     int last, turn;    /* the key that was pressed, for its next character */
     int space;         /* the last character is a space that nobody typed */
 } Writer;
+
+static int by_words(WriteMode mode) { return mode == WRITE_WORDS || mode == WRITE_T9; }
 
 static int writer_length(const Writer *w) { return (int)strlen(w->s); }
 
@@ -359,6 +362,28 @@ static int writer_before(const Writer *w, int end, char *word)
     return 1;
 }
 
+/* For WRITE_T9: only the words with as many letters as keys. While there are none, what
+ * longer ones begin with, so that the text can be read before its last key. */
+static int hits_whole(Hit *hits, int n, int letters)
+{
+    int only = n && hits[0].whole, i, j, k, left, to = 0;
+
+    for (i = 0; i < n; i++) {
+        if (only && !hits[i].whole) {
+            continue;
+        }
+        hits[to] = hits[i];
+        for (k = 0, left = letters; hits[to].word[k] && (left || !letter_key(hits[to].word[k])); k++) {
+            left -= letter_key(hits[to].word[k]) != 0;
+        }
+        hits[to].word[k] = 0;
+        for (j = 0; j < to && !words_same(hits[j].word, hits[to].word); j++) {
+        }
+        to += j == to;
+    }
+    return to;
+}
+
 static void writer_look(Writer *w)
 {
     char before[WORD_MAX];
@@ -368,14 +393,17 @@ static void writer_look(Writer *w)
     if (!w->keys[0]) {
         w->other = 0;
     }
-    if (w->mode != WRITE_WORDS || w->spelling) {
+    if (!by_words(w->mode) || w->spelling || (w->mode == WRITE_T9 && !w->keys[0])) {
         return;
     }
     i = writer_length(w);
     if (!w->keys[0] && i && w->s[i - 1] != ' ' && w->s[i - 1] != '\n') {
         return; /* a word cannot begin here */
     }
-    w->n = words_hits(w->words, w->second, w->own, w->keys, writer_before(w, i, before) ? before : NULL, w->hits);
+    w->n = words_hits(w->words, w->second, w->own, w->keys, writer_before(w, i, before) && w->mode == WRITE_WORDS ? before : NULL, w->hits);
+    if (w->mode == WRITE_T9) {
+        w->n = hits_whole(w->hits, w->n, (int)strlen(w->keys));
+    }
     for (i = 0; i < w->n && writer_starts(w); i++) {
         w->hits[i].word[0] = letter_capital(w->hits[i].word[0]);
     }
@@ -389,7 +417,7 @@ static void writer_begin(Writer *w, char *s, int max, const Words *words, const 
     w->words = words;
     w->second = second;
     w->own = own;
-    w->mode = mode == WRITE_WORDS && !words->n ? WRITE_SMALL : mode;
+    w->mode = by_words(mode) && !words->n ? WRITE_SMALL : mode;
     w->last = -1;
     letter_dots = words->n && words->letters == 3;
     writer_look(w);
@@ -677,11 +705,11 @@ static void writer_key(Writer *w, int key)
         w->last = -1;
     }
     if (key == '#') {
-        if (w->mode == WRITE_WORDS && !w->spelling && n && w->at < w->n) { /* a noun in German, a name */
+        if (by_words(w->mode) && !w->spelling && n && w->at < w->n) { /* a noun in German, a name */
             w->other = !w->other;
             return;
         }
-        if (w->mode == WRITE_WORDS && !w->spelling && n) {
+        if (by_words(w->mode) && !w->spelling && n) {
             writer_spell(w);
             return;
         }
@@ -733,7 +761,7 @@ static void writer_key(Writer *w, int key)
         } else if (writer_take(w, 1) && w->s[writer_length(w) - 1] != '\'') {
             w->space = writer_put(w, ' ');
         }
-    } else if (w->mode != WRITE_WORDS || (w->spelling && key > '1')) {
+    } else if (!by_words(w->mode) || (w->spelling && key > '1')) {
         writer_tap(w, key);
     } else if (key > '1') { /* a letter of a word */
         int end = writer_length(w);

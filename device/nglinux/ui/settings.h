@@ -19,10 +19,11 @@ static struct
     int mhz;             /* the processor's clock while a game runs */
     char words[8];       /* the language to write in, a file in nglinux/words; empty: none */
     char words2[8];      /* another one to write at the same time; empty: none */
+    int t9;              /* writing begins with WRITE_T9 of words.h */
     int screen;          /* seconds after the light until the screen goes off as well; -1: never */
     int lock;            /* minutes without a key until the keypad locks; 0: never */
     int fps;             /* games show their pictures per second; symbian/screen.h reads this one */
-} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 60, 0, 0 };
+} set = { "", SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0 };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -117,6 +118,8 @@ static void set_load(void)
             strlcpy(set.words, strchr(value, '/') ? "" : value, sizeof set.words);
         } else if (!strcmp(name, "words2")) {
             strlcpy(set.words2, strchr(value, '/') ? "" : value, sizeof set.words2);
+        } else if (!strcmp(name, "t9")) {
+            set.t9 = n == 1;
         } else if (!strcmp(name, "clock")) {
             clock_set((unsigned int)n);
         }
@@ -127,7 +130,7 @@ static void set_load(void)
 static int set_save(void)
 {
     static Store s;
-    char b[120];
+    char b[140];
 
     if (store_begin(&s)) {
         return -1;
@@ -138,7 +141,7 @@ static int set_save(void)
     store_text(&s, set.words);
     store_text(&s, "\r\nwords2\t");
     store_text(&s, set.words2);
-    snprintf(b, sizeof b, "\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

@@ -1205,9 +1205,9 @@ static void phone(void)
 /* --- text messages --- */
 
 /* Writing with the number keys. With a language's words (words.h) one press is enough for
- * each letter; the suggestions are above the softkeys. Else each press of the same key
+ * each letter; the suggestions are above the softkeys, in T9 without longer words. Else each press of the same key
  * takes the next of its characters, until another key or a second. # changes between
- * words, small letters, capitals and digits. At most max characters. Returns 1 for the
+ * words, T9, small letters, capitals and digits. At most max characters. Returns 1 for the
  * left softkey, 0 if it was given up, which it asks about if something would be lost. */
 enum
 {
@@ -1262,7 +1262,7 @@ static int discard(void) { return sure("Discard it?", "No, go on writing", "Yes,
 
 static int write_text(char *s, const char *ok, int max, int kind)
 {
-    static const char *const modes[] = { "Words", "abc", "ABC", "123" };
+    static const char *const modes[] = { "Words", "T9", "abc", "ABC", "123" };
     Keyboard *k = kb_open(s, max, kind & TEXT_PLAIN, kind & TEXT_WORDS);
     unsigned int since = 0, sum = text_sum(s, 0);
     int result = -1;
@@ -1325,7 +1325,7 @@ static int write_text(char *s, const char *ok, int max, int kind)
                 }
                 kb_cursor(k, at);
             }
-        } else if (key == NG_OK && w->mode == WRITE_WORDS) {
+        } else if (key == NG_OK && by_words(w->mode)) {
             writer_key(w, WRITE_OK);
             n = (int)strlen(s);
             if (w->space && k->tail[0] == ' ') { /* there is one already */
