@@ -18,6 +18,12 @@ grep -q '^void bg_scan_c()' lcd.c
 # and test.c has to put these back between two runs
 sed -i 's/^static byte \*vdest;/byte *vdest;\nint window_line;/; s/^\tstatic int WL = 0;//; s/\bWL\b/window_line/g' lcd.c
 
+# sgb.c listens to P1, and answers there
+sed -i 's/^void pad_refresh()$/void pad_refresh_dmg()/' hw.c
+grep -q '^void pad_refresh_dmg()' hw.c
+sed -i 's/^\t\tpad_refresh();/\t\tsgb_write(b);\n&/; s/^#include "hw.h"/&\n#include "sgb.h"/' mem.c
+grep -q 'sgb_write' mem.c && grep -q 'sgb.h' mem.c
+
 flags="-O2 -ffunction-sections -fdata-sections -fno-strict-aliasing -DIS_LITTLE_ENDIAN -I. -I$fonts"
 objects=()
 compile() { # FILE FLAGS...
@@ -32,6 +38,7 @@ done
 compile lcd.c -w -DUSE_ASM
 compile cpu.c -w -Dcpu_emulate=cpu_emulate_c # for what cpu.S leaves to it
 compile arm.c -Wall -Wextra -Wno-unused-function -Wno-deprecated-non-prototype -Wno-strict-prototypes
+compile sgb.c -Wall -Wextra -Wno-deprecated-non-prototype -Wno-strict-prototypes
 compile cpu.S
 compile lcd.S
 core=("${objects[@]}")

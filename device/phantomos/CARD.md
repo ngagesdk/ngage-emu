@@ -127,7 +127,8 @@ softkeys for a second to leave it.
 
 **GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
 any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
-Start, and C opens the menu with volume and colours. The games' saves are in
+Start, and C opens the menu with volume, colours and the borders that some games
+have for the Super Game Boy. `*` changes the border if a game has shown several. The games' saves are in
 `nglinux\gnuboy`.
 
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has

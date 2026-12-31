@@ -178,13 +178,21 @@ too. It is [gnuboy](https://github.com/rofl0r/gnuboy) on the card,
 | rocker | the directions |
 | `5` or OK, `7` | A and B |
 | left softkey, right softkey | Select and Start |
+| `*` | the next border, if the game has sent several |
 | C | the menu, and back to the game |
 
 The menu has the volume, the colours for games of the first Game Boy (green, unless
-another is chosen; Game Boy Color games have their own) and one moment for each game that
+another is chosen; Game Boy Color games have their own), the border and one moment for each game that
 can be saved and gone back to. What a game saves itself, in its cartridge's battery RAM,
 is written to `nglinux/gnuboy` on the card when the game has finished saving, every ten
 seconds while it goes on, and at the end.
+
+A game of the first Game Boy that was made for the Super Game Boy as well has its border
+around the picture, unless that is switched off in the menu. It is not scaled: of its 256 x 224
+pixels the middle 176 x 208 are seen. `gnuboy/sgb.c` takes it from the game while that runs,
+as the Super Game Boy does, so `*` and the menu can choose among the last eight that the game
+has shown so far and none that is still in the ROM. It leaves out the rest of what that could, such as other colours.
+Games that are for the Game Boy Color, too, run in colour and show none.
 
 gnuboy came with assembly for x86. `gnuboy/cpu.S` and `gnuboy/lcd.S` are that for the
 N-Gage's ARM: the processor, and the display's lines at the one size and colour depth

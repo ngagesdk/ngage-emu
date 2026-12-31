@@ -33,6 +33,7 @@
 #include "regs.h"
 #include "rtc.h"
 #include "save.h"
+#include "sgb.h"
 #include "sound.h"
 #include "sys.h"
 
@@ -59,7 +60,7 @@ static un16 screen[W * H] __attribute__((aligned(4)));
 static byte samples[RATE / 50];
 static int screen_fd = -1, keys_fd = -1, sound_fd = -1;
 static int sound_lost; /* a ring tone has taken /dev/sound */
-static int volume = 3, palette;
+static int volume = 3, palette, border = 1;
 static char save_file[256];
 static volatile sig_atomic_t was_away;
 
@@ -157,10 +158,21 @@ static void middle(int y, int color, const char *s)
     text(n < W ? (W - n) / 2 : 0, y, color, s);
 }
 
-/* Nothing is around the picture. */
+/* What is around the picture: a game's border for the Super Game Boy, or nothing */
 static void around(void)
 {
-    box(0, H, 0);
+    int y;
+
+    if (border && sgb_borders()) {
+        sgb_draw(screen);
+    } else {
+        box(0, TOP, 0);
+        box(TOP + 144, H - TOP - 144, 0);
+        for (y = TOP; y < TOP + 144; y++) {
+            memset(screen + y * W, 0, 8 * 2);
+            memset(screen + y * W + W - 8, 0, 8 * 2);
+        }
+    }
     show(0, H);
 }
 
@@ -392,12 +404,12 @@ static void use_palette(void)
 
 static void settings(int write_them)
 {
-    static int had_volume, had_palette;
+    static int had_volume, had_palette, had_border;
     char name[24];
     FILE *f;
     int n;
 
-    if (write_them && volume == had_volume && palette == had_palette) {
+    if (write_them && volume == had_volume && palette == had_palette && border == had_border) {
         return;
     }
     if (write_them) {
@@ -405,13 +417,15 @@ static void settings(int write_them)
     }
     f = fopen(FOLDER "/settings.txt", write_them ? "wb" : "rb");
     if (f && write_them) {
-        fprintf(f, "volume %d\npalette %d\n", volume, palette);
+        fprintf(f, "volume %d\npalette %d\nborder %d\n", volume, palette, border);
     }
     while (f && !write_them && fscanf(f, "%23s %d", name, &n) == 2) {
         if (!strcmp(name, "volume") && n >= 0 && n <= LOUD) {
             volume = n;
         } else if (!strcmp(name, "palette") && n >= 0 && n < PALETTES) {
             palette = n;
+        } else if (!strcmp(name, "border")) {
+            border = n != 0;
         }
     }
     if (f) {
@@ -422,6 +436,7 @@ static void settings(int write_them)
     }
     had_volume = volume;
     had_palette = palette;
+    had_border = border;
 }
 
 /* --- menu --- */
@@ -476,11 +491,12 @@ static void restart(void)
     emu_reset();
     REG(RI_BOOT) = 0xff;
     mem_updatemap();
+    sgb_reset();
 }
 
 static void menu(void)
 {
-    static const char *const names[] = { "Continue", "Save this moment", "Go back to it", "Volume", "Colours", "Start again", "End" };
+    static const char *const names[] = { "Continue", "Save this moment", "Go back to it", "Volume", "Colours", "Border", "Start again", "End" };
     enum
     {
         CONTINUE,
@@ -488,6 +504,7 @@ static void menu(void)
         LOAD,
         VOLUME,
         PALETTE,
+        BORDER,
         RESET,
         END,
         ITEMS
@@ -504,15 +521,17 @@ static void menu(void)
         middle(TOP + 6, ACCENT, sure ? "Are you sure?" : "GNUBoy");
         for (i = 0; i < ITEMS; i++) {
             if (i == at) {
-                box(TOP + 26 + i * 16, 15, 0x444);
+                box(TOP + 24 + i * 14, 13, 0x444);
             }
             snprintf(b, sizeof b, "%s", i == VOLUME ? "< No sound >" : names[i]);
             if (i == VOLUME && volume) {
                 snprintf(b, sizeof b, "< Volume %d >", volume);
             } else if (i == PALETTE) {
                 snprintf(b, sizeof b, "< %s >", hw.cgb ? "the game's own" : palettes[palette].name);
+            } else if (i == BORDER) {
+                snprintf(b, sizeof b, !sgb_borders() ? "The game has no border" : border ? "< Border %d of %d >" : "< No border >", sgb_border() + 1, sgb_borders());
             }
-            middle(TOP + 28 + i * 16, (i == LOAD && stat(state, &st)) || (i == PALETTE && hw.cgb) ? 0x777 : TEXT, b);
+            middle(TOP + 25 + i * 14, (i == LOAD && stat(state, &st)) || (i == PALETTE && hw.cgb) || (i == BORDER && !sgb_borders()) ? 0x777 : TEXT, b);
         }
         show(TOP, TOP + 144);
         while (!(key = key_event(&down)) || !down) {
@@ -526,6 +545,12 @@ static void menu(void)
         } else if (at == PALETTE && (key == KEY_LEFT || key == KEY_RIGHT) && !hw.cgb) {
             palette = (palette + (key == KEY_LEFT ? PALETTES - 1 : 1)) % PALETTES;
             use_palette();
+        } else if (at == BORDER && (key == KEY_LEFT || key == KEY_RIGHT) && sgb_borders()) {
+            /* from no border over each of them and back */
+            i = ((border ? sgb_border() + 1 : 0) + (key == KEY_LEFT ? sgb_borders() : 1)) % (sgb_borders() + 1);
+            border = i > 0;
+            sgb_choose(i - 1);
+            around();
         } else if (key == KEY_BACKSPACE || key == KEY_F2) {
             break;
         } else if (key == KEY_ENTER || key == KEY_5 || key == KEY_F1) {
@@ -549,7 +574,7 @@ static void menu(void)
             } else if (at == RESET) {
                 restart();
             }
-            if (at != VOLUME && at != PALETTE) {
+            if (at != VOLUME && at != PALETTE && at != BORDER) {
                 break;
             }
         }
@@ -572,12 +597,24 @@ static void continued(int n)
 
 static void frame(int draw)
 {
+    int x, y;
+
     fb.enabled = draw;
     cpu_emulate(2280);
     while (R_LY > 0 && R_LY < 144) {
         cpu_emulate(cpu.lcdc);
     }
-    if (draw) {
+    if (sgb_frame()) {
+        around();
+    }
+    if (draw && sgb_mask() != SGB_FREEZE) {
+        if (sgb_mask()) { /* what is in the video memory then is data */
+            for (y = TOP; y < TOP + 144; y++) {
+                for (x = 8; x < W - 8; x++) {
+                    screen[y * W + x] = 0;
+                }
+            }
+        }
         show(TOP, TOP + 144);
     }
     rtc_tick();
@@ -651,6 +688,10 @@ int main(int argc, char **argv)
                 pad_set((byte)pad_key(key), down);
             } else if (key == KEY_BACKSPACE && down) {
                 menu();
+            } else if (key == KEY_NUMERIC_STAR && down && sgb_borders()) { /* the next border */
+                sgb_choose(border ? (sgb_border() + 1) % sgb_borders() : sgb_border());
+                border = 1;
+                around();
             }
         }
         if (was_away) { /* keys were let go of meanwhile */
