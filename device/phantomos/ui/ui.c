@@ -4950,7 +4950,7 @@ static void volume(int message)
         *is = i;
         l.is = i + 1;
         if (message) {
-            ring_message(RING_SMS);
+            ring_message(RING_BOTH);
         } else {
             ring_try();
         }
