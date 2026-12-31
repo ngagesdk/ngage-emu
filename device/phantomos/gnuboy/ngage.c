@@ -58,6 +58,7 @@ void rtc_save(void); /* loader.c */
 static un16 screen[W * H] __attribute__((aligned(4)));
 static byte samples[RATE / 50];
 static int screen_fd = -1, keys_fd = -1, sound_fd = -1;
+static int sound_lost; /* a ring tone has taken /dev/sound */
 static int volume = 3, palette;
 static char save_file[256];
 static volatile sig_atomic_t was_away;
@@ -104,7 +105,11 @@ int pcm_submit(void)
         b[i] = (short)((samples[i] - 128) * volume * 48);
     }
     if (sound_fd >= 0 && pcm.pos) {
-        i = write(sound_fd, b, (size_t)pcm.pos * 2) < 0;
+        if (write(sound_fd, b, (size_t)pcm.pos * 2) < 0) {
+            close(sound_fd);
+            sound_fd = -1;
+            sound_lost = 1;
+        }
     }
     pcm.pos = 0;
     return sound_fd >= 0;
@@ -262,6 +267,14 @@ static int pace(int start)
             }
         }
         return 1;
+    }
+    if (sound_lost && ++sound_lost > 60) { /* about every second */
+        sound_lost = 1;
+        sound_open();
+        if (sound_fd >= 0 || !volume) {
+            sound_lost = 0;
+            return pace(1);
+        }
     }
     if (sound_fd >= 0 && !ioctl(sound_fd, SNDCTL_DSP_GETODELAY, &queued)) {
         late = (AHEAD - queued) * 125 / 4;

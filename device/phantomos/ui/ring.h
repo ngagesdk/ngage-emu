@@ -76,7 +76,7 @@ static void ring_play(int fd, const RingTune *t, int notes)
     }
 }
 
-/* Two syllables with a falling voice, "uh-oh", for a message in Arena. A voice is a row of
+/* Two syllables of a high voice, "uh-oh", for a message in Arena. A voice is a row of
  * clicks as fast as its pitch, and a mouth that rings at two frequencies for each vowel:
  * two filters, one after the other. */
 static void ring_uh_oh(int fd)
@@ -84,12 +84,13 @@ static void ring_uh_oh(int fd)
     static const struct
     {
         int samples, high, low; /* the pitch in hertz, at the start and the end */
-        int click;              /* how strong, for both to be as loud */
+        int rise, stays;        /* samples until it is loud, 160; and how loud it is after that */
+        int click;              /* how strong */
         int ring[2][2];         /* the filters, 16384 is 1 */
     } parts[] = {
-        { 1900, 330, 345, 400, { { 31119, 15815 }, { 28573, 15691 } } },
-        { 1300, 0, 0, 0, { { 0, 0 }, { 0, 0 } } },
-        { 4800, 285, 205, 200, { { 31709, 15877 }, { 30399, 15753 } } },
+        { 930, 690, 740, 80, 160, 500, { { 29878, 14910 }, { 27103, 15569 } } }, /* 760 and 1420 Hz */
+        { 1200, 0, 0, 1, 160, 0, { { 0, 0 }, { 0, 0 } } },
+        { 4300, 615, 560, 640, 80, 840, { { 29968, 14794 }, { 28574, 15569 } } }, /* 700 and 1180 Hz */
     };
     static short b[RING_BLOCK];
     int part, i, k, n = 0;
@@ -100,9 +101,10 @@ static void ring_uh_oh(int fd)
 
         for (i = 0; i < all; i++) {
             unsigned int before = phase;
-            int v, loud = i < 160 ? i : i > all - 800 ? (all - i) / 5
-                                                      : 160;
+            int v, rise = parts[part].rise, loud = i < rise ? i * 160 / rise : 160 - (i - rise) / 16;
 
+            loud = i >= rise && loud < parts[part].stays ? parts[part].stays : loud;
+            loud = i > all - 400 ? loud * (all - i) / 400 : loud;
             phase += (unsigned int)(parts[part].high + (parts[part].low - parts[part].high) * i / all) * RING_STEP;
             v = phase < before ? parts[part].click : 0;
             for (k = 0; k < 2; k++) {
@@ -279,14 +281,17 @@ static void ring_run(int what)
     static short silence[RING_BLOCK];
     const RingTune *t = ring_tunes;
     char path[sizeof RING_DIR + SET_NAME];
-    int fd, i, forever = what == RING_CALL, notes = what == RING_SMS ? 5 : 0;
+    int fd = 3, i, forever = what == RING_CALL, notes = what == RING_SMS ? 5 : 0;
 
     ring_volume = what == RING_SMS || what == RING_ARENA ? set.message : set.volume;
     ring_process = fork();
     if (ring_process) {
         return;
     }
-    fd = open("/dev/sound", O_WRONLY);
+    for (; fd < 32; fd++) {
+        close(fd);
+    }
+    fd = open("/dev/sound", O_WRONLY | O_EXCL); /* also from a game, which begins again later */
     if (fd < 0) {
         _exit(0);
     }
@@ -320,6 +325,9 @@ static void ring_run(int what)
 static void ring_start(void)
 {
     ng_light();
+    if (ring_process > 0 && waitpid(ring_process, NULL, WNOHANG) == ring_process) {
+        ring_process = 0; /* it could not */
+    }
     if (ring_process <= 0) {
         ring_run(RING_CALL);
     }

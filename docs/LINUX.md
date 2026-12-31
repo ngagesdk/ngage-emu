@@ -394,7 +394,9 @@ taken and spoken in [DEV]. Calling and sending from there are untried.
 
 **Sound** [EMU]. While a program is late with its samples the DSP gets silence.
 Without an answer it repeats what it had. `/dev/sound` (mach-ngage/enos-sound.c) plays 16-bit samples, one
-channel, 16000 a second. As for Symbian's ring tones, ENOS passes the messages
+channel, 16000 a second, of one program at a time. With `O_EXCL` it is taken away from that one, whose
+writes then end with EPIPE: so a call or a message rings while a game stands still, and the game opens it
+again later. Tried with Puyo Pop and Puzzle Bobble VS [EMU]. As for Symbian's ring tones, ENOS passes the messages
 between channel 20 (object 0x4C, resource 0xE8) and the cellular DSP, which plays
 them: 0x20 opens a stream with the length and the addresses of two buffers, 0x23 starts it, the DSP
 asks with 0x26 for the next 1024 samples and says for which buffer (0 or 1), 0x27
@@ -431,8 +433,6 @@ them]:
 Open:
 
 - what a phone needs on top: vibration for calls and messages;
-- one program at a time has `/dev/sound`: while a stopped one holds it, a call
-  does not ring;
 - FIQ sources come as IRQs. Where ENOS holds off only FIQs, one can now come in
   between [HYP: nothing seen so far];
 - the methods of the variant and of driver 1 that ENOS calls and that only

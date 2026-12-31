@@ -9,6 +9,9 @@
  * how many bytes are still to be heard, as OSS has it, and SNDCTL_DSP_RESET drops
  * what the DSP does not have yet.
  *
+ * One program at a time has it, and others get EBUSY. With O_EXCL it is taken away from
+ * that one, whose writes end with EPIPE: a call has to ring while a game stands still.
+ *
  * For a program that does not wait the queue grows when it writes more at once: a
  * game's blocks of a second would lose the half of it.
  */
@@ -60,8 +63,12 @@ static u8 small[16384], *big;
 static DECLARE_KFIFO_PTR(queue, u8);
 static DEFINE_MUTEX(lock);
 static DECLARE_WAIT_QUEUE_HEAD(changed);
-static unsigned long in_use;
+static DEFINE_MUTEX(owners);
+static struct file *owner; /* who has it */
 static bool opened, wanted, closed, ending, stopped;
+/* ENOS's worker must not wait for the lock while that waits for ENOS: so nothing is
+ * queued for it then */
+static bool beginning, answered, finishing;
 static u8 which;
 static ktime_t asked, end; /* when the DSP asked, and until when it has samples */
 
@@ -154,13 +161,17 @@ void enos_sound_message(const u8 *m, u32 n)
 		return;
 	switch (m[9]) {
 	case OPEN + 1:
-		kthread_queue_work(enos_worker, &start_work);
+		if (beginning)
+			answered = true;
+		else if (!finishing)
+			kthread_queue_work(enos_worker, &start_work);
 		break;
 	case WANTED:
 		which = n > 11 && m[11] == 1;
 		wanted = true;
 		asked = ktime_get();
-		kthread_queue_work(enos_worker, &fill_work); /* the DSP waits 4 ms at most */
+		if (!finishing) /* the DSP waits 4 ms at most */
+			kthread_queue_work(enos_worker, &fill_work);
 		break;
 	case CLOSE + 1:
 		stopped = true;
@@ -184,12 +195,15 @@ static int sound_begin(void)
 	u8 open[] = { 0, OPEN, 0x82, 2, SIZE / 2 >> 8, SIZE / 2 & 0xff,
 	              at >> 24, at >> 16, at >> 8, at, next >> 24, next >> 16, next >> 8, next, 0, 0x46 };
 
-	wanted = closed = false;
+	wanted = closed = answered = finishing = false;
+	beginning = true;
 	end = ktime_add_us(ktime_get(), US(BLOCK));
 	memset(buffer, 0, sizeof(buffer)); /* the first one is played before it is asked for */
 	__cpuc_flush_dcache_area(buffer, sizeof(buffer));
-	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open)))
+	if (sound_send(STREAM, 0xe8, 0x4c, open, sizeof(open))) {
+		beginning = false;
 		return -EIO;
+	}
 	opened = true;
 	one = 0;
 	if (!mine)
@@ -199,15 +213,10 @@ static int sound_begin(void)
 	volume1[2] = volume2[2] = mine;
 	sound_path(volume1, sizeof(volume1));
 	sound_path(volume2, sizeof(volume2));
-	return 0;
-}
-
-static int sound_open(struct inode *i, struct file *f)
-{
-	if (test_and_set_bit(0, &in_use))
-		return -EBUSY;
-	kfifo_init(&queue, small, sizeof(small));
-	ending = false;
+	beginning = false;
+	barrier(); /* what ENOS delivers interrupts this, and is not interrupted */
+	if (answered)
+		kthread_queue_work(enos_worker, &start_work);
 	return 0;
 }
 
@@ -232,8 +241,8 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 
 	while (done < n) {
 		mutex_lock(&lock);
-		r = !opened ? sound_begin() : closed ? -EPIPE
-		                                     : 0;
+		r = owner != f || (opened && closed) ? -EPIPE : opened ? 0
+		                                                       : sound_begin();
 		if (!r && !big && f->f_flags & O_NONBLOCK && n - done > kfifo_avail(&queue))
 			sound_longer();
 		if (!r)
@@ -247,9 +256,9 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 			break;
 		if (f->f_flags & O_NONBLOCK)
 			return done ? done : -EAGAIN;
-		if (wait_event_interruptible(changed, !kfifo_is_full(&queue) || closed))
+		if (wait_event_interruptible(changed, !kfifo_is_full(&queue) || closed || owner != f))
 			return done ? done : -ERESTARTSYS;
-		if (closed)
+		if (closed || owner != f)
 			return done ? done : -EPIPE;
 	}
 	return done;
@@ -258,6 +267,8 @@ static ssize_t sound_write(struct file *f, const char __user *from, size_t n, lo
 static __poll_t sound_poll(struct file *f, poll_table *wait)
 {
 	poll_wait(f, &changed, wait);
+	if (owner != f)
+		return EPOLLOUT | EPOLLERR;
 	return kfifo_is_full(&queue) ? 0 : EPOLLOUT;
 }
 
@@ -270,6 +281,10 @@ static long sound_ioctl(struct file *f, unsigned int what, unsigned long to)
 	if (what != SNDCTL_DSP_GETODELAY && what != SNDCTL_DSP_RESET)
 		return -ENOTTY;
 	mutex_lock(&lock);
+	if (owner != f) {
+		mutex_unlock(&lock);
+		return -EPIPE;
+	}
 	if (what == SNDCTL_DSP_RESET) {
 		kfifo_reset(&queue);
 		mutex_unlock(&lock);
@@ -283,7 +298,8 @@ static long sound_ioctl(struct file *f, unsigned int what, unsigned long to)
 	return put_user(n, (int __user *)to);
 }
 
-static int sound_release(struct inode *i, struct file *f)
+/* With owners held: ends the sound of who has it, and nobody has it then */
+static void sound_stop(void)
 {
 	static const u8 stop[] = { 0, CLOSE };
 	/* Symbian's three messages after a sound; their length counts three
@@ -298,15 +314,11 @@ static int sound_release(struct inode *i, struct file *f)
 	u8 m[16] __aligned(4);
 	int k;
 
-	if (opened && !(current->flags & PF_EXITING)) {
-		ending = true;
-		kthread_queue_work(enos_worker, &fill_work);
-		/* Until the DSP asks for more than there is */
-		while (!closed && !(wanted && kfifo_is_empty(&queue)) &&
-		       wait_event_interruptible_timeout(changed,
-		                                        closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
-			;
-	}
+	mutex_lock(&lock); /* no write is in the middle */
+	owner = NULL;
+	closed = finishing = true;
+	mutex_unlock(&lock);
+	wake_up(&changed); /* one that waits */
 	kthread_cancel_work_sync(&start_work);
 	kthread_cancel_work_sync(&fill_work);
 	mutex_lock(&lock);
@@ -327,7 +339,41 @@ static int sound_release(struct inode *i, struct file *f)
 	vfree(big);
 	big = NULL;
 	mutex_unlock(&lock);
-	clear_bit(0, &in_use);
+}
+
+static int sound_open(struct inode *i, struct file *f)
+{
+	int r = 0;
+
+	mutex_lock(&owners);
+	if (owner && !(f->f_flags & O_EXCL)) {
+		r = -EBUSY;
+	} else {
+		if (owner)
+			sound_stop();
+		kfifo_init(&queue, small, sizeof(small));
+		ending = false;
+		owner = f;
+	}
+	mutex_unlock(&owners);
+	return r;
+}
+
+static int sound_release(struct inode *i, struct file *f)
+{
+	if (owner == f && opened && !(current->flags & PF_EXITING)) {
+		ending = true;
+		kthread_queue_work(enos_worker, &fill_work);
+		/* Until the DSP asks for more than there is */
+		while (owner == f && !closed && !(wanted && kfifo_is_empty(&queue)) &&
+		       wait_event_interruptible_timeout(changed,
+		                                        owner != f || closed || (wanted && kfifo_is_empty(&queue)), ANSWER) > 0)
+			;
+	}
+	mutex_lock(&owners);
+	if (owner == f)
+		sound_stop();
+	mutex_unlock(&owners);
 	return 0;
 }
 
