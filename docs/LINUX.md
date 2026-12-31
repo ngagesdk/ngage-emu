@@ -878,7 +878,13 @@ What games count on [EMU, unless noted]:
   TCP/IP; `symbian/phantomlink` has PhantomLink's own code for them, unchanged. Only
   sockets of the internet's kind go there, all others stay with Symbian's server.
   The names of Arena's computers all stand for the server; no others are known. In
-  Symbian 6.1 `RNif::Progress` says 1000 when the connection is there. Pathway to
+  Symbian 6.1 `RNif::Progress` says 1000 when the connection is there, but Arena's first
+  library (`arenafoundation.dll`: Ashen, Operation Shadow, Spider-Man 2, Tiger Woods) waits
+  for 14, `EConnectionOpen` of the agent that dials, and for nothing else. With 1000 Ashen
+  went on connecting for ever. That its leaderboards work over GPRS only on Symbian may be
+  the same: over PPP the 14 is followed by the interface's own stages at once [HYP]. It
+  gets 14 here, asks the resolver for the phone's own name and for that name's address,
+  logs in and shows its lists [EMU]. Pathway to
   Glory: Ikusa Islands makes an account, logs in, searches for rooms and creates one
   [EMU]. The version tried, v07115, has the game's own checks compiled in and then stops with
   "Assertion failed": it wants the number of the part in a message's second byte, and

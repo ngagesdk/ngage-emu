@@ -12,6 +12,7 @@
 #define NET_BUFFER      8192
 #define NET_SOCKET      0x7ea50000u /* the handle of a socket that is one of these; Symbian has none like it */
 #define NET_ADDRESS     0x0a400001u /* 10.64.0.1: the server, as the bridge says it for all names */
+#define NET_OWN_ADDRESS 0x0a400002u /* 10.64.0.2: what the bridge gives a phone with Symbian */
 #define NET_RETRY       3000000     /* microseconds until the bridge is tried again */
 #define NET_PATIENCE    30000000    /* so long without the server is no connection */
 
@@ -894,6 +895,24 @@ static void net_close_resolver(u32 *resolver)
 NET_CANCELS(net_cancel_resolver, 34, 0) /* it never waits */
 static int net_set_host(u32 *resolver, u32 *name) { return net_is_ours(resolver) ? 0 : NET_SYMBIAN(net_f3, 176)(resolver, (u32)name, 0); }
 
+/* The phone's own name. Ashen asks for it, and then for its address */
+static const char net_own_name[] = "localhost";
+static void net_host_name(u32 *resolver, u32 *name, u32 *status)
+{
+    if (net_is_ours(resolver)) {
+        u16 text[sizeof net_own_name - 1];
+        u32 i;
+        for (i = 0; i < sizeof text / 2; i++) {
+            text[i] = (u8)net_own_name[i];
+        }
+        write16(name, text, sizeof text / 2);
+        net_ask(NET_ANSWER, (u32)status, 0, 0, 0, 0, 0);
+    } else {
+        NET_SYMBIAN(net_f3, 86)
+        (resolver, (u32)name, (u32)status);
+    }
+}
+
 /* A name's address: Arena's computers are all PhantomLink's server */
 static int net_find(u32 *name, u32 *entry)
 {
@@ -920,11 +939,14 @@ static int net_find(u32 *name, u32 *entry)
     }
     lower[n] = 0;
     if (!number || dots != 3) {
-        if (!gcn_arena_name(lower)) {
+        if (!strcmp(lower, net_own_name)) {
+            address = NET_OWN_ADDRESS;
+        } else if (gcn_arena_name(lower)) {
+            address = NET_ADDRESS;
+        } else {
             say("PhantomLink does not know %s\n", lower);
             return E_NAME_NOT_FOUND;
         }
-        address = NET_ADDRESS;
     } else {
         address = address << 8 | part;
     }
@@ -965,11 +987,16 @@ static void net_agent_start_with(u32 *agent, u32 *settings, u32 *status) { (void
 static int net_agent_stop(u32 *agent) { return (void)agent, (int)net_ask(NET_STOP, 0, 0, 0, 0, 0, 0); }
 static int net_agent_active(u32 *agent, u32 *active) { return (void)agent, *active = (int)net_ask(NET_STATE, 0, 0, 0, 0, 0, 0) > 0, 0; }
 static int net_agent_number(u32 *agent, u32 *table, u32 *column, u32 *number) { return (void)agent, (void)table, (void)column, *number = 1, 0; }
+/* What says that the connection is there: 14 is EConnectionOpen of the agent that dials,
+ * and Arena's first library, arenafoundation.dll, waits for just that. From 1000 on
+ * they are the interface's, which the later one, arenabase.dll, compares it with. Only
+ * the later one uses RNif::NetworkActive. */
+static int network_stage = 14;
 static int net_agent_progress(u32 *agent, int *progress) /* TNifProgress */
 {
     int state = (int)net_ask(NET_STATE, 0, 0, 0, 0, 0, 0);
     (void)agent;
-    progress[0] = state > 0 ? 1000 /* the connection is open; from what Arena's library compares it with */ : 0;
+    progress[0] = state > 0 ? network_stage : 0;
     progress[1] = state < 0 ? state : 0;
     return 0;
 }
@@ -1038,6 +1065,7 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
         { 0x10003d3f, 62, (void *)net_find_protocol },
         { 0x10003d3f, 78, (void *)net_get_by_name_now },
         { 0x10003d3f, 79, (void *)net_get_by_name },
+        { 0x10003d3f, 86, (void *)net_host_name },
         { 0x10003d3f, 87, (void *)net_get_option },
         { 0x10003d3f, 88, (void *)net_option },
         { 0x10003d3f, 106, (void *)net_listen },
@@ -1105,6 +1133,9 @@ static u32 network_function(u32 library, u32 uid, u32 ordinal)
     }
     for (i = 0; i < sizeof functions / sizeof functions[0]; i++) {
         if (functions[i].uid == uid && functions[i].ordinal == ordinal) {
+            if (functions[i].own == (void *)net_agent_active) {
+                network_stage = 1000;
+            }
             return (u32)functions[i].own;
         }
     }
