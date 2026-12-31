@@ -246,7 +246,7 @@ static void pad_read(NgPad *p, Sock s)
             }
             n = ng_pad_take(b, n + r, &keys);
             if (n < 0) {
-                ng_log(NG_LOG_WARN, "controller: this is no N-Gage with nglinux's Controller");
+                ng_log(NG_LOG_WARN, "controller: this is no N-Gage with nglinux's Gamepad");
                 break;
             }
             SDL_SetAtomicU32(&p->keys, keys);

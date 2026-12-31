@@ -234,7 +234,7 @@ static void controller_option(struct nk_context *ctx, char *where, size_t cap)
                                                                           : NONE;
     int now = is;
     choice_row(ctx, "N-Gage as controller", phones, (int)SDL_arraysize(phones), &now,
-               "Play with the keys of a real N-Gage that runs nglinux: open Controller there, under Apps, and start here.");
+               "Play with the keys of a real N-Gage that runs nglinux: open Gamepad there, under Apps, and start here.");
     if (now != is) {
         SDL_strlcpy(where, now == PAIRED ? "auto" : "", cap);
     }

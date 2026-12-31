@@ -745,7 +745,7 @@ A phone with [nglinux](../device/nglinux/README.md) can be the controller, with 
 keys, over Bluetooth on Windows and Linux:
 
 1. Pair the computer with the phone once: Bluetooth, Pair on the phone.
-2. On the phone, open Apps, Controller.
+2. On the phone, open Apps, Gamepad.
 3. `ngage-emu run --controller auto` takes the first paired phone called "N-Gage ..."
    (Windows). `--controller 00:60:57:12:34:56` takes the one with that address, which the
    phone's Bluetooth page shows. In `ngage-emu-gui` it is "N-Gage as controller", under

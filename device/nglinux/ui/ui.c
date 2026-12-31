@@ -4154,7 +4154,7 @@ static void controller(void)
     int draw = 1, was = -1;
 
     if (pad_open()) {
-        message("Controller", "Bluetooth does not start.");
+        message("Gamepad", "Bluetooth does not start.");
         return;
     }
     hear_all(1);
@@ -4165,7 +4165,7 @@ static void controller(void)
         if (draw || was != (pad.computer >= 0)) {
             was = pad.computer >= 0;
             draw = 0;
-            frame("Controller", "", "");
+            frame("Gamepad", "", "");
             ng_icon((NG_W - 24) / 2, 40, ng_icon_gamepad, was ? NG_ACCENT : NG_DIM);
             ng_text_mid(&ng_small, 0, 76, NG_W, NG_TEXT, was ? "The keys go to ngage-emu." : "Waiting for ngage-emu on");
             ng_text_mid(&ng_small, 0, 90, NG_W, NG_TEXT, was ? "" : "a paired computer ...");
@@ -5480,7 +5480,7 @@ static void apps(void)
         { "Terminal", terminal, ng_icon_square_terminal },
         { "Saves", saves, ng_icon_save },
         { "GNUBoy", gameboy, ng_icon_gamepad_2 },
-        { "Controller", controller, ng_icon_gamepad },
+        { "Gamepad", controller, ng_icon_gamepad },
         { "Link", phantom_link, ng_icon_ghost },
         { "Repair", repair, ng_icon_mop_sparkles },
     };

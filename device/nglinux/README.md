@@ -88,7 +88,7 @@ Bluetooth, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Games lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run.
-Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Controller, Link (PhantomLink's bridge, for games with several players and for
+Apps has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Processes and Log. On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
@@ -124,7 +124,7 @@ title in its first line, so a PC can write them as well; a line that begins with
 or, once done, `[x]` makes a list of it. Notes have up to 4000 characters. `ui/notes.h`
 knows the lines, checked by `tests/test_notes.c`.
 
-Controller makes the phone a controller for ngage-emu on a paired computer: `ngage-emu run
+Gamepad makes the phone a controller for ngage-emu on a paired computer: `ngage-emu run
 --controller ADDRESS`, with the address that the Bluetooth page shows, or `auto` on
 Windows. All keys go there, the menu key and the red one as well; only holding both
 softkeys for a second, as the screen says, leaves it. `ui/pad.h` has the few bytes that go

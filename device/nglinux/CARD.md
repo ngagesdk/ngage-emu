@@ -103,8 +103,8 @@ only, and not with the game itself.
 backups are in `nglinux\saves` on the card, one folder for each game and date: copy them
 to a PC, too, because a lost or broken card takes them with it.
 
-**Controller** (Apps) plays the games in ngage-emu on a PC with the phone's own keys, over
-Bluetooth. Pair the PC once (Bluetooth, Pair), open Controller, and start ngage-emu with
+**Gamepad** (Apps) plays the games in ngage-emu on a PC with the phone's own keys, over
+Bluetooth. Pair the PC once (Bluetooth, Pair), open Gamepad, and start ngage-emu with
 `--controller auto` on Windows or with the address from the Bluetooth page. Hold both
 softkeys for a second to leave it.
 

@@ -168,7 +168,7 @@ static void usage(void)
             "                   run only (see ngage-emu modem)\n"
             "  --bluetooth WHERE  the host's Bluetooth controller for this run only (see\n"
             "                   ngage-emu bluetooth)\n"
-            "  --controller WHERE  a real N-Gage with nglinux's app Controller sends its keys:\n"
+            "  --controller WHERE  a real N-Gage with nglinux's app Gamepad sends its keys:\n"
             "                   its Bluetooth address, or auto (Windows) for a paired one\n"
             "  --network on|off  connect the phone to this computer's network, or not, for\n"
             "                   this run only (see ngage-emu network)\n"
