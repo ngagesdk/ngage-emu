@@ -1243,20 +1243,57 @@ static int new_chunk(u32 *a, u32 *name, u32 request)
 
 /* --- The calls --- */
 
-/* TChar::TCategory, for ASCII only */
+/* TChar::TCategory, roughly: the letters of Europe, and what is not drawn. The ROM's
+ * text layout draws all but separators and control characters, so U+2029, which ends
+ * each text in an editor, was a box behind it when it counted as punctuation. */
 static u32 category(u32 c)
 {
-    if (c >= 'A' && c <= 'Z') {
-        return 0x00;
+    enum
+    {
+        CAPITAL = 0x00,
+        SMALL = 0x01,
+        OTHER_LETTER = 0x10,
+        DIGIT = 0x40,
+        PUNCTUATION = 0x56,
+        SPACE = 0x70,
+        LINE_END = 0x71,
+        PARAGRAPH_END = 0x72,
+        CONTROL = 0x80,
+        FORMAT = 0x81,
+        PRIVATE_USE = 0xf1
+    };
+
+    if (c < 0x80) {
+        return c >= 'A' && c <= 'Z'   ? CAPITAL
+               : c >= 'a' && c <= 'z' ? SMALL
+               : c >= '0' && c <= '9' ? DIGIT
+               : c == ' '             ? SPACE
+               : c < ' ' || c == 0x7f ? CONTROL
+                                      : PUNCTUATION;
     }
-    if (c >= 'a' && c <= 'z') {
-        return 0x01;
+    if (c < 0xa0) {
+        return CONTROL;
     }
-    if (c >= '0' && c <= '9') {
-        return 0x40;
+    if (c == 0xa0 || (c >= 0x2000 && c <= 0x200b) || c == 0x3000) {
+        return SPACE;
     }
-    return c == ' ' ? 0x70 : c < ' ' ? 0x80
-                                     : 0x56;
+    if (c == 0x2028 || c == 0x2029) {
+        return c == 0x2028 ? LINE_END : PARAGRAPH_END;
+    }
+    if ((c >= 0x200c && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || c == 0xfeff) {
+        return FORMAT;
+    }
+    if ((c >= 0xc0 && c < 0x250 && c != 0xd7 && c != 0xf7) || (c >= 0x386 && c < 0x530) || (c >= 0x1e00 && c < 0x2000)) {
+        /* Most alphabets have a capital and its small letter side by side, these do not */
+        const int rows = c < 0x100 || (c >= 0x386 && c < 0x3cf) || (c >= 0x400 && c < 0x460);
+        const int small = (c >= 0xdf && c < 0x100) || (c >= 0x3ac && c < 0x3cf) || (c >= 0x430 && c < 0x460);
+
+        return (rows ? small : (int)(c & 1)) ? SMALL : CAPITAL;
+    }
+    if ((c >= 0x5d0 && c < 0x1e00) || (c >= 0x3041 && c < 0xd7a4)) {
+        return OTHER_LETTER;
+    }
+    return c >= 0xe000 && c < 0xf900 ? PRIVATE_USE : PUNCTUATION;
 }
 
 /* What a program has added to the clock: Linux keeps its own. */

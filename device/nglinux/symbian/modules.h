@@ -164,6 +164,18 @@ static u32 float_function(u32 library, u32 ordinal)
     return 0;
 }
 
+/* What the games' library for the light, LIGHTDRV.DLL, uses of DSCLIENT.DLL: close,
+ * close the light, connect, open the light, switch it. The server behind it wants
+ * NOSDRIVER, the way to ENOS, which is not there; Warhammer 40,000 then ended at once.
+ * The light is nglinux's own, so all of them do nothing and say that it went well. */
+#define DSCLIENT 0x101f6efbu
+static u32 light_went_well(void) { return 0; }
+
+static int is_light_function(u32 ordinal)
+{
+    return ordinal == 8 || ordinal == 9 || ordinal == 10 || ordinal == 29 || ordinal == 56;
+}
+
 static u32 imported(u32 library, u32 ordinal, int from_link)
 {
     u32 uid = ((u32 *)library)[2], own = from_link && uid == 0x10003d3f ? link_function(ordinal) : 0;
@@ -184,6 +196,9 @@ static u32 imported(u32 library, u32 ordinal, int from_link)
     if (uid == HAL && ordinal == 1) {
         hal_get = export(library, ordinal);
         return (u32)hal_get_for_games;
+    }
+    if (uid == DSCLIENT && is_light_function(ordinal)) {
+        return (u32)light_went_well;
     }
     if (uid == 0x101f8a5b && ordinal == 1 && !number_is_known) {
         return (u32)no_answer;

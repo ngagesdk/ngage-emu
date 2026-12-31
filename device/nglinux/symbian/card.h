@@ -66,7 +66,8 @@ static int ecp_root_digest(const char *folder, u8 digest[20])
     }
     while (!(rc = readdir_r(dir, &entry, &found)) && found) {
         for (i = 0; i < (int)sizeof wanted - 1 &&
-             upper((u8)entry.d_name[i]) == (u32)wanted[i]; i++) {
+                    upper((u8)entry.d_name[i]) == (u32)wanted[i];
+             i++) {
         }
         if (i == (int)sizeof wanted - 1 && !entry.d_name[i]) {
             memcpy(name, entry.d_name, sizeof name);
