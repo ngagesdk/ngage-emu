@@ -556,6 +556,19 @@ battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of 
 time. The processor sleeps 98 % of the time then. What is missing is the chip's deep
 sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
+What deep sleep needs here, none of it written yet:
+
+- nobody in ENOS forbids it. On a phone one did, the audio server (HARDWARE.md);
+- Linux's own drivers have a say: the screen, the card, Bluetooth and a key that is
+  held need the 26 MHz clock, which is off then;
+- Linux's clock: timers 1 and 2 stand still. Timer 5 has to give the time that went
+  by and wake Linux for its next event;
+- the emulator has to do it first: there the clocks never stop, so that a mistake
+  would show on a phone only.
+
+ENOS's light sleep is a smaller step before that. Linux only waits for an interrupt
+(c7, c0, 4), with the SDRAM's clock on. [OPEN] What it would save.
+
 The light has five levels in the settings, a fifth of it each. Some time after it the
 display goes off as well (`lcd.c`), not while a program or a call is in front, and at
 once when the keypad is locked. The key that wakes it does nothing else.

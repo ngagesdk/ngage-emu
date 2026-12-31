@@ -1638,11 +1638,34 @@ The loop runs once without sleeping, which fetches its code into the I-cache.
 0xADE98): 0x0C150040 / 8 - 0x0C150038 / 8, times 25/32, in frame counter
 ticks, or 0 while group 2 bit 8 (the frame counter's compare) is pending;
 with a difference of 7 or less it does not sleep. Nothing in the firmware
-writes the two registers. [HYP] They are the position and the next event of
-a counter that the DSP or the radio runs. [OPEN] What a phone reads there
-(ngpeek's registers.txt covers both). The emulator reads 0, so its phone
-gets as far as this check, idles without deep sleep, and the clock status
-bits never have to clear.
+writes the two registers. They count TDMA frames [DEV: NEM-4, V4.03's ENOS
+beside Linux]: +150038 / 8 goes up by 10 in 46 ms, and +150040 / 8 stood at 512,
+so that more than 31 frames (0.14 s) were left in 94 % of 1200 looks and more
+than 255 (1.2 s) in half of them. [HYP] It is the DSP's next time to listen for
+calls. The emulator reads 0, so its phone gets as far as this check, idles
+without deep sleep, and the clock status bits never have to clear.
+
+[ROM] Who may forbid it. ENOS's idle function (0x514AF3FC) gets the time it may
+sleep, in 1/64 s, at most 5048, and returns how long it was. It asks two questions:
+
+- 0x51528F74, any sleep: the count at 0x800CA1B0 is 0 (0x51528FD4 adds one,
+  0x51529000 takes one away) and none of the idle loop's checks objects;
+- 0x51528FAC, deep sleep: the count at 0x800CA1B4 is 0 (0x51529038 and
+  0x51529060), bit 1 of 0x8007DA98 is set, and the time above is enough.
+
+If both agree and more than one tick is left it goes into deep sleep (0x514AEE3C),
+else into a light one (0x514AF16C): the SDRAM refreshes itself, and 0x02000000 to
++120018 and then +120014 stops the processor until an interrupt. For the deep one
+timer 5 wakes it, at 512 counts a tick, as the other timers stand still; after it
+timer 0 gets the time that went by. Everybody else has to correct their own.
+
+Beside Linux, on a phone [DEV]: the first count was 0, bit 1 set and the second
+count 1 all the time, so that one user stood in the way. It was the audio server: its
+0x8000AF41 has a bit for each reason to keep the sound's path open (0x51658FF4 takes and
+gives the count), and read 5, as while a sound plays [EMU]. [OPEN] What kept it open
+there; in the emulator it is 0 again a second after a sound. There 0x800092F4, a
+flag of the task at 0x5151370C, holds the count at 1 instead, in Symbian as well;
+on the phone that flag was 0.
 
 The set-up also says how the TLBs pick a victim: it writes victim 61 to the
 I-TLB lockdown register and 56 to the D-TLB's (leaving the base), then takes
