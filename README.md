@@ -70,7 +70,9 @@ See the [Build guide](docs/BUILD.md) for Visual Studio, faster Windows builds wi
 
 ## Linux
 
-[![Screenshot Linux](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-linux.png?raw=true "Screenshot Linux")
+[![Screenshots of PhantomOS](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-phantomos.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-phantomos.png?raw=true "Screenshots of PhantomOS")
+
+*These are actual screenshots, taken on a real N-Gage: its pages, a Symbian game, and a Game Boy game with its Super Game Boy border.*
 
 PhantomOS is Linux for the N-Gage (NEM-4) and the N-Gage QD (RH-29), with its own user interface, made to replace Symbian for everyday use. It starts from the memory card and changes nothing in the phone: without the card, Symbian starts as before.
 
@@ -78,6 +80,10 @@ PhantomOS is Linux for the N-Gage (NEM-4) and the N-Gage QD (RH-29), with its ow
 - **In the emulator:** choose Linux on the Launch tab of `ngage-emu-gui`.
 
 It takes calls, receives messages and runs many N-Gage games; calling and sending are so far tried in the emulator only. On the QD the telephone and the sound do not work yet. [Linux on the N-Gage](docs/LINUX.md) says what works, what is missing and how it is done, and [its own page](device/phantomos/README.md) how to build it.
+
+## PhantomLink
+
+[PhantomLink](https://github.com/ngagesdk/PhantomLink) brings the multiplayer games of the N-Gage online again: a bridge, such as a PC, an Android phone or an ESP32 board, passes a game's Bluetooth data to a server with the other players. It also brings back N-Gage Arena. It works with Symbian and with PhantomOS, which uses it for its Arena app and its updates as well.
 
 ## Documentation
 
