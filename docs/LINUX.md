@@ -1065,6 +1065,25 @@ on Symbian either. What did not pay: a faster `memcpy` (the ROM's is at the limi
 of the memory, some 110 cycles for 32 bytes), and the most used pages of the ROM
 in RAM (1% at best).
 
+**Float.** The phone has no FPU, and EUSER's functions for `float` and `double`
+unpack every number to 96 bits. `epoc` links a game to its own for the four basic
+operations (`symbian/float.S`). Cycles on the emulator's CPU [EMU]:
+
+| | add | subtract | multiply | divide |
+|---|---|---|---|---|
+| `float`, ROM | 157 | 166 | 179 | 788 |
+| `float`, `epoc` | 38 | 46 | 41 | 159 |
+| `double`, ROM | 180 | 169 | 179 | 804 |
+| `double`, `epoc` | 56 | 67 | 82 | 470 |
+
+The results are those of the ROM to the last bit: no difference in 218,243 random
+cases, nor to a PC in 926,255. NaN, infinity, denormal numbers and results near the
+limits still go to the ROM. No game got visibly faster: nearly
+all of them import these functions but calculate with integers. All of EUSER's float
+code together took 0.1 % of the time on average, at most 1.6 % (SonicN), in 174 profiles
+of over 40 games. In MotoGP it went from 1.5 to 1.1 %. The rest is sine, comparisons and
+conversions, which stay in the ROM: the last two take less than 1 % in any game.
+
 Before that, Linux was slower than Symbian: Glimmerati's intro had 9 pictures per second
 and its demo races about 12, on Symbian 14 to 16 and 12 to 22 [EMU]. It was not
 measured again since. FIFA 2005's

@@ -124,6 +124,45 @@ static u32 library_in_rom(u32 uid)
  * so the function returns at once, as in https://mupf.dev/ngage-copy-protection-analysis.html */
 static u32 no_answer(u32 a) { return a; }
 
+/* Faster ones of EUSER's functions for float and double: float.S, which goes on with those
+ * of the ROM in float_rom when a number is unusual. A difference is a sum there. */
+void float_add(void);
+void float_sub(void);
+void float_mul(void);
+void float_div(void);
+void double_add(void);
+void double_sub(void);
+void double_mul(void);
+void double_div(void);
+u32 float_rom[6];
+
+static u32 float_function(u32 library, u32 ordinal)
+{
+    static const struct
+    {
+        unsigned short ordinal, of_sum, rom;
+        void (*ours)(void);
+    } f[] = {
+        { 1455, 1455, 0, float_add },
+        { 1614, 1455, 0, float_sub },
+        { 1571, 1571, 1, float_mul },
+        { 1513, 1513, 2, float_div },
+        { 1454, 1454, 3, double_add },
+        { 1613, 1454, 3, double_sub },
+        { 1570, 1570, 4, double_mul },
+        { 1512, 1512, 5, double_div },
+    };
+    int i;
+
+    for (i = 0; i < 8; i++) {
+        if (f[i].ordinal == ordinal) {
+            float_rom[f[i].rom] = export(library, f[i].of_sum);
+            return (u32)f[i].ours;
+        }
+    }
+    return 0;
+}
+
 static u32 imported(u32 library, u32 ordinal, int from_link)
 {
     u32 uid = ((u32 *)library)[2], own = from_link && uid == 0x10003d3f ? link_function(ordinal) : 0;
@@ -131,6 +170,10 @@ static u32 imported(u32 library, u32 ordinal, int from_link)
         return own;
     }
     own = from_link ? 0 : network_function(library, uid, ordinal);
+    if (own) {
+        return own;
+    }
+    own = uid == 0x100039e5 ? float_function(library, ordinal) : 0;
     if (own) {
         return own;
     }
