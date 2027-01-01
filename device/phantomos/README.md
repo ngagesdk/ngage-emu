@@ -383,6 +383,26 @@ programs too. The icons are [Lucide](https://lucide.dev)'s: to add one, put its
 SVG file into `ui/icons`; the build makes `ng_icon_NAME` of it, 24 x 24 with
 smooth edges, for `ng_icon()`.
 
+## The card as a drive
+
+`drive.py` makes a drive of the memory card in the phone, over Bluetooth: on Windows a
+double click on `drive.bat`, elsewhere `python3 drive.py`. It needs Python 3.9 and
+`update.py` beside it, and nothing else, not ngage-link either. Pair the computer as
+described below. The drive is there as long as the program runs.
+
+The phone need not be in reach all the time. The connection is made when something is
+wanted and ends after 15 s without, so that `update.py` gets through. While the phone is
+connected with a bridge it cannot be reached. About 29 KB/s come through: 1 MB takes
+about 35 s. Names can only have the letters of Latin-1, and dates are not shown. Windows
+opens no file of more than 50 MB from such a drive. What is deleted there is gone.
+
+It is a WebDAV server at 127.0.0.1, port 20045, which Windows, GNOME and KDE can open as
+a drive. All users and programs of the computer reach it, pages in a browser do not.
+Renaming needs `link.c` of the same age on the phone.
+
+Everything that the server does is tried with the emulator and on Linux. The drive in Windows
+and in the file managers of GNOME and KDE is not yet, so a release does not have it.
+
 ## ngage-link
 
 Linux answers [ngage-link](https://github.com/ngagesdk/ngage-toolchain) over
@@ -393,7 +413,9 @@ The keys are on the card, in `nglinux/bt.txt`: who has that file can connect
 as the computer, so treat it like a password. A computer that was paired with
 the same phone under Symbian has to be paired again, and Symbian then too.
 
-`info`, `ls`, `put`, `get`, `rm` and `start` work. `E:\` is the memory card,
+`info`, `ls`, `put`, `get`, `rm` and `start` work. Beyond the protocol of Symbian's program
+files message 0x09 renames (path, new path), and PUT_END can bring the size and the CRC-32
+that PUT_BEGIN did not know. `E:\` is the memory card,
 `C:\` the system in memory, where changes last until the restart.
 
 | Path | What |
@@ -483,6 +505,7 @@ folder `nglinux/c` on it.
 | --- | --- |
 | `phantomos.py` | creates or updates a system, or builds one program; `build.sh` and `prog.sh` are its parts on Linux |
 | `update.py`, `update.bat` | bring a phone up to date over Bluetooth |
+| `drive.py`, `drive.bat` | the card in the phone as a drive of the computer |
 | `examples/` | a program to start from |
 | `symbian/` | starts a Symbian program, among them some commercial games |
 | `overlay/` | the N-Gage's files for a Linux 6.18 tree: `arch/arm/mach-ngage` (interrupts, timers, UEM watchdog, restart and power off, FBUS as serial port, display, keys, memory card, Bluetooth), the device tree, and `smp-none.c` and `ethtool/none.c` in place of two parts that are not needed |

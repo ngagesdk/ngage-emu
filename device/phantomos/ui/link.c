@@ -875,12 +875,17 @@ static int do_put_data(int n)
     return answer(0, 0);
 }
 
-static int do_put_end(void)
+/* The size and the checksum can come here, too, from who did not know them before */
+static int do_put_end(int n)
 {
     int error = 0, system;
 
     if (put_fd < 0) {
         return answer(ERR_ARGUMENT, 0);
+    }
+    if (n >= 8) {
+        put_size = get32(frame + 10);
+        put_crc = get32(frame + 14);
     }
     if (put_n != put_size || put_sum != put_crc) {
         put_stop();
@@ -921,6 +926,23 @@ static int do_remove(const char *p, int card)
         return answer(ERR_DENIED, 0);
     }
     if (S_ISDIR(st.st_mode) ? rmdir(p) : unlink(p)) {
+        error = from_errno();
+    }
+    if (card) {
+        store_writable(0);
+    }
+    return answer(error, 0);
+}
+
+/* Takes the place of a file with the new name, not of a folder with something in it */
+static int do_rename(const char *p, const char *to, int card)
+{
+    int error = 0;
+
+    if (card && store_writable(1)) {
+        return answer(ERR_DENIED, 0);
+    }
+    if (syscall(__NR_rename, p, to)) {
         error = from_errno();
     }
     if (card) {
@@ -1040,7 +1062,7 @@ static int do_hello(void)
 /* The request in frame, with n bytes of payload; 0 when the link has ended. */
 static int request(int n)
 {
-    char p[256], args[240] = "";
+    char p[256], to[256], args[240] = "";
     const u8 *b = frame + 10;
     int at = 0, card, what = frame[2] << 8 | frame[3];
 
@@ -1054,11 +1076,11 @@ static int request(int n)
     } else if (what == 0x0103) {
         return do_put_data(n);
     } else if (what == 0x0104) {
-        return do_put_end();
+        return do_put_end(n);
     } else if (what == 0x0202) {
         return answer(child > 0 && !kill(child, SIGKILL) ? 0 : ERR_NOT_FOUND, 0);
     }
-    if (what != 0x0201 && (frame[2] != 1 || !frame[3] || frame[3] > 8)) {
+    if (what != 0x0201 && (frame[2] != 1 || !frame[3] || frame[3] > 9)) {
         return answer(ERR_NOT_SUPPORTED, 0);
     }
     card = path(&at, n, p, sizeof p);
@@ -1080,6 +1102,8 @@ static int request(int n)
         return do_list(p);
     case 0x0108:
         return n - at < 8 ? answer(ERR_ARGUMENT, 0) : do_get(p, get32(b + at), get32(b + at + 4));
+    case 0x0109: /* not in Symbian's agent */
+        return path(&at, n, to, sizeof to) != card ? answer(ERR_ARGUMENT, 0) : do_rename(p, to, card);
     default:
         string(&at, n, args, sizeof args);
         return do_start(p, args);
