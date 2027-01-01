@@ -519,10 +519,11 @@ static int wait_key(int ms, int idle)
  * begins without that, and gives it back. */
 static struct
 {
-    int clear_ends;   /* C does not leave the list, which gives -3 */
-    int calls;        /* the green key gives -5 */
-    const char *left; /* what the left softkey does instead of opening: -4 */
-    const char *what; /* the title over a text that is written */
+    int clear_ends;             /* C does not leave the list, which gives -3 */
+    int calls;                  /* the green key gives -5 */
+    const char *left;           /* what the left softkey does instead of opening: -4 */
+    const unsigned char *stars; /* those that are not 0 have one, and * gives -6 */
+    const char *what;           /* the title over a text that is written */
 } way;
 
 static unsigned short *shown; /* what was on the screen as the power key was pressed, or NULL */
@@ -767,6 +768,21 @@ static void tick(int x, int y, int color)
     }
 }
 
+/* A favourite */
+static void star_draw(int x, int y, int color)
+{
+    static const unsigned char rows[] = { 0x08, 0x08, 0x7F, 0x3E, 0x1C, 0x36, 0x22 };
+    int i, k;
+
+    for (i = 0; i < 7; i++) {
+        for (k = 0; k < 7; k++) {
+            if (rows[i] & 0x40 >> k) {
+                ng_rect(x + k, y + i, 1, 1, color);
+            }
+        }
+    }
+}
+
 static void notes_key(void);
 
 /* With ms the list comes back with -2 after that time, to be filled anew, and with
@@ -794,7 +810,10 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
                 ng_rect(0, y, NG_W - 3, ROW, NG_SELECT);
                 ng_rect(0, y, 3, ROW, NG_ACCENT);
             }
-            ng_text(&ng_small, 8, y + 2, NG_W - 14 - (i + 1 == l->is ? 12 : 0), NG_TEXT, l->name[i]);
+            ng_text(&ng_small, 8, y + 2, NG_W - 14 - (i + 1 == l->is || (way.stars && way.stars[i]) ? 12 : 0), NG_TEXT, l->name[i]);
+            if (way.stars && way.stars[i]) {
+                star_draw(NG_W - 14, y + 4, NG_ACCENT);
+            }
             if (i + 1 == l->is) {
                 tick(NG_W - 16, y + 3, NG_ACCENT);
             }
@@ -820,6 +839,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return -3;
         } else if (key == KEY_SEND && way.calls && l->n) {
             return -5;
+        } else if (key == KEY_NUMERIC_STAR && way.stars && l->n) {
+            return -6;
         } else if (key == NG_PENCIL && !asking) {
             notes_key();
         } else if (is_back(key)) {
@@ -2802,63 +2823,178 @@ static void gameboy_open(const char *path, const char *name)
     run_with(name, GNUBOY, path);
 }
 
-/* Those for the Game Boy, or for the Color: "l" has their names and "which" their places */
-static void gameboy_kind(const Found *all, int color, List *l, int *which)
+/* The favourites: a line for each, with its path on the card. In "starred" are those of
+ * the games that were found. */
+#define GAMEBOY_STARS STORE "gnuboy/favourites.txt"
+#define CARD_ROOT     "/card/"
+
+static unsigned char starred[ITEMS];
+
+static int gameboy_find(const Found *all, const char *line)
+{
+    int i;
+
+    for (i = 0; i < all->l.n && strcmp(found_path(all, i) + sizeof CARD_ROOT - 1, line); i++) {
+    }
+    return i;
+}
+
+static void stars_load(const Found *all)
+{
+    static Store s;
+    char line[FL_PATH];
+
+    memset(starred, 0, sizeof starred);
+    if (!store_read(&s, GAMEBOY_STARS)) {
+        while (store_line(&s, line, sizeof line)) {
+            int i = gameboy_find(all, line);
+
+            if (i < all->l.n) {
+                starred[i] = 1;
+            }
+        }
+    }
+}
+
+/* One more or one less. Lines of games that are not there now stay. */
+static void star_change(const Found *all, int which)
+{
+    static Store s, old;
+    char line[FL_PATH];
+    int i;
+
+    starred[which] = !starred[which];
+    i = store_begin(&s);
+    if (!i) {
+        mkdir(STORE "gnuboy", 0755);
+        for (i = 0; i < all->l.n; i++) {
+            if (starred[i]) {
+                store_text(&s, found_path(all, i) + sizeof CARD_ROOT - 1);
+                store_text(&s, "\r\n");
+            }
+        }
+        if (!store_read(&old, GAMEBOY_STARS)) {
+            while (store_line(&old, line, sizeof line)) {
+                if (line[0] && gameboy_find(all, line) == all->l.n) {
+                    store_text(&s, line);
+                    store_text(&s, "\r\n");
+                }
+            }
+        }
+        s.bad |= store_broken; /* not all of the old lines */
+        i = store_end(&s, GAMEBOY_STARS, NULL);
+    }
+    if (i) {
+        starred[which] = !starred[which];
+    }
+    kept(i);
+}
+
+/* Those for the Game Boy (0), for the Color (1), or the favourites of both (2): "l" has
+ * their names, "which" their places and "marks" whether they have a star */
+static void gameboy_kind(const Found *all, int kind, List *l, int *which, unsigned char *marks)
 {
     int i;
 
     l->n = 0;
     for (i = 0; i < all->l.n; i++) {
-        if (ends_in(found_path(all, i), ".gbc") == color) {
+        if (kind == 2 ? starred[i] : ends_in(found_path(all, i), ".gbc") == kind) {
+            marks[l->n] = starred[i];
             which[l->n] = i;
             list_add(l, all->l.name[i]);
         }
     }
 }
 
+/* As list_run(), with the stars */
+static int gameboy_choose(const char *title, const List *l, int *at, const char *ok, const unsigned char *marks)
+{
+    int i;
+
+    way.stars = marks;
+    i = list_run(title, l, at, ok, 0);
+    way.stars = NULL;
+    return i;
+}
+
 static void gameboy(void)
 {
     static List l;
     static int which[ITEMS];
+    static unsigned char marks[ITEMS + 2];
     Found *all = find_all("GNUBoy", "There are no Game Boy games on the memory card. Copy some to any folder of it but System: .gb or .gbc files.", is_gameboy);
-    int kind = 0, at, colors;
+    int first = 0, at, colors, stars, kind, i;
 
     if (!all) {
         return;
     }
-    gameboy_kind(all, 1, &l, which);
+    stars_load(all);
+    gameboy_kind(all, 1, &l, which, marks);
     colors = l.n;
     for (;;) {
-        const char *title = "GNUBoy";
-
-        if (colors && colors < all->l.n) { /* both */
+        kind = colors > 0;
+        gameboy_kind(all, 2, &l, which, marks);
+        stars = l.n;
+        i = -1;
+        if (stars || (colors && colors < all->l.n)) { /* the favourites, and then a line for each kind */
+            int kinds[2], n = 0;
             char b[NAME];
 
-            l.n = 0;
-            snprintf(b, sizeof b, "Game Boy (%d)", all->l.n - colors);
-            list_add(&l, b);
-            snprintf(b, sizeof b, "Game Boy Color (%d)", colors);
-            list_add(&l, b);
-            if (list_run(title, &l, &kind, "Open", 0) < 0) {
+            if (l.n > ITEMS - 2) { /* room for these two */
+                l.n = stars = ITEMS - 2;
+            }
+            if (colors < all->l.n) {
+                snprintf(b, sizeof b, "Game Boy (%d)", all->l.n - colors);
+                marks[l.n] = 0;
+                list_add(&l, b);
+                kinds[n++] = 0;
+            }
+            if (colors) {
+                snprintf(b, sizeof b, "Game Boy Color (%d)", colors);
+                marks[l.n] = 0;
+                list_add(&l, b);
+                kinds[n++] = 1;
+            }
+            i = gameboy_choose("GNUBoy", &l, &first, "Open", marks);
+            if (i == -6) {
+                if (first < stars) {
+                    star_change(all, which[first]);
+                }
+                continue;
+            }
+            if (i < 0) {
                 break;
             }
-            title = kind ? "Game Boy Color" : "Game Boy";
-        } else {
-            kind = colors > 0;
+            if (i >= stars) {
+                kind = kinds[i - stars];
+                i = -1;
+            }
         }
-        gameboy_kind(all, kind, &l, which);
-        at = 0;
-        if (list_run(title, &l, &at, "Start", 0) >= 0) {
+        if (i < 0) {
+            at = 0;
+            do {
+                gameboy_kind(all, kind, &l, which, marks);
+                i = gameboy_choose(stars || (colors && colors < all->l.n) ? kind ? "Game Boy Color" : "Game Boy" : "GNUBoy", &l, &at, "Start", marks);
+                if (i == -6) {
+                    star_change(all, which[at]);
+                }
+            } while (i == -6);
+        }
+        if (i >= 0) {
             char path[FL_PATH], name[NAME];
 
-            strlcpy(path, found_path(all, which[at]), sizeof path);
-            strlcpy(name, l.name[at], sizeof name);
+            strlcpy(path, found_path(all, which[i]), sizeof path);
+            strlcpy(name, l.name[i], sizeof name);
             free(all); /* the game can need the memory */
             gameboy_open(path, name);
             return;
         }
-        if (!colors || colors == all->l.n) {
-            break;
+        if (!colors || colors == all->l.n) { /* one kind: this list was the first page, unless there are favourites now */
+            for (i = 0; i < all->l.n && !starred[i]; i++) {
+            }
+            if (i == all->l.n) {
+                break;
+            }
         }
     }
     free(all);

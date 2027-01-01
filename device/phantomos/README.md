@@ -176,7 +176,9 @@ detail, to fit into the memory. `ui/image.h` reads the files, checked by
 GNUBoy plays Game Boy and Game Boy Color games: it lists the `.gb` and the `.gbc`
 files on the card, each kind by itself and up to 1000, and Files opens each of them,
 too. It is [gnuboy](https://github.com/rofl0r/gnuboy) on the card,
-`nglinux/bin/gnuboy`, 0.2 MB.
+`nglinux/bin/gnuboy`, 0.2 MB. `*` in a list makes the chosen game a favourite, and again
+takes that back. Favourites have a star and come first on GNUBoy's first page;
+`nglinux/gnuboy/favourites.txt` has their paths on the card.
 
 | Key | Does |
 | --- | --- |
