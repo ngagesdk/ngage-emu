@@ -526,6 +526,7 @@ static unsigned short *shown; /* what was on the screen as the power key was pre
  * time, or until it is chosen again. */
 static void lock(void);
 static void battery_look(void);
+static int log_keep(int now);
 
 static int ui_key(int ms)
 {
@@ -534,6 +535,7 @@ static int ui_key(int ms)
     Program *p;
 
     battery_look();
+    log_keep(0);
     if (program || calling || busy || !key_time) {
         key_time = ng_ms() | 1; /* the keys go elsewhere: what comes after counts from its end */
     } else if (set.lock && !locked) {
@@ -1651,6 +1653,7 @@ static void go_down(int how)
     if (before_off) {
         before_off();
     }
+    log_keep(1);
     store_writable(0);
     syscall(__NR_sync);
     reboot(how);
@@ -4593,6 +4596,70 @@ static void log_read(void)
     text[n > 0 ? n : 0] = 0;
 }
 
+/*
+ * For a fault that a restart ends, as the log is gone then: with the setting, it goes to
+ * nglinux/logs/1.txt on the card, and those of the starts before are 2.txt to 5.txt. Once
+ * a minute if there is something new, and when the phone goes off. Not while a program is
+ * in front, which may be writing to the card itself. 0, or -1 if it could not be written.
+ */
+#define LOGS      STORE "logs/"
+#define LOGS_KEPT 5
+#define LOG_EVERY 60000           /* ms */
+#define LOG_BEGUN "/log.kept"     /* there once this start has its file */
+#define LOG_SIZE  ((1 << 14) + 1) /* CONFIG_LOG_BUF_SHIFT */
+
+static void log_name(char *path, int i)
+{
+    strcpy(path, LOGS "1.txt");
+    path[sizeof LOGS - 1] = (char)('0' + i);
+}
+
+static int log_keep(int now)
+{
+    static Store s;
+    static unsigned int last, had;
+    unsigned int sum = 2166136261u;
+    char from[sizeof LOGS + 8], to[sizeof LOGS + 8], *b;
+    int i, n, r = 0;
+
+    if (!set.logs || !store_mounted || (!now && (program || calling || busy || ng_ms() - last < LOG_EVERY))) {
+        return set.logs && !store_mounted ? -1 : 0;
+    }
+    last = ng_ms();
+    b = malloc(LOG_SIZE);
+    if (!b) {
+        return -1;
+    }
+    n = (int)syscall(__NR_syslog, 3, b, LOG_SIZE - 1);
+    b[n > 0 ? n : 0] = 0;
+    for (i = 0; b[i]; i++) {
+        sum = (sum ^ (unsigned char)b[i]) * 16777619u;
+    }
+    if (sum != had) {
+        r = store_begin(&s);
+        if (!r) {
+            mkdir(LOGS, 0755);
+            if (access(LOG_BEGUN, F_OK)) {
+                for (i = LOGS_KEPT - 1; i; i--) {
+                    log_name(from, i);
+                    log_name(to, i + 1);
+                    if (!access(from, F_OK)) {
+                        store_rename(from, to);
+                    }
+                }
+                close(open(LOG_BEGUN, O_WRONLY | O_CREAT, 0644));
+            }
+            store_text(&s, "PhantomOS " PHANTOMOS_VERSION ", " PHANTOMOS_DATE "\r\n");
+            store_text(&s, b);
+            log_name(to, 1);
+            r = store_end(&s, to, NULL);
+        }
+        had = r ? had : sum;
+    }
+    free(b);
+    return r;
+}
+
 /* The parts that belong to the message; a line says so if one is missing */
 static void log_join(const Mail *from)
 {
@@ -4618,11 +4685,18 @@ static void log_join(const Mail *from)
     }
 }
 
-/* A log that came in Arena, from that message on, or the one of this phone: into text */
+static int log_old; /* the page shows this one of those on the card; 0: it does not */
+
+/* A log that came in Arena, from that message on, or one of this phone: into text */
 static void log_get(const Mail *from)
 {
+    char path[sizeof LOGS + 8];
+
     if (from) {
         log_join(from);
+    } else if (log_old) {
+        log_name(path, log_old);
+        read_file(path, text, sizeof text);
     } else {
         log_read();
     }
@@ -4635,7 +4709,8 @@ static void log_save(const Mail *from)
 
     log_get(from);
     if (!store_begin(&s)) {
-        store_text(&s, from ? "A log that came in Arena\r\n" : "PhantomOS " PHANTOMOS_VERSION ", " PHANTOMOS_DATE "\r\n");
+        store_text(&s, from ? "A log that came in Arena\r\n" : log_old ? "" /* it has that line */
+                                                                       : "PhantomOS " PHANTOMOS_VERSION ", " PHANTOMOS_DATE "\r\n");
         store_text(&s, text);
         if (!store_end(&s, STORE "log.txt", NULL)) {
             message("Log", "It is in nglinux/log.txt on the memory card. Attach that file to a report on GitHub, for example.\n\nngage-link gets it without taking the card out.");
@@ -4658,7 +4733,7 @@ static void log_send(int bad_only)
         message("Send the log", "Sign in to Arena first: the log goes to one of its users.");
         return;
     }
-    log_read();
+    log_get(NULL);
     memset(part, 0, sizeof part);
     /* From the end, so part[0] is the last one and each line goes before the others */
     for (end = text + strlen(text); end > text; end = p) {
@@ -4733,6 +4808,37 @@ static void log_send(int bad_only)
     message("Send the log", "It is on its way. It opens there like the log here.");
 }
 
+/* Those of the starts before this one */
+static void log_earlier(void)
+{
+    static List l;
+    char path[sizeof LOGS + 8], b[24];
+    int at = 0, i, one = access(LOG_BEGUN, F_OK) ? 1 : 2; /* 1.txt is still from before */
+
+    for (;;) {
+        l.n = 0;
+        for (i = one; i <= LOGS_KEPT; i++) {
+            log_name(path, i);
+            if (access(path, F_OK)) {
+                break;
+            }
+            snprintf(b, sizeof b, i == one ? "The start before" : "%d starts before", i - one + 1);
+            list_add(&l, b);
+        }
+        if (!l.n) {
+            message("Earlier logs", "There are none yet. With \"Keep after restart\" on, the log of each start stays on the memory card, for the last five.");
+            return;
+        }
+        i = list_run("Earlier logs", &l, &at, "Open", 0);
+        if (i < 0) {
+            return;
+        }
+        log_old = one + i;
+        log_page("", NULL);
+        log_old = 0;
+    }
+}
+
 static void log_page(const char *who, const Mail *from)
 {
     static const unsigned short color[] = { NG_TEXT, NG_ACCENT, NG_RED };
@@ -4798,6 +4904,10 @@ static void log_page(const char *who, const Mail *from)
             if (!from) {
                 list_add(&l, "Send in Arena");
             }
+            if (!from && !log_old) {
+                list_add(&l, set.logs ? "Keep after restart: on" : "Keep after restart: off");
+                list_add(&l, "Earlier logs");
+            }
             i = list_run("Log", &l, &i, "Choose", 0);
             if (i < 0) {
                 continue;
@@ -4806,8 +4916,13 @@ static void log_page(const char *who, const Mail *from)
                 bad_only = !bad_only;
             } else if (i == 1) {
                 log_save(from);
-            } else {
+            } else if (i == 2) {
                 log_send(bad_only);
+            } else if (i == 3) {
+                set.logs = !set.logs;
+                kept(set_save() || log_keep(1));
+            } else {
+                log_earlier();
             }
             log_get(from); /* other pages use the same memory */
             rows = log_rows(bad_only);

@@ -233,7 +233,10 @@ does so, for GNUBoy, too.
 Log shows the kernel's messages, errors in red and warnings in orange. Its left
 softkey leaves only those, saves the whole log as `nglinux/log.txt` on the card, or sends
 the end of what is shown, some 5 KB, to a user in Arena. There select opens it in the same
-page, from which it can be saved, too.
+page, from which it can be saved, too. A restart empties the log. With "Keep after restart"
+on it is also written to `nglinux/logs/1.txt`, once a minute if it has something new and
+when the phone goes off, and "Earlier logs" shows those of the four starts before. Not
+while a game or another program is in front: that one may be writing to the card.
 
 Date and time are Symbian's: ngboot hands them over. Settings can change them for
 Linux: digits type over what is there, the rocker goes from one to the next. The

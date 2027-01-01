@@ -98,6 +98,8 @@ its name and password, or with a new name to create it; each N-Gage can have one
 - Everybody there can see your name and whether you are online, and write to you.
 - System, Options, Log can send what the phone reported to somebody there, for finding a
   fault; select opens a log that came in. It can also be saved as `nglinux/log.txt`.
+  For a fault that makes you restart the phone, switch on "Keep after restart" there first:
+  the logs of the last five starts are then in `nglinux/logs`, and under Earlier logs.
 - The messages are in `nglinux/arena` on the card, the last 150. Nothing on the way is
   encrypted between bridge and server.
 
