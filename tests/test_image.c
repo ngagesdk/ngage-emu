@@ -4,6 +4,7 @@
 #include "test.h"
 
 #include "../device/phantomos/ui/image.h"
+#include "../device/phantomos/ui/shot.h"
 
 #define CHECK(x) CHECK_EQ(#x, !(x), 0)
 
@@ -1456,9 +1457,96 @@ static void cut(const unsigned char *b, int n)
     }
 }
 
+typedef struct Kept
+{
+    unsigned char b[120000];
+    int n, most;
+} Kept;
+
+static int keep(void *to, const unsigned char *b, int n)
+{
+    Kept *k = (Kept *)to;
+
+    if (k->n + n > k->most) {
+        return 1;
+    }
+    memcpy(k->b + k->n, b, (size_t)n);
+    k->n += n;
+    return 0;
+}
+
+static unsigned int image_word(const unsigned char *p)
+{
+    return (unsigned int)p[0] << 24 | (unsigned int)p[1] << 16 | (unsigned int)p[2] << 8 | p[3];
+}
+
+/* Little of a PNG is checked by image.h, so its two kinds of sums are worked out here, the
+ * slow way. */
+static void screenshot(void)
+{
+    static unsigned short px[176 * 208];
+    static Kept k;
+    static Shot shot;
+    Source s;
+    Image m;
+    int i, j, at, rows = 0, wrong = 0;
+    unsigned int one = 1, two = 0, last = 0;
+
+    for (i = 0; i < 176 * 208; i++) {
+        px[i] = (unsigned short)((i * 7 + i / 176 * 31) & 0xfff);
+    }
+    shot.write = keep;
+    shot.to = &k;
+    k.most = sizeof k.b;
+    CHECK(!shot_write(&shot, px, 176, 208));
+    for (at = 8; at + 12 <= k.n;) {
+        const unsigned char *p = k.b + at;
+        int n = (int)(image_word(p));
+        unsigned int sum = 0xffffffff;
+
+        if (n < 0 || at + 12 + n > k.n) {
+            break;
+        }
+        for (i = 4; i < 8 + n; i++) {
+            sum ^= p[i];
+            for (j = 0; j < 8; j++) {
+                sum = sum >> 1 ^ (sum & 1 ? 0xedb88320 : 0);
+            }
+        }
+        sum = ~sum;
+        wrong += image_word(p + 8 + n) != sum;
+        if (!memcmp(p + 4, "IDAT", 4)) {
+            const unsigned char *row = p + 8 + (rows ? 5 : 7);
+
+            for (i = 0; i < 1 + 176 * 3; i++) {
+                one = (one + row[i]) % 65521;
+                two = (two + one) % 65521;
+            }
+            if (++rows == 208) {
+                last = image_word(row + i);
+            }
+        }
+        at += 12 + n;
+    }
+    CHECK(at == k.n && rows == 208 && !wrong && last == (two << 16 | one));
+    CHECK(!open_picture(&m, &s, k.b, k.n));
+    CHECK(m.w == 176 && m.h == 208);
+    for (i = 0; m.px && i < 176 * 208; i++) {
+        wrong += m.px[i] != image_565((px[i] >> 8) * 17u, (px[i] >> 4 & 15) * 17u, (px[i] & 15) * 17u);
+    }
+    CHECK(!wrong);
+    image_free(&m);
+    k.n = 0;
+    k.most = 60000; /* a full card */
+    CHECK(shot_write(&shot, px, 176, 208));
+    CHECK(shot_write(&shot, px, SHOT_W_MOST + 1, 1));
+}
+
 void test_image(void)
 {
     int w = 4000, h = 3000;
+
+    screenshot();
 
     slanting(png, sizeof png);
     slanting(laced, sizeof laced);

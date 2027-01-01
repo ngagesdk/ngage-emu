@@ -114,11 +114,14 @@ charge" while a charger is connected. Linux then measures the voltage, with that
 software's default factors, so up to about 0.1 V beside the phone's own [DEV:
 one phone's].
 
-Two keys work from anywhere: the power key opens Power (switch off, restart, and
-Symbian with the autostart on the card), and the menu key, held, opens Tasks: the
+Two keys work from anywhere: the power key opens Power (switch off, restart,
+Symbian with the autostart on the card, and Screenshot), and the menu key, held, opens Tasks: the
 programs that run, and the menu. The one chosen goes on where it was, the others
 stand still in the meantime and keep their memory; C ends one. The End key ends
 the program in front.
+
+Screenshot keeps what was on the screen as the power key was pressed, also of a game, as
+`nglinux/screenshots/shot001.png` and so on. Pictures shows them.
 
 The calculator counts from left to right, 2 + 3 x 4 is 20. The digits type, star
 is the point, hash is =, C deletes a digit, and the rocker chooses the rest. The

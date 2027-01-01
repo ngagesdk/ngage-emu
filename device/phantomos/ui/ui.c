@@ -18,6 +18,7 @@
 #include "phone.h"
 #include "ring.h"
 #include "saves.h"
+#include "shot.h"
 #include "sis.h"
 #include "sync.h"
 #include "term.h"
@@ -196,6 +197,12 @@ static void gone(Program *p)
     p->picture = NULL;
 }
 
+static void screen_read(unsigned short *to)
+{
+    lseek(ng_fb, 0, SEEK_SET);
+    read(ng_fb, to, NG_W * NG_H_PX * 2);
+}
+
 /* A program stands still, its picture is kept and it gets no keys; and back again. */
 static void put_away(Program *p)
 {
@@ -205,8 +212,7 @@ static void put_away(Program *p)
         p->picture = malloc(NG_W * NG_H_PX * 2);
     }
     if (p->picture) {
-        lseek(ng_fb, 0, SEEK_SET);
-        read(ng_fb, p->picture, NG_W * NG_H_PX * 2);
+        screen_read(p->picture);
     }
 }
 
@@ -513,6 +519,8 @@ static struct
     const char *what; /* the title over a text that is written */
 } way;
 
+static unsigned short *shown; /* what was on the screen as the power key was pressed, or NULL */
+
 /* The same, and two keys work anywhere: the menu key held opens the tasks, as in
  * Nokia's software, and the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
@@ -555,8 +563,18 @@ static int ui_key(int ms)
             put_away(p);
         }
         program = 0; /* else a call would let it go on */
+        if (page == power) {
+            shown = malloc(NG_W * NG_H_PX * 2); /* not p's: Tasks, over it, can end p */
+            if (shown) {
+                screen_read(shown);
+            }
+        }
         memset(&way, 0, sizeof way);
         page();
+        if (page == power) {
+            free(shown);
+            shown = NULL;
+        }
         if (p) {
             program = p->pid;
             if (!program && !chosen) {
@@ -5392,6 +5410,49 @@ static void settings(void)
     }
 }
 
+#define SHOTS STORE "screenshots/"
+
+static int shot_to_file(void *to, const unsigned char *b, int n) { return write(*(int *)to, b, n) != n; }
+
+/* Screenshot, in Power: what was on the screen before, also of a game, which stands still */
+static void screenshot(void)
+{
+    char path[] = SHOTS "shot000.png", said[64];
+    char *digits = path + sizeof SHOTS - 1 + 4;
+    int i, fd = -1, bad = 1;
+    Shot s;
+
+    for (i = 1; i < 1000; i++) {
+        digits[0] = (char)('0' + i / 100);
+        digits[1] = (char)('0' + i / 10 % 10);
+        digits[2] = (char)('0' + i % 10);
+        if (access(path, F_OK)) {
+            break;
+        }
+    }
+    if (i < 1000 && store_mounted && !store_writable(1)) {
+        mkdir("/card/nglinux", 0755);
+        mkdir(SHOTS, 0755);
+        fd = open(STORE_NEW, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
+    if (fd >= 0) {
+        s.write = shot_to_file;
+        s.to = &fd;
+        bad = shot_write(&s, shown, NG_W, NG_H_PX);
+        bad |= fsync(fd);
+        bad |= close(fd);
+        bad = bad || store_rename(STORE_NEW, path);
+        if (bad) {
+            unlink(STORE_NEW);
+        }
+    }
+    store_writable(0);
+    snprintf(said, sizeof said, "Saved as %s. Pictures, in Apps, shows it.", path + sizeof SHOTS - 1);
+    message("Screenshot", !bad ? said : !store_mounted ? "There is no memory card."
+                                    : i == 1000        ? "There are 999 already. Move some of them to a computer."
+                                                       : "The memory card cannot be written to, or is full.");
+}
+
 #define AUTOSTART "/card/System/Programs/SharedDataServer.exe" /* ngboot's, or ngreset's */
 
 static void power(void)
@@ -5400,7 +5461,8 @@ static void power(void)
     {
         OFF,
         RESTART,
-        SYMBIAN
+        SYMBIAN,
+        SHOT
     };
     static List l;
     int at = 0, i, fd, running = 0;
@@ -5412,10 +5474,21 @@ static void power(void)
     if (store_mounted && !access(AUTOSTART, F_OK)) {
         list_add(&l, "Symbian");
     }
+    if (shown) {
+        list_add(&l, "Screenshot");
+    }
     for (i = 0; i < 8; i++) {
         running += programs[i].pid != 0;
     }
     i = list_run("Power", &l, &at, "Choose", 0);
+    if (shown && i == l.n - 1) {
+        i = SHOT; /* there may be no Symbian before it */
+    }
+    if (i == SHOT) {
+        screenshot();
+        no_power--;
+        return;
+    }
     if (i >= 0 && running && !sure(running > 1 ? "End programs?" : "End program?", running > 1 ? "No, they still run" : "No, one still runs", i == OFF ? "Yes, switch off" : "Yes, restart")) {
         i = -1; /* what it has not saved would be lost */
     }
