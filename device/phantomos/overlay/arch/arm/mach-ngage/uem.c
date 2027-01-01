@@ -49,7 +49,8 @@
 #define FEED_EVERY    (3 * HZ)
 
 /* What Symbian writes for a key, and 15 s later: it dims first, and without
- * that a phone's light stays on. */
+ * that a phone's light stays on. A QD's firmware writes only the level, and 0
+ * at the end: with the high four bits left, its keys stay lit. */
 #define UEM_LIGHT_LEVEL 0x2f /* the low four bits dim the display */
 #define LIGHT_NONE      0xf0
 #define LIGHT_MOST      15
@@ -208,7 +209,10 @@ static void light_dim(struct timer_list *t)
 	if (light_level > LIGHT_NONE) {
 		mod_timer(t, jiffies + DIM_EVERY);
 	} else {
-		uem_write8(UEM_LIGHT, LIGHT_OFF);
+		if (ngage_qd())
+			uem_write8(UEM_LIGHT_LEVEL, 0);
+		else
+			uem_write8(UEM_LIGHT, LIGHT_OFF);
 		light_level = 0;
 		if (screen_seconds >= 0)
 			mod_timer(&screen_timer, jiffies + min(screen_seconds, 3600) * HZ + 1);
@@ -237,8 +241,10 @@ void ngage_light(void)
 	if (light_level != (LIGHT_NONE | brightness)) {
 		light_level = LIGHT_NONE | brightness;
 		uem_write8(UEM_LIGHT_LEVEL, light_level);
-		uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
-		uem_write8(UEM_LIGHT, LIGHT_ON);
+		if (!ngage_qd()) {
+			uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
+			uem_write8(UEM_LIGHT, LIGHT_ON);
+		}
 	}
 	mod_timer(&light_timer, jiffies + light_seconds * HZ);
 	local_irq_restore(flags);

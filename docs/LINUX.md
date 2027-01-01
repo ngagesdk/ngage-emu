@@ -1305,6 +1305,8 @@ What it does differently (HARDWARE.md, "N-Gage QD (RH-29)"):
 - **Clocks.** Bus and timers run at 34.67 MHz; at 123, 130 and 147 MHz the bus has
   a quarter, a fifth and a fifth of the processor's clock.
 - **Memory card.** The pin of its supply is not known, so it stays as it was.
+- **Light.** Only UEM register 0x2F, which goes to 0 at the end, as a QD's own firmware
+  does it; not tried on a phone.
 - **DMA.** The steps that the drivers use mean the same on both controllers.
 
 ngboot takes `qd.bin` on any machine but the NEM-4, whose UID it knows, and its
