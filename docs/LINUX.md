@@ -564,6 +564,13 @@ did not start again, with a charger neither, until it had been on that for minut
 V4.03; 3908, 3611, 3473 and 3392 there with 3900, 3600, 3460 and 3380 set]. Not tried on a
 phone.
 
+**The level while it charges.** Nokia's bars then only run in its picture (issue #19: always
+1 of 7 on a phone), and the charger's current raises the voltage, by some 120 mV at 800 mA
+in the emulator. uem.c makes the bars from ENOS's voltage less the current at 0.2 Ohm, and
+does not let them fall until the charger is gone. [EMU] On the charger 8, 15, 30, 50 and 80 %
+give 1, 2, 3, 5 and 7 bars; without one Symbian has 1, 2 and 3 for the first three
+(HARDWARE.md, "Battery model"). Not tried on a phone. Beside the voltage ENOS keeps its own limit for switching off: 3400, at 0x80022A3A.
+
 **Deep sleep** is written and off unless Settings has it on: depth 3 below. It has run in the emulator and on a phone
 (first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 

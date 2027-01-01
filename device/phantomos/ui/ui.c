@@ -448,15 +448,15 @@ static int battery(int *mv);
 /* Whether somebody may be looking: soon after a key, or while it is charged */
 static int lit(void) { return charger != NO_CHARGER || ng_ms() - key_time < (unsigned int)set.light * 1000 + 3000; }
 
-/* 1 if the bar at the top has something new: the minute, or the charger */
+/* 1 if the bar at the top has something new: the minute, the battery or its charger */
 static int bar_changed(void)
 {
-    static int minute, had;
-    int now = (int)(time(NULL) / 60), changed;
+    static int minute, had, bars;
+    int now = (int)(time(NULL) / 60), is = battery(NULL), changed;
 
-    battery(NULL);
-    changed = now != minute || charger != had;
+    changed = now != minute || charger != had || is != bars;
     minute = now;
+    bars = is;
     had = charger;
     return changed;
 }

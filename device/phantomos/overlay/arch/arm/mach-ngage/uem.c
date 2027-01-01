@@ -331,6 +331,50 @@ module_param_cb(vibrate, &vibrate_ops, NULL, 0200);
 static u32 clock_start; /* when Linux started; 0: not known */
 module_param_named(start, clock_start, uint, 0444);
 
+/* What the phone takes from the battery, in mA, below 0 while it charges: by the
+ * current sensor (Zocus), whose samples last 50 ms, with ENOS's own formula. */
+#define ZOCUS_REFERENCE 0x8f
+#define ZOCUS_SAMPLE    0x95
+
+static bool milliamperes(int *ma)
+{
+	int reference = ngage_bus_read(ZOCUS_REFERENCE);
+
+	if (!reference)
+		return false;
+	*ma = ngage_bus_read(ZOCUS_SAMPLE) * 2200 / reference - 1100;
+	return true;
+}
+
+/*
+ * The charger: 0 there is none, 1 it charges, 2 the battery is full, 3 one is
+ * there and does not charge. Nokia's phone software does the charging and has
+ * these bytes beside its bars; seen with chargers of 5.7 V and 800 mA, 4.5 V and
+ * 1500 mA. Without that software nothing is charged.
+ */
+#define ENOS_CHARGE   ((const u8 *)0x80022a15) /* 0 charging, 1 not, 2 full */
+#define ENOS_CHARGES  ((const u8 *)0x80022a17) /* 1: the charger is taken */
+#define UEM_STATES    0x3f /* the power key is in it, too */
+#define CHARGER_THERE BIT(3)
+#define CHARGING      1
+#define CHARGED       2
+#define NOT_CHARGING  3
+
+static unsigned int charger(void)
+{
+	if (!(ngage_bus_read(UEM_STATES) & CHARGER_THERE))
+		return 0;
+	if (!IS_ENABLED(CONFIG_NGAGE_ENOS) || READ_ONCE(*ENOS_CHARGES) != 1)
+		return NOT_CHARGING;
+	switch (READ_ONCE(*ENOS_CHARGE)) {
+	case 0:
+		return CHARGING;
+	case 2:
+		return CHARGED;
+	}
+	return NOT_CHARGING;
+}
+
 /*
  * The battery, read from /sys/module/uem/parameters/battery: the bars of a
  * meter, 0 to 7, and the voltage in mV, or 0. Nokia's phone software measures
@@ -340,25 +384,59 @@ module_param_named(start, clock_start, uint, 0444);
  * writes before. The factors are the phone software's defaults; it has better
  * ones for each phone. So has the limit of each bar, seen under Symbian: at
  * 3847 mV all 7, at 3735 3, at 3696 2, at 3629 1.
+ * While it charges, Nokia's bars are only those that run in its picture, and the
+ * voltage is higher by what the current makes at the battery's resistance (the
+ * emulator's model has 0.14 Ohm at once and 0.1 more later). So the bars are then
+ * made from the voltage less that, and do not go down again until it ends.
  */
-#define UEM_LOADS      0x29 /* what else hangs on the converter's inputs */
-#define LOADS_ON       8
-#define UEM_ADC        0x39
-#define ADC_BATTERY    0xcda4
-#define ADC_BEFORE     0xc5a4
-#define ADC_AFTER      0x0da4
-#define UEM_ADC_RESULT 0x3a
-#define ENOS_BARS      ((const u8 *)0x80022a0e)
-#define ENOS_VOLTAGE   ((const u16 *)0x80022a2c) /* mV */
+#define BATTERY_MILLIOHM 200
+#define UEM_LOADS        0x29 /* what else hangs on the converter's inputs */
+#define LOADS_ON         8
+#define UEM_ADC          0x39
+#define ADC_BATTERY      0xcda4
+#define ADC_BEFORE       0xc5a4
+#define ADC_AFTER        0x0da4
+#define UEM_ADC_RESULT   0x3a
+#define ENOS_BARS        ((const u8 *)0x80022a0e)
+#define ENOS_VOLTAGE     ((const u16 *)0x80022a2c) /* mV */
+
+static unsigned int bars_at(int mv)
+{
+	static const u16 limits[] = { 3450, 3670, 3720, 3750, 3780, 3810, 3840 };
+	unsigned int bars = 0;
+
+	while (bars < ARRAY_SIZE(limits) && mv >= limits[bars])
+		bars++;
+	return bars;
+}
+
+static unsigned int enos_bars(int mv)
+{
+	static unsigned int charging; /* the most while it has been charging */
+	unsigned int what = bus ? charger() : 0;
+	int ma = 0;
+
+	if (what != CHARGING)
+		charging = 0;
+	if (what == CHARGED)
+		return 7;
+	if (what != CHARGING || !mv)
+		return min(READ_ONCE(*ENOS_BARS), 7);
+	if (!milliamperes(&ma) || ma > -50) /* between two pulses of the charger */
+		return charging ? charging : bars_at(mv);
+	charging = max(charging, bars_at(mv + ma * BATTERY_MILLIOHM / 1000));
+	return charging;
+}
 
 static int battery_get(char *text, const struct kernel_param *kp)
 {
-	static const u16 limits[] = { 3450, 3670, 3720, 3750, 3780, 3810, 3840 };
 	static DEFINE_MUTEX(one);
-	unsigned int bars = 0, mv, raw = 0, i;
+	unsigned int mv, raw = 0, i;
 
-	if (IS_ENABLED(CONFIG_NGAGE_ENOS))
-		return sysfs_emit(text, "%u %u\n", min(READ_ONCE(*ENOS_BARS), 7), READ_ONCE(*ENOS_VOLTAGE));
+	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {
+		mv = READ_ONCE(*ENOS_VOLTAGE);
+		return sysfs_emit(text, "%u %u\n", enos_bars(mv), mv);
+	}
 	if (!bus)
 		return -ENODEV;
 	mutex_lock(&one);
@@ -374,59 +452,31 @@ static int battery_get(char *text, const struct kernel_param *kp)
 	ngage_bus_write(UEM_ADC, ADC_AFTER);
 	mutex_unlock(&one);
 	mv = 2562 + raw * 26278 / 80000;
-	while (bars < ARRAY_SIZE(limits) && mv >= limits[bars])
-		bars++;
-	return sysfs_emit(text, "%u %u\n", bars, mv);
+	return sysfs_emit(text, "%u %u\n", bars_at(mv), mv);
 }
 static const struct kernel_param_ops battery_ops = {
 	.get = battery_get,
 };
 module_param_cb(battery, &battery_ops, NULL, 0444);
 
-/* What the phone takes from the battery, in mA, below 0 while it charges: by the
- * current sensor (Zocus), whose samples last 50 ms, with ENOS's own formula. */
-#define ZOCUS_REFERENCE 0x8f
-#define ZOCUS_SAMPLE    0x95
-
 static int milliamperes_get(char *text, const struct kernel_param *kp)
 {
-	int reference = bus ? ngage_bus_read(ZOCUS_REFERENCE) : 0;
+	int ma;
 
-	if (!reference)
+	if (!bus || !milliamperes(&ma))
 		return -ENODEV;
-	return sysfs_emit(text, "%d\n", ngage_bus_read(ZOCUS_SAMPLE) * 2200 / reference - 1100);
+	return sysfs_emit(text, "%d\n", ma);
 }
 static const struct kernel_param_ops milliamperes_ops = {
 	.get = milliamperes_get,
 };
 module_param_cb(milliamperes, &milliamperes_ops, NULL, 0444);
 
-/*
- * The charger: 0 there is none, 1 it charges, 2 the battery is full, 3 one is
- * there and does not charge. Nokia's phone software does the charging and has
- * these bytes beside its bars; seen with chargers of 5.7 V and 800 mA, 4.5 V and
- * 1500 mA. Without that software nothing is charged.
- */
-#define ENOS_CHARGE   ((const u8 *)0x80022a15) /* 0 charging, 1 not, 2 full */
-#define ENOS_CHARGES  ((const u8 *)0x80022a17) /* 1: the charger is taken */
-#define UEM_STATES    0x3f /* the power key is in it, too */
-#define CHARGER_THERE BIT(3)
-
 static int charger_get(char *text, const struct kernel_param *kp)
 {
-	unsigned int what = 0, charge;
-
 	if (!bus)
 		return -ENODEV;
-	if (ngage_bus_read(UEM_STATES) & CHARGER_THERE) {
-		what = 3;
-		if (IS_ENABLED(CONFIG_NGAGE_ENOS) && READ_ONCE(*ENOS_CHARGES) == 1) {
-			charge = READ_ONCE(*ENOS_CHARGE);
-			what = !charge ? 1 : charge == 2 ? 2
-			                                 : 3;
-		}
-	}
-	return sysfs_emit(text, "%u\n", what);
+	return sysfs_emit(text, "%u\n", charger());
 }
 static const struct kernel_param_ops charger_ops = {
 	.get = charger_get,
