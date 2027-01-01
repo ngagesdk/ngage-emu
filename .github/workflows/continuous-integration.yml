@@ -34,6 +34,11 @@ jobs:
         with:
           path: ~/ngage-linux/words
           key: words-${{ hashFiles('device/phantomos/tools/words.py') }}
+      # Nano-Java's class library: later ones do not write classes for phones
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 8
       - name: Build
         run: |
           python3 device/phantomos/tools/words.py dist/phantomos/words ~/ngage-linux/words
@@ -56,12 +61,15 @@ jobs:
           test -s dist/telephone/qd.bin
           test -s dist/telephone/bin/busybox
           test -s dist/telephone/bin/gnuboy
+          test -s dist/telephone/bin/nanojava
           mkdir -p dist/phantomos/licenses dist/source
           cp "$tree/COPYING" dist/phantomos/licenses/Linux.txt
           cp "$tree/LICENSES/preferred/GPL-2.0" dist/phantomos/licenses/GPL-2.0.txt
           cp ~/ngage-linux/busybox-*/LICENSE dist/phantomos/licenses/BusyBox.txt
           cp ~/ngage-linux/musl-*/COPYRIGHT dist/phantomos/licenses/musl.txt
           cp ~/ngage-linux/gnuboy-*/COPYING dist/phantomos/licenses/gnuboy.txt
+          cp ~/ngage-linux/nanojava-*/LICENSE dist/phantomos/licenses/Nano-Java.txt
+          cp ~/ngage-linux/nanojava-*/docs/FONT_LICENSE dist/phantomos/licenses/DejaVu.txt
           cp device/phantomos/ui/icons/LICENSE dist/phantomos/licenses/Lucide.txt
           cp device/phantomos/update.py device/phantomos/update.bat device/phantomos/README.md device/phantomos/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/phantomos/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
@@ -529,6 +537,7 @@ jobs:
           test -s dist/source/gnuboy-*.tar.gz
           test -s dist/telephone/bin/busybox
           test -s dist/telephone/bin/gnuboy
+          test -s dist/telephone/bin/nanojava
           # nglinux.zip is laid out as the memory card: the program that the
           # phone starts early is in \System\Programs\, see device/ngboot.
           test -s dist/ngboot/ngboot.exe

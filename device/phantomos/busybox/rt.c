@@ -64,7 +64,20 @@ ABI int F(d2iz)(double d);
 ABI float F(d2f)(double d);
 ABI double F(f2d)(float f);
 ABI float F(i2f)(int v);
+ABI float F(ui2f)(u32 v);
+ABI float F(l2f)(s64 v);
+ABI float F(fadd)(float a, float b);
+ABI float F(fsub)(float a, float b);
 ABI float F(fmul)(float a, float b);
+ABI float F(fdiv)(float a, float b);
+ABI int F(fcmpeq)(float a, float b);
+ABI int F(fcmplt)(float a, float b);
+ABI int F(fcmple)(float a, float b);
+ABI int F(fcmpge)(float a, float b);
+ABI int F(fcmpgt)(float a, float b);
+ABI int F(fcmpun)(float a, float b);
+ABI int F(f2iz)(float f);
+ABI s64 F(f2lz)(float f);
 u64 rt_udivmod(u64 n, u64 d, u64 *rest);
 
 ABI u64 F(llsl)(u64 v, int n)
@@ -471,6 +484,33 @@ ABI double F(f2d)(float f)
                                                     : sign);
 }
 
-/* A double has room for all of these, so they are rounded once. */
+/* float, by way of double. That has room for more than twice the digits, so what is
+ * rounded there and then again is the same as rounded once. Only a number of 64 bits has
+ * to lose some before: whether there was anything is enough to know. */
 ABI float F(i2f)(int v) { return F(d2f)(F(i2d)(v)); }
+ABI float F(ui2f)(u32 v) { return F(d2f)(F(ui2d)(v)); }
+
+ABI float F(l2f)(s64 v)
+{
+    u64 m = v < 0 ? 0 - (u64)v : (u64)v;
+    double d;
+
+    if (m >> 53) {
+        m = (m & ~0x7FFull) | (u64)((m & 0x7FF) != 0) << 11;
+    }
+    d = F(ul2d)(m);
+    return F(d2f)(v < 0 ? as_double(bits_of(d) | SIGN) : d);
+}
+
+ABI float F(fadd)(float a, float b) { return F(d2f)(F(dadd)(F(f2d)(a), F(f2d)(b))); }
+ABI float F(fsub)(float a, float b) { return F(d2f)(F(dsub)(F(f2d)(a), F(f2d)(b))); }
 ABI float F(fmul)(float a, float b) { return F(d2f)(F(dmul)(F(f2d)(a), F(f2d)(b))); }
+ABI float F(fdiv)(float a, float b) { return F(d2f)(F(ddiv)(F(f2d)(a), F(f2d)(b))); }
+ABI int F(fcmpeq)(float a, float b) { return compare(F(f2d)(a), F(f2d)(b)) == 0; }
+ABI int F(fcmplt)(float a, float b) { return compare(F(f2d)(a), F(f2d)(b)) == -1; }
+ABI int F(fcmple)(float a, float b) { return compare(F(f2d)(a), F(f2d)(b)) <= 0; }
+ABI int F(fcmpge)(float a, float b) { return (compare(F(f2d)(a), F(f2d)(b)) & ~1) == 0; }
+ABI int F(fcmpgt)(float a, float b) { return compare(F(f2d)(a), F(f2d)(b)) == 1; }
+ABI int F(fcmpun)(float a, float b) { return compare(F(f2d)(a), F(f2d)(b)) == 2; }
+ABI int F(f2iz)(float f) { return F(d2iz)(F(f2d)(f)); }
+ABI s64 F(f2lz)(float f) { return F(d2lz)(F(f2d)(f)); }

@@ -209,6 +209,25 @@ One second of a Game Boy takes 0.47 s of the N-Gage at 104 MHz with its picture,
 with the C; a small test game runs at the full 60 pictures a second with sound, at
 two thirds of the processor's time [EMU].
 
+Files opens games in Java for phones (J2ME: CLDC 1.1, MIDP 2.0, Nokia's UI classes), `.jar`. They run in
+[Nano-Java](https://github.com/mostazaniikkkk/Nano-Java), `nglinux/bin/nanojava` on the card, 0.4 MB.
+`nanojava/ngage.c` is its screen, keys, sound and menu here; `nanojava/build.sh` says what is changed
+in the rest.
+
+| Key | Does |
+| --- | --- |
+| rocker, OK | the directions and fire |
+| `0` to `9`, `*`, `#` | themselves; games often have directions on `2`, `4`, `6`, `8` and fire on `5`, too |
+| softkeys | the game's commands |
+| C | the menu: volume, end |
+
+The game's objects get up to 4 MB, and a `.jad` beside the `.jar`, of the same name, is read. What a
+game saves is in `nglinux/java`. There is no M3G (3D), no network, no Bluetooth, and MP3 and AMR
+sounds are silent. Of a file with several programs the first one starts. In the
+emulator an interpreted loop does 3.3 million bytecodes a second, and a page of tiles that
+scrolls, with 20 sprites over it, 28 pictures a second. Building it needs a Java Development Kit 8 beside
+what the rest needs; without one the other programs are built without it.
+
 Terminal is a shell with the commands of [BusyBox](https://busybox.net) 1.37.0, among
 them `vi`, `less`, `awk`, `top`, `tar` and `unzip`. BusyBox is on the card,
 `nglinux/bin/busybox`, 0.5 MB, so it takes memory only while something of it runs. The
@@ -406,6 +425,7 @@ folder `nglinux/c` on it.
 | `ngage.config` | the configuration, on top of `allnoconfig` |
 | `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users and messages, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
+| `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound and menu |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
 | `apps/` | programs that are part of the system, if any |
 

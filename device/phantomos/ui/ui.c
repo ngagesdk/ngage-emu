@@ -239,10 +239,10 @@ static int ends_in(const char *name, const char *end)
     return k == m;
 }
 
-/* An N-Gage game, or one of the Game Boy's */
+/* An N-Gage game, or one of the Game Boy's, or in Java */
 static int is_game(const Program *p)
 {
-    return strstr(p->what, GAMES) || ends_in(p->what, ".gb") || ends_in(p->what, ".gbc");
+    return strstr(p->what, GAMES) || ends_in(p->what, ".gb") || ends_in(p->what, ".gbc") || ends_in(p->what, ".jar");
 }
 
 static Program *in_front(void)
@@ -3000,6 +3000,21 @@ static void gameboy(void)
     free(all);
 }
 
+/* --- games in Java: Files opens them --- */
+
+#define NANOJAVA STORE "bin/nanojava"
+
+static int is_java(const char *name) { return ends_in(name, ".jar"); }
+
+static void java_open(const char *path, const char *name)
+{
+    if (access(NANOJAVA, F_OK)) {
+        message("Java", "This needs the file nglinux/bin/nanojava on the memory card. It is in nglinux.zip.");
+        return;
+    }
+    run_with(name, NANOJAVA, path);
+}
+
 /* On the card every file may be started, so its beginning says what it is. */
 static int is_program(const char *path)
 {
@@ -3208,6 +3223,8 @@ static void files(void)
             sis_file_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_gameboy(path)) {
             gameboy_open(path, l.name[i]);
+        } else if (S_ISREG(st.st_mode) && is_java(path)) {
+            java_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_vcf(path)) {
             if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
                 contacts_import(path);

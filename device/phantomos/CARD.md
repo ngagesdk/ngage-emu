@@ -153,6 +153,12 @@ have for the Super Game Boy. `*` changes the border if a game has shown several.
 of games `*` makes the chosen one a favourite, or takes that back; favourites have a star and
 are on GNUBoy's first page, too. The games' saves are in `nglinux\gnuboy`.
 
+**Games in Java** (J2ME, `.jar`) start from Files: copy them to any folder of the card and
+open them there. The rocker and OK, the number keys and the softkeys are the phone's; C
+opens a menu with the volume and the end of the game. Their saves are in `nglinux\java`. Not every game
+runs: those with 3D graphics (M3G), for playing online, or larger than this screen do not, and
+MP3 sound is not heard. So far this has been tried in the emulator only.
+
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
 the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
 what is on the card, so take care.

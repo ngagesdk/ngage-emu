@@ -34,6 +34,8 @@ MUSL = ("musl-1.2.5.tar.gz", "https://musl.libc.org/releases/",
         "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4")
 GNUBOY_COMMIT = "4c2f6c441eb3b364e3c8e211ec39241718d5e189"
 GNUBOY = ("gnuboy-%s.tar.gz" % GNUBOY_COMMIT[:7], "https://github.com/rofl0r/gnuboy/archive/", "a247796bea528aae86f1a2c7b0c833e4ce2baca32b5d89ff876e15b3fbe0dd64", GNUBOY_COMMIT + ".tar.gz")
+NANOJAVA_COMMIT = "12e4f9bcd8dd898ae84a9d9bc16680d40b0a2784"
+NANOJAVA = ("nanojava-%s.tar.gz" % NANOJAVA_COMMIT[:7], "https://github.com/mostazaniikkkk/Nano-Java/archive/", "af319148ef21b0dbb419049cdc58296b0d0c42bb65c9d68a674e2f4f2af42094", NANOJAVA_COMMIT + ".tar.gz")
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
 TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y\nCONFIG_NGAGE_ADSP=y"
 TOOLS = {  # command: Debian package
@@ -98,7 +100,7 @@ def source(work, version):
 
 def build_busybox(a, result):
     """A folder with the programs that are on the card: BusyBox for the terminal with what its
-    shell reads, and GNUBoy"""
+    shell reads, GNUBoy, and Nano-Java if there is a Java Development Kit 8"""
     work = os.path.expanduser(a.work)
     out = out_folder(a)
     headers = os.path.join(out, "k", "usr", "include")
@@ -128,6 +130,30 @@ def build_busybox(a, result):
                        env=dict(os.environ, PHANTOMOS_GNUBOY=os.path.join(HERE, "gnuboy")))
     if r.returncode:
         sys.exit("GNUBoy does not build; see above.")
+
+    jdk = java_8(work)
+    if not jdk:
+        say("Without Nano-Java, for games in Java: that needs a Java Development Kit 8, in JAVA_HOME_8_X64\n"
+            "or unpacked in %s." % os.path.join(work, "jdk8"))
+        return
+    name, site, want, there = NANOJAVA
+    tree = unpacked(work, name, site, want, os.path.join(work, name.split(".tar")[0]), there=there)
+    with open(os.path.join(HERE, "nanojava", "build.sh"), newline="") as f:
+        script = f.read().replace("\r", "")
+    say("Building Nano-Java ...")
+    r = subprocess.run(["bash", "-c", script, "build.sh", tree, os.path.join(work, "out-busybox", "cc"), out,
+                        os.path.join(work, "out-nanojava"), os.path.abspath(os.path.join(result, "nanojava")), jdk],
+                       env=dict(os.environ, PHANTOMOS_NANOJAVA=os.path.join(HERE, "nanojava")))
+    if r.returncode:
+        sys.exit("Nano-Java does not build; see above.")
+
+
+def java_8(work):
+    """Where there is one: later ones do not write classes as old as those of a phone"""
+    for d in [os.environ.get("JAVA_HOME_8_X64"), os.environ.get("JAVA_HOME_8_ARM64")] + glob.glob(os.path.join(work, "jdk8*")) + glob.glob("/usr/lib/jvm/*-8-*"):
+        if d and os.path.exists(os.path.join(d, "bin", "javac")):
+            return d
+    return None
 
 
 def out_folder(a):
@@ -270,7 +296,7 @@ def main():
     p.add_argument("--qd", action="store_true", help="for an N-Gage QD; a card can have both systems (not tried on a phone yet)")
     p.add_argument("--autostart", action="store_true", help="the phone starts Linux by itself with this card")
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
-    p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox and GNUBoy, to this folder")
+    p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox, GNUBoy and Nano-Java, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
     p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/phantomos/out/card if none is given")
     p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
@@ -324,6 +350,8 @@ def main():
     put(exe, os.path.join(a.card, "ngboot", "ngboot.exe"))
     put(os.path.join(tools, "busybox"), os.path.join(a.card, "nglinux", "bin", "busybox"))
     put(os.path.join(tools, "gnuboy"), os.path.join(a.card, "nglinux", "bin", "gnuboy"))
+    if os.path.exists(os.path.join(tools, "nanojava")):
+        put(os.path.join(tools, "nanojava"), os.path.join(a.card, "nglinux", "bin", "nanojava"))
     if not os.path.exists(os.path.join(a.card, "nglinux", "bin", "profile")):  # it can be the user's own
         put(os.path.join(tools, "profile"), os.path.join(a.card, "nglinux", "bin", "profile"))
     if a.autostart:
