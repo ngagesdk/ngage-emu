@@ -524,11 +524,9 @@ static int ui_key(int ms)
     void (*page)(void);
     Program *p;
 
-    if (!set.lock || locked || program || calling || busy || !key_time) {
-        if (busy || !key_time) {
-            key_time = ng_ms() | 1;
-        }
-    } else {
+    if (program || calling || busy || !key_time) {
+        key_time = ng_ms() | 1; /* the keys go elsewhere: what comes after counts from its end */
+    } else if (set.lock && !locked) {
         left = set.lock * 60000 - (int)(ng_ms() - key_time);
     }
     if (left > 0) {
