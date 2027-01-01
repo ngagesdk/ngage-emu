@@ -7214,55 +7214,188 @@ static void terminal(void)
 #define CARD_APPS STORE "apps"
 #define OWN_APPS  9 /* that are part of this program */
 
+static const Tile own_apps[OWN_APPS] = {
+    { "Calc", calculator, ng_icon_calculator },
+    { "Notes", notes_key, ng_icon_notebook_pen },
+    { "Pictures", pictures, ng_icon_image },
+    { "Terminal", terminal, ng_icon_square_terminal },
+    { "Saves", saves, ng_icon_save },
+    { "GNUBoy", gameboy, ng_icon_gamepad_2 },
+    { "Gamepad", controller, ng_icon_gamepad },
+    { "Link", phantom_link, ng_icon_ghost },
+    { "Repair", repair, ng_icon_mop_sparkles },
+};
+
+#define APPS_FILE STORE "apps.txt"
+
+static List app_list;  /* the programs: the system's, then the card's */
+static List app_place; /* as the owner of the phone has put them; empty: by name */
+static unsigned short app_order[OWN_APPS + ITEMS];
+
+static const char *app_name(int i) { return i < OWN_APPS ? own_apps[i].name : app_list.name[i - OWN_APPS]; }
+
+/* One that came after they were moved has no place yet, so it is behind them. */
+static int app_rank(int i)
+{
+    int k;
+
+    for (k = 0; k < app_place.n && strcmp(app_place.name[k], app_name(i)); k++) {
+    }
+    return k;
+}
+
+static void apps_sort(int n)
+{
+    int i, k;
+
+    for (i = 0; i < n; i++) {
+        int rank = app_rank(i);
+
+        for (k = i; k; k--) {
+            int other = app_rank(app_order[k - 1]);
+
+            if (other < rank || (other == rank && !later(app_name(app_order[k - 1]), app_name(i)))) {
+                break;
+            }
+            app_order[k] = app_order[k - 1];
+        }
+        app_order[k] = (unsigned short)i;
+    }
+}
+
+static void apps_load(void)
+{
+    static int done;
+    static Store s;
+    char name[NAME];
+
+    if (done || !store_mounted) {
+        return;
+    }
+    done = 1;
+    if (!store_read(&s, APPS_FILE)) {
+        while (store_line(&s, name, sizeof name)) {
+            if (name[0]) {
+                list_add(&app_place, name);
+            }
+        }
+    }
+}
+
+static int apps_save(void)
+{
+    static Store s;
+    int i;
+
+    if (store_begin(&s)) {
+        return -1;
+    }
+    for (i = 0; i < app_place.n; i++) {
+        store_text(&s, app_place.name[i]);
+        store_text(&s, "\r\n");
+    }
+    return store_end(&s, APPS_FILE, NULL);
+}
+
+/* Only what is used: the rest of a list takes no memory */
+static void places_copy(List *to, const List *from)
+{
+    to->n = from->n;
+    memcpy(to->name, from->name, (size_t)from->n * NAME);
+}
+
+/* The tile at one place goes to another, and those between move up. */
+static void app_move(int from, int to)
+{
+    char name[NAME];
+    int step = from < to ? 1 : -1;
+
+    memcpy(name, app_place.name[from], NAME);
+    for (; from != to; from += step) {
+        memcpy(app_place.name[from], app_place.name[from + step], NAME);
+    }
+    memcpy(app_place.name[to], name, NAME);
+}
+
 /* The calculator, the system's programs and the card's */
 static void apps(void)
 {
-    static const Tile own_apps[OWN_APPS] = {
-        { "Calc", calculator, ng_icon_calculator },
-        { "Notes", notes_key, ng_icon_notebook_pen },
-        { "Pictures", pictures, ng_icon_image },
-        { "Terminal", terminal, ng_icon_square_terminal },
-        { "Saves", saves, ng_icon_save },
-        { "GNUBoy", gameboy, ng_icon_gamepad_2 },
-        { "Gamepad", controller, ng_icon_gamepad },
-        { "Link", phantom_link, ng_icon_ghost },
-        { "Repair", repair, ng_icon_mop_sparkles },
-    };
-    static List l;
+    static List l, before;
     static int at;
+    static char chosen[NAME]; /* it stays chosen when the card's come */
+    int moving = 0;
 
     for (;;) {
-        char page[24] = "";
-        int n, i, key, own;
+        char title[NAME + 16];
+        int n, i, key, own, was;
 
         card_look();
-        list_dir("/apps", &l);
-        own = l.n;
-        list_more(CARD_APPS, &l);
-        n = OWN_APPS + l.n;
-        at = tile_move(0, at, n);
-        if (n > PAGE) {
-            snprintf(page, sizeof page, "Page %d of %d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
+        apps_load();
+        list_dir("/apps", &app_list);
+        own = app_list.n;
+        list_more(CARD_APPS, &app_list);
+        n = OWN_APPS + app_list.n;
+        apps_sort(n);
+        for (i = 0; i < n; i++) {
+            at = strcmp(app_name(app_order[i]), chosen) ? at : i;
         }
-        frame("Apps", page, "Back");
+        at = tile_move(0, at, n);
+        strlcpy(title, moving ? "Move" : "Apps", sizeof title);
+        if (n > PAGE) {
+            snprintf(title + 4, sizeof title - 4, " %d/%d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
+        }
+        frame(title, moving ? "Done" : "Options", moving ? "Cancel" : "Back");
         for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
-            tile(i, at, i < OWN_APPS ? own_apps[i].name : l.name[i - OWN_APPS], i < OWN_APPS ? own_apps[i].icon : NULL);
+            tile(i, at, app_name(app_order[i]), app_order[i] < OWN_APPS ? own_apps[app_order[i]].icon : NULL);
         }
         ng_show();
         key = ui_key(card_tries ? 1000 : -1);
+        was = at;
+        at = tile_move(key, at, n);
+        if (moving) {
+            if (key == NG_LSOFT || is_ok(key)) {
+                moving = 0;
+                kept(apps_save());
+            } else if (is_back(key)) {
+                moving = 0;
+                places_copy(&app_place, &before);
+            } else if (at != was) {
+                app_move(was, at);
+            }
+            continue;
+        }
+        strlcpy(chosen, app_name(app_order[at]), sizeof chosen);
         if (is_back(key)) {
             return;
         }
-        at = tile_move(key, at, n);
+        i = app_order[at];
         if (key == NG_PENCIL) {
             notes_key();
-        } else if (is_ok(key) && at < OWN_APPS) {
-            own_apps[at].open();
+        } else if (key == NG_LSOFT) {
+            l.n = key = 0;
+            list_add(&l, "Move");
+            if (app_place.n) {
+                list_add(&l, "Sort by name");
+            }
+            key = list_run(app_name(i), &l, &key, "Choose", 0);
+            if (!key) {
+                places_copy(&before, &app_place);
+                app_place.n = 0;
+                for (i = 0; i < n; i++) {
+                    list_add(&app_place, app_name(app_order[i]));
+                }
+                moving = app_place.n == n;
+            } else if (key == 1) {
+                app_place.n = 0;
+                kept(apps_save());
+            }
+        } else if (is_ok(key) && i < OWN_APPS) {
+            own_apps[i].open();
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
 
-            snprintf(path, sizeof path, "%s/%s", at - OWN_APPS < own ? "/apps" : CARD_APPS, l.name[at - OWN_APPS]);
-            run_with(l.name[at - OWN_APPS], path, NULL);
+            snprintf(path, sizeof path, "%s/%s", i - OWN_APPS < own ? "/apps" : CARD_APPS, app_name(i));
+            run_with(app_name(i), path, NULL);
         }
     }
 }
