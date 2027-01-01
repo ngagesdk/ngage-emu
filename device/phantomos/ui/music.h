@@ -361,7 +361,8 @@ static int dsp_open(const char *path)
     return 0;
 }
 
-/* From song.from; -1 without the DSP, 1 if only this one cannot be played */
+/* From song.from; -1 without the DSP, -2 if it cannot read the card, 1 if only this one cannot
+ * be played */
 static int song_plays(void)
 {
     const unsigned char *f = dsp.answer;
@@ -378,8 +379,10 @@ static int song_plays(void)
     }
     song.lent = 1;
     if (DSP_ASK(0x4D, 0, 0x0B, 0, 0) || DSP_ASK(0x1F, 0, 4, 0, 0) || f[8] || f[9]) {
+        int silent = dsp.want;
+
         song_leaves(0);
-        return -1;
+        return silent ? -1 : -2;
     }
     if (dsp_open(music->names + music->at[music->track])) {
         return 1;
@@ -613,6 +616,19 @@ static void music_run(int wishes)
 
 /* --- for the menu --- */
 
+/* The DSP's own program reads no card of more than 1 GB. */
+static int music_card_big(void)
+{
+    char b[16];
+    int fd = open("/sys/block/mmcblk0/size", O_RDONLY), n = fd < 0 ? 0 : (int)read(fd, b, sizeof b - 1);
+
+    if (fd >= 0) {
+        close(fd);
+    }
+    b[n > 0 ? n : 0] = 0;
+    return atoi(b) > 2097152; /* sectors */
+}
+
 static int music_there(void) { return !access(MUSIC_DEVICE, F_OK); }
 
 /* Songs or the radio */
@@ -752,7 +768,8 @@ static void music_look(char *path, int size, int deep, unsigned int *used)
     }
 }
 
-static void music_find(void)
+/* How much of names they take */
+static unsigned int music_find(void)
 {
     static char path[256];
     unsigned int used = 0;
@@ -760,6 +777,27 @@ static void music_find(void)
     music->n = 0;
     strlcpy(path, "/card", sizeof path);
     music_look(path, sizeof path, 0, &used);
+    return used;
+}
+
+/* The number of one that was chosen elsewhere, also in a folder that is left out above; -1:
+ * its name is too long */
+static int music_number(const char *path)
+{
+    unsigned int used = music_find(), length = (unsigned int)strlen(path) - 5 + 1;
+    int i;
+
+    for (i = 0; i < music->n; i++) {
+        if (!strcmp(music->names + music->at[i], path + 5)) {
+            return i;
+        }
+    }
+    if (length > MUSIC_PATH || used + length > sizeof music->names || music->n == MUSIC_MOST) {
+        return -1;
+    }
+    strlcpy(music->names + used, path + 5, length);
+    music->at[i] = used;
+    return music->n++;
 }
 
 /* The file's name without folder and ending, in the letters of the fonts */

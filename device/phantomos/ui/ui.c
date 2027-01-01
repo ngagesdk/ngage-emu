@@ -528,10 +528,14 @@ static struct
 
 static unsigned short *shown; /* what was on the screen as the power key was pressed, or NULL */
 
-/* The same, and two keys work anywhere: the menu key held opens the tasks, as in
- * Nokia's software, and the power key its menu. A program stands still for that
+static int listening; /* the music or the radio is on the screen, which see to their keys themselves */
+
+/* The same, and some keys work anywhere. The music and the radio key open theirs, but
+ * not over a program. The menu key held opens the tasks, as in Nokia's software, and
+ * the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
 static void lock(void);
+static void listen_to(int key);
 static void battery_look(void);
 static int log_keep(int now);
 
@@ -558,6 +562,16 @@ static int ui_key(int ms)
         key_time = ng_ms() | 1;
     } else if (!key && (ms < 0 || left < ms)) {
         key = UI_REDRAW; /* it is time to lock */
+    }
+    if ((key == KEY_MP3 || key == KEY_RADIO) && !listening) {
+        if (!busy && !calling && !program && !no_tasks) {
+            typeof(way) was = way;
+
+            memset(&way, 0, sizeof way);
+            listen_to(key);
+            way = was;
+        }
+        return UI_REDRAW;
     }
     page = key == NG_TASKS ? tasks : power;
     p = in_front();
@@ -3055,6 +3069,26 @@ static void gameboy(void)
     free(all);
 }
 
+/* --- songs: Files opens them, in the music player --- */
+
+static void song_open(const char *path, const char *name)
+{
+    int i;
+
+    if (!music_there()) {
+        message(name, "This phone has no part that plays music."); /* a QD */
+    } else if (strncmp(path, "/card/", 6)) {
+        message(name, "Only songs on the memory card can be played.");
+    } else if (music_begin()) {
+        message(name, "Not enough memory.");
+    } else if ((i = music_number(path)) < 0) {
+        message(name, "The names of this song and its folders are too long.");
+    } else {
+        music_wish('p', i);
+        listen_to(-1);
+    }
+}
+
 /* --- games in Java: Files opens them --- */
 
 #define NANOJAVA STORE "bin/nanojava"
@@ -3445,6 +3479,8 @@ static void files(void)
             gameboy_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_java(path)) {
             java_open(path, l.name[i]);
+        } else if (S_ISREG(st.st_mode) && music_is(path)) {
+            song_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_vcf(path)) {
             if (sure(l.name[i], "No, do not add", "Yes, add its contacts")) {
                 contacts_import(path);
@@ -5838,7 +5874,7 @@ static void date_time(void)
 static void settings(void)
 {
     static List l;
-    int at = 0, i, sound = !access("/dev/sound", F_OK); /* ENOS's */
+    int at = 0, i, sound = !access("/dev/sound", F_OK), phone = ph.fd >= 0; /* a QD has no telephone */
     unsigned int change;
     int zone;
     char b[NAME], was[sizeof set];
@@ -5872,18 +5908,25 @@ static void settings(void)
         list_add(&l, b);
         writing_name(b, sizeof b, 1);
         list_add(&l, b);
-        if (sound) {
+        if (phone) {
             snprintf(b, sizeof b, "Ringtone: %s", set.tune[0] ? set.tune : ring_tunes[0].name);
             list_add(&l, b);
             volume_name(b, sizeof b, "Ringtone volume", set.volume);
             list_add(&l, b);
+        }
+        if (sound) {
             volume_name(b, sizeof b, "Message volume", set.message);
             list_add(&l, b);
+        }
+        if (phone) {
             list_add(&l, set.deep ? "Deep sleep: on" : "Deep sleep: off"); /* it needs ENOS */
         }
         i = list_run("Settings", &l, &at, "Change", 0);
         if (i < 0) {
             return;
+        }
+        if (!phone && i >= 10) { /* without the two for calls */
+            i += 2;
         }
         if (i == 0) {
             date_time();
@@ -7966,9 +8009,9 @@ static int radio(void)
         ng_show();
         key = ui_key(seeks || starts ? 300 : -1);
         khz = music->khz;
-        if (is_back(key)) {
+        if (is_back(key) || key == KEY_MP3) {
             radio_leaves(khz);
-            return 0;
+            return key == KEY_MP3;
         }
         if (key == NG_LSOFT) {
             l.n = l.is = i = 0;
@@ -8028,20 +8071,20 @@ static int radio(void)
 }
 
 /* Goes on when this page is left, until a program starts. */
-static void music_player(void)
+static void music_page(int key)
 {
     static List l;
     char t[64];
-    int key, i, w = NG_W - 24, y = TOP + 104;
+    int i, w = NG_W - 24, y = TOP + 104;
 
     if (music_begin()) {
         message("Music", "Not enough memory.");
         return;
     }
-    if (radio_plays() && !radio()) {
+    if ((key == KEY_RADIO || (!key && radio_plays())) && !radio()) {
         return;
     }
-    if (!music_plays() && music->state != MUSIC_PAUSED) {
+    if (key >= 0 && !music_plays() && music->state != MUSIC_PAUSED) {
         int was = music->n;
 
         frame("Music", "", "");
@@ -8064,7 +8107,8 @@ static void music_player(void)
             ng_text_mid(&ng_small, 4, TOP + 50, NG_W - 8, NG_TEXT, t);
             snprintf(t, sizeof t, "%d of %d", music->track + 1, music->n);
             ng_text_mid(&ng_small, 0, TOP + 66, NG_W, NG_DIM, t);
-            ng_text_mid(&ng_small, 0, TOP + 84, NG_W, NG_ACCENT, music->wrong > 0 && !on ? "This song cannot be played" : music->wrong && !on        ? "The music DSP does not answer"
+            ng_text_mid(&ng_small, 0, TOP + 84, NG_W, NG_ACCENT, music->wrong > 0 && !on ? "This song cannot be played" : music->wrong && !on        ? music->wrong == -1 ? "The music DSP does not answer" : music_card_big() ? "No music from cards over 1 GB"
+                                                                                                                                                                                                                               : "The DSP cannot read the card"
                                                                                                                       : music->state == MUSIC_PAUSED ? "Pause"
                                                                                                                       : music->state == MUSIC_WAITS  ? "Waits for the card"
                                                                                                                                                      : "");
@@ -8084,7 +8128,7 @@ static void music_player(void)
         ng_show();
         key = ui_key(music->state == MUSIC_STARTS ? 200 : music->state == MUSIC_PLAYS || music->state == MUSIC_WAITS ? 1000
                                                                                                                      : -1);
-        if (is_back(key)) {
+        if (is_back(key) || (key == KEY_RADIO && !radio())) {
             return;
         }
         if (key == NG_LSOFT) {
@@ -8136,6 +8180,19 @@ static void music_player(void)
         }
     }
 }
+
+/* With the key that was pressed for it, 0 from the menu: then it is what plays, or -1 as a
+ * song has just been chosen */
+static void listen_to(int key)
+{
+    if (music_there()) {
+        listening = 1;
+        music_page(key);
+        listening = 0;
+    }
+}
+
+static void music_player(void) { listen_to(0); }
 
 #define CARD_APPS STORE "apps"
 #define OWN_APPS  10 /* that are part of this program */

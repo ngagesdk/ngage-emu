@@ -29,7 +29,7 @@ static unsigned int pad_bit(int code)
     {
         unsigned short code;
         unsigned char key;
-    } keys[] = { { KEY_UP, NG_KEY_UP }, { KEY_DOWN, NG_KEY_DOWN }, { KEY_LEFT, NG_KEY_LEFT }, { KEY_RIGHT, NG_KEY_RIGHT }, { NG_OK, NG_KEY_SELECT }, { NG_LSOFT, NG_KEY_LSOFT }, { NG_RSOFT, NG_KEY_RSOFT }, { KEY_SEND, NG_KEY_SEND }, { KEY_END, NG_KEY_END }, { KEY_MENU, NG_KEY_MENU }, { NG_CLEAR, NG_KEY_CLEAR }, { NG_PENCIL, NG_KEY_EDIT }, { KEY_POWER, NG_KEY_POWER }, { KEY_0, NG_KEY_0 }, { KEY_NUMERIC_STAR, NG_KEY_STAR }, { KEY_NUMERIC_POUND, NG_KEY_HASH } };
+    } keys[] = { { KEY_UP, NG_KEY_UP }, { KEY_DOWN, NG_KEY_DOWN }, { KEY_LEFT, NG_KEY_LEFT }, { KEY_RIGHT, NG_KEY_RIGHT }, { NG_OK, NG_KEY_SELECT }, { NG_LSOFT, NG_KEY_LSOFT }, { NG_RSOFT, NG_KEY_RSOFT }, { KEY_SEND, NG_KEY_SEND }, { KEY_END, NG_KEY_END }, { KEY_MENU, NG_KEY_MENU }, { NG_CLEAR, NG_KEY_CLEAR }, { NG_PENCIL, NG_KEY_EDIT }, { KEY_POWER, NG_KEY_POWER }, { KEY_0, NG_KEY_0 }, { KEY_NUMERIC_STAR, NG_KEY_STAR }, { KEY_NUMERIC_POUND, NG_KEY_HASH }, { KEY_RADIO, NG_KEY_RADIO }, { KEY_MP3, NG_KEY_MUSIC } };
     unsigned int i;
 
     if (code >= KEY_1 && code <= KEY_9) {
