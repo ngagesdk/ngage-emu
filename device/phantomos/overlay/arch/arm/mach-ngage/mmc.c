@@ -17,6 +17,8 @@
 #include <linux/scatterlist.h>
 #include <linux/workqueue.h>
 
+/* mmc_claim_host(): only the MMC core's own drivers have it otherwise */
+#include "../../../drivers/mmc/core/core.h"
 #include "notes.h"
 
 #define CONTROL       0x04
@@ -72,7 +74,15 @@ struct card {
 	phys_addr_t port;
 	u8 *buffer;
 	dma_addr_t buffer_dma;
+	void __iomem *pins;
+	struct delayed_work late; /* the audio DSP keeps the card too long */
+	struct mutex turn;
+	spinlock_t lock;
+	bool lent;
+	u32 ocr, rca; /* as the card was started with */
 };
+
+static struct card *the_card;
 
 /* Each write to the controller after a pause, as the phone's driver has it */
 static void card_put(struct card *c, u32 reg, u32 v)
@@ -250,17 +260,33 @@ static void card_work(struct work_struct *work)
 	mmc_request_done(c->mmc, mrq);
 }
 
+#define LATEST (4 * HZ)
+
 static void card_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
 	struct card *c = mmc_priv(mmc);
+	unsigned long flags;
+	bool lent;
 
 	if (mrq->data && mrq->data->blksz != BLOCK) {
 		mrq->cmd->error = -EINVAL;
 		mmc_request_done(mmc, mrq);
 		return;
 	}
+	if (mrq->cmd->opcode == MMC_SEND_OP_COND && mrq->cmd->arg)
+		c->ocr = mrq->cmd->arg;
+	else if (mrq->cmd->opcode == MMC_SET_RELATIVE_ADDR)
+		c->rca = mrq->cmd->arg;
+	spin_lock_irqsave(&c->lock, flags);
 	c->mrq = mrq;
-	schedule_work(&c->work);
+	lent = c->lent;
+	if (!lent)
+		schedule_work(&c->work);
+	spin_unlock_irqrestore(&c->lock, flags);
+	if (lent) {
+		schedule_delayed_work(&c->late, LATEST);
+		ngage_adsp_wants_card(true);
+	}
 }
 
 static void card_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
@@ -280,11 +306,112 @@ static const struct mmc_host_ops card_ops = {
 	.set_ios = card_set_ios,
 };
 
-/* The card's supply on the NEM-4, GENIO 12. The QD's pin is not known. */
+/* The card's supply on the NEM-4, GENIO 12, and 15 for the audio DSP's side. The
+ * QD's pins are not known. */
 #define PINS        0x0c150200
 #define PINS_SET    0x02 /* write ones */
+#define PINS_CLEAR  0x04 /* the same */
 #define PINS_OUTPUT 0x0e
 #define CARD_SUPPLY BIT(12)
+#define DSP_SUPPLY  BIT(15)
+
+static int card_tell(struct card *c, u32 opcode, u32 arg, unsigned int flags, u32 *answer)
+{
+	struct mmc_command cmd = { .opcode = opcode, .arg = arg, .flags = flags };
+	int r = card_command(c, &cmd);
+
+	if (answer)
+		*answer = cmd.resp[0];
+	return r;
+}
+
+/* After the audio DSP the card starts anew, to where the kernel knows it: with the
+ * same number and selected. Nothing else was ever set [no fast modes, one line]. */
+static int card_again(struct card *c)
+{
+	struct mmc_ios slow = { .clock = c->mmc->f_min }, fast = { .clock = c->mmc->f_max };
+	u32 ready = 0;
+	int i, r;
+
+	card_set_ios(c->mmc, &slow);
+	for (i = 0; i < 100; i++) {
+		if (!(i % 10))
+			card_tell(c, MMC_GO_IDLE_STATE, 0, MMC_RSP_NONE, NULL);
+		r = card_tell(c, MMC_SEND_OP_COND, c->ocr, MMC_RSP_R3, &ready);
+		if (!r && ready & MMC_CARD_BUSY)
+			break;
+		usleep_range(10000, 12000);
+	}
+	if (i == 100)
+		return -ETIMEDOUT;
+	r = card_tell(c, MMC_ALL_SEND_CID, 0, MMC_RSP_R2, NULL);
+	if (!r)
+		r = card_tell(c, MMC_SET_RELATIVE_ADDR, c->rca, MMC_RSP_R1, NULL);
+	if (!r)
+		r = card_tell(c, MMC_SELECT_CARD, c->rca, MMC_RSP_R1, NULL);
+	card_set_ios(c->mmc, &fast);
+	if (!r)
+		r = card_tell(c, MMC_SET_BLOCKLEN, BLOCK, MMC_RSP_R1, NULL);
+	return r;
+}
+
+/* Lends the card to the audio DSP, or takes it back; as Symbian does it */
+int ngage_card_lend(bool lend)
+{
+	struct card *c = the_card;
+	int i, r = 0;
+
+	if (!c || !c->pins)
+		return -ENODEV;
+	mutex_lock(&c->turn);
+	if (lend == c->lent)
+		goto out;
+	if (lend) {
+		if (!c->mmc->card) {
+			r = -ENOMEDIUM;
+			goto out;
+		}
+		mmc_claim_host(c->mmc); /* until what it does now is done */
+		spin_lock_irq(&c->lock);
+		c->lent = true;
+		spin_unlock_irq(&c->lock);
+		mmc_release_host(c->mmc);
+		writew(DSP_SUPPLY, c->pins + PINS_SET);
+		writew(CARD_SUPPLY, c->pins + PINS_CLEAR);
+		ngage_uem_adsp(true, true);
+		goto out;
+	}
+	for (i = 0; i < 3; i++) {
+		writew(CARD_SUPPLY | DSP_SUPPLY, c->pins + PINS_CLEAR);
+		ngage_uem_adsp(true, false);
+		usleep_range(10000, 12000);
+		writew(CARD_SUPPLY, c->pins + PINS_SET);
+		usleep_range(10000, 12000);
+		r = card_again(c);
+		if (!r)
+			break;
+		dev_warn(c->dev, "the card does not start again: %d\n", r);
+	}
+	ngage_adsp_wants_card(false);
+	spin_lock_irq(&c->lock);
+	c->lent = false;
+	if (c->mrq)
+		schedule_work(&c->work);
+	spin_unlock_irq(&c->lock);
+out:
+	mutex_unlock(&c->turn);
+	return r;
+}
+
+static void card_late(struct work_struct *work)
+{
+	struct card *c = container_of(to_delayed_work(work), struct card, late);
+
+	if (READ_ONCE(c->lent) && READ_ONCE(c->mrq)) {
+		dev_warn(c->dev, "the audio DSP had the card too long\n");
+		ngage_card_lend(false);
+	}
+}
 
 static int card_probe(struct platform_device *pdev)
 {
@@ -316,6 +443,9 @@ static int card_probe(struct platform_device *pdev)
 	if (!c->buffer)
 		return -ENOMEM;
 	INIT_WORK(&c->work, card_work);
+	INIT_DELAYED_WORK(&c->late, card_late);
+	mutex_init(&c->turn);
+	spin_lock_init(&c->lock);
 
 	/* Symbian leaves it on, but a start without Symbian does not */
 	if (!ngage_qd()) {
@@ -324,7 +454,7 @@ static int card_probe(struct platform_device *pdev)
 			return -ENOMEM;
 		writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY, pins + PINS_OUTPUT);
 		writew(CARD_SUPPLY, pins + PINS_SET);
-		iounmap(pins);
+		c->pins = pins;
 		usleep_range(10000, 20000);
 	}
 
@@ -339,6 +469,7 @@ static int card_probe(struct platform_device *pdev)
 	mmc->max_req_size = BLOCKS * BLOCK;
 	mmc->max_seg_size = BLOCKS * BLOCK;
 	mmc->max_segs = BLOCKS;
+	the_card = c;
 	return mmc_add_host(mmc);
 }
 

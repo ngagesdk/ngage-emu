@@ -39,7 +39,8 @@ static struct
     char number[PH_DIGITS + 1];
     unsigned int since; /* ng_ms when it was answered */
     unsigned char tx;
-    unsigned char audio, owner; /* the request that opened a call's sound, and what came, see ph_volume */
+    unsigned char audio, owner;       /* the request that opened a call's sound, and what came, see ph_volume */
+    unsigned char music, music_owner; /* the same for music, see music.h */
 } ph = { .fd = -1, .status = -1, .signal = -1 };
 
 #define PH_CALL    0x01 /* resources */
@@ -290,6 +291,10 @@ static int ph_read(void)
         /* The channel, then six bytes of header, two objects, the message */
         if (n >= 13 && b[0] == 7) {
             sms_read(b[4], b + 9, n - 9);
+            changed = 1;
+        }
+        if (n >= 12 && b[0] == 24 && b[4] == PH_AUDIO && b[9] == ph.music && b[10] == 0x01) {
+            ph.music_owner = b[11];
             changed = 1;
         }
         if (n < 13 || b[0] != 2) {

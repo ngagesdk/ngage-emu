@@ -277,4 +277,14 @@ static __attribute__((unused)) int ng_open(void)
     return ng_fb < 0 || ng_keys < 0 ? -1 : 0;
 }
 
+/* Whether a comes after b, without regard to capitals */
+static __attribute__((unused)) int later(const char *a, const char *b)
+{
+    while (*a && (*a | 32) == (*b | 32)) {
+        a++;
+        b++;
+    }
+    return (*a | 32) > (*b | 32);
+}
+
 #endif

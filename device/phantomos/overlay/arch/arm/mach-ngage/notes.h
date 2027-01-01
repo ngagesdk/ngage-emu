@@ -38,6 +38,27 @@ bool ngage_power_irq(void); /* in keypad.c, true if it was the power key */
 u16 ngage_bus_read(u8 address);
 void ngage_bus_write(u8 address, u16 value);
 
+/* The DSP for music, adsp.c: uem.c starts it, mmc.c lends it the card. */
+#ifdef CONFIG_NGAGE_ADSP
+bool ngage_adsp_on(void);
+bool ngage_adsp_irq(void);
+void ngage_adsp_wants_card(bool yes);
+#else
+static inline bool ngage_adsp_on(void)
+{
+	return false;
+}
+static inline bool ngage_adsp_irq(void)
+{
+	return true;
+}
+static inline void ngage_adsp_wants_card(bool yes)
+{
+}
+#endif
+void ngage_uem_adsp(bool run, bool card);
+int ngage_card_lend(bool lend);
+
 /* The DSP has a stream, whose samples are in the SDRAM: enos-sound.c */
 #ifdef CONFIG_NGAGE_ENOS
 bool ngage_sound_open(void);

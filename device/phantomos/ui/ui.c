@@ -12,6 +12,7 @@
 #include "keyboard.h"
 #include "link.h"
 #include "model.h"
+#include "music.h"
 #include "ngversion.h"
 #include "notes.h"
 #include "pad.h"
@@ -285,6 +286,9 @@ static int phone_says(void)
 {
     if (!ph_read()) {
         return 0;
+    }
+    if (music) {
+        music->owner = ph.music_owner;
     }
     if (sms.came) {
         static int told;
@@ -1071,6 +1075,7 @@ static int run_with(const char *name, const char *path, const char *arg)
         return 0;
     }
 
+    music_end(); /* it has the sound and the card for itself */
     argv[0] = (char *)path;
     argv[1] = (char *)arg;
     argv[2] = NULL;
@@ -1172,6 +1177,7 @@ static void call_screen(void)
     char t[40];
 
     calling = 1;
+    music_wish('h', 1);
     while (ph.call != PH_NONE) {
         int in = ph.call == PH_INCOMING, on = ph.call == PH_ACTIVE, key;
         unsigned int s = (ng_ms() - ph.since) / 1000;
@@ -1241,6 +1247,7 @@ static void call_screen(void)
     ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Call ended");
     ng_show();
     ui_key(1500);
+    music_wish('h', 0);
     calling = 0;
 }
 
@@ -1653,6 +1660,7 @@ static void go_down(int how)
     if (before_off) {
         before_off();
     }
+    music_end();
     log_keep(1);
     store_writable(0);
     syscall(__NR_sync);
@@ -2338,16 +2346,6 @@ static void list_more(const char *path, List *l)
         }
     }
     closedir(d);
-}
-
-/* Whether a comes after b, without regard to capitals */
-static int later(const char *a, const char *b)
-{
-    while (*a && (*a | 32) == (*b | 32)) {
-        a++;
-        b++;
-    }
-    return (*a | 32) > (*b | 32);
 }
 
 /* As list_dir, folders first and each kind by name; order says which one in the folder an
@@ -4640,7 +4638,7 @@ static int log_keep(int now)
     char from[sizeof LOGS + 8], to[sizeof LOGS + 8], *b;
     int i, n, r = 0;
 
-    if (!set.logs || !store_mounted || (!now && (program || calling || busy || ng_ms() - last < LOG_EVERY))) {
+    if (!set.logs || !store_mounted || (!now && (program || calling || busy || music_plays() || ng_ms() - last < LOG_EVERY))) {
         return set.logs && !store_mounted ? -1 : 0;
     }
     last = ng_ms();
@@ -7211,8 +7209,130 @@ static void terminal(void)
     }
 }
 
+/* --- music --- */
+
+static void music_time(char *to, int size, int s) { snprintf(to, (size_t)size, "%d:%d%d", s / 60, s / 10 % 6, s % 10); }
+
+/* -1 or the song that was chosen */
+static int music_list(void)
+{
+    static List l;
+    char name[NAME];
+    int i, at = music->track;
+
+    l.n = 0;
+    l.is = music_plays() ? at + 1 : 0;
+    for (i = 0; i < music->n; i++) {
+        music_title(name, sizeof name, i);
+        list_add(&l, name);
+    }
+    return list_run("Songs", &l, &at, "Play", 0);
+}
+
+/* Goes on when this page is left, until a program starts. */
+static void music_player(void)
+{
+    static List l;
+    char t[64];
+    int key, i, w = NG_W - 24, y = TOP + 104;
+
+    if (music_begin()) {
+        message("Music", "Not enough memory.");
+        return;
+    }
+    if (!music_plays() && music->state != MUSIC_PAUSED) {
+        int was = music->n;
+
+        frame("Music", "", "");
+        ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "Looking for songs...");
+        ng_show();
+        music_find();
+        if (music->n != was) {
+            music->track = 0;
+        }
+    }
+    for (;;) {
+        int plays = music_plays(), on = plays || music->state == MUSIC_PAUSED, much = music->length;
+
+        frame("Music", "Options", "Back");
+        if (!music->n) {
+            text_box(TOP + 6, NG_TEXT, "There are no songs on the memory card. Put MP3 files on it, in any folder.");
+        } else {
+            ng_icon(NG_W / 2 - 12, TOP + 14, ng_icon_boom_box, plays ? NG_ACCENT : NG_SILVER);
+            music_title(t, sizeof t, music->track);
+            ng_text_mid(&ng_small, 4, TOP + 50, NG_W - 8, NG_TEXT, t);
+            snprintf(t, sizeof t, "%d of %d", music->track + 1, music->n);
+            ng_text_mid(&ng_small, 0, TOP + 66, NG_W, NG_DIM, t);
+            ng_text_mid(&ng_small, 0, TOP + 84, NG_W, NG_ACCENT, music->wrong > 0 && !on ? "This song cannot be played" : music->wrong && !on        ? "The music DSP does not answer"
+                                                                                                                      : music->state == MUSIC_PAUSED ? "Pause"
+                                                                                                                      : music->state == MUSIC_WAITS  ? "Waits for the card"
+                                                                                                                                                     : "");
+            ng_rect(12, y, w, 4, NG_SELECT);
+            if (on && much > 0) {
+                i = music->seconds < much ? music->seconds : much;
+                ng_rect(12, y, w * i / much, 4, NG_ACCENT);
+                music_time(t, sizeof t, much);
+                ng_text(&ng_small, NG_W - 12 - (int)strlen(t) * 6, y + 8, 60, NG_DIM, t);
+            }
+            if (on) {
+                music_time(t, sizeof t, music->seconds);
+                ng_text(&ng_small, 12, y + 8, 60, NG_DIM, t);
+            }
+            for (i = 0; i < MUSIC_LOUDEST; i++) {
+                ng_rect(NG_W / 2 - 30 + i * 6, y + 44 - i, 4, 3 + i, i < music->volume ? NG_ACCENT : NG_SELECT);
+            }
+        }
+        ng_show();
+        key = ui_key(music->state == MUSIC_STARTS ? 200 : music->state == MUSIC_PLAYS || music->state == MUSIC_WAITS ? 1000
+                                                                                                                     : -1);
+        if (is_back(key)) {
+            return;
+        }
+        if (key == NG_LSOFT) {
+            l.n = l.is = i = 0;
+            list_add(&l, "Songs");
+            list_add(&l, music->headset ? "Use the loudspeaker" : "Use a headset");
+            list_add(&l, "Stop");
+            key = music->n ? list_run("Music", &l, &i, "Choose", 0) : -1;
+            if (!key && (i = music_list()) >= 0) {
+                music_wish('p', i);
+                poll(NULL, 0, 100);
+            } else if (key == 1) {
+                music->headset = !music->headset;
+                music_wish('v', 0);
+            } else if (key == 2) {
+                music_wish('s', 0);
+                poll(NULL, 0, 100);
+            }
+        } else if (!music->n) {
+            continue;
+        } else if (is_ok(key)) {
+            if (on) {
+                music_wish(' ', 0);
+            } else {
+                music_wish('p', music->track);
+            }
+            poll(NULL, 0, 100);
+        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
+            i = key == KEY_RIGHT ? music->track + 1 : music->seconds > 3 ? music->track
+                                                                         : music->track - 1;
+            i = i < 0 ? music->n - 1 : i < music->n ? i
+                                                    : 0;
+            if (on) {
+                music_wish('p', i);
+                poll(NULL, 0, 100);
+            } else {
+                music->track = i;
+            }
+        } else if ((key == KEY_UP && music->volume < MUSIC_LOUDEST) || (key == KEY_DOWN && music->volume)) {
+            music->volume += key == KEY_UP ? 1 : -1;
+            music_wish('v', 0);
+        }
+    }
+}
+
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  9 /* that are part of this program */
+#define OWN_APPS  10 /* that are part of this program */
 
 static const Tile own_apps[OWN_APPS] = {
     { "Calc", calculator, ng_icon_calculator },
@@ -7224,7 +7344,9 @@ static const Tile own_apps[OWN_APPS] = {
     { "Gamepad", controller, ng_icon_gamepad },
     { "Link", phantom_link, ng_icon_ghost },
     { "Repair", repair, ng_icon_mop_sparkles },
+    { "Music", music_player, ng_icon_boom_box }, /* the last one: a QD has none */
 };
+static int own_apps_n;
 
 #define APPS_FILE STORE "apps.txt"
 
@@ -7232,7 +7354,7 @@ static List app_list;  /* the programs: the system's, then the card's */
 static List app_place; /* as the owner of the phone has put them; empty: by name */
 static unsigned short app_order[OWN_APPS + ITEMS];
 
-static const char *app_name(int i) { return i < OWN_APPS ? own_apps[i].name : app_list.name[i - OWN_APPS]; }
+static const char *app_name(int i) { return i < own_apps_n ? own_apps[i].name : app_list.name[i - own_apps_n]; }
 
 /* One that came after they were moved has no place yet, so it is behind them. */
 static int app_rank(int i)
@@ -7325,6 +7447,7 @@ static void apps(void)
     static char chosen[NAME]; /* it stays chosen when the card's come */
     int moving = 0;
 
+    own_apps_n = OWN_APPS - !music_there();
     for (;;) {
         char title[NAME + 16];
         int n, i, key, own, was;
@@ -7334,7 +7457,7 @@ static void apps(void)
         list_dir("/apps", &app_list);
         own = app_list.n;
         list_more(CARD_APPS, &app_list);
-        n = OWN_APPS + app_list.n;
+        n = own_apps_n + app_list.n;
         apps_sort(n);
         for (i = 0; i < n; i++) {
             at = strcmp(app_name(app_order[i]), chosen) ? at : i;
@@ -7346,7 +7469,7 @@ static void apps(void)
         }
         frame(title, moving ? "Done" : "Options", moving ? "Cancel" : "Back");
         for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
-            tile(i, at, app_name(app_order[i]), app_order[i] < OWN_APPS ? own_apps[app_order[i]].icon : NULL);
+            tile(i, at, app_name(app_order[i]), app_order[i] < own_apps_n ? own_apps[app_order[i]].icon : NULL);
         }
         ng_show();
         key = ui_key(card_tries ? 1000 : -1);
@@ -7389,12 +7512,12 @@ static void apps(void)
                 app_place.n = 0;
                 kept(apps_save());
             }
-        } else if (is_ok(key) && i < OWN_APPS) {
+        } else if (is_ok(key) && i < own_apps_n) {
             own_apps[i].open();
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
 
-            snprintf(path, sizeof path, "%s/%s", i - OWN_APPS < own ? "/apps" : CARD_APPS, app_name(i));
+            snprintf(path, sizeof path, "%s/%s", i - own_apps_n < own ? "/apps" : CARD_APPS, app_name(i));
             run_with(app_name(i), path, NULL);
         }
     }

@@ -463,6 +463,49 @@ Open:
 The emulator has a cell, a SIM card and ENOS' messages in its log, so all of
 this can be tried without a phone and without a network.
 
+### Music: the audio DSP
+
+The NEM-4 has a second DSP with its own flash and codec. It reads MP3 files from
+the memory card, decodes and plays them by itself; the phone only tells it what.
+`/dev/adsp` (mach-ngage/adsp.c) starts it, carries the bytes of its serial port and
+lends it the card; `ui/music.h` is the player. Everything here is as Symbian's Music
+player did it in the emulator, where the DSP runs Nokia's program [EMU].
+
+- **Start:** UEM 0x0B = 0xA1, GENIO 16 on, the high four bits of UEM 0x0F off, bit 5 of
+  UEM 0x10 on. The display's light has the other bits of these two. The codec's supply
+  is GENIO 25. Frames go over the FBUS port's second channel (HARDWARE.md): the DSP
+  says hello with resource 0xD0 message 4, which wants message 5.
+- **The card** has one bus, so only one can have it. For the DSP GENIO 15 goes on, 12
+  off and bit 2 of UEM 0x10 on. Afterwards all go off, 12 comes back and the card
+  starts anew; mmc.c then gives it the number it had, so that Linux' MMC code sees
+  nothing of it. A request of Linux' meanwhile waits, the player hears of it by
+  `EPOLLPRI`, pauses, gives the card back and tries again 1.5 s later. If it does not
+  do so within 4 s the driver takes the card.
+- **Messages** have resource 0x82; the answer's number is 0x60 higher. After two
+  objects, a transaction and the number:
+
+  | Message | Meaning [HYP, from what the player did] |
+  | --- | --- |
+  | 4D `000B 0000` | there is a card |
+  | 1F `0004 0000` | forget the files |
+  | 1F `0004 000F` length, path | open `\folder\song.mp3`, two bytes a character and a 0; the answer ends with the file's number |
+  | 1C `0001` and 10 zeros | clear the player |
+  | 10 `0001 0001` file, byte (4), `0000` | play from there |
+  | 10 `0001 0002` file and 6 zeros | pause; the answer ends with the byte |
+  | 1B `0001 0001` or `0002` file, `0000` | seconds played, or of all; 0 until it knows |
+  | E0 `0003 0002 0001`, E0 `0003 0001 0040`, 4B `0003 0002` | sound on; 4B `0003 0000` off |
+  | 18 `0003 0003` n `0014` | n is how much quieter; 0x37 is silence |
+  | 17 `0003 0003` n | the codec's volume, 0 mutes |
+  | E2 `0001 8014` file | from the DSP: the song is over |
+
+  Another song needs the pause first: without it the DSP stays silent.
+- **The loudspeaker** is ENOS's. On channel 24 (object 0x3E), after 0x00 0B has asked
+  its audio server for a number n, 24 n 01 and four wishes (0x14) for the way out, the
+  volume and two more open it, and 0x19 and 24 n 00 close it. Without them only a
+  headset plays [HYP: the emulator's sound does not tell the two apart].
+
+Not tried on a phone yet.
+
 ## The other way in: from flash, without Symbian
 
 This stays an option beside the memory card (Michael, 2026-12-27). It would
@@ -523,7 +566,8 @@ of time.
 2. **For an everyday phone:** ENOS (above), sound,
    battery and charger, deep sleep, without which the battery
    does not last.
-3. **A project each:** MP3 through the audio DSP, Bluetooth for headsets.
+3. **Done in the emulator:** MP3 through the audio DSP (below).
+4. **A project:** Bluetooth for headsets.
 
 Some N-Gage games run on it, too: see the next section.
 

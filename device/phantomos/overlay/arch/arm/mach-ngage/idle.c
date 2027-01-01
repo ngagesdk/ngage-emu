@@ -48,7 +48,7 @@ static bool transfers(void)
 {
 	int n;
 
-	if (ngage_sound_open())
+	if (ngage_sound_open() || ngage_adsp_on())
 		return true;
 	for (n = 0; n < DMA_CHANNELS; n++)
 		if (readl(clocks + DMA_GO(n)))

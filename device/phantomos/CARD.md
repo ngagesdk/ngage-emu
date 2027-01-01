@@ -133,6 +133,12 @@ Bluetooth. Pair the PC once (System, Options, Bluetooth, Pair), open Gamepad, an
 `--controller auto` on Windows or with the address from the Bluetooth page. Hold both
 softkeys for a second to leave it.
 
+**Music** (Apps, only on the first N-Gage) plays the MP3 files that are on the memory
+card, in any folder. The rocker's middle or 5 plays and pauses, left and right choose
+another song, up and down the volume. The left softkey has the list of songs, a headset
+instead of the loudspeaker, and Stop. The music goes on when you leave the app; it makes
+a short pause when something else needs the card, and ends when a program starts.
+
 **GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
 any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
 Start, and C opens the menu with volume, colours and the borders that some games

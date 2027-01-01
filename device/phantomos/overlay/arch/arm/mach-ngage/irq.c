@@ -146,7 +146,9 @@ static void __exception_irq_entry intc_handle(struct pt_regs *regs)
 					timer_stuck();
 				if (IS_ENABLED(CONFIG_NGAGE_ENOS) && b * 32 + n - 1 == GROUPS)
 					ngage_power_irq();
-				if (enos_irqs[b] & BIT(n - 1))
+				if (b * 32 + n - 1 == GROUPS + 1 && !ngage_adsp_irq())
+					; /* it was all there was */
+				else if (enos_irqs[b] & BIT(n - 1))
 					enos_irq(b * 32 + n - 1);
 				if (!(enos_irqs[b] & BIT(n - 1)) || b * 32 + n - 1 == GROUPS)
 					generic_handle_domain_irq(intc_domain, b * 32 + n - 1);

@@ -168,6 +168,44 @@ static unsigned int light_seconds = 15;
 static unsigned int brightness = LIGHT_MOST;
 static u8 light_level;  /* 0: off */
 
+/*
+ * Two of the light's registers are the audio DSP's, too: it runs with the high
+ * four bits of the level off and bit 5 of the other on, and bit 2 is set while it
+ * has the memory card. 0x0b's bit 5 goes with it [all as Symbian writes them].
+ */
+#define UEM_ADSP    0x2b
+#define ADSP_OFF    0x81
+#define ADSP_ON     0xa1
+#define ADSP_RUNS   0x20
+#define ADSP_HAS_IT 0x04
+
+static u8 adsp; /* of these bits; 0: it does not run */
+
+static void light_level_write(u8 level)
+{
+	uem_write8(UEM_LIGHT_LEVEL, adsp ? level & 0x0f : level);
+}
+
+static void light_write(u8 how)
+{
+	uem_write8(UEM_LIGHT, how | adsp);
+}
+
+void ngage_uem_adsp(bool run, bool card)
+{
+	unsigned long flags;
+
+	local_irq_save(flags);
+	adsp = run ? ADSP_RUNS | (card ? ADSP_HAS_IT : 0) : 0;
+	uem_write8(UEM_ADSP, run ? ADSP_ON : ADSP_OFF);
+	if (run)
+		light_level_write(light_level);
+	light_write(light_level ? LIGHT_ON : LIGHT_OFF);
+	if (!run)
+		light_level_write(light_level ? light_level : LIGHT_NONE);
+	local_irq_restore(flags);
+}
+
 /* How many seconds after the light the panel goes off, too; below 0: never. */
 static int screen_seconds = -1;
 
@@ -205,14 +243,14 @@ static void light_dim(struct timer_list *t)
 	unsigned long flags;
 
 	local_irq_save(flags); /* the power key's interrupt turns it on */
-	uem_write8(UEM_LIGHT_LEVEL, --light_level);
+	light_level_write(--light_level);
 	if (light_level > LIGHT_NONE) {
 		mod_timer(t, jiffies + DIM_EVERY);
 	} else {
 		if (ngage_qd())
 			uem_write8(UEM_LIGHT_LEVEL, 0);
 		else
-			uem_write8(UEM_LIGHT, LIGHT_OFF);
+			light_write(LIGHT_OFF);
 		light_level = 0;
 		if (screen_seconds >= 0)
 			mod_timer(&screen_timer, jiffies + min(screen_seconds, 3600) * HZ + 1);
@@ -240,10 +278,10 @@ void ngage_light(void)
 	ngage_panel(true);
 	if (light_level != (LIGHT_NONE | brightness)) {
 		light_level = LIGHT_NONE | brightness;
-		uem_write8(UEM_LIGHT_LEVEL, light_level);
+		light_level_write(light_level);
 		if (!ngage_qd()) {
 			uem_write8(UEM_LIGHT_MODE, LIGHT_MODE);
-			uem_write8(UEM_LIGHT, LIGHT_ON);
+			light_write(LIGHT_ON);
 		}
 	}
 	mod_timer(&light_timer, jiffies + light_seconds * HZ);

@@ -30,6 +30,13 @@ config NGAGE_ENOS
 	  memory, and the FBUS port. Does not make calls yet. For the NEM-4
 	  only: not on an N-Gage QD.
 
+config NGAGE_ADSP
+	bool "Audio DSP for music"
+	depends on NGAGE_ENOS && NGAGE_MMC
+	default y
+	help
+	  The NEM-4's second DSP plays MP3 files from the memory card.
+
 config NGAGE_BT
 	bool "Bluetooth module"
 	depends on BT=y
