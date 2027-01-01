@@ -2065,6 +2065,15 @@ euart1.pdd as "ADSPComm" (see the stand-in in asic.c) [IMG, ROM]:
   that setting another rate on the line or the rate changes later
   [open].
 
+- The port's set-up by euart1.pdd [ROM: 0x510E8674, 0x510E876C,
+  0x510E8A1C]: 0x0C150510 = 3, +512 = 0410h, +510 = 8, +516 = 0; then
+  +560 = 7, a reset of the queues, +560 = 0 and +53C = 2 (+53A = 2 when it
+  closes); for the rate +52C = 1Bh, +510 = 4, +518 = 7, +516 = 0. Bit 4 of
+  0x0C14F008 is set to receive and clear while the phone sends. Without
+  these a phone hears nothing from the DSP; with them its first frame comes
+  0.2 s after the start, then again every 150 ms, and after six of them
+  message 4, acknowledged or not. Each begins with 55h 55h there [DEV].
+
 Without an acknowledgement from the main processor the firmware resends
 its frame; adspserver.exe restarts the DSP through the UEM when message
 4 does not come [IMG, ROM].

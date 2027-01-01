@@ -25,6 +25,7 @@
 #include <linux/panic_notifier.h>
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
+#include <linux/uaccess.h>
 #include <linux/sched/task_stack.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
@@ -144,6 +145,27 @@ static void note_calls(const unsigned long *sp)
 	for (i = NOTE_CALLS; i < NOTE_SIZE && !kstack_end((void *)sp); sp++) {
 		if (is_kernel_text(*sp)) {
 			writel(*sp, notes + i);
+			i += 4;
+		}
+	}
+	for (; i < NOTE_SIZE; i += 4)
+		writel(0, notes + i);
+}
+
+/* The same for one of ENOS's stacks, whose end is not known: what looks like its code */
+#define ENOS_RAM(a)  ((a) >= 0x80000000 && (a) < 0x80100000)
+#define ENOS_CODE(a) ((a) >= 0x51400000 && (a) < 0x51700000)
+
+static void note_enos_calls(const unsigned long *sp)
+{
+	unsigned long a;
+	int i = NOTE_CALLS, n;
+
+	for (n = 0; n < 256 && i < NOTE_SIZE && ENOS_RAM((unsigned long)sp); n++, sp++) {
+		if (copy_from_kernel_nofault(&a, sp, sizeof(a)))
+			break;
+		if (ENOS_CODE(a)) {
+			writel(a, notes + i);
 			i += 4;
 		}
 	}
@@ -636,9 +658,12 @@ static int note_oops(struct notifier_block *nb, unsigned long event, void *data)
 	writel(address, notes + NOTE_FAULT + 4);
 	for (i = 0; i < 17; i++)
 		writel(regs->uregs[i], notes + NOTE_REGS + i * 4);
-	if (user_mode(regs) || !object_is_on_stack((void *)regs->ARM_sp))
+	if (user_mode(regs))
 		return NOTIFY_DONE;
-	note_calls((const unsigned long *)(regs->ARM_sp & ~3));
+	if (object_is_on_stack((void *)regs->ARM_sp))
+		note_calls((const unsigned long *)(regs->ARM_sp & ~3));
+	else if (ENOS_RAM(regs->ARM_sp))
+		note_enos_calls((const unsigned long *)(regs->ARM_sp & ~3));
 	return NOTIFY_DONE;
 }
 static struct notifier_block oops_nb = { .notifier_call = note_oops };
@@ -707,6 +732,9 @@ static void last_end(void)
 	          old[NOTE_FAULT / 4 + 1]);
 	pr_notice("last end: pc %x lr %x sp %x cpsr %x\n", old[NOTE_REGS / 4 + 15],
 	          old[NOTE_REGS / 4 + 14], old[NOTE_REGS / 4 + 13], old[NOTE_REGS / 4 + 16]);
+	for (i = NOTE_REGS / 4; i < NOTE_REGS / 4 + 12; i += 4)
+		pr_notice("last end: r%u %x %x %x %x\n", i - NOTE_REGS / 4, old[i], old[i + 1],
+		          old[i + 2], old[i + 3]);
 	for (i = NOTE_CALLS / 4; i < NOTE_CALLS / 4 + 12; i += 4)
 		pr_notice("last end: %x %x %x %x\n", old[i], old[i + 1], old[i + 2], old[i + 3]);
 }

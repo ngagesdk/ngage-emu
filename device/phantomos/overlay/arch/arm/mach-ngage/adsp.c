@@ -46,7 +46,23 @@
 #define RX_POSITION 0x562 /* written in bits 4-7, read in 0-3 */
 #define SET         0x56a
 #define CLEAR       0x56c
+#define CHANNEL_OFF 0x53a
+#define CHANNEL_ON  0x53c
+#define CHANNEL     BIT(1)
 #define ROOM        16
+
+/* Of both channels */
+#define CONTROL  0x510
+#define MODE     0x512
+#define STATUS   0x514
+#define SENT_ALL BIT(2)
+#define PARITY   0x516
+#define DIVIDER  0x518
+#define FRACTION 0x52c
+
+/* The function of the pins */
+#define PINS         0x0c14f008
+#define PINS_RECEIVE BIT(4) /* off while something is sent */
 
 /* GENIO 16 to 31 */
 #define PINS_SET   0x206
@@ -56,7 +72,7 @@
 #define SUPPLY     BIT(0) /* 16: the DSP's pins and its flash */
 #define CODEC      BIT(9) /* 25 */
 
-static void __iomem *ports;
+static void __iomem *ports, *pins;
 static DEFINE_MUTEX(one); /* who writes, or changes who has the card */
 static DECLARE_WAIT_QUEUE_HEAD(changed);
 static DEFINE_KFIFO(got, u8, 2048);
@@ -115,9 +131,43 @@ static void adsp_reset_port(u16 which)
 	writew(which, ports + CLEAR);
 }
 
+static void adsp_sends(bool yes)
+{
+	u16 v = readw(pins) & ~PINS_RECEIVE;
+
+	writew(yes ? v : v | PINS_RECEIVE, pins);
+}
+
+/*
+ * As Symbian's euart1.pdd: its set-up, its opening and 115200 bit/s. Nothing of this
+ * is there after a start without Symbian, and the port receives nothing then [DEV].
+ */
+static void adsp_port(void)
+{
+	writew(0x18, ports + SET);
+	writew(0x1e, ports + CLEAR);
+	writew(3, ports + CONTROL);
+	writew(0, ports + TX);
+	writew(0x410, ports + MODE);
+	writew(8, ports + CONTROL);
+	writew(0, ports + PARITY);
+	adsp_sends(false);
+	writew(7, ports + RATE);
+	writew(WAKE_PORT, ports + WAKE_OFF);
+	adsp_reset_port(0x10);
+	adsp_reset_port(0x08);
+	writew(0, ports + RATE);
+	writew(CHANNEL, ports + CHANNEL_ON);
+	writew(27, ports + FRACTION);
+	writew(4, ports + CONTROL);
+	writew(7, ports + DIVIDER);
+	writew(0, ports + PARITY);
+}
+
 static void adsp_off(void)
 {
 	writew(RECEIVED | SENT, ports + DISABLE);
+	writew(CHANNEL, ports + CHANNEL_OFF);
 	on = false;
 	ngage_uem_adsp(false, false);
 	writew(CODEC, ports + PINS_CLEAR);
@@ -141,12 +191,7 @@ static int adsp_open(struct inode *i, struct file *f)
 		return -EBUSY;
 	adsp_supply(); /* ENOS may have changed it */
 	usleep_range(1000, 2000);
-	writew(0x18, ports + SET);
-	writew(0x1e, ports + CLEAR);
-	writew(0, ports + RATE);
-	writew(WAKE_PORT, ports + WAKE_OFF);
-	adsp_reset_port(0x10);
-	adsp_reset_port(0x08);
+	adsp_port();
 	while ((readw(ports + RX_POSITION) >> 4 & 15) != (readw(ports + RX_POSITION) & 15))
 		readw(ports + RX);
 	kfifo_reset(&got);
@@ -187,13 +232,15 @@ static ssize_t adsp_write(struct file *f, const char __user *from, size_t n, lof
 {
 	u8 part[ROOM];
 	size_t done, k, i;
+	ssize_t r = n;
 
 	mutex_lock(&one);
+	adsp_sends(true);
 	for (done = 0; done < n; done += k) {
 		k = min_t(size_t, n - done, ROOM);
 		if (copy_from_user(part, from + done, k)) {
-			mutex_unlock(&one);
-			return -EFAULT;
+			r = -EFAULT;
+			break;
 		}
 		sent = false;
 		writew(SENT, ports + PENDING);
@@ -203,12 +250,15 @@ static ssize_t adsp_write(struct file *f, const char __user *from, size_t n, lof
 		writew(SENT, ports + ENABLE);
 		if (!wait_event_timeout(changed, sent, HZ / 10)) {
 			writew(SENT, ports + DISABLE);
-			mutex_unlock(&one);
-			return -ETIMEDOUT;
+			r = -ETIMEDOUT;
+			break;
 		}
 	}
+	for (i = 0; i < 20 && !(readw(ports + STATUS) & SENT_ALL); i++)
+		usleep_range(100, 200);
+	adsp_sends(false);
 	mutex_unlock(&one);
-	return n;
+	return r;
 }
 
 static __poll_t adsp_poll(struct file *f, poll_table *wait)
@@ -258,7 +308,8 @@ static int __init adsp_init(void)
 	if (ngage_qd()) /* it has none */
 		return 0;
 	ports = ioremap(PORTS, 0x1000);
-	if (!ports)
+	pins = ioremap(PINS, 2);
+	if (!ports || !pins)
 		return -ENOMEM;
 	adsp_supply();
 	ngage_uem_adsp(false, false);
