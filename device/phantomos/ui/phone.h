@@ -41,6 +41,9 @@ static struct
     unsigned char tx;
     unsigned char audio, owner;       /* the request that opened a call's sound, and what came, see ph_volume */
     unsigned char music, music_owner; /* the same for music, see music.h */
+    int khz;                          /* the station that the radio has come to */
+    unsigned int tuned;               /* how often it said one, or that there is none */
+    unsigned int radio;               /* how often it started */
 } ph = { .fd = -1, .status = -1, .signal = -1 };
 
 #define PH_CALL    0x01 /* resources */
@@ -50,6 +53,7 @@ static struct
 #define PH_AUDIO   0x0B
 #define PH_POWER   0x15
 #define PH_TONE    0x1F
+#define PH_RADIO   0x3E
 
 /* A request: the transaction number is put in at the front. */
 static int ph_send(int channel, int object, int resource, const unsigned char *m, int n)
@@ -295,6 +299,17 @@ static int ph_read(void)
         }
         if (n >= 12 && b[0] == 24 && b[4] == PH_AUDIO && b[9] == ph.music && b[10] == 0x01) {
             ph.music_owner = b[11];
+            changed = 1;
+        }
+        if (n >= 12 && b[0] == 24 && b[4] == PH_RADIO && (b[10] == 0x09 || (b[10] == 0x16 && b[11] == 0x08))) {
+            if (b[10] == 0x09 && n >= 25) {
+                ph.khz = b[22] << 16 | b[23] << 8 | b[24];
+            }
+            ph.tuned++;
+            changed = 1;
+        }
+        if (n >= 12 && b[0] == 24 && b[4] == PH_RADIO && b[10] == 0x15 && !b[11]) {
+            ph.radio++;
             changed = 1;
         }
         if (n < 13 || b[0] != 2) {

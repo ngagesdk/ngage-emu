@@ -289,6 +289,8 @@ static int phone_says(void)
     }
     if (music) {
         music->owner = ph.music_owner;
+        music->khz = ph.khz ? ph.khz : music->khz;
+        music->starts = ph.radio;
     }
     if (sms.came) {
         static int told;
@@ -7229,6 +7231,262 @@ static int music_list(void)
     return list_run("Songs", &l, &at, "Play", 0);
 }
 
+/* --- radio --- */
+
+#define RADIO_FILE STORE "radio.txt" /* the last station, then those that were kept; kHz */
+#define RADIO_LOW  87500
+#define RADIO_HIGH 108000
+#define RADIO_MOST 30
+
+static int radio_kept[RADIO_MOST], radio_kept_n, radio_last;
+
+static void radio_load(void)
+{
+    static Store s;
+    static int done;
+    char line[16];
+    int first = 1;
+
+    if (done || !store_mounted) {
+        return;
+    }
+    done = 1;
+    if (store_read(&s, RADIO_FILE)) {
+        return;
+    }
+    while (store_line(&s, line, sizeof line)) {
+        int khz = atoi(line);
+
+        if (khz < RADIO_LOW || khz > RADIO_HIGH) {
+            continue;
+        }
+        if (first) {
+            radio_last = khz;
+        } else if (radio_kept_n < RADIO_MOST) {
+            radio_kept[radio_kept_n++] = khz;
+        }
+        first = 0;
+    }
+}
+
+static int radio_save(void)
+{
+    static Store s;
+    char line[16];
+    int i;
+
+    if (store_begin(&s)) {
+        return -1;
+    }
+    for (i = -1; i < radio_kept_n; i++) {
+        snprintf(line, sizeof line, "%d\r\n", i < 0 ? radio_last : radio_kept[i]);
+        store_text(&s, line);
+    }
+    return store_end(&s, RADIO_FILE, NULL);
+}
+
+static void radio_name(char *to, int size, int khz) { snprintf(to, (size_t)size, "%d.%d%d MHz", khz / 1000, khz / 100 % 10, khz / 10 % 10); }
+
+/* Keeps a station in the list, or takes it out */
+static void radio_keep(int khz)
+{
+    int i, k;
+
+    for (i = 0; i < radio_kept_n && radio_kept[i] < khz; i++) {
+    }
+    if (i < radio_kept_n && radio_kept[i] == khz) {
+        for (radio_kept_n--; i < radio_kept_n; i++) {
+            radio_kept[i] = radio_kept[i + 1];
+        }
+    } else if (radio_kept_n == RADIO_MOST) {
+        message("Radio", "The list is full.");
+        return;
+    } else {
+        for (k = radio_kept_n++; k > i; k--) {
+            radio_kept[k] = radio_kept[k - 1];
+        }
+        radio_kept[i] = khz;
+    }
+    if (radio_save()) {
+        message("Radio", "The list could not be saved.");
+    }
+}
+
+static int radio_is_kept(int khz)
+{
+    int i;
+
+    for (i = 0; i < radio_kept_n && radio_kept[i] != khz; i++) {
+    }
+    return i < radio_kept_n;
+}
+
+/* 0 or the station that was chosen */
+static int radio_list(int khz)
+{
+    static List l;
+    char name[NAME];
+    int i, at = 0;
+
+    l.n = l.is = 0;
+    for (i = 0; i < radio_kept_n; i++) {
+        radio_name(name, sizeof name, radio_kept[i]);
+        list_add(&l, name);
+        if (radio_kept[i] == khz) {
+            l.is = i + 1;
+            at = i;
+        }
+    }
+    i = list_run("Stations", &l, &at, "Listen", 0);
+    return i < 0 ? 0 : radio_kept[i];
+}
+
+static void music_volume(int y)
+{
+    int i;
+
+    for (i = 0; i < MUSIC_LOUDEST; i++) {
+        ng_rect(NG_W / 2 - 30 + i * 6, y - i, 4, 3 + i, i < music->volume ? NG_ACCENT : NG_SELECT);
+    }
+}
+
+static void radio_begin(int khz)
+{
+    unsigned int since = ng_ms();
+
+    ph.khz = 0;
+    music_wish('r', khz);
+    while (!radio_plays() && ng_ms() - since < 6000) { /* the DSP starts */
+        frame("Radio", "", "");
+        ng_text_mid(&ng_small, 0, 96, NG_W, NG_DIM, "One moment...");
+        ng_show();
+        ui_key(200);
+        if (ng_ms() - since > 400 && music->state == MUSIC_STOPPED) {
+            return; /* it did not */
+        }
+    }
+}
+
+static void radio_turn(int on, int khz)
+{
+    if (on) {
+        radio_begin(khz);
+    } else {
+        music_wish('s', 0);
+        poll(NULL, 0, 300);
+    }
+}
+
+static void radio_leaves(int khz)
+{
+    if (radio_last != khz) {
+        radio_last = khz;
+        radio_save(); /* it does not matter much */
+    }
+}
+
+/* Goes on when this page is left, as music does. 1: to the music */
+static int radio(void)
+{
+    static List l;
+    char t[24];
+    int key, i, x, seeks = 0;
+    unsigned int since = 0, tuned = 0;
+
+    radio_load();
+    if (!radio_plays()) {
+        music->khz = radio_last ? radio_last : RADIO_LOW;
+        radio_begin(music->khz);
+        if (radio_plays() && !radio_last) { /* the first time */
+            tuned = ph.tuned;
+            since = ng_ms();
+            seeks = 1;
+            music_wish('u', 0);
+        }
+    }
+    for (;;) {
+        int on = radio_plays(), khz = music->khz, starts = music->state == MUSIC_STARTS || music->state == MUSIC_PAUSED; /* after a call */
+
+        if (seeks && (ph.tuned != tuned || ng_ms() - since > 15000)) {
+            seeks = 0;
+        }
+        frame("Radio", "Options", "Back");
+        ng_icon(NG_W / 2 - 12, TOP + 10, ng_icon_boom_box, on ? NG_ACCENT : NG_SILVER);
+        radio_name(t, sizeof t, khz);
+        ng_text_mid(&ng_large, 0, TOP + 42, NG_W, on ? NG_TEXT : NG_DIM, t);
+        ng_text_mid(&ng_small, 0, TOP + 64, NG_W, NG_ACCENT, seeks ? "Searching..." : starts            ? "One moment..."
+                                                                                  : !on && music->wrong ? "The radio does not answer"
+                                                                                  : !on                 ? "Off"
+                                                                                  : radio_is_kept(khz)  ? "Kept"
+                                                                                                        : "");
+        ng_rect(12, TOP + 90, NG_W - 24, 1, NG_DIM);
+        for (i = 88; i <= 108; i += 2) {
+            x = 12 + (NG_W - 25) * (i * 1000 - RADIO_LOW) / (RADIO_HIGH - RADIO_LOW);
+            ng_rect(x, TOP + 84, 1, 6, NG_DIM);
+        }
+        for (i = 0; i < radio_kept_n; i++) {
+            x = 12 + (NG_W - 25) * (radio_kept[i] - RADIO_LOW) / (RADIO_HIGH - RADIO_LOW);
+            ng_rect(x - 1, TOP + 92, 3, 3, NG_SILVER);
+        }
+        x = 12 + (NG_W - 25) * (khz - RADIO_LOW) / (RADIO_HIGH - RADIO_LOW);
+        ng_rect(x - 1, TOP + 78, 3, 14, NG_ACCENT);
+        music_volume(TOP + 122);
+        ng_show();
+        key = ui_key(seeks || starts ? 300 : -1);
+        khz = music->khz;
+        if (is_back(key)) {
+            radio_leaves(khz);
+            return 0;
+        }
+        if (key == NG_LSOFT) {
+            l.n = l.is = i = 0;
+            list_add(&l, "Stations");
+            list_add(&l, radio_is_kept(khz) ? "Forget this station" : "Keep this station");
+            list_add(&l, music->headset ? "Use the loudspeaker" : "Use a headset");
+            list_add(&l, "Music");
+            list_add(&l, on ? "Turn off" : "Turn on");
+            key = list_run("Radio", &l, &i, "Choose", 0);
+            if (!key) {
+                khz = radio_kept_n ? radio_list(khz) : 0;
+                if (khz && on) {
+                    music_wish('r', khz);
+                    poll(NULL, 0, 300);
+                } else if (khz) {
+                    radio_begin(khz);
+                } else if (!radio_kept_n) {
+                    message("Radio", "No station is kept yet. Find one with left and right, then choose Keep this station.");
+                }
+            } else if (key == 1) {
+                radio_keep(khz);
+            } else if (key == 2) {
+                music->headset = !music->headset;
+                music_wish('v', 0);
+            } else if (key == 3) {
+                radio_leaves(khz);
+                return 1;
+            } else if (key == 4) {
+                radio_turn(!on, khz);
+            }
+        } else if (is_ok(key)) {
+            radio_turn(!on, khz);
+        } else if ((key == KEY_LEFT || key == KEY_RIGHT) && on && !seeks) {
+            tuned = ph.tuned;
+            since = ng_ms();
+            seeks = 1;
+            music_wish(key == KEY_RIGHT ? 'u' : 'd', 0);
+        } else if ((key == KEY_4 || key == KEY_6) && on && !seeks) { /* a little further */
+            khz += key == KEY_6 ? 50 : -50;
+            khz = khz < RADIO_LOW ? RADIO_HIGH : khz > RADIO_HIGH ? RADIO_LOW
+                                                                  : khz;
+            music_wish('r', khz);
+            poll(NULL, 0, 100);
+        } else if ((key == KEY_UP && music->volume < MUSIC_LOUDEST) || (key == KEY_DOWN && music->volume)) {
+            music->volume += key == KEY_UP ? 1 : -1;
+            music_wish('v', 0);
+        }
+    }
+}
+
 /* Goes on when this page is left, until a program starts. */
 static void music_player(void)
 {
@@ -7238,6 +7496,9 @@ static void music_player(void)
 
     if (music_begin()) {
         message("Music", "Not enough memory.");
+        return;
+    }
+    if (radio_plays() && !radio()) {
         return;
     }
     if (!music_plays() && music->state != MUSIC_PAUSED) {
@@ -7278,9 +7539,7 @@ static void music_player(void)
                 music_time(t, sizeof t, music->seconds);
                 ng_text(&ng_small, 12, y + 8, 60, NG_DIM, t);
             }
-            for (i = 0; i < MUSIC_LOUDEST; i++) {
-                ng_rect(NG_W / 2 - 30 + i * 6, y + 44 - i, 4, 3 + i, i < music->volume ? NG_ACCENT : NG_SELECT);
-            }
+            music_volume(y + 44);
         }
         ng_show();
         key = ui_key(music->state == MUSIC_STARTS ? 200 : music->state == MUSIC_PLAYS || music->state == MUSIC_WAITS ? 1000
@@ -7290,17 +7549,24 @@ static void music_player(void)
         }
         if (key == NG_LSOFT) {
             l.n = l.is = i = 0;
-            list_add(&l, "Songs");
-            list_add(&l, music->headset ? "Use the loudspeaker" : "Use a headset");
-            list_add(&l, "Stop");
-            key = music->n ? list_run("Music", &l, &i, "Choose", 0) : -1;
-            if (!key && (i = music_list()) >= 0) {
+            list_add(&l, "Radio");
+            if (music->n) {
+                list_add(&l, "Songs");
+                list_add(&l, music->headset ? "Use the loudspeaker" : "Use a headset");
+                list_add(&l, "Stop");
+            }
+            key = list_run("Music", &l, &i, "Choose", 0);
+            if (!key) {
+                if (!radio()) {
+                    return;
+                }
+            } else if (key == 1 && (i = music_list()) >= 0) {
                 music_wish('p', i);
                 poll(NULL, 0, 100);
-            } else if (key == 1) {
+            } else if (key == 2) {
                 music->headset = !music->headset;
                 music_wish('v', 0);
-            } else if (key == 2) {
+            } else if (key == 3) {
                 music_wish('s', 0);
                 poll(NULL, 0, 100);
             }

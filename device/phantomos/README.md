@@ -97,7 +97,7 @@ There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Symbian lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run. C deletes the
 chosen one with the saves in its folder, after a question; what Saves has copied stays.
-Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Music (not on a QD), Link (PhantomLink's bridge, for games with several players and for
+Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
 softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy

@@ -506,6 +506,31 @@ player did it in the emulator, where the DSP runs Nokia's program [EMU].
 
 Not tried on a phone yet.
 
+### The FM radio
+
+The receiver behaves as a TEA5767 [HYP, from what ENOS writes to it]: GENIO 9 is write or
+read, 23 the clock, 24 the data, five bytes at a time. ENOS has it, with its supply (UEM 0x0B
+bit 2), and a server for it, resource 0x3E. Its sound goes through the audio DSP's codec,
+so the DSP has to run. All of this is from Symbian's Radio app in the emulator, with a model
+of the chip [EMU]; no sound has been heard, and no phone has tried it.
+
+- **To ENOS** (channel 24), after the objects and the transaction:
+
+  | Message | Meaning | Answer |
+  | --- | --- | --- |
+  | 00 and 11 zeros | on. The third zero asks for a headset if it is 1, and then ENOS refuses without one | 15 00 00 |
+  | 01 0D 00 | off; the next start goes back to the station | 15 01 00 |
+  | 01 0E 00 | off, and forget it | 15 01 00 |
+  | 08 08 11 00, kHz (3 bytes) | to this station | 09, the last 4 bytes are kHz |
+  | 08 04 or 05, 12 and 4 zeros | search up or down; 11 and 13 are other levels | 09 |
+
+  16 08 is an error. A tuning before the answer to the start is lost. If ENOS has never had a
+  station it starts at 0 kHz, which its own check does not allow, and the phone restarts: so
+  01 0E 00 goes first.
+- **To the audio DSP:** 4B `0003 0004` connects the codec's line input with its output, 17
+  `0003 0003` n is the volume. Symbian's ten steps for a headset are 55 5E 65 6B 71 76 79 7B
+  7D 7D; for the loudspeaker n is 1 and ENOS's wish 1 has 0 2 4 6 8 10 12 13 14 15.
+
 ## The other way in: from flash, without Symbian
 
 This stays an option beside the memory card (Michael, 2026-12-27). It would

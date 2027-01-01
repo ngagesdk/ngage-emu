@@ -139,6 +139,13 @@ another song, up and down the volume. The left softkey has the list of songs, a 
 instead of the loudspeaker, and Stop. The music goes on when you leave the app; it makes
 a short pause when something else needs the card, and ends when a program starts.
 
+**Radio** is in Music's left softkey. Left and right search for the next station, 4 and 6
+go 0.05 MHz further, up and down are the volume, and the rocker's middle or 5 turns it off
+and on. The left softkey keeps a station, has the list of those kept (`nglinux\radio.txt`)
+and changes between loudspeaker and headset. It also plays without a headset, but the
+headset's cable is the aerial: without it only strong stations may come in. This has been
+tried in the emulator only, which has no reception.
+
 **GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
 any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
 Start, and C opens the menu with volume, colours and the borders that some games

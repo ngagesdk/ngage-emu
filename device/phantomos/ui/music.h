@@ -3,7 +3,9 @@
  * The messages are those of Symbian's Music player, see docs/LINUX.md.
  *
  * The DSP and Linux cannot have the card at the same time. When something else wants it the
- * music makes a pause, and goes on a moment later. */
+ * music makes a pause, and goes on a moment later.
+ *
+ * The FM radio is here, too: ENOS has the receiver, and its sound goes through the DSP's codec. */
 #ifndef MUSIC_H
 #define MUSIC_H
 
@@ -22,7 +24,8 @@ typedef enum MusicState
     MUSIC_STARTS,
     MUSIC_PLAYS,
     MUSIC_WAITS, /* somebody wants the card */
-    MUSIC_PAUSED
+    MUSIC_PAUSED,
+    MUSIC_RADIO
 } MusicState;
 
 /* What the two processes share */
@@ -30,8 +33,10 @@ typedef struct Music
 {
     volatile int state, track, seconds, length;
     volatile int volume, headset;
-    volatile int wrong; /* the last one could not be played */
-    volatile int owner; /* our number at ENOS's audio server */
+    volatile int wrong;           /* the last one could not be played */
+    volatile int owner;           /* our number at ENOS's audio server */
+    volatile int khz;             /* the radio's station */
+    volatile unsigned int starts; /* of the radio's receiver, as ENOS says */
     int n;
     unsigned int at[MUSIC_MOST]; /* in names: paths on the card, UTF-8 */
     char names[48 * 1024];
@@ -43,7 +48,8 @@ static int music_process, music_pipe = -1;
 /* What the pipe brings: the letter and a number */
 typedef struct MusicWish
 {
-    int what, n; /* 'p' plays track n, ' ' pauses or goes on, 'h' holds (n) or goes on, 'v' volume or way out, 's' stops */
+    int what, n; /* 'p' plays track n, ' ' pauses or goes on, 'h' holds (n) or goes on, 'v' volume or way out, 's' stops,
+                  * 'r' the radio on or to another station (n kHz), 'u' and 'd' search up and down */
 } MusicWish;
 
 /* --- frames --- */
@@ -205,7 +211,12 @@ static struct
     unsigned int file; /* as the DSP calls it */
     unsigned int from; /* the byte it goes on from */
     int lent, sounds;
+    int radio; /* it is this, not a song */
 } song;
+
+/* Nokia's ten steps of the radio, for a headset and for the loudspeaker */
+static const unsigned char radio_ear[] = { 0, 0x55, 0x5E, 0x65, 0x6B, 0x71, 0x76, 0x79, 0x7B, 0x7D, 0x7D };
+static const unsigned char radio_loud[] = { 0, 0, 2, 4, 6, 8, 10, 12, 13, 14, 15 };
 
 /* ENOS has the loudspeaker. What Symbian wishes there for its Music player: 6 the way out,
  * 1 the volume and two more; and afterwards it takes all back. */
@@ -218,7 +229,7 @@ static void music_speaker(int on)
     static const unsigned char tones[] = { 0, 2, 3, 6, 7, 8 }, back[] = { 5, 0, 6, 7, 1 };
     int i;
 
-    if (!owner || on == song.sounds) {
+    if (!owner || (on == song.sounds && !(on && song.radio))) { /* the radio's volume is here */
         return;
     }
     song.sounds = on;
@@ -235,7 +246,7 @@ static void music_speaker(int on)
     ph_send(24, 0x3E, PH_AUDIO, use, sizeof use);
     for (i = 0; i < 3; i++) {
         m[2] = wishes[i][0];
-        m[12] = wishes[i][1];
+        m[12] = i == 1 && song.radio ? radio_loud[music->volume] : wishes[i][1];
         ph_send(24, 0x3E, PH_AUDIO, m, 15);
     }
     m[2] = 5;
@@ -252,6 +263,11 @@ static void dsp_volume(void)
 {
     int v = music->volume, less = !v ? 0x37 : (music->headset ? 0x23 : 0x1B) - 2 * v;
 
+    if (song.radio) {
+        DSP_ASK(0x17, 0, 3, 0, 3, 0, !v ? 0 : music->headset ? radio_ear[v]
+                                                             : 1);
+        return;
+    }
     DSP_ASK(0x18, 0, 3, 0, 3, 0, (unsigned char)less, 0, 0x14);
     DSP_ASK(0x17, 0, 3, 0, 3, 0, !v ? 0 : music->headset ? 0x7B
                                                          : 1);
@@ -389,6 +405,56 @@ static int song_plays(void)
     return 0;
 }
 
+static void radio_tell(const unsigned char *m, int n) { ph_send(24, 0x3E, PH_RADIO, m, n); }
+
+/* To a station, or with khz 0 to the next one: up 1, down -1 */
+static void radio_tune(int khz, int way)
+{
+    const unsigned char m[] = { 0x08, khz ? 0x08 : way > 0 ? 0x04
+                                                           : 0x05,
+                                khz ? 0x11 : 0x12, 0, (unsigned char)(khz >> 16), (unsigned char)(khz >> 8), (unsigned char)khz };
+
+    radio_tell(m, sizeof m);
+}
+
+/* 0E is "off, and forget the station": with 0D ENOS goes back to it at the next start, and when
+ * it has none yet it takes 0 kHz and restarts the phone. */
+static void radio_off(void)
+{
+    static const unsigned char off[] = { 0x01, 0x0E, 0 };
+
+    DSP_ASK(0x17, 0, 3, 0, 3, 0, 0);
+    DSP_ASK(0x4B, 0, 3, 0, 0);
+    music_speaker(0);
+    radio_tell(off, sizeof off);
+}
+
+static int radio_on(void)
+{
+    static const unsigned char off[] = { 0x01, 0x0E, 0 }, start[11] = { 0 }; /* without asking for a headset */
+
+    unsigned int starts = music->starts, since;
+
+    if (dsp_begin()) {
+        return -1;
+    }
+    ioctl(dsp.fd, MUSIC_CODEC, 1);
+    DSP_ASK(0x17, 0, 3, 0, 3, 0, 0);
+    radio_tell(off, sizeof off);
+    radio_tell(start, sizeof start);
+    for (since = ng_ms(); music->starts == starts && ng_ms() - since < 2000;) { /* before that it hears nothing */
+        dsp_read(20);
+    }
+    radio_tune(music->khz, 0);
+    if (DSP_ASK(0x4B, 0, 3, 0, 4)) { /* the codec passes on what the receiver gives it */
+        radio_off();
+        return -1;
+    }
+    music_speaker(!music->headset && music->volume);
+    dsp_volume();
+    return 0;
+}
+
 /* In seconds: 1 what has been played, 2 all of it */
 static int song_time(int what)
 {
@@ -425,28 +491,59 @@ static void music_run(int wishes)
             MusicWish w;
 
             if (read(wishes, &w, sizeof w) != sizeof w) { /* the menu wants no more */
+                if (music->state == MUSIC_RADIO) {
+                    radio_off();
+                }
                 dsp_end();
                 _exit(0);
             }
             state = music->state;
             if (w.what == 'p') {
+                if (state == MUSIC_RADIO) {
+                    radio_off();
+                }
+                song.radio = 0;
                 next = w.n;
                 fails = 0;
-            } else if (w.what == 'v' && state == MUSIC_PLAYS) {
-                music_speaker(!music->headset);
+            } else if (w.what == 'r') {
+                music->khz = w.n;
+                if (state == MUSIC_RADIO) {
+                    radio_tune(w.n, 0);
+                } else {
+                    if (song.lent) {
+                        song_leaves(1);
+                    }
+                    song.radio = go = 1;
+                    held = 0;
+                    song.from = 0;
+                    music->seconds = 0;
+                }
+            } else if (w.what == 'u' || w.what == 'd') {
+                if (state == MUSIC_RADIO) {
+                    radio_tune(0, w.what == 'u' ? 1 : -1);
+                }
+            } else if (w.what == 'v' && (state == MUSIC_PLAYS || state == MUSIC_RADIO)) {
+                music_speaker(!music->headset && (music->volume || !song.radio));
                 dsp_volume();
             } else if (w.what == 's') {
                 if (song.lent) {
                     song_leaves(1);
+                } else if (state == MUSIC_RADIO) {
+                    radio_off();
                 }
+                song.radio = 0;
                 music->state = MUSIC_STOPPED;
                 song.from = 0;
                 music->seconds = 0;
+            } else if (w.what == 'h' && w.n && state == MUSIC_RADIO) {
+                radio_off();
+                held = 1;
+                music->state = MUSIC_PAUSED;
             } else if ((w.what == ' ' || (w.what == 'h' && w.n)) && state == MUSIC_PLAYS) {
                 song_leaves(1);
                 held = w.what == 'h';
                 music->state = MUSIC_PAUSED;
-            } else if (w.what == ' ' && state != MUSIC_PLAYS) {
+            } else if (w.what == ' ' && state != MUSIC_PLAYS && state != MUSIC_RADIO) {
                 held = 0;
                 go = 1;
             } else if (w.what == 'h' && state == MUSIC_WAITS && w.n) {
@@ -487,8 +584,9 @@ static void music_run(int wishes)
                 held = 0;
             }
             music->state = MUSIC_STARTS;
-            r = song_plays();
-            music->state = r ? MUSIC_STOPPED : MUSIC_PLAYS;
+            r = song.radio ? radio_on() : song_plays();
+            music->state = r ? MUSIC_STOPPED : song.radio ? MUSIC_RADIO
+                                                          : MUSIC_PLAYS;
             since = still = ng_ms();
             asked = 0;
             music->wrong = r;
@@ -516,6 +614,9 @@ static void music_run(int wishes)
 /* --- for the menu --- */
 
 static int music_there(void) { return !access(MUSIC_DEVICE, F_OK); }
+
+/* Songs or the radio */
+static int radio_plays(void) { return music_process > 0 && music->state == MUSIC_RADIO; }
 
 static void music_wish(int what, int n)
 {
