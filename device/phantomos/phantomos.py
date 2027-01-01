@@ -35,7 +35,7 @@ MUSL = ("musl-1.2.5.tar.gz", "https://musl.libc.org/releases/",
 GNUBOY_COMMIT = "4c2f6c441eb3b364e3c8e211ec39241718d5e189"
 GNUBOY = ("gnuboy-%s.tar.gz" % GNUBOY_COMMIT[:7], "https://github.com/rofl0r/gnuboy/archive/", "a247796bea528aae86f1a2c7b0c833e4ce2baca32b5d89ff876e15b3fbe0dd64", GNUBOY_COMMIT + ".tar.gz")
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
-TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y"
+TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y\nCONFIG_NGAGE_ADSP=y"
 TOOLS = {  # command: Debian package
     "clang": "clang", "ld.lld": "lld", "llvm-ar": "llvm", "make": "make", "flex": "flex",
     "bison": "bison", "gcc": "gcc", "perl": "perl", "xz": "xz-utils", "cmp": "diffutils",
