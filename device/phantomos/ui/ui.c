@@ -356,13 +356,78 @@ static const char *shown_name(const char *utf)
     return s;
 }
 
+static int pairs;       /* the Bluetooth page is open */
+static int arena_shown; /* Arena's pages are */
+
+/* A computer does not find the phone, and does not get through, while that calls the bridge
+ * or has it. So the bridge has to wait for one that pairs or is connected. */
+static int computer_comes(void)
+{
+    static unsigned int when;
+    static int is;
+    char s[32];
+
+    if (ng_ms() - when > 1000) {
+        when = ng_ms();
+        is = read_file(LINK_STATUS, s, sizeof s) > 0 && (!strcmp(s, "pairing") || !strcmp(s, "connected") || !strncmp(s, "pin ", 4));
+    }
+    return pairs || is;
+}
+
+/* Is one paired? A bridge's PIN is shorter; 0 is from before that was noted. */
+static int computer_known(void)
+{
+    static char b[8 * 52 + 1];
+    const char *p;
+
+    if (read_file(STORE "bt.txt", b, sizeof b) <= 0) {
+        return 0;
+    }
+    for (p = b; strlen(p) >= 17; p++) { /* address, blank, key type and PIN length */
+        if (p[15] == '0' && (p[16] == '0' || p[16] >= '0' + LINK_PIN)) {
+            return 1;
+        }
+        p = strchr(p, '\n');
+        if (!p) {
+            break;
+        }
+    }
+    return 0;
+}
+
+/* Leaves the bridge for a moment now and then, in which a computer can get through. Not
+ * while somebody would miss it. */
+#define GAP_EVERY 60000
+#define GAP       8000 /* the phone listens every 1.28 s, and a call takes about 5 s */
+
+static void arena_gap(void)
+{
+    static unsigned int calm;
+    int i, busy_now = arena.state != ARENA_ONLINE || arena.came || arena.went || cable.linked || cable.calls || pic_changed ||
+                      (arena_shown && !locked && !program);
+
+    for (i = 0; i < arena.mails && !busy_now; i++) {
+        busy_now = arena.mail[i].state == MAIL_WAITS || arena.mail[i].state == MAIL_SENT;
+    }
+    if (busy_now) {
+        calm = ng_ms();
+    } else if (ng_ms() - calm >= GAP_EVERY) {
+        calm = ng_ms();
+        if (computer_known()) {
+            arena_end(0);
+            arena.tries = 0;
+            arena.again = ng_ms() + GAP;
+        }
+    }
+}
+
 /* Does what the connection wants: 1 if the page is to be drawn again. A game of the
  * N-Gage has the bridge for itself, as that takes one connection. */
 static int arena_look(void)
 {
     static int held;
     static unsigned int season;
-    int i, game = 0, seen, of, id, moved = 0;
+    int i, game = computer_comes(), seen, of, id, moved = 0;
 
     for (i = 0; i < 8; i++) {
         game |= programs[i].pid && in_games(programs[i].what);
@@ -378,6 +443,7 @@ static int arena_look(void)
     cable_work();
     i = arena_work();
     cable_work(); /* and again: what came may have an answer already */
+    arena_gap();
     if (cable.news && ph.call == PH_NONE) {
         cable.news = 0;
         snprintf(news.line[0], sizeof news.line[0], "%s: link cable?", shown_name(cable.from));
@@ -4090,6 +4156,7 @@ static void bluetooth(void)
 {
     char was[32] = "", s[32], address[20];
 
+    pairs = 1;
     for (;;) {
         const char *text = "Starting...", *more = "";
         int key, fd, usable = 1;
@@ -4131,6 +4198,7 @@ static void bluetooth(void)
         ng_show();
         key = ui_tick();
         if (is_back(key)) {
+            pairs = 0;
             return;
         }
         if (usable && is_ok(key)) {
@@ -5546,7 +5614,9 @@ static void arena_app(void)
     if (cm_ground) {
         cm_ground->kind = 0;
     }
+    arena_shown = 1;
     cm_home();
+    arena_shown = 0;
     free(cm_ground);
     cm_ground = NULL;
 }

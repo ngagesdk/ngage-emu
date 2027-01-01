@@ -37,7 +37,8 @@ DELETE, LIST, RENAME = 5, 7, 9
 NOT_SUPPORTED, FULL = -5, -26
 NAME = "N-Gage"  # what the drive is called
 PORT = 20045
-IDLE = 15  # seconds until the phone is left alone
+IDLE = 60  # seconds until the phone is left alone
+TRIES = 120  # for so long it is called again and again when something was wanted
 FRESH = 5  # for so long the contents of a folder are not asked for again
 AWAY = 8  # for so long a phone that did not answer is not asked again
 LONGEST = 200  # of a path: ui/link.c has 240 for it
@@ -103,7 +104,7 @@ class Phone:
         self.link = None
         self.lock = threading.RLock()  # who talks to the phone
         self.put_lock = threading.Lock()  # it takes one file at a time
-        self.used = self.failed = -1000.0
+        self.used = self.failed = self.wanted = -1000.0
         self.writing = False
         self.can_rename = False
         self.folders = {}  # {path in small letters: (when, {name in small letters: (name, is a folder, size)})}
@@ -114,8 +115,15 @@ class Phone:
         while True:
             time.sleep(1)
             with self.lock:
-                if self.link and not self.writing and time.monotonic() - self.used > IDLE:
+                now = time.monotonic()
+                if self.link and not self.writing and now - self.used > IDLE:
                     self.drop(True)
+                elif not self.link and now - self.wanted < TRIES:  # with Arena on it hears only now and then
+                    try:
+                        self.dial()
+                        say("The phone is there.")
+                    except OSError:
+                        self.failed = time.monotonic()
 
     def drop(self, politely=False):
         with self.lock:
@@ -130,19 +138,30 @@ class Phone:
         """The lock is held."""
         if self.link:
             return self.link
+        first = time.monotonic() - self.wanted >= TRIES
+        self.wanted = time.monotonic()
         if time.monotonic() - self.failed < AWAY:
-            raise Wrong(503, "the phone is not in reach")
+            raise Wrong(503)
+        try:
+            self.dial()
+        except OSError as e:
+            self.failed = time.monotonic()
+            if first:
+                say("The phone does not answer yet (%s). Is it on and near? With Arena on it can take a minute or two." % e)
+            raise Wrong(503) from None
+        return self.link
+
+    def dial(self):
         try:
             self.link = Link(self.connect)
             self.link.socket.settimeout(20)
             self.can_rename = self.link.ask(FILES, RENAME)[0] != NOT_SUPPORTED
             self.look_at_room()
-        except OSError as e:
+            self.used = time.monotonic()
+            self.wanted = -1000.0
+        except OSError:
             self.drop()
-            self.failed = time.monotonic()
-            say("The phone does not answer (%s). Is it on and near, and not connected with a bridge?" % e)
-            raise Wrong(503, "the phone is not in reach") from None
-        return self.link
+            raise
 
     def look_at_room(self):
         error, answer = self.link.ask(CONTROL, HELLO, struct.pack("<H", 1))
@@ -187,7 +206,12 @@ class Phone:
         had = self.folders.get(key)
         if had and time.monotonic() - had[0] < fresh:
             return had[1]
-        error, answer = self.ask(LIST, path_of(parts))
+        try:
+            error, answer = self.ask(LIST, path_of(parts))
+        except (Wrong, OSError):
+            if had and fresh:  # what was there is better than nothing until the phone is back
+                return had[1]
+            raise
         self.check(error)
         files, at = {}, 4
         for _ in range(struct.unpack("<I", answer[:4])[0]):

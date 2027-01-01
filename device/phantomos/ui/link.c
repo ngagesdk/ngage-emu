@@ -330,6 +330,9 @@ static void mgmt_event(void)
         told.pin = r[7];
     } else if (event == EV_SETTINGS && n >= 6 + 4) {
         off_since = d[0] & 1 ? 0 : ng_ms() | 1;
+        if (pair_end && (d[0] & 9) == 1) { /* on, but not to be found: it was started again meanwhile */
+            discoverable(1);
+        }
     } else if ((event == EV_DONE || event == EV_STATUS) && n >= 9 && !d[2]) {
         if ((d[0] | d[1] << 8) == SET_POWERED) {
             usable = 1;
