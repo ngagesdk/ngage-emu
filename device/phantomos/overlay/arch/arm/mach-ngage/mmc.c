@@ -452,7 +452,8 @@ static int card_probe(struct platform_device *pdev)
 		pins = ioremap(PINS, 0x10);
 		if (!pins)
 			return -ENOMEM;
-		writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY, pins + PINS_OUTPUT);
+		writew(readw(pins + PINS_OUTPUT) | CARD_SUPPLY | DSP_SUPPLY, pins + PINS_OUTPUT);
+		writew(DSP_SUPPLY, pins + PINS_CLEAR);
 		writew(CARD_SUPPLY, pins + PINS_SET);
 		c->pins = pins;
 		usleep_range(10000, 20000);

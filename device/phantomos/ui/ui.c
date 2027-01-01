@@ -5803,17 +5803,36 @@ typedef struct Tile
     const unsigned char *icon;
 } Tile;
 
-#define COLS   3
-#define CELL_W 58
-#define CELL_H 58
-#define PAGE   (COLS * 3)
+#define COLS      3
+#define CELL_W    58
+#define CELL_H    58
+#define TILE_ROWS 3 /* of tiles, on the screen */
 
-/* One of a page of tiles; without an icon it is a program. */
+static int tile_line; /* the first one on the screen */
+
+/* Scrolls as far as it takes for the chosen one to be there. */
+static void tile_scroll(int at, int n)
+{
+    int line = at / COLS, lines = (n + COLS - 1) / COLS;
+
+    tile_line = tile_line > line ? line : tile_line < line - TILE_ROWS + 1 ? line - TILE_ROWS + 1
+                                                                           : tile_line;
+    tile_line = tile_line > lines - TILE_ROWS ? lines - TILE_ROWS : tile_line;
+    tile_line = tile_line < 0 ? 0 : tile_line;
+    if (lines > TILE_ROWS) {
+        ng_rect(NG_W - 2, TOP + AREA * tile_line / lines, 2, AREA * TILE_ROWS / lines, NG_DIM);
+    }
+}
+
+/* One of the tiles, if it is on the screen; without an icon it is a program. */
 static void tile(int i, int at, const char *title, const unsigned char *icon)
 {
-    int x = 1 + i % PAGE % COLS * CELL_W, y = TOP + 1 + i % PAGE / COLS * CELL_H;
+    int line = i / COLS - tile_line, x = i % COLS * CELL_W, y = TOP + 1 + line * CELL_H;
     char name[NAME];
 
+    if (line < 0 || line >= TILE_ROWS) {
+        return;
+    }
     strlcpy(name, title, sizeof name);
     if (*name >= 'a' && *name <= 'z') { /* programs: the file's name, with a capital */
         *name -= 32;
@@ -6477,36 +6496,72 @@ static int repair_sure(void)
     return key == NG_LSOFT;
 }
 
+static void card_check_wait(void)
+{
+    frame("Memory card", "", "");
+    ng_text(&ng_small, 8, 24, NG_W, NG_TEXT, "Checking the card...");
+    ng_text(&ng_small, 8, 38, NG_W, NG_TEXT, "Leave the battery in.");
+    ng_show();
+}
+
+/* What a start does by itself after a hang, for when somebody does not trust the card */
+static void card_check(void)
+{
+    char b[200];
+
+    if (!store_mounted) {
+        message("Memory card", "There is no card, or it cannot be read.");
+        return;
+    }
+    card_check_wait();
+    store_wait = NULL;
+    if (store_check_now()) {
+        message("Memory card", "A program has files of the card open. Stop the music, leave the terminal and end all programs (hold the menu key), then try again.");
+        return;
+    }
+    if (store_check > 0) {
+        snprintf(b, sizeof b, "The card had errors and is corrected now (%d). A file that was being written may be shorter than it was.", store_check);
+        message("Memory card", b);
+    } else {
+        message("Memory card", store_check == FAT_CLEAN ? "No errors." : store_check == FAT_BROKEN ? "The card has errors that this phone cannot correct. Nothing was changed. Copy what you need to a PC and let Windows check the card: Properties, Tools, Check."
+                                                                     : store_check == FAT_UNKNOWN  ? "This kind of card cannot be checked here. Nothing was changed."
+                                                                                                   : "The card could not be read. Restart the phone and try again. If it stays like this, copy what you need to a PC.");
+    }
+}
+
 static void repair(void)
 {
     static List l;
     int at = 0, i;
 
-    if (is_qd()) {
-        message("Repair", "This is for the first N-Gage. The N-Gage QD can do it by itself: hold the green key, * and 3 while you switch it on. That empties C:, without a copy.");
-        return;
-    }
     for (;;) {
         l.n = 0;
-        list_add(&l, "What is this?");
-        list_add(&l, "Save C: and repair");
-        list_add(&l, "Only save C:");
-        if (!access(SAVED "/log.txt", F_OK)) {
+        list_add(&l, "Check the memory card");
+        list_add(&l, "Repair Symbian: what is it?");
+        if (!is_qd()) {
+            list_add(&l, "Save C: and repair");
+            list_add(&l, "Only save C:");
+        }
+        if (!is_qd() && !access(SAVED "/log.txt", F_OK)) {
             list_add(&l, "What was done");
         }
         i = list_run("Repair", &l, &at, "Choose", 0);
         if (i < 0) {
             return;
         } else if (!i) {
+            card_check();
+        } else if (is_qd()) {
+            message("Repair", "This is for the first N-Gage. The N-Gage QD can do it by itself: hold the green key, * and 3 while you switch it on. That empties C:, without a copy.");
+        } else if (i == 1) {
             message("Repair", "For a phone whose Symbian stops at a white screen. That comes from its drive C:.\n\nThis copies C: to the memory card, then empties it. Symbian makes it anew and starts as on its first day.");
-        } else if (i == 3) {
+        } else if (i == 4) {
             read_file(SAVED "/log.txt", text, sizeof text);
             view("Repair");
         } else if (!store_mounted || access(AUTOSTART, F_OK) || access(REPAIR, F_OK)) {
             message("Repair", "This needs the files of nglinux.zip on the memory card: System and ngboot.");
         } else if (!repair_room()) {
             message("Repair", "The memory card needs 9 MB of free space for the copy of C:. Nothing was changed.");
-        } else if (i == 2) {
+        } else if (i == 3) {
             if (sure("Restart now?", "No, later", "Yes, save C:")) {
                 repair_start("only", 0);
             }
@@ -7868,7 +7923,6 @@ static void apps(void)
 
     own_apps_n = OWN_APPS - !music_there();
     for (;;) {
-        char title[NAME + 16];
         int n, i, key, own, was;
 
         card_look();
@@ -7882,12 +7936,9 @@ static void apps(void)
             at = strcmp(app_name(app_order[i]), chosen) ? at : i;
         }
         at = tile_move(0, at, n);
-        strlcpy(title, moving ? "Move" : "Apps", sizeof title);
-        if (n > PAGE) {
-            snprintf(title + 4, sizeof title - 4, " %d/%d", at / PAGE + 1, (n + PAGE - 1) / PAGE);
-        }
-        frame(title, moving ? "Done" : "Options", moving ? "Cancel" : "Back");
-        for (i = at / PAGE * PAGE; i < n && i < (at / PAGE + 1) * PAGE; i++) {
+        frame(moving ? "Move" : "Apps", moving ? "Done" : "Options", moving ? "Cancel" : "Back");
+        tile_scroll(at, n);
+        for (i = 0; i < n; i++) {
             tile(i, at, app_name(app_order[i]), app_order[i] < own_apps_n ? own_apps[app_order[i]].icon : NULL);
         }
         ng_show();
@@ -8050,6 +8101,7 @@ static void home(void)
         if (isalpha((unsigned char)first[0]) && name[1] == '-') { /* as in N-Gage, and E-Plus */
             ng_text(&ng_small, tel ? 19 : 4, 3, 6, NG_RED, first);
         }
+        tile_scroll(at, n);
         for (i = 0; i < n; i++) {
             tile(i, at, t[i].name, t[i].icon);
             unread = t[i].open == arena_app ? arena_unread(NULL) : t[i].open == messages ? sms_unread()

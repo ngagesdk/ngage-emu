@@ -120,16 +120,26 @@ static void adsp_off(void)
 	writew(RECEIVED | SENT, ports + DISABLE);
 	on = false;
 	ngage_uem_adsp(false, false);
-	writew(SUPPLY | CODEC, ports + PINS_CLEAR);
+	writew(CODEC, ports + PINS_CLEAR);
+}
+
+/*
+ * The supply of the DSP's pins stays on, as Symbian leaves it: some of them are on
+ * the memory card's lines, and without a supply they probably hold those down: two
+ * phones lost their card after the DSP was used and this went off.
+ */
+static void adsp_supply(void)
+{
+	writew(CODEC, ports + PINS_CLEAR);
+	writew(SUPPLY, ports + PINS_SET);
+	writew(readw(ports + PINS_OUT) | SUPPLY | CODEC, ports + PINS_OUT);
 }
 
 static int adsp_open(struct inode *i, struct file *f)
 {
 	if (atomic_cmpxchg(&users, 0, 1))
 		return -EBUSY;
-	/* A start without Symbian may have left the pins as they were. */
-	writew(readw(ports + PINS_OUT) | SUPPLY | CODEC, ports + PINS_OUT);
-	writew(SUPPLY, ports + PINS_SET);
+	adsp_supply(); /* ENOS may have changed it */
 	usleep_range(1000, 2000);
 	writew(0x18, ports + SET);
 	writew(0x1e, ports + CLEAR);
@@ -250,6 +260,8 @@ static int __init adsp_init(void)
 	ports = ioremap(PORTS, 0x1000);
 	if (!ports)
 		return -ENOMEM;
+	adsp_supply();
+	ngage_uem_adsp(false, false);
 	return misc_register(&adsp_dev);
 }
 late_initcall(adsp_init);

@@ -475,6 +475,10 @@ player did it in the emulator, where the DSP runs Nokia's program [EMU].
   UEM 0x10 on. The display's light has the other bits of these two. The codec's supply
   is GENIO 25. Frames go over the FBUS port's second channel (HARDWARE.md): the DSP
   says hello with resource 0xD0 message 4, which wants message 5.
+- **GENIO 16 and UEM 0x0B stay on** without music, too, as Symbian leaves them. The
+  driver used to switch them off after each use, and two phones lost their card until
+  a restart when the DSP was used [DEV]. Some of the DSP's pins are on the card's
+  lines, so that is the likely cause, but the fix is not tried on a phone yet.
 - **The card** has one bus, so only one can have it. For the DSP GENIO 15 goes on, 12
   off and bit 2 of UEM 0x10 on. Afterwards all go off, 12 comes back and the card
   starts anew; mmc.c then gives it the number it had, so that Linux' MMC code sees

@@ -40,7 +40,7 @@ static int store_sector(void *with, unsigned int sector, unsigned char *b, int w
 }
 
 /* Before the card is mounted: corrects what a hang or an empty battery left. */
-static void store_repair(const char *dev)
+static void store_repair(const char *dev, int always)
 {
     char b[80];
     int log, fd = open(dev, O_RDWR | O_EXCL); /* not if it is mounted */
@@ -48,12 +48,12 @@ static void store_repair(const char *dev)
     if (fd < 0) {
         return;
     }
-    store_check = fat_check(store_sector, &fd);
+    store_check = fat_check_as(store_sector, &fd, always);
     fsync(fd);
     close(fd);
     log = store_check ? open("/dev/kmsg", O_WRONLY) : -1;
     if (log >= 0) {
-        snprintf(b, sizeof b, store_check > 0 ? "memory card: was not unmounted, corrected (%d)\n" : "memory card: not checked, %d\n", store_check);
+        snprintf(b, sizeof b, store_check > 0 ? "memory card: corrected (%d)\n" : "memory card: not checked, %d\n", store_check);
         write(log, b, strlen(b));
         close(log);
     }
@@ -94,9 +94,25 @@ static int store_open(void)
             return 0;
         }
     }
-    store_repair(dev);
+    store_repair(dev, 0);
     store_mounted = !mount(dev, "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL);
     return store_mounted;
+}
+
+/* Checks a card that is in use, and corrects it: 0, or -1 while a program has files of it
+ * open. store_check has what was found. */
+__attribute__((unused)) static int store_check_now(void)
+{
+    const char *dev = access("/dev/mmcblk0p1", F_OK) ? "/dev/mmcblk0" : "/dev/mmcblk0p1";
+
+    if (syscall(__NR_umount2, "/card", 0)) {
+        return -1;
+    }
+    store_mounted = 0;
+    store_check = FAT_UNREADABLE;
+    store_repair(dev, 1);
+    store_mounted = !mount(dev, "/card", "vfat", MS_RDONLY | MS_NOATIME, NULL);
+    return 0;
 }
 
 static int store_writable(int on)

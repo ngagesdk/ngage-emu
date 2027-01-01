@@ -15,7 +15,7 @@ server sets the clock when the phone signs in.
 
 It is made for the first N-Gage. For the N-Gage QD there is a system of its own on
 the card, `ngboot/qd.bin`, which starts on a real QD but **has hardly been tried yet**. It has no
-telephone and no sound, and Repair is not for it. Games start on an emulated QD.
+telephone and no sound, and Repair can only check its memory card. Games start on an emulated QD.
 
 On the first N-Gage, phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
 shows it), because Linux uses the phone software in the phone's flash; with
@@ -162,6 +162,10 @@ MP3 sound is not heard. So far this has been tried in the emulator only.
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
 the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
 what is on the card, so take care.
+
+**The memory card** can be checked and corrected in Apps, Repair: Check the memory card.
+PhantomOS does that by itself when it starts after a hang. What it cannot correct it
+leaves alone, and says so.
 
 **A Symbian that stops at a white screen** can be repaired: Apps, Repair. That
 empties the phone's drive C:, with Symbian's contacts, messages, settings and

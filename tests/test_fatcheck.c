@@ -127,10 +127,13 @@ static void both(int wide)
     card_new(&c, wide);
     CHECK(fat_check(card_sector, &c) == FAT_CLEAN);
     CHECK(marked(&c) == 0 && next_of(&c, 4, 0) == 5 && next_of(&c, 9, 1) == end);
-    /* and then it is not looked at again */
+    /* and then it is not looked at again, unless somebody asks for it */
     c.writes = 0;
     next_is(&c, 100, 101);
     CHECK(fat_check(card_sector, &c) == FAT_CLEAN && !c.writes && next_of(&c, 100, 0) == 101);
+    CHECK(fat_check_as(card_sector, &c, 1) == 1 && !next_of(&c, 100, 0));
+    CHECK(fat_check_as(card_sector, &c, 1) == FAT_CLEAN);
+    next_is(&c, 100, 101);
     /* as with the table's own mark */
     fat_put(c.b + c.table * 512 + (wide ? 4 : 2), wide ? 4 : 2, wide ? 0x7ffffff : 0x7fff);
     CHECK(fat_check(card_sector, &c) > 0 && next_of(&c, 1, 0) == end && next_of(&c, 100, 1) == 0);

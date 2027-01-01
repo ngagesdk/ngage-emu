@@ -293,7 +293,8 @@ static int fat_marked(FatCheck *f)
     return f->entry[f->wide ? 0x41 : 0x25] & 1 || !(p[f->wide ? 3 : 1] & (f->wide ? 8 : 0x80));
 }
 
-static int fat_check(FatSector *sector, void *with)
+/* always: also a card without the mark */
+static int fat_check_as(FatSector *sector, void *with, int always)
 {
     static FatCheck f;
     unsigned int all, size;
@@ -335,7 +336,7 @@ static int fat_check(FatSector *sector, void *with)
     if (size < f.clusters + 2) {
         return FAT_UNKNOWN;
     }
-    if (!fat_marked(&f)) {
+    if (!fat_marked(&f) && !always) {
         return f.failed ? FAT_UNREADABLE : FAT_CLEAN;
     }
     f.used = (unsigned char *)malloc(f.clusters / 8 + 1);
@@ -373,5 +374,7 @@ static int fat_check(FatSector *sector, void *with)
     free(f.folders);
     return r;
 }
+
+__attribute__((unused)) static int fat_check(FatSector *sector, void *with) { return fat_check_as(sector, with, 0); }
 
 #endif

@@ -171,10 +171,9 @@ static u8 light_level;  /* 0: off */
 /*
  * Two of the light's registers are the audio DSP's, too: it runs with the high
  * four bits of the level off and bit 5 of the other on, and bit 2 is set while it
- * has the memory card. 0x0b's bit 5 goes with it [all as Symbian writes them].
+ * has the memory card. 0x0b's bit 5 is on from the start [all as Symbian writes them].
  */
 #define UEM_ADSP    0x2b
-#define ADSP_OFF    0x81
 #define ADSP_ON     0xa1
 #define ADSP_RUNS   0x20
 #define ADSP_HAS_IT 0x04
@@ -197,7 +196,7 @@ void ngage_uem_adsp(bool run, bool card)
 
 	local_irq_save(flags);
 	adsp = run ? ADSP_RUNS | (card ? ADSP_HAS_IT : 0) : 0;
-	uem_write8(UEM_ADSP, run ? ADSP_ON : ADSP_OFF);
+	uem_write8(UEM_ADSP, ADSP_ON);
 	if (run)
 		light_level_write(light_level);
 	light_write(light_level ? LIGHT_ON : LIGHT_OFF);
