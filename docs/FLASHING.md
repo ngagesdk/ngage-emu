@@ -928,7 +928,7 @@ What this phone taught us about D3 and the coded area is in section 13.
 
 ## 15. An N-Gage QD on the box (2027-01-01)
 
-A dead QD with a white screen, on the Twister. Nothing was written to it.
+A dead QD with a white screen, on the Twister.
 
 - [DEV] The boot ROM answers ASIC ID 1081. w3_2nd.fia with the CB block of
   RH2946.0C1 runs, and w3_amd.fia (its name, "WD2 ALGORITHM", is the MCU
@@ -939,8 +939,15 @@ A dead QD with a white screen, on the Twister. Nothing was written to it.
 - [FILE] The algorithm's part table is plain, from payload byte 68: 16 bytes a
   part (maker, device, ...), ended by 1111 1111. w3_amd.fia, w3_amd_b.fia and
   s2_amd_b.fia have the same 15 parts, 0001 007E among them, 0001 277E not.
-  Samsung's 00EC 22F8 and 22FA, which another QD has, are there. [HYP] So
-  these files cannot erase or program this QD's second chip.
+  Samsung's 00EC 22F8 and 22FA, which another QD has, are there. An
+  erase on this QD's second chip answers 94 02 07, the "940207" of section 7.
+- [DS] The two chips are Spansion's S29NS128J (007E 0016) and S29NS064J (277E
+  2702): one data sheet, the same commands, 64 KB sectors and four of 16 KB at
+  the top.
+- [DEV] The table is not part of what the phone checks. With 267E in the row of
+  another 64 Mbit part changed to 277E (one byte; 257E and 437E have the same
+  parameters) w3_amd.fia erases the second chip, 128 KB in 0.98 s, takes
+  blocks for it and erases them again. ngflash does this by itself.
 - [FILE] D4 in the QD's MCU file names 0082, 1080 and 1081.
 - [DEV] Powered through the box for 75 s, the phone sent nothing but a 00
   byte at 38 s, [HYP] as the UEM's watchdog switched it off. Its screen
@@ -949,3 +956,17 @@ A dead QD with a white screen, on the Twister. Nothing was written to it.
   bus held (`cbus all low`) and with one changed byte in the main ROM, whose
   MD5 the bootstrap then rejects. The picture does not tell a blocked bus from
   damaged firmware.
+- [DEV] RH2946.0C1 and RH2946.0S5 (2415 blocks) went on without an error in
+  7.3 minutes. The phone then starts in local mode: type 0xD0 at 3.6 s, its
+  MTC state at 7 to 10 s, later than a NEM-4, and no switch-off in 75 s. So
+  its firmware had been damaged. Its sensor answers, too: [EMU] with a silent
+  one V4.60 resets every few seconds in local mode as well.
+- [DEV] Set to normal mode it restarted every 16 s. The MCU file's areas
+  include drive C:, so flashing it erases C:. [EMU] V4.60 with an erased C:
+  and a PM from an earlier start restarts again and again as well; with the
+  C: of that earlier start it runs. [DEV] With a clean C: from the emulator
+  (`ngdump.py cdrive`) the loop was gone: one restart, state 3, and 36 to 48 s
+  after the request state 1, normal.
+- [OPEN] In normal mode it stopped answering FBUS 75 to 81 s after power-on,
+  three times; the emulated one goes on answering. Whether it was off or only
+  silent, and what its screen shows on a battery, was not seen.

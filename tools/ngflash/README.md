@@ -71,13 +71,27 @@ which phone it is.
     py ngflash.py msid --qd
 
 - `probe` and `msid` work on a QD (tested 2027-01-01) and write nothing.
-- `flash`, `erase` and `format` have never been run on a QD. They stop before
-  the first erase if the algorithm file does not list the phone's flash chip.
-  The QD tried has 0001 277E at 0x02000000, which neither `w3_amd.fia` nor
-  `w3_amd_b.fia` lists, so it cannot be flashed yet.
+- `flash` was run on one dead QD (2027-01-01): without an error, and its
+  firmware starts again over the box. Its start on a battery has not been
+  seen yet. `erase` and `format` have not been run on a QD.
+
+      py ngflash.py flash --qd --ppm RH2946.0S5
+
+- All three stop before the first erase if the phone has a flash chip that the
+  algorithm does not know. The QD tried has a Spansion S29NS064J (0001 277E),
+  which `w3_amd.fia` does not list; ngflash adds it to the list it sends
+  (docs/FLASHING.md, section 15).
 - `flash` with the MCU file also erases drive C:, which lies inside its
-  areas (0x02400000-0x027FFFFF).
-- `ngdump.py` is for the NEM-4 only. `fwtool.py` unpacks and packs the QD's
+  areas (0x02400000-0x027FFFFF), and the QD then restarts over and over in
+  normal mode. Write a clean C: after it, made as in the next section from
+  the QD's two files:
+
+      py ngdump.py cdrive --mcu RH2946.0C1 C:\temp\clean-c qd_c_clean.0C1
+      py ngflash.py flash --mcu qd_c_clean.0C1
+
+- `diag` judges by a NEM-4's timing and servers, so a QD fails some of its
+  checks without a fault.
+- Of `ngdump.py` only `cdrive` takes a QD's files. `fwtool.py` unpacks and packs the QD's
   files; `extract` and `build` do not take them.
 
 ## A phone with a white screen

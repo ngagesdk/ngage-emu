@@ -25,7 +25,7 @@ Nokia files and the box driver are found automatically (see README.md):
 
 An N-Gage QD needs its own files; --qd takes RH2946.0C1 as the MCU file:
   py ngflash.py msid --qd
-Nothing is erased when Nokia's algorithm does not list the phone's flash chip.
+Nothing is erased when the phone has a flash chip the algorithm does not know.
 
 The phone is switched off at the end of every command.
 
@@ -123,6 +123,39 @@ def chip_records(rec):
     return out
 
 
+PART_TABLE = 68  # in the algorithm's payload, plain: 16 bytes a part, ended by 1111/1111
+
+
+def known_parts(fia):
+    """The flash parts an algorithm file lists, as (maker, device)."""
+    p = fia[nokia_header(fia)[1] :]
+    parts = []
+    for o in range(PART_TABLE, len(p) - 15, 16):
+        part = (int.from_bytes(p[o : o + 2], "little"), int.from_bytes(p[o + 2 : o + 4], "little"))
+        if part == (0x1111, 0x1111):
+            return parts
+        parts.append(part)
+        if len(parts) > 64:
+            break
+    raise BoxError("the algorithm file has no list of flash parts where it is expected")
+
+
+# A part no algorithm file lists: the QD's second chip, Spansion's S29NS064J
+# (0001 277E 2702) [DS]. It goes into the row of another 8 MB part, 0001 267E,
+# whose parameters 257E and 437E share. [DEV] With it w3_amd.fia erases and
+# programs that chip; without it the erase answers 94 02 07.
+ADDED_PARTS = {(0x0001, 0x277E): (0x0001, 0x267E)}
+
+
+def add_part(payload, part, row):
+    """Puts part into row's place in the algorithm's list."""
+    for o in range(PART_TABLE, PART_TABLE + 16 * 64, 16):
+        if payload[o : o + 4] == b"".join(x.to_bytes(2, "little") for x in row):
+            payload[o : o + 4] = b"".join(x.to_bytes(2, "little") for x in part)
+            return
+    raise BoxError("the algorithm does not list %04X %04X, whose row %04X %04X needs" % (row + part))
+
+
 def build_algorithm(files_dir, mcu_file, rec):
     """The 0x0C upload: u16 BE length, then the algorithm with the MCU file's
     CB block over its first 32 bytes and the chip table at 32.
@@ -143,35 +176,24 @@ def build_algorithm(files_dir, mcu_file, rec):
         raise BoxError("unexpected flash report: %d chips" % len(chips))
     table = bytes([len(chips) - 1, 0]) + b"".join(c[1] for c in chips) + b"\xff\xff\xff\xff"
     table = table.ljust(34, b"\x00")
+    parts = known_parts(fia)
+    for _, ident in chips:
+        part = (int.from_bytes(ident[0:2], "little"), int.from_bytes(ident[2:4], "little"))
+        if part not in parts and part in ADDED_PARTS:
+            add_part(payload, part, ADDED_PARTS[part])
     payload[0:32] = cb
     payload[32:66] = table
     return bytes(len(payload).to_bytes(2, "big") + payload), chips
 
 
-PART_TABLE = 68  # in the algorithm's payload, plain: 16 bytes a part, ended by 1111/1111
-
-
-def known_parts(fia):
-    """The flash parts an algorithm file lists, as (maker, device)."""
-    p = fia[nokia_header(fia)[1] :]
-    parts = []
-    for o in range(PART_TABLE, len(p) - 15, 16):
-        part = (int.from_bytes(p[o : o + 2], "little"), int.from_bytes(p[o + 2 : o + 4], "little"))
-        if part == (0x1111, 0x1111):
-            return parts
-        parts.append(part)
-        if len(parts) > 64:
-            break
-    raise BoxError("the algorithm file has no list of flash parts where it is expected")
-
-
 def check_chips(files_dir, mcu_file, rec, steps):
-    """Raises unless the algorithm lists every flash chip that steps would
-    erase. [HYP] It cannot erase or program others; finding out halfway
+    """Raises unless the algorithm lists (or ADDED_PARTS adds) every flash chip
+    that steps would erase. It cannot erase or program others; finding out halfway
     would leave the phone with half a firmware."""
     name = phone_of(mcu_file).algorithm
     with open(os.path.join(files_dir, name), "rb") as fh:
         parts = known_parts(fh.read())
+    parts += [new for new, row in ADDED_PARTS.items() if row in parts]
     # A chip's select is the top byte of its address; a chip above 16 MB
     # does not occur, and the next one starts 32 MB on.
     chips = {cs: (int.from_bytes(i[0:2], "little"), int.from_bytes(i[2:4], "little")) for cs, i in chip_records(rec)}

@@ -374,12 +374,13 @@ def cmd_areaimage(args):
 # at 0x800000 in the image, C: its upper half, src/core/machine.c).
 CHANGES_MAGIC = b"NGFLCHG1"
 CHANGES_BLOCK = 0x10000
-CDRIVE_IMAGE = 0xC00000
+CDRIVE_IMAGE = 0xC00000       # in the emulator's NEM-4 image
+CDRIVE_IMAGE_QD = 0x1400000   # and in its RH-29 one; on the phone both have it at CDRIVE_FLASH
 CDRIVE_FLASH = 0x02400000
 CDRIVE_SIZE = 0x400000
 
 
-def emulator_cdrive(data_dir):
+def emulator_cdrive(data_dir, at=CDRIVE_IMAGE):
     """The C: drive of an emulator data folder, 4 MB, as the phone's flash
     has it, and the number of its 64 KB blocks the emulated phone wrote."""
     path = os.path.join(data_dir, "FLASH-CHANGES.BIN")
@@ -392,8 +393,8 @@ def emulator_cdrive(data_dir):
     n = 0
     for p in range(len(CHANGES_MAGIC), len(d), 4 + CHANGES_BLOCK):
         off = struct.unpack_from("<I", d, p)[0]
-        if CDRIVE_IMAGE <= off < CDRIVE_IMAGE + CDRIVE_SIZE:
-            img[off - CDRIVE_IMAGE:off - CDRIVE_IMAGE + CHANGES_BLOCK] = d[p + 4:p + 4 + CHANGES_BLOCK]
+        if at <= off < at + CDRIVE_SIZE:
+            img[off - at:off - at + CHANGES_BLOCK] = d[p + 4:p + 4 + CHANGES_BLOCK]
             n += 1
     return bytes(img), n
 
@@ -405,8 +406,9 @@ def cmd_cdrive(args):
     import ngflash
     args.files = None
     args.image = None
-    resolve(args)
-    data, n = emulator_cdrive(args.data)
+    ngflash.resolve_files(args)
+    qd = ngflash.phone_of(args.mcu) is ngflash.RH29
+    data, n = emulator_cdrive(args.data, CDRIVE_IMAGE_QD if qd else CDRIVE_IMAGE)
     if n != CDRIVE_SIZE // CHANGES_BLOCK:
         raise DumpError("the emulator wrote %d of C:'s %d blocks: C: is not formatted yet. Boot it to the idle "
                         "screen once with this data folder (tools/ngflash/README.md)" % (n, CDRIVE_SIZE // CHANGES_BLOCK))
