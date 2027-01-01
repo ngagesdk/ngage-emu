@@ -28,7 +28,8 @@ static struct
     int vibration;       /* of games, 0 (off) to VIBRATION_MOST; symbian/vibra.h reads this one */
     int deep;            /* the processor's deep sleep, see set_deep() */
     int logs;            /* the log is kept on the card, see log_keep() */
-} set = { "", SET_LOUDEST, SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL, 0, 0 };
+    int quiet;           /* do not disturb: only alarms make a sound by themselves */
+} set = { "", SET_LOUDEST, SET_LOUDEST, 15, 5, 104, "en", "", 0, 60, 0, 0, VIBRATION_USUAL, 0, 0, 0 };
 
 /* Turns it on, too. */
 static void light_for(int seconds)
@@ -153,6 +154,8 @@ static void set_load(void)
             set_deep(n == 1);
         } else if (!strcmp(name, "logs")) {
             set.logs = n == 1;
+        } else if (!strcmp(name, "quiet")) {
+            set.quiet = n == 1;
         } else if (!strcmp(name, "words")) {
             strlcpy(set.words, strchr(value, '/') ? "" : value, sizeof set.words);
         } else if (!strcmp(name, "words2")) {
@@ -190,7 +193,7 @@ static int set_save(void)
         store_text(&s, b);
         store_text(&s, clock_summer ? "\r\nsummer\t1" : "\r\nsummer\t0");
     }
-    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeep\t%d\r\nlogs\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, set.logs, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeep\t%d\r\nlogs\t%d\r\nquiet\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, set.logs, set.quiet, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }

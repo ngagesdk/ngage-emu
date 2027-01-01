@@ -77,6 +77,9 @@ of all folders, then choose Contacts, VCF files.
 card and open it in Files. The program gets a folder of its own in `nglinux\games` and is
 in Symbian then; C deletes it there. Not every program runs.
 
+**Do not disturb:** press the power key and choose it. Calls and messages make no sound then,
+alarms still do, and a moon is at the top of the screen. Choose it again to end that.
+
 **Screenshots:** press the power key and choose Screenshot, also in a game. What was on the
 screen is then in `nglinux\screenshots` on the card as a PNG file, and in Pictures. C
 deletes a picture there, after a question. Who is signed in to Arena (below) can send it from

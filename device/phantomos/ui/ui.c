@@ -819,6 +819,19 @@ static void computer_sign(int x, int y)
     ng_rect(x + 3, y + 8, 5, 1, NG_ACCENT);
 }
 
+/* The moon, while nothing is to disturb */
+static void quiet_sign(int x, int y)
+{
+    static const unsigned char moon[9] = { 0x1c, 0x30, 0x60, 0x60, 0x60, 0x71, 0x3f, 0x1e, 0 }; /* 7 pixels each, the left one is 0x40 */
+    int i;
+
+    for (i = 0; i < 63; i++) {
+        if (moon[i / 7] >> (6 - i % 7) & 1) {
+            ng_rect(x + i % 7, y + i / 7, 1, 1, NG_ACCENT);
+        }
+    }
+}
+
 static int computer_connected(void)
 {
     char s[16];
@@ -848,6 +861,10 @@ static void frame(const char *title, const char *left, const char *right)
     if (computer_connected()) {
         computer_sign(end - 10, 4);
         end -= 14;
+    }
+    if (set.quiet) {
+        quiet_sign(end - 6, 4);
+        end -= 10;
     }
     if (ph.fd >= 0) {
         signal_bars(3, 2);
@@ -4807,7 +4824,10 @@ static void cm_bars(const char *title, const char *left, const char *right, int 
     ng_rect(0, TOP - 1, NG_W, 1, CM_GOLD);
     ng_rect(0, NG_H_PX - BOTTOM, NG_W, 1, CM_GOLD);
     cm_dot(4, 5, color);
-    ng_text(&ng_small, 14, 3, NG_W - 68, NG_TEXT, title);
+    ng_text(&ng_small, 14, 3, NG_W - (set.quiet ? 78 : 68), NG_TEXT, title);
+    if (set.quiet) {
+        quiet_sign(NG_W - 62, 4);
+    }
     battery_sign(NG_W - 49, 4);
     if (clock_now(&d)) {
         date_text(&d, t);
@@ -6741,7 +6761,7 @@ static void power(void)
         SHOT
     };
     static List l;
-    int at = 0, i, fd, running = 0;
+    int at = 0, i, fd, running = 0, quiet;
 
     no_power++;
     l.n = 0;
@@ -6750,6 +6770,8 @@ static void power(void)
     if (store_mounted && !access(AUTOSTART, F_OK)) {
         list_add(&l, "Symbian");
     }
+    quiet = l.n;
+    list_add(&l, set.quiet ? "Do not disturb: on" : "Do not disturb: off");
     if (shown) {
         list_add(&l, "Screenshot");
     }
@@ -6757,6 +6779,15 @@ static void power(void)
         running += programs[i].pid != 0;
     }
     i = list_run("Power", &l, &at, "Choose", 0);
+    if (i == quiet) {
+        set.quiet = !set.quiet;
+        set_save();
+        if (set.quiet) {
+            message("Do not disturb", "Calls and messages make no sound now, and messages do not light the screen. Alarms still ring.");
+        }
+        no_power--;
+        return;
+    }
     if (shown && i == l.n - 1) {
         i = SHOT; /* there may be no Symbian before it */
     }

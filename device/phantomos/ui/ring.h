@@ -334,6 +334,10 @@ static void ring_run(int what)
 static void ring_start(int what)
 {
     ng_light();
+    if (set.quiet && what == RING_CALL) { /* it is only to be seen */
+        ring_stop();
+        return;
+    }
     if (ring_process > 0 && waitpid(ring_process, NULL, WNOHANG) == ring_process) {
         ring_process = 0; /* it could not */
     }
@@ -345,6 +349,9 @@ static void ring_start(int what)
 /* For a text message, or one in Arena: RING_SMS, RING_ARENA, or RING_BOTH */
 static void ring_message(int what)
 {
+    if (set.quiet && what != RING_BOTH) { /* nor does it light the screen */
+        return;
+    }
     ng_light();
     ring_stop();
     ring_run(what);

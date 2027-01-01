@@ -117,11 +117,15 @@ software's default factors, so up to about 0.1 V beside the phone's own [DEV:
 one phone's].
 
 Two keys work from anywhere: the power key opens Power (switch off, restart,
-Symbian with the autostart on the card, and Screenshot), and the menu key goes back
+Symbian with the autostart on the card, Do not disturb and Screenshot), and the menu key goes back
 to the menu. Music and the radio go on then, and a program stands still. Held, it opens
 Tasks: the programs that run, and the menu. The one chosen goes on where it was, the others
 stand still in the meantime and keep their memory; C ends one. The End key ends
 the program in front.
+
+Do not disturb, in Power, keeps calls and messages silent until it is switched off there,
+also after a restart. A call is still shown, a message does not light the screen, and alarms
+ring. A moon beside the clock says that it is on.
 
 Screenshot keeps what was on the screen as the power key was pressed, also of a game, as
 `nglinux/screenshots/shot001.png` and so on. Pictures shows them, and sends them to a
