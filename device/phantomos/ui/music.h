@@ -498,7 +498,8 @@ static int song_time(int what)
 static void music_run(int wishes)
 {
     int fails = 0, held = 0, again = 1500; /* ms until it tries to have the card again */
-    unsigned int since = 0, asked = 0, still = 0;
+    unsigned int since = 0, asked = 0, still = 0, tick = 0;
+    unsigned int played = 0; /* ms of the song: the DSP's own time goes by the first frame's bitrate, too */
 
     dsp.fd = -1;
     for (;;) {
@@ -507,6 +508,11 @@ static void music_run(int wishes)
 
         poll(p, dsp.fd >= 0 ? 2 : 1, state == MUSIC_PLAYS ? 500 : state == MUSIC_WAITS || dsp.fd >= 0 ? 100
                                                                                                       : -1);
+        if (state == MUSIC_PLAYS) {
+            played += ng_ms() - tick;
+            music->seconds = (int)(played / 1000);
+        }
+        tick = ng_ms();
         if (dsp.fd >= 0 && dsp_read(0) && song.lent) {
             song_leaves(1);
             if (state == MUSIC_PLAYS) {
@@ -548,6 +554,7 @@ static void music_run(int wishes)
                     held = 0;
                     song.from = 0;
                     music->seconds = 0;
+                    played = 0;
                 }
             } else if (w.what == 'u' || w.what == 'd') {
                 if (state == MUSIC_RADIO) {
@@ -566,6 +573,7 @@ static void music_run(int wishes)
                 music->state = MUSIC_STOPPED;
                 song.from = 0;
                 music->seconds = 0;
+                played = 0;
             } else if (w.what == 'h' && w.n && state == MUSIC_RADIO) {
                 radio_off();
                 held = 1;
@@ -595,6 +603,7 @@ static void music_run(int wishes)
                 music->state = MUSIC_STOPPED;
                 music->track = 0;
                 music->seconds = 0;
+                played = 0;
                 song.from = 0;
                 still = ng_ms();
                 next = -1;
@@ -611,6 +620,7 @@ static void music_run(int wishes)
                 over = 0;
                 music->track = next;
                 music->seconds = music->length = 0;
+                played = 0;
                 song.from = 0;
                 held = 0;
             }
@@ -618,7 +628,7 @@ static void music_run(int wishes)
             r = song.radio ? radio_on() : song_plays();
             music->state = r ? MUSIC_STOPPED : song.radio ? MUSIC_RADIO
                                                           : MUSIC_PLAYS;
-            since = still = ng_ms();
+            since = still = tick = ng_ms();
             asked = 0;
             music->wrong = r;
             next = -1;
@@ -632,8 +642,7 @@ static void music_run(int wishes)
         if (music->state == MUSIC_PLAYS && ng_ms() - asked > 900) {
             asked = ng_ms();
             n = song_time(1);
-            music->seconds = n >= 0 ? n : music->seconds;
-            n = music->length || !n ? 0 : song_time(2); /* it does not know at once */
+            n = music->length || n <= 0 ? 0 : song_time(2); /* it does not know at once */
             music->length = n > 0 ? n : music->length;
         }
         if (dsp.fd >= 0 && (music->state == MUSIC_STOPPED || music->state == MUSIC_PAUSED) && ng_ms() - still > 10000) {

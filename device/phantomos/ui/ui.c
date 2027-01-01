@@ -8387,7 +8387,7 @@ static void music_page(int key)
                 ng_text(&ng_small, NG_W - 12 - (int)strlen(t) * 6, y + 8, 60, NG_DIM, t);
             }
             if (on) {
-                music_time(t, sizeof t, music->seconds);
+                music_time(t, sizeof t, much > 0 && music->seconds > much ? much : music->seconds);
                 ng_text(&ng_small, 12, y + 8, 60, NG_DIM, t);
             }
             music_volume(y + 44);
