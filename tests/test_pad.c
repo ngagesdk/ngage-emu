@@ -19,7 +19,7 @@ void test_pad(int *checks, int *failures);
 
 void test_pad(int *checks, int *failures)
 {
-    u8 b[20] = { 'N', 'G', 'P', '1', 1 << NG_KEY_UP | 1 << NG_KEY_LSOFT, 0, 0, 0, 'N', 'G', 'P', '1', 0, 1 << (NG_KEY_POWER - 8), 0, 0xfe, 'N', 'G', 'P', '1' };
+    u8 b[20] = { 'N', 'G', 'P', '1', 1 << NG_KEY_UP | 1 << NG_KEY_LSOFT, 0, 0, 0, 'N', 'G', 'P', '1', 0, 1 << (NG_KEY_POWER - 8), 0, 0xf8, 'N', 'G', 'P', '1' };
     unsigned long long address;
     char err[128] = "";
     u32 keys = 0;

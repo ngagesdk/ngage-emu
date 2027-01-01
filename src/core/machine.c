@@ -604,7 +604,8 @@ const char *ng_key_name(NgKey k)
     static const char *const names[NG_KEY_COUNT] = {
         "up", "down", "left", "right", "select",
         "left softkey", "right softkey", "send", "end", "menu", "C", "edit", "power",
-        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "#"
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "#",
+        "radio", "music"
     };
     return (unsigned)k < NG_KEY_COUNT ? names[k] : "?";
 }

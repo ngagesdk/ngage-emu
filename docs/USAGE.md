@@ -738,6 +738,7 @@ Press F11 to toggle fullscreen. The window uses the largest whole-number integer
 | Green / red | F3 / F4, Escape | |
 | Menu, C, pencil | Tab, Backspace, Shift | Guide, Back |
 | Power | F12 | |
+| Radio, music (not on a QD) | F7, F8 | |
 
 ### A real N-Gage as the controller
 

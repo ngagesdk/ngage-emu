@@ -28,7 +28,8 @@ enum
 
 static const char *const key_names[NG_KEY_COUNT] = {
     "up", "down", "left", "right", "select", "lsoft", "rsoft", "send", "end", "menu", "c", "edit", "power",
-    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "star", "hash"
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "star", "hash",
+    "radio", "music"
 };
 
 const char *ng_fault_key_name(int key) { return key >= 0 && key < NG_KEY_COUNT ? key_names[key] : "?"; }

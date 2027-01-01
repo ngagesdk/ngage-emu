@@ -67,6 +67,8 @@ static const KeyMap key_map[] = {
     { SDL_SCANCODE_BACKSPACE, NG_KEY_CLEAR },
     { SDL_SCANCODE_LSHIFT, NG_KEY_EDIT },
     { SDL_SCANCODE_RSHIFT, NG_KEY_EDIT },
+    { SDL_SCANCODE_F7, NG_KEY_RADIO },
+    { SDL_SCANCODE_F8, NG_KEY_MUSIC },
     { SDL_SCANCODE_F12, NG_KEY_POWER },
 
     /* Numpad, flipped vertically into the phone's order. */
@@ -309,7 +311,8 @@ void ng_input_print_layout(void)
         NG_KEY_LSOFT, NG_KEY_RSOFT, NG_KEY_SEND, NG_KEY_END, NG_KEY_MENU,
         NG_KEY_CLEAR, NG_KEY_EDIT, NG_KEY_POWER,
         NG_KEY_1, NG_KEY_2, NG_KEY_3, NG_KEY_4, NG_KEY_5, NG_KEY_6,
-        NG_KEY_7, NG_KEY_8, NG_KEY_9, NG_KEY_STAR, NG_KEY_0, NG_KEY_HASH
+        NG_KEY_7, NG_KEY_8, NG_KEY_9, NG_KEY_STAR, NG_KEY_0, NG_KEY_HASH,
+        NG_KEY_RADIO, NG_KEY_MUSIC
     };
     size_t i;
     printf("  %-14s %-34s %s\n", "N-Gage key", "keyboard", "gamepad");

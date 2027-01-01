@@ -33,6 +33,8 @@ typedef enum NgKey
     NG_KEY_9,
     NG_KEY_STAR,
     NG_KEY_HASH,
+    NG_KEY_RADIO, /* these two on the NEM-4 only */
+    NG_KEY_MUSIC,
     NG_KEY_COUNT
 } NgKey;
 

@@ -565,7 +565,8 @@ static u16 loop_bit(u16 in, unsigned to, unsigned from, u16 latch)
  * pressed keys: several keys together ghost as on the phone.
  * Rocker [ROM: 0x50419770 and the group 3 enables at 0x5041A760]: up
  * GENIO 1, right 2, down 10, select 11, left 13 (all port A), active low,
- * and their group 3 bits 5, 7, 1, 2 and 3. [HYP] Interrupts are raised
+ * and their group 3 bits 5, 7, 1, 2 and 3; the music key is GENIO 28 and
+ * [HYP] bit 6. [HYP] Interrupts are raised
  * when a line goes low: the matrix one when an enabled row does.
  *
  * The RH-29 has no pins of its own for the rocker and does without GPIO 19
@@ -599,6 +600,7 @@ static const KpKey kp_matrix[] = {
     { NG_KEY_LSOFT, KP_E(0), KP_D(0) },
     { NG_KEY_MENU, KP_E(0), KP_D(1) },
     { NG_KEY_CLEAR, KP_E(1), KP_D(0) },
+    { NG_KEY_RADIO, KP_E(1), KP_D(1) },
     { NG_KEY_RSOFT, KP_E(2), KP_D(2) },
     { NG_KEY_STAR, KP_E(2), KP_D(3) },
     { NG_KEY_HASH, KP_E(2), KP_D(4) },
@@ -647,7 +649,7 @@ static const KpKey kp_matrix_rh29[] = {
 static const struct
 {
     u8 key;
-    u16 genio; /* port A pin */
+    u32 genio; /* pin; 16 to 31 are port B */
     u16 bit;   /* in interrupt group 3 */
 } kp_rocker[] = {
     { NG_KEY_UP, 1u << 1, 0x20u },
@@ -655,6 +657,7 @@ static const struct
     { NG_KEY_DOWN, 1u << 10, 0x02u },
     { NG_KEY_SELECT, 1u << 11, 0x04u },
     { NG_KEY_LEFT, 1u << 13, 0x08u },
+    { NG_KEY_MUSIC, 1u << 28, 0x40u },
 };
 
 /* The keys with a GENIO pin: none on the RH-29. */
@@ -801,11 +804,9 @@ static u16 genio_input(const NgAsic *a, int port)
 {
     u16 in = a->genio_in[port], latch = a->genio_latch[port];
     size_t i;
-    if (port == 0) {
-        for (i = 0; i < kp_rockers(a); i++) {
-            if (a->keys & NG_KEY_BIT(kp_rocker[i].key)) {
-                in = (u16)(in & ~kp_rocker[i].genio);
-            }
+    for (i = 0; i < kp_rockers(a); i++) {
+        if (a->keys & NG_KEY_BIT(kp_rocker[i].key)) {
+            in = (u16)(in & ~(kp_rocker[i].genio >> (port ? 16 : 0)));
         }
     }
     if (port == 0) {
