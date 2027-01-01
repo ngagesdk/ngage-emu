@@ -98,20 +98,73 @@ void pal_screen_size(int *w, int *h)
     *h = H;
 }
 
+#define WHITE 0xFFFF /* what nobody has drawn on */
+
+/* The size of a game for smaller screens, which draws from the top left corner whatever
+ * the screen's size is; W and H for the others. All is white behind it, and its lower and
+ * right edges are not when it has filled its screen. */
+static void game_size(const uint16_t *px, int h, int *game_w, int *game_h)
+{
+    static int had_w, had_h;
+    int x, y, w = had_w, n;
+
+    *game_w = W;
+    *game_h = H;
+    if (h != H) {
+        return;
+    }
+    if (!w) {
+        for (w = W; w && px[w - 1] == WHITE; w--) {
+        }
+        for (y = H; y && px[(y - 1) * W] == WHITE; y--) {
+        }
+        h = y;
+        if (w < 90 || h < 60 || (w > W - 4 && h > H - 4)) {
+            return;
+        }
+        for (y = n = 0; y < h; y++) {
+            n += px[y * W + w - 1] != WHITE;
+        }
+        for (x = 0; x < w; x++) {
+            n += px[(h - 1) * W + x] != WHITE;
+        }
+        if (n < (w + h) * 7 / 8) {
+            return;
+        }
+    } else {
+        h = had_h;
+    }
+    for (y = 0; y < H; y++) {
+        for (x = y < h ? w : 0; x < W; x++) {
+            if (px[y * W + x] != WHITE) {
+                return;
+            }
+        }
+    }
+    *game_w = had_w = w;
+    *game_h = had_h = h;
+}
+
 /* Two points at a time, red in the lowest bits there and in the highest here. Only
- * the lines that are new go to the display. */
+ * the lines that are new go to the display. A smaller game is in the middle, in black. */
 void pal_present(const uint16_t *px, int w, int h)
 {
-    int y, x, first = H, last = 0;
+    int y, x, first = H, last = 0, left, top, game_w, game_h;
 
     if (w != W || h > H) {
         return;
     }
+    game_size(px, h, &game_w, &game_h);
+    left = (W - game_w) / 4; /* pairs of points */
+    top = (H - game_h) / 2;
+    game_w = (game_w + 1) / 2;
+    px -= top * W;
     for (y = 0; y < h; y++, px += W) {
         uint32_t *to = (uint32_t *)(void *)(screen + y * W), changed = 0;
+        int inside = y >= top && y < top + game_h;
 
         for (x = 0; x < W / 2; x++) {
-            uint32_t p = ((const uint32_t *)(const void *)px)[x];
+            uint32_t p = inside && x >= left && x < left + game_w ? ((const uint32_t *)(const void *)px)[x - left] : 0;
 
             p = (p & 0x001E001E) << 7 | (p >> 2 & 0x00F000F0) | (p >> 11 & 0x000F000F);
             changed |= p ^ to[x];
@@ -664,8 +717,8 @@ static void jad(const char *jar)
 }
 
 /* Java's objects get what is free but this, which is for classes, sounds and pictures
- * that are unpacked, and for the telephone: KB */
-#define RESERVE 1400
+ * that are unpacked, for jit.c's code and for the telephone: KB */
+#define RESERVE 1800
 #define MOST    4096
 #define LEAST   700
 

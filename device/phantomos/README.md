@@ -223,10 +223,25 @@ in the rest.
 
 The game's objects get up to 4 MB, and a `.jad` beside the `.jar`, of the same name, is read. What a
 game saves is in `nglinux/java`. There is no M3G (3D), no network, no Bluetooth, and MP3 and AMR
-sounds are silent. Of a file with several programs the first one starts. In the
-emulator an interpreted loop does 3.3 million bytecodes a second, and a page of tiles that
-scrolls, with 20 sprites over it, 28 pictures a second. Building it needs a Java Development Kit 8 beside
-what the rest needs; without one the other programs are built without it.
+sounds are silent. Of a file with several programs the first one starts. A game made for a
+smaller screen is in the middle, in black, at its own size. Building it needs a Java Development Kit 8
+beside what the rest needs; without one the other programs are built without it.
+
+`nanojava/jit.c` compiles the methods that run most to ARM code. What is rare or needs care
+goes back to the interpreter, which can go on at any instruction. The code has 384 KB; when
+that is full, all of it is made anew. In the emulator, in ms but for the last line:
+
+| | before | now |
+| --- | --- | --- |
+| a loop, 300,000 times | 1262 | 113 |
+| 60,000 calls | 328 | 59 |
+| 100,000 elements of an array | 392 | 42 |
+| 60,000 new objects | 914 | 386 |
+| 40,000 rounds of sums with floats | 173 | 121 |
+| pictures a second, tiles with 20 sprites | 28 | 41 |
+
+It was tested with Nano-Java's own tests and 294 random programs, each against a PC's
+Java: with the interpreter alone, all compiled at once, and a mix of both.
 
 Terminal is a shell with the commands of [BusyBox](https://busybox.net) 1.37.0, among
 them `vi`, `less`, `awk`, `top`, `tar` and `unzip`. BusyBox is on the card,
@@ -425,7 +440,7 @@ folder `nglinux/c` on it.
 | `ngage.config` | the configuration, on top of `allnoconfig` |
 | `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users and messages, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
-| `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound and menu |
+| `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound, menu and compiler |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
 | `apps/` | programs that are part of the system, if any |
 
