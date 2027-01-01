@@ -117,8 +117,9 @@ software's default factors, so up to about 0.1 V beside the phone's own [DEV:
 one phone's].
 
 Two keys work from anywhere: the power key opens Power (switch off, restart,
-Symbian with the autostart on the card, and Screenshot), and the menu key, held, opens Tasks: the
-programs that run, and the menu. The one chosen goes on where it was, the others
+Symbian with the autostart on the card, and Screenshot), and the menu key goes back
+to the menu. Music and the radio go on then, and a program stands still. Held, it opens
+Tasks: the programs that run, and the menu. The one chosen goes on where it was, the others
 stand still in the meantime and keep their memory; C ends one. The End key ends
 the program in front.
 
@@ -229,6 +230,9 @@ are not shown or kept, and PhantomLink's server needs nothing for it. The game w
 clock stands still until the answer is there, and the other one's goes on; a byte waits up
 to three pictures for a game that does not listen yet. Two emulated phones with a server
 on the same computer did 13 to 15 bytes a second. Bluetooth and the internet add to that.
+Tetris sends a byte for each picture: its round for two starts, but the game with the clock
+makes about 13 pictures a second then, and the other one 60. A game that stands still, in
+its menu or behind the phone's, keeps the other one waiting.
 One second of a Game Boy takes 0.47 s of the N-Gage at 104 MHz with its picture, 0.91 s
 with the C; a small test game runs at the full 60 pictures a second with sound, at
 two thirds of the processor's time [EMU].

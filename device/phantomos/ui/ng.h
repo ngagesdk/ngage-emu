@@ -203,6 +203,7 @@ static __attribute__((unused)) void ng_show(void)
 #define NG_PENCIL KEY_LEFTSHIFT
 #define NG_TASKS  0x300 /* the menu key, held for NG_HOLD ms */
 #define NG_HOLD   600
+#define NG_HOME   0x301 /* the menu key, let go before that: every page goes back */
 
 typedef struct NgEvent
 {
@@ -242,6 +243,10 @@ static __attribute__((unused)) int ng_key(int ms)
             if (e.value == 2 && menu && time - menu >= NG_HOLD) {
                 menu = 0;
                 return NG_TASKS;
+            }
+            if (!e.value && menu && time - menu < NG_HOLD) {
+                menu = 0;
+                return NG_HOME;
             }
             menu = e.value == 1 ? time | 1 : e.value ? menu
                                                      : 0;

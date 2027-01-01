@@ -61,7 +61,8 @@ To start Linux only when you want it, delete that file and start
 
 The rocker moves, a press on it or 5 opens, the right softkey goes back. On the
 home screen the left softkey and then star lock the keys, and unlock them again.
-Hold the menu key to see and end what is running. In Files, in the folder `card`,
+The menu key goes back to the menu from anywhere; music and the radio go on, and a game
+waits. Hold it to go back to what is running, or to end that. In Files, in the folder `card`,
 the left softkey copies, moves, renames and deletes files and folders, and makes new
 folders. C deletes messages, contacts, calls, notes and files, after a question.
 
@@ -178,9 +179,9 @@ Two players can connect their games with a link cable through Arena, so both hav
 online there and need the game on their own card. C in the game, Link cable, shows who is
 online; the other one is asked, or sees "asks you" in that list when GNUBoy was not open
 yet. Unplug is in the same place. A byte needs the way to the other phone and back, so
-this is for trading and for games with turns; fast ones crawl or do not connect. So far
-it has been tried between two emulated phones with a test program only, not with a game
-that is sold.
+this is for trading and for games with turns. In Tetris a round for two starts, but it
+cannot be played: one side crawls, and the other runs on at full speed. So far this has been
+tried between two emulated phones only.
 
 **Java** (Apps) has the games in Java (J2ME, `.jar`): copy them to any folder of the card but
 `System`. `*` pins the chosen one to the top of the list, or takes that back, and C deletes it,

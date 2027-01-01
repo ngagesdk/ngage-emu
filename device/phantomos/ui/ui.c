@@ -164,6 +164,8 @@ static void tasks(void);
 static void power(void);
 static int no_tasks; /* they are on the screen, or the keys are locked */
 static int no_power;
+static int leaving; /* to the menu: so many pages may go back by themselves yet */
+static int ringing; /* an alarm is on the screen */
 static int busy;    /* a long job shows how far it is: nothing else gets the screen */
 static int program; /* the one that runs in front */
 
@@ -550,8 +552,8 @@ static unsigned short *shown; /* what was on the screen as the power key was pre
 static int listening; /* the music or the radio is on the screen, which see to their keys themselves */
 
 /* The same, and some keys work anywhere. The music and the radio key open theirs, but
- * not over a program. The menu key held opens the tasks, as in Nokia's software, and
- * the power key its menu. A program stands still for that
+ * not over a program. The menu key goes back to the menu, where a program stands still and
+ * music goes on; held it opens the tasks, as in Nokia's software, and the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
 static void lock(void);
 static void listen_to(int key);
@@ -566,6 +568,10 @@ static int ui_key(int ms)
 
     battery_look();
     log_keep(0);
+    if (leaving && ms && !busy && !calling && !ringing && !locked) {
+        leaving--;
+        return NG_HOME;
+    }
     if (program || calling || busy || !key_time) {
         key_time = ng_ms() | 1; /* the keys go elsewhere: what comes after counts from its end */
     } else if (set.lock && !locked) {
@@ -595,6 +601,19 @@ static int ui_key(int ms)
     page = key == NG_TASKS ? tasks : power;
     p = in_front();
 
+    if (key == NG_HOME) {
+        if (busy || calling || ringing || locked) {
+            return UI_REDRAW;
+        }
+        leaving = 50; /* more than there can be; one that does not go ends it there */
+        if (!p) {
+            return NG_HOME;
+        }
+        put_away(p);
+        program = 0;
+        chosen = MENU; /* for follow() */
+        return UI_REDRAW;
+    }
     if (key != NG_TASKS && key != KEY_POWER) {
         return key;
     }
@@ -616,6 +635,9 @@ static int ui_key(int ms)
         if (page == power) {
             free(shown);
             shown = NULL;
+        }
+        if (leaving && p && !chosen) {
+            chosen = MENU;
         }
         if (p) {
             program = p->pid;
@@ -762,7 +784,7 @@ static void frame(const char *title, const char *left, const char *right)
 
 static int is_back(int key)
 {
-    return key == NG_RSOFT || key == NG_CLEAR || key == KEY_END;
+    return key == NG_RSOFT || key == NG_CLEAR || key == KEY_END || key == NG_HOME;
 }
 
 /* Where digits are typed C only deletes them, also when it is held for too long. */
@@ -896,8 +918,9 @@ static int sure(const char *title, const char *no, const char *yes)
 {
     static List l;
     typeof(way) was = way;
-    int at = 0, r;
+    int at = 0, r, left = leaving;
 
+    leaving = 0; /* this has to be answered first */
     l.n = 0;
     list_add(&l, no);
     list_add(&l, yes);
@@ -906,6 +929,7 @@ static int sure(const char *title, const char *no, const char *yes)
     r = list_run(title, &l, &at, "Choose", 0) == 1;
     asking--;
     way = was;
+    leaving = r && left ? left : leaving;
     return r;
 }
 
@@ -1100,11 +1124,15 @@ static void text_edit(int y, int end, const char *s, int at, int cursor)
 
 static void message(const char *title, const char *s)
 {
+    int left = leaving;
+
+    leaving = 0;
     do {
         frame(title, "", "Back");
         text_box(TOP + 6, NG_TEXT, s);
         ng_show();
     } while (!is_back(ui_key(-1)));
+    leaving = left ? left : leaving;
 }
 
 /* --- starting programs --- */
@@ -1343,7 +1371,7 @@ static void take_call(void)
 #define CALENDAR_FILE STORE "calendar.txt"
 #define ALARM_MS      180000 /* then it goes quiet, but stays on the screen */
 
-static int ringing, alarms_loaded;
+static int alarms_loaded;
 static Store clock_store;
 
 static unsigned int clock_local(void) { return clock_found() + clock_change; }
@@ -3898,7 +3926,7 @@ static void tasks(void)
 {
     static List l;
     Program *which[8], *p;
-    int at = 0, i, n, status;
+    int at = 0, i, n, status, sounds;
 
     no_tasks++;
     chosen = NULL;
@@ -3913,6 +3941,10 @@ static void tasks(void)
                 list_add(&l, p->name);
             }
         }
+        sounds = music_process > 0 && music->state != MUSIC_STOPPED; /* in the background, or paused */
+        if (sounds) {
+            list_add(&l, music->state == MUSIC_RADIO ? "Radio" : "Music");
+        }
         list_add(&l, "Menu");
         way.clear_ends = 1;
         i = list_run("Tasks", &l, &at, "Open", 0);
@@ -3922,6 +3954,18 @@ static void tasks(void)
                 kill(which[at]->pid, SIGKILL);
                 waitpid(which[at]->pid, &status, 0);
                 gone(which[at]);
+            }
+        } else if (i == -3 && at == n && sounds) {
+            if (sure("Stop it?", "No, let it play", "Yes, stop it")) {
+                music_wish('s', 0);
+                for (i = 0; i < 20 && music->state != MUSIC_STOPPED; i++) {
+                    poll(NULL, 0, 50);
+                }
+                i = -3;
+            }
+        } else if (i == n && sounds) {
+            if (!listening) {
+                listen_to(0);
             }
         } else if (i >= 0) {
             chosen = i < n ? which[i] : MENU;
@@ -8296,7 +8340,7 @@ static void terminal(void)
         draw = 1;
         if (key == NG_RSOFT && shell->back) {
             shell->back = 0;
-        } else if (key == NG_RSOFT) {
+        } else if (key == NG_RSOFT || key == NG_HOME) {
             shell_take();
             return;
         } else if (key == NG_LSOFT) {
@@ -9791,6 +9835,7 @@ static void home(void)
         const Tile *t = tel ? tiles : tiles + TEL;
         int n = tel ? TILES : TILES - TEL;
 
+        leaving = 0;
         card_look();
         if (ph.code != PH_NO_CODE && !asked) {
             asked = 1; /* once: the Phone tile asks again */
