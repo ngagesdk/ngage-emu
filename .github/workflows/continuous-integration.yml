@@ -375,7 +375,11 @@ jobs:
   # ngbox, the open stand-in for the flasher box (docs/PICO-BOX.md): its
   # command parser's host test, the firmware for a Raspberry Pi Pico with
   # the pinned Pico SDK, and the formatting of its sources.
+  # Switched off for the time being. To switch it on, take out the if, and in
+  # the release job name it in the condition and in needs again, download its
+  # artifact, check for its zip and describe that in the notes.
   ngbox:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -433,9 +437,8 @@ jobs:
       needs.windows.result == 'success' &&
       needs.linux-tests.result == 'success' &&
       (needs.macos.result == 'success' || needs.macos.result == 'skipped') &&
-      needs.device.result == 'success' &&
-      needs.ngbox.result == 'success'
-    needs: [phantomos, windows, linux-tests, macos-arm64-tests, macos, device, ngbox]
+      needs.device.result == 'success'
+    needs: [phantomos, windows, linux-tests, macos-arm64-tests, macos, device]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -489,11 +492,6 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-ngbox
-          path: dist/device
-      - uses: actions/download-artifact@v8
-        if: steps.latest.outputs.publish == 'true'
-        with:
           name: ngage-emu-phantomos
           path: dist/phantomos
       - uses: actions/download-artifact@v8
@@ -527,7 +525,7 @@ jobs:
             mac=(dist/ngage-emu-macos-universal.zip)
             test -s "${mac[0]}"
           fi
-          for p in ngbench ngpeek ngreset ngromdump ngbox; do test -s "dist/device/$p.zip"; done
+          for p in ngbench ngpeek ngreset ngromdump; do test -s "dist/device/$p.zip"; done
           test -s dist/phantomos/phantomos.bin
           test -s dist/telephone/image.bin
           test -s dist/telephone/qd.bin
@@ -609,7 +607,6 @@ jobs:
             ${untested:+"$untested"} \
             'The source archive includes the patched AaruFormat source.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
-            '' '`ngbox.zip` holds the firmware for ngbox, the open stand-in for the flasher box on a Raspberry Pi Pico, with its setup document; its phone side is unverified.' \
             '' 'Without a firmware installed, the emulator starts Linux (`phantomos.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage or N-Gage QD (the QD without telephone and sound) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/phantomos`. `nglinux-patches.zip` is for updates: what is different from the systems of the last builds, which `nglinux-before.zip` has.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
