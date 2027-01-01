@@ -993,5 +993,11 @@ A dead QD with a white screen, on the Twister.
   nothing, and the power key, which switches off. The field tells some of them
   apart: a digit fills in, C empties it, up and down change the hour, left
   and right move the mark, and OK, Send and the press of the rocker go on to
-  the date and stop there. [HYP] A stuck key or the keypad's contacts may
-  be this QD's fault; not checked on the phone.
+  the date and stop there. Not this QD's fault,
+  see the next entry.
+- [DEV] Owner's report, 2027-01-01: some keys did work, the phone got as far
+  as the menus, and PhantomOS had the same fault on it. So it is neither the
+  time setting nor the keypad. PhantomOS runs without Symbian and, on a QD,
+  without ENOS, which leaves little but the hardware. [HYP] Something both
+  use: the flash or RAM chips, the processor, their solder joints or their
+  supply. Which one is open; local mode, with less running, did not show it.
