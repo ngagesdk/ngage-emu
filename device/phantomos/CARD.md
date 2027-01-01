@@ -75,7 +75,8 @@ card and open it in Files. The program gets a folder of its own in `nglinux\game
 in Symbian then; C deletes it there. Not every program runs.
 
 **Screenshots:** press the power key and choose Screenshot, also in a game. What was on the
-screen is then in `nglinux\screenshots` on the card as a PNG file, and in Pictures.
+screen is then in `nglinux\screenshots` on the card as a PNG file, and in Pictures. C
+deletes a picture there, after a question.
 
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to

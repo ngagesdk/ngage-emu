@@ -167,7 +167,7 @@ by `tests/test_sis.c` and in the emulator.
 Pictures lists the BMP, JPEG and PNG files on the card, but not those in `System` and
 in the games' folders; Files opens each of them, too. Left and right, or star and hash, go to
 the next picture; OK comes closer, three or four times, and then shows all of it again;
-the rocker moves about then, and 0 turns it. A photo that says how the camera was held
+the rocker moves about then, and 0 turns it. C asks and deletes it, as in the list. A photo that says how the camera was held
 is turned already. At most 400,000 pixels of a picture are kept, so a photo needs about
 1 MB, and one of 12 megapixels some ten seconds [EMU]. Progressive JPEGs can lose more
 detail, to fit into the memory. `ui/image.h` reads the files, checked by

@@ -2558,8 +2558,8 @@ static void picture_draw(const Image *m, int step, int x, int y)
 }
 
 /* Shows one, with its name; returns 1 or -1 for the next or the last one, if there are
- * more, and 0 to go back. */
-static int picture_view(const char *path, const char *title, int more)
+ * more, and 0 to go back. With "deletes", C asks to delete it, and 0 is also for that. */
+static int picture_view(const char *path, const char *title, int more, int deletes)
 {
     Picture *p = (Picture *)malloc(sizeof *p);
     const char *error = "This file cannot be read.";
@@ -2594,6 +2594,10 @@ static int picture_view(const char *path, const char *title, int more)
                 if (more && (key == KEY_LEFT || key == KEY_RIGHT)) {
                     return key == KEY_LEFT ? -1 : 1;
                 }
+                if (deletes && key == NG_CLEAR) {
+                    files_ask_delete(path);
+                    key = access(path, F_OK) ? NG_RSOFT : 0;
+                }
             } while (!is_back(key));
         }
         return 0;
@@ -2625,7 +2629,10 @@ static int picture_view(const char *path, const char *title, int more)
                                                           : 0;
         to = step * 60 / 256; /* a third of the screen */
         to = to ? to : 1;
-        if (is_back(key)) {
+        if (deletes && key == NG_CLEAR) {
+            files_ask_delete(path);
+            result = access(path, F_OK) ? 0 : 2;
+        } else if (is_back(key)) {
             result = 0;
         } else if (more && (key == KEY_NUMERIC_STAR || key == KEY_NUMERIC_POUND || (step == whole && (key == KEY_LEFT || key == KEY_RIGHT)))) {
             result = key == KEY_NUMERIC_STAR || key == KEY_LEFT ? -1 : 1;
@@ -2758,9 +2765,20 @@ static void pictures(void)
     Found *all = find_all("Pictures", "There are no pictures on the memory card. Copy some to any folder of it but System: BMP, JPEG or PNG.", is_picture);
     int at = 0, i, go;
 
-    while (all && (i = list_run("Pictures", &all->l, &at, "Open", 0)) >= 0) {
-        while ((go = picture_view(found_path(all, at), all->l.name[at], all->l.n > 1))) {
+    while (all && all->l.n && (i = list_run_clear("Pictures", &all->l, &at, "Open", 0)) != -1) {
+        if (i == -3) {
+            files_ask_delete(found_path(all, at));
+        }
+        while (i >= 0 && (go = picture_view(found_path(all, at), all->l.name[at], all->l.n > 1, 1))) {
             at = (at + go + all->l.n) % all->l.n;
+        }
+        if (access(found_path(all, at), F_OK)) { /* C deleted it, here or there */
+            all->l.n--;
+            for (i = at; i < all->l.n; i++) {
+                memcpy(all->l.name[i], all->l.name[i + 1], NAME);
+                all->path[i] = all->path[i + 1];
+            }
+            at -= at == all->l.n && at;
         }
     }
     free(all);
@@ -3049,7 +3067,7 @@ static void files(void)
         if (!stat(path, &st) && S_ISREG(st.st_mode) && st.st_mode & 0111 && is_program(path)) {
             run_with(l.name[i], path, NULL);
         } else if (S_ISREG(st.st_mode) && is_picture(path)) {
-            picture_view(path, l.name[i], 0);
+            picture_view(path, l.name[i], 0, 0);
         } else if (S_ISREG(st.st_mode) && is_sis(path)) {
             sis_file_open(path, l.name[i]);
         } else if (S_ISREG(st.st_mode) && is_gameboy(path)) {
