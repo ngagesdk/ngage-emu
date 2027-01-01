@@ -119,7 +119,7 @@ its name and password, or with a new name to create it; each N-Gage can have one
 and come back, so that a game goes on with
 [PhantomKingdom](https://github.com/ngagesdk/PhantomKingdom), for example on an Android
 phone. It needs a bridge, a server that has `sync_tunnel` on, and an N-Gage Arena account
-there. The game belongs into `nglinux/games`. Start it, save and end it once. Then
+there. The game belongs into `nglinux/symbian` or `nglinux/games`. Start it, save and end it once. Then
 choose Options, Sync Pocket Kingdom in Link, with the game ended, and give the
 account's name and password. After that the saves are compared each time the
 game starts from Symbian and when it ends; "Sync with the game" turns that off, and

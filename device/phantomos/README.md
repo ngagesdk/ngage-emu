@@ -94,7 +94,7 @@ the right softkey asks before a text that is not kept is lost. In lists
 the left softkey opens too. The home screen has Contacts, Symbian, Apps, Files,
 Arena, Settings and System, and with a telephone (below) Phone and Messages.
 There the left softkey and then star within 1.5 s lock the keys and unlock them
-again. Symbian lists the folders in `nglinux/games` on the memory card, one for
+again. Symbian lists the folders in `nglinux/symbian` and in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run. C deletes the
 chosen one with the saves in its folder, after a question; what Saves has copied stays.
 On a QD `*` there gives one game a star (`nglinux/game.txt`), and Select held on the home

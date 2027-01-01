@@ -185,7 +185,23 @@ static Program *chosen;     /* the one to go to */
 
 static int follow(Program *p);
 
-#define GAMES STORE "games" /* a folder for each, with what its own card had */
+#define GAMES     STORE "games"   /* a folder for each, with what its own card had */
+#define GAMES_TOO STORE "symbian" /* here, too; of two with the same name the one in GAMES counts */
+
+/* Is what runs from there? */
+static int in_games(const char *what) { return strstr(what, GAMES "/") || strstr(what, GAMES_TOO "/"); }
+
+/* Where a folder is, or would be made */
+static void game_path(char *to, int size, const char *folder)
+{
+    snprintf(to, (size_t)size, GAMES "/%s", folder);
+    if (access(to, F_OK)) {
+        snprintf(to, (size_t)size, GAMES_TOO "/%s", folder);
+        if (access(to, F_OK)) {
+            snprintf(to, (size_t)size, GAMES "/%s", folder);
+        }
+    }
+}
 
 /* It has ended. */
 static void gone(Program *p)
@@ -194,7 +210,7 @@ static void gone(Program *p)
 
     snprintf(b, sizeof b, "/tmp/clock.%d", (int)p->pid);
     unlink(b);
-    if (strstr(p->what, GAMES)) {
+    if (in_games(p->what)) {
         unlink(LINK_GAME); /* it may have asked for the bridge just then */
     }
     store_writable(0); /* it may have ended in the middle of a save */
@@ -247,7 +263,7 @@ static int ends_in(const char *name, const char *end)
 /* An N-Gage game, or one of the Game Boy's, or in Java */
 static int is_game(const Program *p)
 {
-    return strstr(p->what, GAMES) || ends_in(p->what, ".gb") || ends_in(p->what, ".gbc") || ends_in(p->what, ".jar");
+    return in_games(p->what) || ends_in(p->what, ".gb") || ends_in(p->what, ".gbc") || ends_in(p->what, ".jar");
 }
 
 static Program *in_front(void)
@@ -349,7 +365,7 @@ static int arena_look(void)
     int i, game = 0, seen, of, id, moved = 0;
 
     for (i = 0; i < 8; i++) {
-        game |= programs[i].pid && strstr(programs[i].what, GAMES);
+        game |= programs[i].pid && in_games(programs[i].what);
     }
     if (game != held) {
         held = game;
@@ -3529,7 +3545,7 @@ static void sis_file_open(const char *path, const char *title)
         message(title, said[s.error]);
         return;
     }
-    snprintf(s.folder, sizeof s.folder, GAMES "/%s", s.name);
+    game_path(s.folder, sizeof s.folder, s.name);
     there = !stat(s.folder, &st);
     snprintf(t, sizeof t, "%s/", s.folder);
     for (i = 0; i < 8; i++) {
@@ -4416,22 +4432,24 @@ static int sync_find(void)
 {
     const char *const files[] = { SYNC_SAVE, SYNC_APP "6rah.app" };
     struct dirent e, *p;
-    int pass, found;
+    int pass, found, where;
     DIR *d;
 
     for (pass = 0; pass < 2; pass++) {
         strlcpy(sync_.folder, "/card", sizeof sync_.folder);
         found = sync_has(files[pass]);
-        d = opendir(GAMES);
-        while (d && !found && !readdir_r(d, &e, &p) && p) {
-            if (e.d_name[0] != '.' && strlen(e.d_name) < GAME) {
-                strlcpy(sync_.folder, GAMES "/", sizeof sync_.folder);
-                strlcat(sync_.folder, e.d_name, sizeof sync_.folder);
-                found = sync_has(files[pass]);
+        for (where = 0; where < 2; where++) {
+            d = opendir(where ? GAMES_TOO : GAMES);
+            while (d && !found && !readdir_r(d, &e, &p) && p) {
+                if (e.d_name[0] != '.' && strlen(e.d_name) < GAME) {
+                    strlcpy(sync_.folder, where ? GAMES_TOO "/" : GAMES "/", sizeof sync_.folder);
+                    strlcat(sync_.folder, e.d_name, sizeof sync_.folder);
+                    found = sync_has(files[pass]);
+                }
             }
-        }
-        if (d) {
-            closedir(d);
+            if (d) {
+                closedir(d);
+            }
         }
         if (found) {
             return 1;
@@ -4514,7 +4532,7 @@ static void link_options(void)
             return;
         } else if (i == 0) {
             if (!sync_find()) {
-                message("Pocket Kingdom", "The game is not on the memory card. It belongs in nglinux/games.");
+                message("Pocket Kingdom", "The game is not on the memory card. It belongs in nglinux/symbian or nglinux/games.");
             } else if (sync_.name[0] || sync_account()) {
                 sync_now(0);
             }
@@ -6822,7 +6840,8 @@ static void game_start(const char *title, const char *folder)
     static char apps_folder[GAME + 40], path[GAME + 2 * NAME + 50];
     int i;
 
-    snprintf(apps_folder, sizeof apps_folder, GAMES "/%s/system/apps", folder);
+    game_path(apps_folder, sizeof apps_folder, folder);
+    strlcat(apps_folder, "/system/apps", sizeof apps_folder);
     list_dir(apps_folder, &all);
     l.n = 0;
     for (i = 0; i < all.n; i++) {
@@ -6841,7 +6860,7 @@ static void game_start(const char *title, const char *folder)
     if (!is_there(apps_folder, l.name[i], ".app", path, sizeof path)) {
         is_there(apps_folder, l.name[i], ".exe", path, sizeof path);
     }
-    snprintf(apps_folder, sizeof apps_folder, GAMES "/%s", folder);
+    game_path(apps_folder, sizeof apps_folder, folder);
     if (is_kingdom(path) && !kingdom_runs()) {
         sync_with_game(apps_folder, 1);
     }
@@ -6860,21 +6879,32 @@ static void games_find(List *l)
 {
     DIR *d;
     struct dirent e, *p;
-    int i, n = 0;
+    int i, n = 0, pass;
 
     card_look();
-    d = opendir(GAMES);
-    while (d && n < MOST && !readdir_r(d, &e, &p) && p) {
-        if (e.d_name[0] == '.' || strlen(e.d_name) >= GAME) {
-            continue;
+    for (pass = 0; pass < 2; pass++) {
+        d = opendir(pass ? GAMES_TOO : GAMES);
+        while (d && n < MOST && !readdir_r(d, &e, &p) && p) {
+            if (e.d_name[0] == '.' || strlen(e.d_name) >= GAME) {
+                continue;
+            }
+            if (pass) { /* programs for tests may lie there, too, without a folder */
+                char path[GAME + 40], first[GAME + 40];
+
+                snprintf(path, sizeof path, GAMES_TOO "/%s/system", e.d_name);
+                snprintf(first, sizeof first, GAMES "/%s", e.d_name);
+                if (access(path, F_OK) || !access(first, F_OK)) {
+                    continue;
+                }
+            }
+            for (i = n++; i && later(game_folder[i - 1], e.d_name); i--) {
+                strlcpy(game_folder[i], game_folder[i - 1], GAME);
+            }
+            strlcpy(game_folder[i], e.d_name, GAME);
         }
-        for (i = n++; i && later(game_folder[i - 1], e.d_name); i--) {
-            strlcpy(game_folder[i], game_folder[i - 1], GAME);
+        if (d) {
+            closedir(d);
         }
-        strlcpy(game_folder[i], e.d_name, GAME);
-    }
-    if (d) {
-        closedir(d);
     }
     l->n = 0;
     for (i = 0; i < n; i++) {
@@ -6897,7 +6927,7 @@ static void game_ask_delete(const char *title, const char *folder)
     if (!saves_free(title) || !sure(title, "No, keep it", "Delete it and its saves")) {
         return;
     }
-    snprintf(path, sizeof path, GAMES "/%s", folder);
+    game_path(path, sizeof path, folder);
     strlcpy(fl.from, path, sizeof fl.from);
     files_do("Delete", files_delete, 0);
 }
@@ -6944,7 +6974,7 @@ static void games(void)
 
         games_find(&l);
         if (!l.n) {
-            message("Symbian", "Put the folder of each game or program into nglinux/games on the memory card, or open a SIS file in Files.");
+            message("Symbian", "Put the folder of each game or program into nglinux/symbian or nglinux/games on the memory card, or open a SIS file in Files.");
             return;
         }
         game_star(star);
@@ -6993,7 +7023,7 @@ static void game_favourite(void)
 
     card_look();
     game_star(star);
-    snprintf(path, sizeof path, GAMES "/%s", star);
+    game_path(path, sizeof path, star);
     if (*star && !access(path, F_OK)) {
         game_title(title, star);
         game_start(title, star);
@@ -7067,7 +7097,8 @@ static int saves_run(void)
     char what[GAME + 40];
     int i;
 
-    snprintf(what, sizeof what, GAMES "/%s/", saves_folder);
+    game_path(what, sizeof what, saves_folder);
+    strlcat(what, "/", sizeof what);
     for (i = 0; i < 8 && !(programs[i].pid && !strncmp(programs[i].what, what, strlen(what))); i++) {
     }
     return i < 8;
@@ -7171,7 +7202,7 @@ static void saves_of(const char *title)
         char path[GAME + 40], t[NAME];
         int have, copies;
 
-        snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+        game_path(path, sizeof path, saves_folder);
         have = saves_look(path);
         saves_copies(&names, &dates);
         copies = names.n;
@@ -7235,7 +7266,7 @@ static void saves_one(int i, int copies)
     char path[GAME + 40];
 
     strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
-    snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+    game_path(path, sizeof path, saves_folder);
     if (saves_broken(path, 0) && !store_writable(1)) {
         saves_broken(path, 1);
         store_writable(0);
@@ -7297,7 +7328,7 @@ static void saves_all(const List *games_there)
     saves_result = FL_OK;
     for (i = 0; i < games_there->n && !saves_result; i++) {
         strlcpy(saves_folder, game_folder[i], sizeof saves_folder);
-        snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+        game_path(path, sizeof path, saves_folder);
         if (!(saves_have[i] & SAVES_FILES) || !saves_look(path)) {
             continue;
         }
@@ -7344,7 +7375,7 @@ static void saves(void)
         i = list_run_clear("Saves", &l, &at, "Open", 0);
         if (i == -3 && at) {
             strlcpy(saves_folder, game_folder[which[at]], sizeof saves_folder);
-            snprintf(path, sizeof path, GAMES "/%s", saves_folder);
+            game_path(path, sizeof path, saves_folder);
             if (saves_look(path)) {
                 saves_ask_delete(l.name[at]);
                 saves_one(which[at], 1);

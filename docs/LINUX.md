@@ -773,7 +773,7 @@ Not there: locks on parts of a file, formatting, volume names,
 messages about changes by others (a request for them waits for ever), and names
 with letters outside Latin-1.
 
-A game gets a folder of its own in `nglinux/games` on the card, with the files
+A game gets a folder of its own in `nglinux/symbian` or `nglinux/games` on the card, with the files
 that its own card had: `nglinux/games/NAME/system/apps/...`. That folder is the
 program's E:, and its C: is `nglinux/c` in there, so games cannot get at each
 other's files or saved games. `files.cpp` prints the same lines from such a folder
