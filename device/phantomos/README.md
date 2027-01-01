@@ -100,7 +100,7 @@ chosen one with the saves in its folder, after a question; what Saves has copied
 Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
-softkey of Files has Copy, Move and Delete, for whole folders as well: choose Copy
+softkey of Files has Copy, Move, Rename and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
@@ -178,7 +178,9 @@ files on the card, each kind by itself and up to 1000, and Files opens each of t
 too. It is [gnuboy](https://github.com/rofl0r/gnuboy) on the card,
 `nglinux/bin/gnuboy`, 0.2 MB. `*` in a list makes the chosen game a favourite, and again
 takes that back. Favourites have a star and come first on GNUBoy's first page;
-`nglinux/gnuboy/favourites.txt` has their paths on the card.
+`nglinux/gnuboy/favourites.txt` has their paths on the card. C deletes the chosen game,
+after a question, and leaves what it saved. Renamed in Files, a game keeps its
+saves, but not its star.
 
 | Key | Does |
 | --- | --- |

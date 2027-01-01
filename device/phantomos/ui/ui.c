@@ -1489,7 +1489,8 @@ enum
     TEXT_WORDS = 2, /* begins with words, not letters */
     TEXT_PLAIN = 4, /* a name or a password for a server: no words at all */
     TEXT_SMS = 8,
-    TEXT_KEPT = 16 /* what is there at the start is kept somewhere */
+    TEXT_KEPT = 16, /* what is there at the start is kept somewhere */
+    TEXT_FILE = 32  /* a file's name: begins before its ending */
 };
 
 /* The suggestions, so that the chosen one can be seen. */
@@ -1546,6 +1547,9 @@ static int write_text(char *s, const char *ok, int max, int kind)
     }
     w = &k->w;
     w->lines = kind & TEXT_LINES;
+    if (kind & TEXT_FILE && strrchr(s, '.') > s) {
+        kb_cursor(k, (int)(strrchr(s, '.') - s));
+    }
     while (result < 0) {
         int n = (int)strlen(s), all = n + (int)strlen(k->tail), room = max - all, key;
         char t[24], word[WORD_MAX];
@@ -2480,7 +2484,7 @@ static void files_ask_delete(const char *path)
 }
 
 /* What the left softkey offers for the file or folder at path: 1 to copy it, 2 to
- * move it, once the place is chosen. */
+ * move it, once the place is chosen; 3 to give it another name. */
 static int files_options(const char *name, const char *path)
 {
     static List l;
@@ -2489,6 +2493,7 @@ static int files_options(const char *name, const char *path)
     l.n = 0;
     list_add(&l, "Copy");
     list_add(&l, "Move");
+    list_add(&l, "Rename");
     list_add(&l, "Delete");
     switch (list_run(name, &l, &at, "Choose", 0)) {
     case 0:
@@ -2496,6 +2501,8 @@ static int files_options(const char *name, const char *path)
     case 1:
         return 2;
     case 2:
+        return 3;
+    case 3:
         files_ask_delete(path);
         break;
     default:
@@ -2781,6 +2788,15 @@ static Found *find_all(const char *title, const char *none, int (*is)(const char
     return all;
 }
 
+/* The file at i is deleted: takes it out of the list. */
+static void found_remove(Found *all, int i)
+{
+    for (all->l.n--; i < all->l.n; i++) {
+        memcpy(all->l.name[i], all->l.name[i + 1], NAME);
+        all->path[i] = all->path[i + 1];
+    }
+}
+
 static void pictures(void)
 {
     Found *all = find_all("Pictures", "There are no pictures on the memory card. Copy some to any folder of it but System: BMP, JPEG or PNG.", is_picture);
@@ -2794,11 +2810,7 @@ static void pictures(void)
             at = (at + go + all->l.n) % all->l.n;
         }
         if (access(found_path(all, at), F_OK)) { /* C deleted it, here or there */
-            all->l.n--;
-            for (i = at; i < all->l.n; i++) {
-                memcpy(all->l.name[i], all->l.name[i + 1], NAME);
-                all->path[i] = all->path[i + 1];
-            }
+            found_remove(all, at);
             at -= at == all->l.n && at;
         }
     }
@@ -2890,6 +2902,19 @@ static void star_change(const Found *all, int which)
     kept(i);
 }
 
+/* C: asks whether to delete the game at i. What it saved stays, in nglinux/gnuboy. */
+static void gameboy_delete(Found *all, int i)
+{
+    files_ask_delete(found_path(all, i));
+    if (access(found_path(all, i), F_OK)) {
+        if (starred[i]) {
+            star_change(all, i);
+        }
+        memmove(starred + i, starred + i + 1, (size_t)(all->l.n - i - 1));
+        found_remove(all, i);
+    }
+}
+
 /* Those for the Game Boy (0), for the Color (1), or the favourites of both (2): "l" has
  * their names, "which" their places and "marks" whether they have a star */
 static void gameboy_kind(const Found *all, int kind, List *l, int *which, unsigned char *marks)
@@ -2906,15 +2931,25 @@ static void gameboy_kind(const Found *all, int kind, List *l, int *which, unsign
     }
 }
 
-/* As list_run(), with the stars */
+/* As list_run_clear(), with the stars */
 static int gameboy_choose(const char *title, const List *l, int *at, const char *ok, const unsigned char *marks)
 {
     int i;
 
     way.stars = marks;
-    i = list_run(title, l, at, ok, 0);
+    i = list_run_clear(title, l, at, ok, 0);
     way.stars = NULL;
     return i;
+}
+
+static int gameboy_colors(const Found *all)
+{
+    int i, n = 0;
+
+    for (i = 0; i < all->l.n; i++) {
+        n += ends_in(found_path(all, i), ".gbc");
+    }
+    return n;
 }
 
 static void gameboy(void)
@@ -2929,9 +2964,8 @@ static void gameboy(void)
         return;
     }
     stars_load(all);
-    gameboy_kind(all, 1, &l, which, marks);
-    colors = l.n;
-    for (;;) {
+    while (all->l.n) {
+        colors = gameboy_colors(all);
         kind = colors > 0;
         gameboy_kind(all, 2, &l, which, marks);
         stars = l.n;
@@ -2955,10 +2989,13 @@ static void gameboy(void)
                 list_add(&l, b);
                 kinds[n++] = 1;
             }
+            first = first < l.n ? first : l.n - 1;
             i = gameboy_choose("GNUBoy", &l, &first, "Open", marks);
-            if (i == -6) {
-                if (first < stars) {
+            if (i == -6 || i == -3) {
+                if (first < stars && i == -6) {
                     star_change(all, which[first]);
+                } else if (first < stars) {
+                    gameboy_delete(all, which[first]);
                 }
                 continue;
             }
@@ -2974,11 +3011,21 @@ static void gameboy(void)
             at = 0;
             do {
                 gameboy_kind(all, kind, &l, which, marks);
+                if (!l.n) { /* the last one was deleted */
+                    break;
+                }
+                at = at < l.n ? at : l.n - 1;
                 i = gameboy_choose(stars || (colors && colors < all->l.n) ? kind ? "Game Boy Color" : "Game Boy" : "GNUBoy", &l, &at, "Start", marks);
                 if (i == -6) {
                     star_change(all, which[at]);
+                } else if (i == -3) {
+                    gameboy_delete(all, which[at]);
+                    colors = gameboy_colors(all);
                 }
-            } while (i == -6);
+            } while (i == -6 || i == -3);
+            if (!l.n) {
+                continue;
+            }
         }
         if (i >= 0) {
             char path[FL_PATH], name[NAME];
@@ -3142,6 +3189,122 @@ static void sis_file_open(const char *path, const char *title)
     message(s.name, t);
 }
 
+/* What was typed as a file's name on the card, whose names come in Latin-1. 0 if it
+ * cannot be one. */
+static int file_name(char *to, int max, const char *s)
+{
+    char *begin = to;
+
+    while (*s == ' ') {
+        s++;
+    }
+    while (*s) {
+        unsigned int u = letter_next(&s);
+
+        if (u < 32 || u > 255 || strchr("\\/:*?\"<>|", (int)u) || to - begin + 1 >= max) {
+            return 0;
+        }
+        *to++ = (char)u;
+    }
+    while (to > begin && (to[-1] == ' ' || to[-1] == '.')) { /* FAT leaves these out */
+        to--;
+    }
+    *to = 0;
+    return to > begin;
+}
+
+/* fl.from to fl.to, in the same folder. By way of a third name, as the card takes names
+ * that differ only in capitals for the same. */
+static int files_rename(int unused)
+{
+    static char other[FL_PATH];
+    struct stat a, b;
+
+    (void)unused;
+    if (stat(fl.from, &a)) {
+        return FL_FAILED;
+    }
+    if (!stat(fl.to, &b) && a.st_ino != b.st_ino) {
+        return FL_THERE;
+    }
+    strcpy(other, fl.from);
+    strrchr(other, '/')[1] = 0;
+    if (strlcat(other, "rename.tmp", sizeof other) >= sizeof other) {
+        return FL_LONG;
+    }
+    if (!access(other, F_OK)) {
+        return FL_THERE;
+    }
+    if (fl_rename(fl.from, other)) {
+        return FL_FAILED;
+    }
+    if (fl_rename(other, fl.to)) {
+        fl_rename(other, fl.from);
+        return FL_FAILED;
+    }
+    return FL_OK;
+}
+
+/* GNUBoy finds what a game saved by the game's name. */
+static void gameboy_rename(const char *from, const char *to)
+{
+    static const char *const endings[] = { ".sav", ".000" /* the moment that was kept */ };
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        strcpy(fl.from, STORE "gnuboy/");
+        strcpy(fl.to, fl.from);
+        strlcat(fl.from, from, sizeof fl.from);
+        strlcat(fl.to, to, sizeof fl.to);
+        strcpy(strrchr(fl.from, '.'), endings[i]);
+        strcpy(strrchr(fl.to, '.'), endings[i]);
+        if (strcmp(fl.from, fl.to) && !access(fl.from, F_OK)) {
+            files_do("Rename", files_rename, 0);
+        }
+    }
+}
+
+/* Asks for another name for the file or folder at path; "now" gets the one it has then. */
+static void files_ask_name(const char *path, char *now, int max)
+{
+    static char typed[256], name[256];
+    const char *old = strrchr(path, '/') + 1;
+    struct stat st;
+    int n = (int)(old - path), folder = !stat(path, &st) && S_ISDIR(st.st_mode);
+
+    strlcpy(now, old, max);
+    strlcpy(typed, old, sizeof typed);
+    text_from_utf8(typed);
+    while (write_text(typed, "Rename", 120, TEXT_PLAIN | TEXT_KEPT | (folder ? 0 : TEXT_FILE))) {
+        if (!file_name(name, sizeof name, typed)) {
+            message("Rename", "A name cannot have any of \\ / : * ? \" < > | or letters the memory card does not know.");
+            continue;
+        }
+        if (!strcmp(name, old)) {
+            return;
+        }
+        if (n + (int)strlen(name) >= FL_PATH) {
+            message("Rename", "The names are too long together.");
+            continue;
+        }
+        strcpy(fl.from, path);
+        strcpy(fl.to, path);
+        strcpy(fl.to + n, name);
+        switch (files_do("Rename", files_rename, 0)) {
+        case FL_OK:
+            strlcpy(now, name, max);
+            if (!folder && is_gameboy(old) && is_gameboy(name)) {
+                gameboy_rename(old, name);
+            }
+            return;
+        case FL_THERE:
+            continue;
+        default:
+            return;
+        }
+    }
+}
+
 static void files(void)
 {
     static List l;
@@ -3190,6 +3353,10 @@ static void files(void)
                     files_ask_delete(path);
                 } else {
                     take = files_options(l.name[at], path);
+                }
+                if (take == 3) {
+                    take = 0;
+                    files_ask_name(path, from, sizeof from);
                 }
                 strcpy(source, path);
                 path[n] = 0;

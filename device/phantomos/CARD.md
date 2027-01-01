@@ -60,7 +60,7 @@ To start Linux only when you want it, delete that file and start
 The rocker moves, a press on it or 5 opens, the right softkey goes back. On the
 home screen the left softkey and then star lock the keys, and unlock them again.
 Hold the menu key to see and end what is running. In Files, in the folder `card`,
-the left softkey copies, moves and deletes files and folders. C deletes messages,
+the left softkey copies, moves, renames and deletes files and folders. C deletes messages,
 contacts, calls, notes and files, after a question.
 
 Messages are written with one press for each letter: left and right choose another
@@ -151,7 +151,8 @@ any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select
 Start, and C opens the menu with volume, colours and the borders that some games
 have for the Super Game Boy. `*` changes the border if a game has shown several. In the list
 of games `*` makes the chosen one a favourite, or takes that back; favourites have a star and
-are on GNUBoy's first page, too. The games' saves are in `nglinux\gnuboy`.
+are on GNUBoy's first page, too. C deletes the chosen game, after a question. The games'
+saves are in `nglinux\gnuboy` and stay.
 
 **Games in Java** (J2ME, `.jar`) start from Files: copy them to any folder of the card and
 open them there. The rocker and OK, the number keys and the softkeys are the phone's; C
