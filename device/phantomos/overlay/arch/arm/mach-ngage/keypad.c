@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The keys. On the NEM-4 most sit in a matrix: columns on port D 0-4 and GPIO
- * 19, rows on port E 0-5. The rocker has five GENIO lines of its own. On the QD
- * the matrix has the rocker, too, and does without the GPIO column. While
+ * 19, rows on port E 0-5. The rocker has five GENIO lines of its own, the music key
+ * a sixth. On the QD, which has no keys for music and the radio, the matrix has the
+ * rocker, too, and does without the GPIO column. While
  * nothing is pressed all columns are low and a key raises an interrupt; from
  * then on the lines are polled until all keys are up. The power key is the
  * UEM's, which raises an interrupt when it goes down.
@@ -27,7 +28,7 @@
 #define SET(b)  (b)
 #define CLR(b)  ((b) << 8)
 
-#define GENIO_IN 0x0a
+#define GENIO_IN 0x0a /* 0 to 15, and 16 to 31 */
 
 #define GPIO_CLEAR  0x10
 #define GPIO_INPUT  0x14
@@ -40,7 +41,7 @@
 #define G_ENABLE(g)   (((g) - FIRST_GROUP) * 4 + 2)
 #define G_PENDING(g)  (((g) - FIRST_GROUP) * 2)
 #define MATRIX_EVENT  0x04 /* group 2 */
-#define ROCKER_EVENTS 0xae /* group 3 */
+#define ROCKER_EVENTS 0xee /* group 3; 0x40 is the music key's */
 
 /* The power key, as Symbian's driver takes it (docs/HARDWARE.md) */
 #define UEM_EVENT    0x8000 /* group 2 */
@@ -55,7 +56,7 @@
 #define ROWS     6
 #define COL_PINS 0x1f
 #define ROW_PINS 0x3f
-#define ROCKERS  5
+#define ROCKERS  6 /* with the music key */
 #define KEYS     (COLS * ROWS + ROCKERS)
 #define QD_COLS  5
 #define QD_KEYS  (QD_COLS * ROWS)
@@ -65,12 +66,12 @@
 static const u16 nem4_codes[KEYS] = {
 	/* rows E0 to E5 of a column */
 	KEY_F1, KEY_BACKSPACE, 0, 0, 0, 0,		/* left softkey, C */
-	KEY_MENU, 0, 0, 0, 0, 0,
+	KEY_MENU, KEY_RADIO, 0, 0, 0, 0,
 	0, 0, KEY_F2, KEY_1, KEY_4, KEY_7,		/* right softkey */
 	0, 0, KEY_NUMERIC_STAR, KEY_2, KEY_5, KEY_8,
 	0, 0, KEY_NUMERIC_POUND, KEY_3, KEY_6, KEY_9,
 	0, 0, KEY_LEFTSHIFT, KEY_0, KEY_SEND, KEY_END,	/* pencil */
-	KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_ENTER, KEY_LEFT,
+	KEY_UP, KEY_RIGHT, KEY_DOWN, KEY_ENTER, KEY_LEFT, KEY_MP3,
 };
 static const u16 qd_codes[QD_KEYS] = {
 	KEY_UP, KEY_DOWN, KEY_F1, KEY_SEND, 0, 0,
@@ -80,7 +81,7 @@ static const u16 qd_codes[QD_KEYS] = {
 	KEY_MENU, KEY_ENTER, KEY_8, KEY_NUMERIC_POUND, KEY_3, KEY_4,
 };
 /* clang-format on */
-static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13 };
+static const u8 rocker_pins[ROCKERS] = { 1, 2, 10, 11, 13, 28 };
 
 /* The key that turns the light on, alone; 0: any of them. For the keypad lock. */
 static unsigned int light_key;
@@ -114,10 +115,16 @@ static void keypad_columns(struct keypad *k, unsigned int cols)
 	local_irq_restore(flags);
 }
 
+/* The lines that are low, which are the keys that are pressed */
+static u32 keypad_genio(struct keypad *k)
+{
+	return ~(readw(k->genio + GENIO_IN) | (u32)readw(k->genio + GENIO_IN + 2) << 16);
+}
+
 static u64 keypad_scan(struct keypad *k)
 {
 	u64 keys = 0;
-	u16 in;
+	u32 in;
 	int i;
 
 	for (i = 0; i < k->cols; i++) {
@@ -127,7 +134,7 @@ static u64 keypad_scan(struct keypad *k)
 		keys |= (u64)in << (i * ROWS);
 	}
 	keypad_columns(k, 0);
-	in = ~readw(k->genio + GENIO_IN);
+	in = keypad_genio(k);
 	for (i = 0; i < k->rockers; i++)
 		if (in & BIT(rocker_pins[i]))
 			keys |= BIT_ULL(COLS * ROWS + i);
@@ -180,7 +187,7 @@ static void keypad_poll(struct timer_list *t)
 		keypad_wait(k);
 		keys = ~readw(k->ports + PORT_E + P_DATA) & ROW_PINS;
 		for (i = 0; i < k->rockers; i++)
-			keys |= ~readw(k->genio + GENIO_IN) & BIT(rocker_pins[i]);
+			keys |= keypad_genio(k) & BIT(rocker_pins[i]);
 		if (!keys)
 			return;
 		keypad_quiet(k); /* pressed before the interrupt was on */

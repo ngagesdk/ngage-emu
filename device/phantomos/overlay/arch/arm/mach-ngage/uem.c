@@ -409,29 +409,53 @@ static bool milliamperes(int *ma)
  * The charger: 0 there is none, 1 it charges, 2 the battery is full, 3 one is
  * there and does not charge. Nokia's phone software does the charging and has
  * these bytes beside its bars; seen with chargers of 5.7 V and 800 mA, 4.5 V and
- * 1500 mA. Without that software nothing is charged.
+ * 1500 mA. On a QD, which runs without that software, charge.c charges, and has the same
+ * numbers.
  */
 #define ENOS_CHARGE   ((const u8 *)0x80022a15) /* 0 charging, 1 not, 2 full */
 #define ENOS_CHARGES  ((const u8 *)0x80022a17) /* 1: the charger is taken */
 #define UEM_STATES    0x3f /* the power key is in it, too */
 #define CHARGER_THERE BIT(3)
-#define CHARGING      1
-#define CHARGED       2
-#define NOT_CHARGING  3
+
+/*
+ * The switch between the charger and the battery. Symbian's side may have closed it
+ * before ngboot stopped that, and nobody would open it again at a full battery. Closed
+ * as ENOS has it: open for one part in 256 of its pulses, 32 a second.
+ */
+#define UEM_CHARGE   0x2d
+#define CHARGE_BASE  0x1c /* bit 3 runs it; 2 and 4 as ENOS sets them */
+#define CHARGE_OPEN  0x03 /* held open, and 1 pulse a second */
+#define UEM_CHARGE_N 0x2e
+
+void ngage_charge_switch(bool closed)
+{
+	u16 control = closed ? CHARGE_BASE : CHARGE_BASE | CHARGE_OPEN;
+
+	ngage_bus_write(UEM_CHARGE, control);
+	ngage_bus_write(UEM_CHARGE_N, closed);
+	ngage_bus_write(UEM_CHARGE, control);
+}
+
+bool ngage_charger_there(void)
+{
+	return ngage_bus_read(UEM_STATES) & CHARGER_THERE;
+}
 
 static unsigned int charger(void)
 {
-	if (!(ngage_bus_read(UEM_STATES) & CHARGER_THERE))
-		return 0;
-	if (!IS_ENABLED(CONFIG_NGAGE_ENOS) || READ_ONCE(*ENOS_CHARGES) != 1)
-		return NOT_CHARGING;
+	if (!ngage_charger_there())
+		return CHARGE_NONE;
+	if (!IS_ENABLED(CONFIG_NGAGE_ENOS))
+		return ngage_charge_state() ?: CHARGE_NOT;
+	if (READ_ONCE(*ENOS_CHARGES) != 1)
+		return CHARGE_NOT;
 	switch (READ_ONCE(*ENOS_CHARGE)) {
 	case 0:
-		return CHARGING;
+		return CHARGE_RUNS;
 	case 2:
-		return CHARGED;
+		return CHARGE_FULL;
 	}
-	return NOT_CHARGING;
+	return CHARGE_NOT;
 }
 
 /*
@@ -452,7 +476,8 @@ static unsigned int charger(void)
 #define UEM_LOADS        0x29 /* what else hangs on the converter's inputs */
 #define LOADS_ON         8
 #define UEM_ADC          0x39
-#define ADC_BATTERY      0xcda4
+#define ADC(channel)     ((channel) << 12 | 0xda4)
+#define ADC_BATTERY      12
 #define ADC_BEFORE       0xc5a4
 #define ADC_AFTER        0x0da4
 #define UEM_ADC_RESULT   0x3a
@@ -475,11 +500,11 @@ static unsigned int enos_bars(int mv)
 	unsigned int what = bus ? charger() : 0;
 	int ma = 0;
 
-	if (what != CHARGING)
+	if (what != CHARGE_RUNS)
 		charging = 0;
-	if (what == CHARGED)
+	if (what == CHARGE_FULL)
 		return 7;
-	if (what != CHARGING || !mv)
+	if (what != CHARGE_RUNS || !mv)
 		return min(READ_ONCE(*ENOS_BARS), 7);
 	if (!milliamperes(&ma) || ma > -50) /* between two pulses of the charger */
 		return charging ? charging : bars_at(mv);
@@ -487,10 +512,34 @@ static unsigned int enos_bars(int mv)
 	return charging;
 }
 
-static int battery_get(char *text, const struct kernel_param *kp)
+unsigned int ngage_adc(unsigned int channel)
 {
 	static DEFINE_MUTEX(one);
-	unsigned int mv, raw = 0, i;
+	unsigned int sum = 0, i;
+
+	mutex_lock(&one);
+	ngage_bus_write(UEM_LOADS, 0);
+	ngage_bus_write(UEM_ADC, ADC_BEFORE);
+	for (i = 0; i < 9; i++) {
+		ngage_bus_write(UEM_ADC, ADC(channel));
+		udelay(200);
+		if (i)  /* the first can be low */
+			sum += ngage_bus_read(UEM_ADC_RESULT) & 0x3ff;
+	}
+	ngage_bus_write(UEM_LOADS, LOADS_ON);
+	ngage_bus_write(UEM_ADC, ADC_AFTER);
+	mutex_unlock(&one);
+	return sum;
+}
+
+unsigned int ngage_battery_mv(void)
+{
+	return 2562 + ngage_adc(ADC_BATTERY) * 26278 / 80000;
+}
+
+static int battery_get(char *text, const struct kernel_param *kp)
+{
+	unsigned int mv;
 
 	if (IS_ENABLED(CONFIG_NGAGE_ENOS)) {
 		mv = READ_ONCE(*ENOS_VOLTAGE);
@@ -498,19 +547,7 @@ static int battery_get(char *text, const struct kernel_param *kp)
 	}
 	if (!bus)
 		return -ENODEV;
-	mutex_lock(&one);
-	ngage_bus_write(UEM_LOADS, 0);
-	ngage_bus_write(UEM_ADC, ADC_BEFORE);
-	for (i = 0; i < 9; i++) {
-		ngage_bus_write(UEM_ADC, ADC_BATTERY);
-		udelay(200);
-		if (i)  /* the first can be low */
-			raw += ngage_bus_read(UEM_ADC_RESULT) & 0x3ff;
-	}
-	ngage_bus_write(UEM_LOADS, LOADS_ON);
-	ngage_bus_write(UEM_ADC, ADC_AFTER);
-	mutex_unlock(&one);
-	mv = 2562 + raw * 26278 / 80000;
+	mv = ngage_charge_mv() ?: ngage_battery_mv();
 	return sysfs_emit(text, "%u %u\n", bars_at(mv), mv);
 }
 static const struct kernel_param_ops battery_ops = {
@@ -551,7 +588,8 @@ static void charger_look(struct timer_list *t)
 {
 	static unsigned int gone;
 
-	if (!(ngage_bus_read(UEM_STATES) & CHARGER_THERE)) {
+	ngage_charge_watch();
+	if (!ngage_charger_there()) {
 		gone++;
 	} else {
 		if (gone > 1)
@@ -676,6 +714,7 @@ void ngage_note(unsigned int n, u32 value)
 
 static int uem_restart(struct sys_off_data *data)
 {
+	ngage_charge_switch(false);
 	uem_write8(UEM_VIBRA, 0);
 	if (readl(notes + NOTE_END) == END_NONE)
 		writel(END_RESTART, notes + NOTE_END);
@@ -692,6 +731,7 @@ static int uem_restart(struct sys_off_data *data)
 static int uem_power_off(struct sys_off_data *data)
 {
 	timer_delete(&feeder);
+	ngage_charge_switch(false);
 	uem_write8(UEM_VIBRA, 0);
 	writel(END_POWER_OFF, notes + NOTE_END);
 	writew(ASIC_LONGEST, reset + ASIC_WATCHDOG);
@@ -762,6 +802,7 @@ static int uem_probe(struct platform_device *pdev)
 	writel(0x584c474e, notes + NOTE_MARK);
 	atomic_notifier_chain_register(&panic_notifier_list, &panic_nb);
 	register_die_notifier(&oops_nb);
+	ngage_charge_switch(false);
 	clock_init();
 	feed(&feeder);
 	ngage_light();

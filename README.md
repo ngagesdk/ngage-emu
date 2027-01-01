@@ -79,7 +79,7 @@ PhantomOS is Linux for the N-Gage (NEM-4) and the N-Gage QD (RH-29), with its ow
 - **On a phone:** extract `nglinux.zip` from the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) to the root of a memory card and follow its [manual](device/phantomos/CARD.md).
 - **In the emulator:** choose Linux on the Launch tab of `ngage-emu-gui`.
 
-It takes calls, receives messages and runs many N-Gage games; calling and sending are so far tried in the emulator only. On the QD the telephone and the sound do not work yet. [Linux on the N-Gage](docs/LINUX.md) says what works, what is missing and how it is done, and [its own page](device/phantomos/README.md) how to build it.
+It takes calls, receives messages and runs many N-Gage games; calling and sending are so far tried in the emulator only. On the QD there is no telephone yet, and its sound and charging have been tried in the emulator only. [Linux on the N-Gage](docs/LINUX.md) says what works, what is missing and how it is done, and [its own page](device/phantomos/README.md) how to build it.
 
 ## PhantomLink
 

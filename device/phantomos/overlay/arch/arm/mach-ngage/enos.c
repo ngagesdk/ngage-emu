@@ -32,6 +32,7 @@
 
 #include "enos.h"
 #include "notes.h"
+#include "sound.h"
 
 /* Firmware V4.03 */
 #define ENOS_ENTRY     0x5149d284
@@ -1129,7 +1130,7 @@ static int __init enos_start(void)
 {
 	u16 pins = readw(PINS_CONFIG);
 	static const u32 pages[] __initconst = { 0x347000, 0x348000, 0x3cc000, 0x6e000, 0x70000, 0x71000,
-		                                 0x27e000, 0x27f000 };
+	                                         0x27e000, 0x27f000 };
 	const u32 *header = (const u32 *)ENOS_HEADER;
 	unsigned long flags;
 	void __iomem *rom;
@@ -1233,7 +1234,7 @@ static int __init enos_start(void)
 	running = KERN_HOOK_ENTER && KERN_HOOK_LEAVE && KERN_HOOK_SCHED;
 	mod_timer(&alive, jiffies + 1);
 	local_irq_restore(flags);
-	i = enos_sound_init();
+	i = sound_init(enos_worker);
 	return i ? i : enos_phonet_init();
 }
 late_initcall(enos_start);

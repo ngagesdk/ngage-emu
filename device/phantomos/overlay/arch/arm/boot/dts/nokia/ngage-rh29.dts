@@ -5,6 +5,14 @@
 / {
 	model = "Nokia N-Gage QD (RH-29)";
 	compatible = "nokia,ngage-rh29", "nokia,ngage";
+
+	soc {
+		sound@c100000 {
+			compatible = "nokia,ngage-rh29-sound";
+			reg = <0x0c100000 0x3f0>, <0x0c150010 0x4>, <0x0c150100 0x2>, <0x0c150200 0x20>;
+			interrupts = <25>;
+		};
+	};
 };
 
 &timer {

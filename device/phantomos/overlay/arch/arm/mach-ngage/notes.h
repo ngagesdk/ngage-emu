@@ -38,6 +38,33 @@ bool ngage_power_irq(void); /* in keypad.c, true if it was the power key */
 u16 ngage_bus_read(u8 address);
 void ngage_bus_write(u8 address, u16 value);
 
+/* The charger and the battery: uem.c, and for the QD charge.c */
+#define CHARGE_NONE 0 /* no charger */
+#define CHARGE_RUNS 1
+#define CHARGE_FULL 2
+#define CHARGE_NOT  3 /* there is one, and it does not charge */
+void ngage_charge_switch(bool closed);
+bool ngage_charger_there(void);
+unsigned int ngage_adc(unsigned int channel); /* the sum of 8; may sleep */
+unsigned int ngage_battery_mv(void);
+#ifdef CONFIG_NGAGE_CHARGE
+void ngage_charge_watch(void);
+unsigned int ngage_charge_state(void);
+unsigned int ngage_charge_mv(void);
+#else
+static inline void ngage_charge_watch(void)
+{
+}
+static inline unsigned int ngage_charge_state(void)
+{
+	return CHARGE_NOT;
+}
+static inline unsigned int ngage_charge_mv(void)
+{
+	return 0;
+}
+#endif
+
 /* The DSP for music, adsp.c: uem.c starts it, mmc.c lends it the card. */
 #ifdef CONFIG_NGAGE_ADSP
 bool ngage_adsp_on(void);
@@ -59,8 +86,8 @@ static inline void ngage_adsp_wants_card(bool yes)
 void ngage_uem_adsp(bool run, bool card);
 int ngage_card_lend(bool lend);
 
-/* The DSP has a stream, whose samples are in the SDRAM: enos-sound.c */
-#ifdef CONFIG_NGAGE_ENOS
+/* The DSP has a stream, whose samples are in the SDRAM: sound.c */
+#if defined(CONFIG_NGAGE_ENOS) || defined(CONFIG_NGAGE_SOUND)
 bool ngage_sound_open(void);
 #else
 static inline bool ngage_sound_open(void)

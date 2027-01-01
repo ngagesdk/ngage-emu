@@ -24,6 +24,7 @@
 #include <linux/workqueue.h>
 
 #include "enos.h"
+#include "sound.h"
 
 /* Exports of firmware V4.03 */
 #define ENOS_RECEIVE  ((void (*)(struct handle *, u32, void *, void *))0x514a1654)
@@ -142,7 +143,7 @@ void enos_complete(struct client *client, u32 what, int error)
 	if (what != FOR_MESSAGE)
 		return;
 	if (!error && c->number == SOUND) {
-		enos_sound_message(c->data, c->got);
+		sound_message(c->data, c->got);
 	} else if (error) {
 		pr_warn("phonet: channel %u: error %d\n", c->number, error);
 	} else if (!memchr(unwanted, c->number, sizeof(unwanted))) {

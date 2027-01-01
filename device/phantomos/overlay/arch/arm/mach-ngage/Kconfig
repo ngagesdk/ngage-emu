@@ -37,10 +37,26 @@ config NGAGE_ADSP
 	help
 	  The NEM-4's second DSP plays MP3 files from the memory card.
 
+config NGAGE_SOUND
+	bool "Sound on an N-Gage QD"
+	depends on !NGAGE_ENOS
+	default y
+	help
+	  /dev/sound for the phone's loudspeaker. With ENOS, on the first
+	  N-Gage, that is part of the phone's software.
+
 config NGAGE_BT
 	bool "Bluetooth module"
 	depends on BT=y
 	default y
+
+config NGAGE_CHARGE
+	bool "Charging on an N-Gage QD"
+	depends on !NGAGE_ENOS
+	default y
+	help
+	  Charges the battery. With ENOS, on the first N-Gage, that is part
+	  of the phone's software.
 
 config NGAGE_KEYPAD
 	bool "Keys"

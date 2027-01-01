@@ -47,8 +47,6 @@ int enos_send(u32 channel, const void *message, u32 n);
 extern struct kthread_worker *enos_worker; /* from core_initcall on */
 #define ENOS_AUDIO 5 /* the channel of its audio server */
 void enos_sound_path(const u8 *m, u32 n);
-void enos_sound_message(const u8 *message, u32 n);
-int enos_sound_init(void);
 
 int enos_in_mode(void *function, void *argument, u32 mode);
 
