@@ -5,6 +5,8 @@
     python phantomos.py out/card         a folder, as the card of ngage-emu
     python phantomos.py --app my.c --run      only one program, and starts ngage-emu
     python phantomos.py --app my.c --send     the same to a phone with ngage-link
+    python phantomos.py --app my.c --icon timer --name "My app" --run
+                                         with an icon of https://lucide.dev/icons
 
 Fetches the kernel's source on the first run and checks it, builds what is new
 or changed, and puts ngboot and the system on the card. Nothing else on the
@@ -19,8 +21,11 @@ import hashlib
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import unicodedata
+import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -38,6 +43,8 @@ NANOJAVA_COMMIT = "12e4f9bcd8dd898ae84a9d9bc16680d40b0a2784"
 NANOJAVA = ("nanojava-%s.tar.gz" % NANOJAVA_COMMIT[:7], "https://github.com/mostazaniikkkk/Nano-Java/archive/", "af319148ef21b0dbb419049cdc58296b0d0c42bb65c9d68a674e2f4f2af42094", NANOJAVA_COMMIT + ".tar.gz")
 MAX_IMAGE = 720 * 4096  # ngboot_shared.h
 TELEPHONE = "CONFIG_VMSPLIT_1G=y\nCONFIG_NGAGE_ENOS=y\nCONFIG_NGAGE_ADSP=y"
+ICONS = "https://unpkg.com/lucide-static@1.96.0/icons/%s.svg"
+LABEL = (("name", 32), ("version", 16), ("author", 32), ("about", 136))  # AppLabel of ui/apps.h
 TOOLS = {  # command: Debian package
     "clang": "clang", "ld.lld": "lld", "llvm-ar": "llvm", "make": "make", "flex": "flex",
     "bison": "bison", "gcc": "gcc", "perl": "perl", "xz": "xz-utils", "cmp": "diffutils",
@@ -180,6 +187,48 @@ def build(a):
     return os.path.join(out, "qd.bin" if a.qd else "image.bin")
 
 
+def icon(name):
+    """288 bytes of an icon: an SVG file, one in ui/icons, or Lucide's with that name."""
+    sys.path.insert(0, os.path.join(HERE, "tools"))
+    import icons
+    kept = os.path.join(HERE, "out", "icons", name + ".svg")
+    for file in (name, os.path.join(HERE, "ui", "icons", name + ".svg"), kept):
+        if os.path.isfile(file):
+            return icons.pixels(file)
+    if not re.fullmatch("[a-z0-9-]+", name):
+        sys.exit("There is no icon %s. Names are those of https://lucide.dev/icons, such as calendar-clock." % name)
+    say("Fetching the icon %s ..." % name)
+    try:
+        with urllib.request.urlopen(ICONS % name, timeout=30) as r:
+            svg = r.read()
+    except urllib.error.HTTPError as e:
+        sys.exit("Lucide has no icon %s (%s): see https://lucide.dev/icons" % (name, e))
+    except OSError as e:
+        sys.exit("The icon %s cannot be fetched: %s" % (name, e))
+    os.makedirs(os.path.dirname(kept), exist_ok=True)
+    with open(kept, "wb") as f:
+        f.write(svg)
+    return icons.pixels(kept)
+
+
+def label(a, file):
+    """Puts name, icon and so on behind the program, from the options or lines like "@icon timer" in its source."""
+    with open(a.app, encoding="utf-8", errors="replace") as f:
+        said = dict(re.findall(r"^[\s/*]*@(icon|name|version|author|about)[ \t]+(.+?)[ \t]*(?:\*/)?[ \t]*$", f.read(8192), re.M)[::-1])
+    said.update({k: getattr(a, k) for k in ("icon", "name", "version", "author", "about") if getattr(a, k)})
+    if not said:
+        return
+    out = struct.pack("8s", b"NGAPP1")
+    for key, size in LABEL:
+        b = unicodedata.normalize("NFC", said.get(key, "")).encode("utf-8")
+        if len(b) >= size:
+            sys.exit("The %s is too long: %d bytes, %d at most." % (key, len(b), size - 1))
+        out += struct.pack("%ds" % size, b)
+    out += icon(said["icon"]) if "icon" in said else bytes(288)
+    with open(file, "ab") as f:
+        f.write(out)
+
+
 def build_app(a, result):
     """One program, with the kernel's headers from the last build."""
     work = os.path.expanduser(a.work)
@@ -191,6 +240,7 @@ def build_app(a, result):
     r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, a.app, result], env=dict(os.environ, PHANTOMOS=HERE))
     if r.returncode:
         sys.exit("%s does not build; see above." % os.path.basename(a.app))
+    label(a, result)
 
 
 # --- the part that runs anywhere ---
@@ -215,6 +265,10 @@ def build_in_wsl(a, image, what="--build"):
         args += ["--files", wsl_path(a.files)]
     if a.app and what == "--build":
         args += ["--app", wsl_path(a.app)]
+        for key in ("icon", "name", "version", "author", "about"):
+            v = getattr(a, key)
+            if v:
+                args += ["--" + key, wsl_path(v) if key == "icon" and os.path.isfile(v) else v]
     if subprocess.run(args).returncode:
         sys.exit(1)
 
@@ -298,6 +352,11 @@ def main():
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox, GNUBoy and Nano-Java, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
+    p.add_argument("--icon", metavar="NAME", help="with --app: its icon in Apps, a name from https://lucide.dev/icons or an SVG file like those")
+    p.add_argument("--name", help="with --app: its name in Apps")
+    p.add_argument("--version", help="with --app: shown in the app manager, as --author and --about")
+    p.add_argument("--author", help=argparse.SUPPRESS)
+    p.add_argument("--about", help=argparse.SUPPRESS)
     p.add_argument("--run", action="store_true", help="with --app: start ngage-emu with the card, device/phantomos/out/card if none is given")
     p.add_argument("--send", action="store_true", help="with --app: copy it to the phone's card with ngage-link instead")
     a = p.parse_args()

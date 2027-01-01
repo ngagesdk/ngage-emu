@@ -3,6 +3,7 @@
  * program is in /apps. The End key ends a running program. Where ENOS runs
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
+#include "apps.h"
 #include "arena.h"
 #include "calc.h"
 #include "calls.h"
@@ -6263,10 +6264,42 @@ static void game_ask_delete(const char *title, const char *folder)
     files_do("Delete", files_delete, 0);
 }
 
+/* On a QD Select starts the game of the card in Nokia's software, as long as nothing else is
+ * on the screen. Here it opens a tile, and held it starts the game with the star, whose
+ * folder is in this file. */
+#define GAME_STAR STORE "game.txt"
+
+static void game_star(char *folder) /* GAME characters; "" without one */
+{
+    static Store s;
+
+    char rest[2];
+
+    *folder = 0;
+    if (!store_read(&s, GAME_STAR) && store_line(&s, folder, GAME)) {
+        while (store_line(&s, rest, sizeof rest)) { /* to the end, which closes it */
+        }
+    }
+}
+
+static int game_star_save(const char *folder)
+{
+    static Store s;
+
+    if (store_begin(&s)) {
+        return -1;
+    }
+    store_text(&s, folder);
+    store_text(&s, "\r\n");
+    return store_end(&s, GAME_STAR, NULL);
+}
+
 static void games(void)
 {
     static List l;
     static int at;
+    static char star[GAME];
+    unsigned char marks[MOST];
 
     for (;;) {
         int i;
@@ -6276,15 +6309,58 @@ static void games(void)
             message("Symbian", "Put the folder of each game or program into nglinux/games on the memory card, or open a SIS file in Files.");
             return;
         }
+        game_star(star);
+        for (i = 0; i < l.n; i++) {
+            marks[i] = !strcmp(game_folder[i], star);
+        }
+        way.stars = is_qd() ? marks : NULL;
         i = list_run_clear("Symbian", &l, &at, "Start", 0);
+        way.stars = NULL;
         if (i == -3) {
             game_ask_delete(l.name[at], game_folder[at]);
+            continue;
+        }
+        if (i == -6) {
+            kept(game_star_save(marks[at] ? "" : game_folder[at]));
             continue;
         }
         if (i < 0) {
             return;
         }
         game_start(l.name[i], game_folder[i]);
+    }
+}
+
+/* After Select went down: 1 once it was held, 0 if it goes up before */
+static int select_held(void)
+{
+    struct pollfd p = { ng_keys, POLLIN, 0 };
+    unsigned int start = ng_ms();
+    int left;
+
+    while ((left = NG_HOLD - (int)(ng_ms() - start)) > 0) {
+        NgEvent e;
+
+        if (poll(&p, 1, left) > 0 && read(ng_keys, &e, sizeof e) == sizeof e && e.type == EV_KEY && e.code == NG_OK && !e.value) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void game_favourite(void)
+{
+    static char star[GAME];
+    char title[NAME], path[GAME + 40];
+
+    card_look();
+    game_star(star);
+    snprintf(path, sizeof path, GAMES "/%s", star);
+    if (*star && !access(path, F_OK)) {
+        game_title(title, star);
+        game_start(title, star);
+    } else {
+        games();
     }
 }
 
@@ -8195,7 +8271,9 @@ static void listen_to(int key)
 static void music_player(void) { listen_to(0); }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  10 /* that are part of this program */
+#define OWN_APPS  11 /* that are part of this program */
+
+static void app_manager(void);
 
 static const Tile own_apps[OWN_APPS] = {
     { "Calc", calculator, ng_icon_calculator },
@@ -8207,6 +8285,7 @@ static const Tile own_apps[OWN_APPS] = {
     { "Gamepad", controller, ng_icon_gamepad },
     { "Link", phantom_link, ng_icon_ghost },
     { "Repair", repair, ng_icon_mop_sparkles },
+    { "Manager", app_manager, ng_icon_package },
     { "Music", music_player, ng_icon_boom_box }, /* the last one: a QD has none */
 };
 static int own_apps_n;
@@ -8218,6 +8297,25 @@ static List app_place; /* as the owner of the phone has put them; empty: by name
 static unsigned short app_order[OWN_APPS + ITEMS];
 
 static const char *app_name(int i) { return i < own_apps_n ? own_apps[i].name : app_list.name[i - own_apps_n]; }
+
+static int system_apps; /* so many of app_list are in /apps */
+
+/* As it calls itself, or its file */
+static const char *app_title(const AppKnown *k, const char *file) { return k && k->label.name[0] ? k->label.name : file; }
+
+/* NULL for what is part of this program */
+static const AppKnown *app_of(int i)
+{
+    char path[sizeof CARD_APPS + NAME];
+
+    if (i < own_apps_n) {
+        return NULL;
+    }
+    snprintf(path, sizeof path, "%s/%s", i - own_apps_n < system_apps ? "/apps" : CARD_APPS, app_name(i));
+    return app_known(path);
+}
+
+static const char *app_shown(int i) { return app_title(app_of(i), app_name(i)); }
 
 /* One that came after they were moved has no place yet, so it is behind them. */
 static int app_rank(int i)
@@ -8239,7 +8337,7 @@ static void apps_sort(int n)
         for (k = i; k; k--) {
             int other = app_rank(app_order[k - 1]);
 
-            if (other < rank || (other == rank && !later(app_name(app_order[k - 1]), app_name(i)))) {
+            if (other < rank || (other == rank && !later(app_shown(app_order[k - 1]), app_shown(i)))) {
                 break;
             }
             app_order[k] = app_order[k - 1];
@@ -8302,6 +8400,82 @@ static void app_move(int from, int to)
     memcpy(app_place.name[to], name, NAME);
 }
 
+/* --- the programs of others, on the card --- */
+
+static void app_path(char *path, int size, const char *file)
+{
+    snprintf(path, (size_t)size, "%s/%s", CARD_APPS, file);
+}
+
+static void app_details(const char *path, const char *file)
+{
+    const AppKnown *k = app_known(path);
+
+    if (!k) {
+        return;
+    }
+    snprintf(text, sizeof text, "%s%s%s%s%s%s%s%s%d KB, the file is\n%s", k->label.about, k->label.about[0] ? "\n\n" : "",
+             k->label.version[0] ? "Version " : "", k->label.version, k->label.version[0] ? "\n" : "",
+             k->label.author[0] ? "By " : "", k->label.author, k->label.author[0] ? "\n" : "", (k->size + 1023) / 1024, path + 6);
+    view(app_title(k, file));
+}
+
+/* What people have put into nglinux/apps */
+static void app_manager(void)
+{
+    static List files, l, what;
+    static unsigned short order[ITEMS];
+    int at = 0;
+
+    for (;;) {
+        char path[sizeof CARD_APPS + NAME];
+        int i, k, key;
+
+        list_dir(CARD_APPS, &files);
+        for (i = l.n = l.is = 0; i < files.n; i++) { /* by title */
+            const char *title;
+
+            app_path(path, sizeof path, files.name[i]);
+            title = app_title(app_known(path), files.name[i]);
+            for (k = l.n++; k && later(l.name[k - 1], title); k--) {
+                memcpy(l.name[k], l.name[k - 1], NAME);
+                order[k] = order[k - 1];
+            }
+            strlcpy(l.name[k], title, NAME);
+            order[k] = (unsigned short)i;
+        }
+        if (!l.n) {
+            message("Manager", "There are no apps on the memory card yet. Their files go into nglinux/apps there. The README of PhantomOS says how to write one.");
+            return;
+        }
+        at = at < l.n ? at : l.n - 1;
+        i = list_run_clear("Manager", &l, &at, "Choose", 0);
+        if (i == -1) {
+            return;
+        }
+        if (i != -3 && i < 0) {
+            continue;
+        }
+        app_path(path, sizeof path, files.name[order[at]]);
+        if (i == -3) {
+            files_ask_delete(path);
+            continue;
+        }
+        what.n = what.is = key = 0;
+        list_add(&what, "Open");
+        list_add(&what, "Details");
+        list_add(&what, "Delete");
+        key = list_run(l.name[at], &what, &key, "Choose", 0);
+        if (!key) {
+            run_with(l.name[at], path, NULL);
+        } else if (key == 1) {
+            app_details(path, files.name[order[at]]);
+        } else if (key == 2) {
+            files_ask_delete(path);
+        }
+    }
+}
+
 /* The calculator, the system's programs and the card's */
 static void apps(void)
 {
@@ -8312,12 +8486,12 @@ static void apps(void)
 
     own_apps_n = OWN_APPS - !music_there();
     for (;;) {
-        int n, i, key, own, was;
+        int n, i, key, was;
 
         card_look();
         apps_load();
         list_dir("/apps", &app_list);
-        own = app_list.n;
+        system_apps = app_list.n;
         list_more(CARD_APPS, &app_list);
         n = own_apps_n + app_list.n;
         apps_sort(n);
@@ -8328,7 +8502,10 @@ static void apps(void)
         frame(moving ? "Move" : "Apps", moving ? "Done" : "Options", moving ? "Cancel" : "Back");
         tile_scroll(at, n);
         for (i = 0; i < n; i++) {
-            tile(i, at, app_name(app_order[i]), app_order[i] < own_apps_n ? own_apps[app_order[i]].icon : NULL);
+            const AppKnown *k = app_of(app_order[i]);
+
+            tile(i, at, app_title(k, app_name(app_order[i])), k ? (k->has_icon ? k->label.icon : NULL) : app_order[i] < own_apps_n ? own_apps[app_order[i]].icon
+                                                                                                                                   : NULL);
         }
         ng_show();
         key = ui_key(card_tries ? 1000 : -1);
@@ -8359,7 +8536,7 @@ static void apps(void)
             if (app_place.n) {
                 list_add(&l, "Sort by name");
             }
-            key = list_run(app_name(i), &l, &key, "Choose", 0);
+            key = list_run(app_shown(i), &l, &key, "Choose", 0);
             if (!key) {
                 places_copy(&before, &app_place);
                 app_place.n = 0;
@@ -8376,8 +8553,8 @@ static void apps(void)
         } else if (is_ok(key)) {
             char path[sizeof CARD_APPS + NAME];
 
-            snprintf(path, sizeof path, "%s/%s", i - own_apps_n < own ? "/apps" : CARD_APPS, app_name(i));
-            run_with(app_name(i), path, NULL);
+            snprintf(path, sizeof path, "%s/%s", i - own_apps_n < system_apps ? "/apps" : CARD_APPS, app_name(i));
+            run_with(app_shown(i), path, NULL);
         }
     }
 }
@@ -8517,6 +8694,8 @@ static void home(void)
             }
         } else if (key == NG_PENCIL) {
             notes_key();
+        } else if (key == NG_OK && is_qd() && select_held()) {
+            game_favourite();
         } else if (is_ok(key)) {
             t[at].open();
         }

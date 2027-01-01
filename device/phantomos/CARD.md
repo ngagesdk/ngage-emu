@@ -166,6 +166,11 @@ for a smaller screen is shown in the middle, in black. Not every game
 runs: those with 3D graphics (M3G), for playing online, or larger than this screen do not, and
 MP3 sound is not heard. So far this has been tried in the emulator only.
 
+**Manager** (Apps) has the apps that others have written for PhantomOS. Copy their files to
+`nglinux\apps` on the card: they then appear in Apps with their icon. Manager opens, describes and
+deletes them. An app can do anything on the phone and the card, so take only those
+that you trust.
+
 **Terminal** (Apps) has a shell with some 100 commands, for those who know Linux: `*` has
 the signs, the pencil key is Tab, `rw` makes the card writable. It can also delete
 what is on the card, so take care.

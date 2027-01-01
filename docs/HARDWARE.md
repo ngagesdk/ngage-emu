@@ -2472,6 +2472,11 @@ the power key are in one matrix, the rocker too:
 | E4 | | | 9 | 0 | 3 |
 | E5 | | | * | 2 | 4 |
 
+Select is the button that the QD has beside the rocker, which cannot be pressed in
+itself. [ROM: V4.60, 0x50CAF1DC and 0x50B9912C] In standby the telephone program
+takes its key code, 0xF845, for "GameLaunch", and SysAp starts the program in
+`E:\system\apps`. So the key that starts the card's game has no code of its own.
+
 ### Timing against the NEM-4 (ngbench)
 
 [DEV] All lists of device/ngbench/tests ran. V4.10 maps the memory controller at

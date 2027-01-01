@@ -97,8 +97,10 @@ There the left softkey and then star within 1.5 s lock the keys and unlock them
 again. Symbian lists the folders in `nglinux/games` on the memory card, one for
 each game with what the game's own card had. Some commercial games run. C deletes the
 chosen one with the saves in its folder, after a question; what Saves has copied stays.
-Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
-N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
+On a QD `*` there gives one game a star (`nglinux/game.txt`), and Select held on the home
+screen starts it. That is the key which starts the card's game in Nokia's software.
+Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Manager (for the programs in `nglinux/apps`), Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
+N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card, with the names and icons that they bring. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
 softkey of Files has Copy, Move, Rename and Delete, for whole folders as well: choose Copy
 or Move, go to the new place and press it again, or C to leave it.
@@ -395,9 +397,33 @@ python device/phantomos/phantomos.py --app device/phantomos/examples/stopwatch.c
 ```
 
 With `--send` instead it goes to the card in a phone, through
-ngage-link, and with a drive or a folder to the card there. The home screen
+ngage-link, and with a drive or a folder to the card there. Apps
 shows what is in `nglinux/apps` on the card as soon as it is there. A program in
 `device/phantomos/apps/` becomes part of the system instead.
+
+`--icon` takes the name of an icon on [lucide.dev](https://lucide.dev/icons),
+which is fetched once, or an SVG file like those. `--name` is the name below it;
+there is room for about 10 characters. `--version`, `--author` and `--about` are
+for the details in Apps' Manager:
+
+```
+python device/phantomos/phantomos.py --app my.c --name "My app" --icon calendar-clock --run
+```
+
+The same can stand in the first comment of the source; an option goes before it:
+
+```c
+/* @name My app
+ * @icon calendar-clock
+ * @version 1.0
+ * @author Me
+ * @about What it does. */
+```
+
+All of that is in the last 512 bytes of the program (`AppLabel` in `ui/apps.h`), so
+others need only this one file, in `nglinux/apps` on their card. Manager in Apps
+lists these programs, and opens, describes and deletes them. A program without
+an icon has a gamepad.
 
 `ui/ng.h` has the screen, text and keys: `ng_open()` first, then draw into
 `ng_px` and call `ng_show()`, and `ng_key()` for the keys. Programs use the

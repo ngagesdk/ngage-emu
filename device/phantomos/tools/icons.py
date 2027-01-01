@@ -1,6 +1,6 @@
 """Makes ngicons.h out of Lucide's icons: icons.py <directory>. 24 x 24, four
 bits a pixel for how much of it is covered, the left one in the high bits.
-Knows what these files use: lines, circles, rectangles and paths, all drawn
+Knows what these files use: lines, circles, ellipses, rectangles and paths, all drawn
 with a round pen two units wide."""
 import math
 import os
@@ -103,6 +103,11 @@ def shapes(root):
         elif tag == "circle":
             x, y, r = a("cx"), a("cy"), a("r")
             yield from path("M%f %fA%f %f 0 1 1 %f %fA%f %f 0 1 1 %f %fZ" % (x - r, y, r, r, x + r, y, r, r, x - r, y))
+        elif tag == "ellipse":
+            x, y, r, q = a("cx"), a("cy"), a("rx"), a("ry")
+            yield from path("M%f %fA%f %f 0 1 1 %f %fA%f %f 0 1 1 %f %fZ" % (x - r, y, r, q, x + r, y, r, q, x - r, y))
+        elif tag in ("polyline", "polygon"):
+            yield from path("M" + e.get("points") + ("Z" if tag == "polygon" else ""))
         elif tag == "rect":
             x, y, w, h, r = a("x"), a("y"), a("width"), a("height"), a("rx")
             yield from path("M%f %fh%fa%f %f 0 0 1 %f %fv%fa%f %f 0 0 1 %f %fh%fa%f %f 0 0 1 %f %fv%fa%f %f 0 0 1 %f %fz" % (
@@ -120,18 +125,23 @@ def near(x, y, a, b):
     return (x - a[0] - t * dx) ** 2 + (y - a[1] - t * dy) ** 2 <= 1
 
 
-print("/* Out of Lucide's icons, see icons/LICENSE. */")
-for name in sorted(os.listdir(sys.argv[1])):
-    if not name.endswith(".svg"):
-        continue
-    segments = [s for l in shapes(ET.parse(os.path.join(sys.argv[1], name)).getroot()) for s in zip(l, l[1:])]
-    pixels = []
+def pixels(file):
+    """The icon's 288 bytes"""
+    segments = [s for l in shapes(ET.parse(file).getroot()) for s in zip(l, l[1:])]
+    out = []
     for y in range(N):
         for x in range(N):
             close = [s for s in segments if min(s[0][0], s[1][0]) < x + 2 and max(s[0][0], s[1][0]) > x - 1
                      and min(s[0][1], s[1][1]) < y + 2 and max(s[0][1], s[1][1]) > y - 1]
             n = sum(any(near(x + (i + .5) / FINE, y + (j + .5) / FINE, *s) for s in close)
                     for i in range(FINE) for j in range(FINE)) if close else 0
-            pixels.append((n * 15 + 8) // 16)
-    print("static const unsigned char ng_icon_%s[] = { %s };" % (name[:-4].replace("-", "_"), ", ".join(
-        "0x%X%X" % (pixels[i], pixels[i + 1]) for i in range(0, N * N, 2))))
+            out.append((n * 15 + 8) // 16)
+    return bytes(out[i] << 4 | out[i + 1] for i in range(0, N * N, 2))
+
+
+if __name__ == "__main__":
+    print("/* Out of Lucide's icons, see icons/LICENSE. */")
+    for name in sorted(os.listdir(sys.argv[1])):
+        if name.endswith(".svg"):
+            print("static const unsigned char ng_icon_%s[] = { %s };" % (name[:-4].replace("-", "_"), ", ".join(
+                "0x%02X" % b for b in pixels(os.path.join(sys.argv[1], name)))))
