@@ -9,6 +9,7 @@
 #ifndef MUSIC_H
 #define MUSIC_H
 
+#include "mp3.h"
 #include "phone.h"
 
 #define MUSIC_DEVICE  "/dev/adsp"
@@ -363,6 +364,30 @@ static int dsp_open(const char *path)
 
 /* From song.from; -1 without the DSP, -2 if it cannot read the card, 1 if only this one cannot
  * be played */
+static int song_get(void *from, unsigned int at, unsigned char *b, int n)
+{
+    int fd = *(int *)from;
+
+    n = lseek(fd, (off_t)at, SEEK_SET) < 0 ? 0 : (int)read(fd, b, (size_t)n);
+    return n < 0 ? 0 : n;
+}
+
+/* All of it, in seconds, as long as Linux has the card; 0 if that is unknown: the DSP guesses */
+static int song_length(void)
+{
+    char path[MUSIC_PATH + 8] = "/card";
+    struct stat st;
+    int fd, n = 0;
+
+    strlcpy(path + 5, music->names + music->at[music->track], sizeof path - 5);
+    fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        n = fstat(fd, &st) ? 0 : mp3_seconds(song_get, &fd, (unsigned int)st.st_size);
+        close(fd);
+    }
+    return n;
+}
+
 static int song_plays(void)
 {
     const unsigned char *f = dsp.answer;
@@ -370,6 +395,9 @@ static int song_plays(void)
 
     if (dsp_begin()) {
         return -1;
+    }
+    if (!music->length && !song.lent) {
+        music->length = song_length();
     }
     syscall(__NR_sync); /* the DSP sees only what is on the card */
     ioctl(dsp.fd, MUSIC_CODEC, 1);
@@ -577,8 +605,8 @@ static void music_run(int wishes)
             int r;
 
             if (next >= 0) {
-                if (song.lent && !over) { /* without this the DSP keeps the old one's time and is silent */
-                    song_stands();
+                if (song.lent) { /* song_length() reads the card; and the DSP would keep the old one's time */
+                    song_leaves(!over);
                 }
                 over = 0;
                 music->track = next;
