@@ -2960,6 +2960,17 @@ typedef struct Found
 
 static const char *found_path(const Found *all, int i) { return all->paths + all->path[i]; }
 
+/* Which one has this path; -1: none */
+static int found_at(const Found *all, const char *path)
+{
+    int i = all->l.n - 1;
+
+    while (i >= 0 && strcmp(found_path(all, i), path)) {
+        i--;
+    }
+    return i;
+}
+
 /* All of a kind in a folder of the card and in those in it, but not what belongs to games
  * and programs */
 static void find_files(Found *all, char *path, int deep, int (*is)(const char *name))
@@ -3217,25 +3228,31 @@ static int gameboy_colors(const Found *all)
     return n;
 }
 
-static void gameboy(void)
+/* After a game its list comes again: last is the path of that one, and list is -1 for the first
+ * page or the kind. 1 if one was started. */
+static int gameboy_list(char *last, int *list)
 {
     static List l;
     static int which[ITEMS];
     static unsigned char marks[ITEMS + 2];
     Found *all = find_all("GNUBoy", "There are no Game Boy games on the memory card. Copy some to any folder of it but System: .gb or .gbc files.", is_gameboy);
-    int first = 0, at, colors, stars, kind, i;
+    int first = 0, at, colors, stars, kind, i, is;
 
     if (!all) {
-        return;
+        return 0;
     }
     stars_load(all, GAMEBOY_STARS);
+    is = found_at(all, last);
     while (all->l.n) {
         colors = gameboy_colors(all);
         kind = colors > 0;
         gameboy_kind(all, 2, &l, which, marks);
         stars = l.n;
         i = -1;
-        if (stars || (colors && colors < all->l.n)) { /* the favourites, and then a line for each kind */
+        if (is >= 0 && *list >= 0) {
+            kind = *list;
+            first = stars + (kind && colors < all->l.n);
+        } else if (stars || (colors && colors < all->l.n)) { /* the favourites, and then a line for each kind */
             int kinds[2], n = 0;
             char b[NAME];
 
@@ -3254,6 +3271,10 @@ static void gameboy(void)
                 list_add(&l, b);
                 kinds[n++] = 1;
             }
+            for (at = 0; is >= 0 && at < stars; at++) {
+                first = which[at] == is ? at : first;
+            }
+            is = -1;
             first = first < l.n ? first : l.n - 1;
             i = gameboy_choose("GNUBoy", &l, &first, "Open", marks);
             if (i == -6 || i == -3) {
@@ -3271,14 +3292,20 @@ static void gameboy(void)
                 kind = kinds[i - stars];
                 i = -1;
             }
+            *list = -1;
         }
         if (i < 0) {
             at = 0;
+            *list = kind;
             do {
                 gameboy_kind(all, kind, &l, which, marks);
                 if (!l.n) { /* the last one was deleted */
                     break;
                 }
+                for (i = 0; is >= 0 && i < l.n; i++) {
+                    at = which[i] == is ? i : at;
+                }
+                is = -1;
                 at = at < l.n ? at : l.n - 1;
                 i = gameboy_choose(stars || (colors && colors < all->l.n) ? kind ? "Game Boy Color" : "Game Boy" : "GNUBoy", &l, &at, "Start", marks);
                 if (i == -6) {
@@ -3293,13 +3320,13 @@ static void gameboy(void)
             }
         }
         if (i >= 0) {
-            char path[FL_PATH], name[NAME];
+            char name[NAME];
 
-            strlcpy(path, found_path(all, which[i]), sizeof path);
+            strlcpy(last, found_path(all, which[i]), FL_PATH);
             strlcpy(name, l.name[i], sizeof name);
             free(all); /* the game can need the memory */
-            gameboy_open(path, name);
-            return;
+            gameboy_open(last, name);
+            return 1;
         }
         if (!colors || colors == all->l.n) { /* one kind: this list was the first page, unless there are favourites now */
             for (i = 0; i < all->l.n && !starred[i]; i++) {
@@ -3310,6 +3337,16 @@ static void gameboy(void)
         }
     }
     free(all);
+    return 0;
+}
+
+static void gameboy(void)
+{
+    char last[FL_PATH] = "";
+    int list = -1;
+
+    while (gameboy_list(last, &list) && !leaving) {
+    }
 }
 
 /* --- songs: Files opens them, in the music player --- */
@@ -3348,7 +3385,7 @@ static void java_open(const char *path, const char *name)
 }
 
 /* Java, in Apps: the games on the card, the favourites first */
-static void java(void)
+static int java_list(char *last)
 {
     static List l;
     static int which[ITEMS];
@@ -3357,9 +3394,10 @@ static void java(void)
     int at = 0, i, stars, is = -1;
 
     if (!all) {
-        return;
+        return 0;
     }
     stars_load(all, JAVA_STARS);
+    is = found_at(all, last);
     while (all->l.n) {
         l.n = 0;
         for (stars = 1; stars >= 0; stars--) {
@@ -3384,16 +3422,25 @@ static void java(void)
             gameboy_delete(all, is);
             is = -1;
         } else if (i >= 0) {
-            char path[FL_PATH], name[NAME];
+            char name[NAME];
 
-            strlcpy(path, found_path(all, is), sizeof path);
+            strlcpy(last, found_path(all, is), FL_PATH);
             strlcpy(name, all->l.name[is], sizeof name);
             free(all); /* the game can need the memory */
-            java_open(path, name);
-            return;
+            java_open(last, name);
+            return 1;
         }
     }
     free(all);
+    return 0;
+}
+
+static void java(void)
+{
+    char last[FL_PATH] = "";
+
+    while (java_list(last) && !leaving) { /* after a game its list comes again */
+    }
 }
 
 /* On the card every file may be started, so its beginning says what it is. */
