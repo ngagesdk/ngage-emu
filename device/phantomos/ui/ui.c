@@ -3,6 +3,7 @@
  * program is in /apps. The End key ends a running program. Where ENOS runs
  * too it is also the telephone: the Send key and the digits dial, and a call
  * comes in over whatever is on the screen. */
+#include "alarms.h"
 #include "apps.h"
 #include "arena.h"
 #include "calc.h"
@@ -435,6 +436,9 @@ static int news_show(void)
     return left;
 }
 
+static int alarm_look(void);
+static int alarm_rest(void);
+
 static int sooner(int a, int b) { return a < 0 || (b >= 0 && b < a) ? b : a; }
 
 /* The charger, as uem.c numbers it. */
@@ -481,7 +485,7 @@ static int wait_key(int ms, int idle)
         struct pollfd p[3] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 }, { -1, POLLIN, 0 } }; /* below 0 there is none */
         int past, left, news_left;
 
-        if (arena_look()) {
+        if (alarm_look() || arena_look()) {
             return UI_REDRAW;
         }
         news_left = news_show();
@@ -497,7 +501,7 @@ static int wait_key(int ms, int idle)
         if (idle) {
             left = sooner(left, lit() ? 1000 : 5000);
         }
-        if (poll(p, 3, sooner(left, sooner(news_left, arena_rests()))) <= 0) {
+        if (poll(p, 3, sooner(left, sooner(news_left, sooner(alarm_rest(), arena_rests())))) <= 0) {
             if (ms >= 0 && (int)(ng_ms() - start) >= ms) {
                 return 0;
             }
@@ -1257,7 +1261,7 @@ static void call_screen(void)
         }
         ng_show();
         if (in) {
-            ring_start();
+            ring_start(RING_CALL);
         } else {
             ring_stop();
         }
@@ -1306,6 +1310,168 @@ static void take_call(void)
         bring_back(p);
         program = p->pid;
     }
+}
+
+/* --- alarms, timers and the calendar: alarms.h knows when they ring --- */
+
+#define CLOCK_FILE    STORE "clock.txt"
+#define CALENDAR_FILE STORE "calendar.txt"
+#define ALARM_MS      180000 /* then it goes quiet, but stays on the screen */
+
+static int ringing, alarms_loaded;
+static Store clock_store;
+
+static unsigned int clock_local(void) { return clock_found() + clock_change; }
+
+static void alarms_load(void)
+{
+    char line[EVENT_TEXT * 3 + 40];
+
+    alarms_loaded = 1;
+    alarms_begin(clock_local());
+    if (!store_read(&clock_store, CLOCK_FILE)) {
+        while (store_line(&clock_store, line, sizeof line)) {
+            int zone = strncmp(line, "city\t", 5) ? -1 : zone_find(line + 5);
+
+            if (zone >= 0 && cl.cities < CITIES) {
+                cl.city[cl.cities++] = (signed char)zone;
+            } else {
+                alarms_line(line, clock_found());
+            }
+        }
+    }
+    if (!store_read(&clock_store, CALENDAR_FILE)) {
+        while (store_line(&clock_store, line, sizeof line)) {
+            text_from_utf8(line + (alarm_field(line, 2) - line));
+            event_line(line);
+        }
+    }
+}
+
+static int clock_save(void)
+{
+    char line[64], name[NAME];
+    int i;
+
+    if (store_begin(&clock_store)) {
+        return -1;
+    }
+    for (i = 0; i < cl.alarms; i++) {
+        alarm_text(line, sizeof line, &cl.alarm[i]);
+        store_text(&clock_store, line);
+    }
+    for (i = 0; i < cl.timers; i++) {
+        timer_text(line, sizeof line, &cl.timer[i]);
+        store_text(&clock_store, line);
+    }
+    for (i = 0; i < cl.cities; i++) {
+        zone_name(name, cl.city[i]);
+        snprintf(line, sizeof line, "city\t%s\r\n", name);
+        store_text(&clock_store, line);
+    }
+    clock_store.bad |= store_broken; /* not all that was there */
+    return store_end(&clock_store, CLOCK_FILE, NULL);
+}
+
+static int calendar_save(void)
+{
+    char line[EVENT_TEXT * 3 + 1];
+    int i;
+
+    if (store_begin(&clock_store)) {
+        return -1;
+    }
+    for (i = 0; i < cl.events; i++) {
+        event_head(line, sizeof line, &cl.event[i]);
+        store_text(&clock_store, line);
+        text_to_utf8(line, cl.event[i].text);
+        store_text(&clock_store, line);
+        store_text(&clock_store, "\r\n");
+    }
+    clock_store.bad |= store_broken;
+    return store_end(&clock_store, CALENDAR_FILE, NULL);
+}
+
+static void alarm_page(const char *title, const char *line)
+{
+    unsigned int start = ng_ms();
+    int quiet = 0;
+
+    ringing = 1;
+    music_wish('h', 1);
+    for (;;) {
+        char t[DATE_TEXT];
+        Date d;
+        int key;
+
+        if (!quiet && ng_ms() - start > ALARM_MS) {
+            quiet = 1;
+            ring_stop();
+        }
+        clock_now(&d);
+        date_text(&d, t);
+        frame(title, "Snooze", "Stop");
+        ng_icon((NG_W - 24) / 2, 44, ng_icon_calendar_clock, NG_ACCENT);
+        ng_text_mid(&ng_large, 0, 80, NG_W, NG_TEXT, t + 11);
+        text_box(108, NG_TEXT, line);
+        ng_show();
+        if (!quiet && ph.call == PH_NONE) {
+            ring_start(RING_ALARM);
+        }
+        key_time = ng_ms() | 1; /* the keypad does not lock over it */
+        key = ui_key(quiet ? 10000 : 1000);
+        if (key == NG_RSOFT || key == KEY_END || (key == NG_LSOFT && alarm_snooze(clock_found(), title, line))) {
+            break;
+        }
+    }
+    ring_stop();
+    music_wish('h', 0);
+    ringing = 0;
+}
+
+/* If something is due it comes over what is on the screen, as a call does: then 1. */
+static int alarm_look(void)
+{
+    static unsigned int looked;
+    char title[16], line[EVENT_TEXT + 1];
+    Program *p;
+    int what, any = 0;
+
+    if (busy || calling || ringing || ph.call != PH_NONE || ng_ms() - looked < 500) {
+        return 0;
+    }
+    looked = ng_ms();
+    if (!alarms_loaded && store_mounted) { /* what was made without the card stays, too */
+        alarms_load();
+    }
+    while ((what = alarms_ring(clock_local(), clock_found(), title, line))) {
+        if (what == 2) {
+            clock_save(); /* if that fails it rings once more after a restart */
+        }
+        p = in_front();
+        program = 0;
+        if (p) {
+            put_away(p);
+        }
+        no_tasks++;
+        alarm_page(title, line);
+        no_tasks--;
+        if (p) {
+            bring_back(p);
+            program = p->pid;
+        }
+        any = 1;
+    }
+    return any;
+}
+
+/* ms until it is to be asked again, -1 for never */
+static int alarm_rest(void)
+{
+    int s = !ringing && !calling && !busy ? alarms_rest(clock_local(), clock_found()) : -1;
+
+    return s < 0 ? -1 : s ? s * 1000
+                          : 500;
 }
 
 static char digit(int key)
@@ -5699,12 +5865,65 @@ static void lock_time(void)
     }
 }
 
-/* Digits type over what is there, the rocker goes from one to the next. */
+/* Digits type over what is there, as in "07:00", and the rocker goes from one to the next:
+ * 1 once "good" takes it. */
+static int type_digits(const char *title, const char *hint, char *b, int (*good)(const char *))
+{
+    char one[2] = "";
+    int at = 0, i, n = (int)strlen(b), left = (NG_W - n * 10) / 2, wrong = 0;
+
+    for (;;) {
+        int key, step;
+
+        frame(title, "Save", "Back");
+        ng_text_mid(&ng_small, 0, 50, NG_W, NG_DIM, hint);
+        ng_rect(left + at * 10, 73, 10, 22, NG_SELECT);
+        ng_rect(left + at * 10, 95, 10, 2, NG_ACCENT);
+        for (i = 0; b[i]; i++) {
+            one[0] = b[i];
+            ng_text_mid(&ng_large, left + i * 10, 76, 10, NG_TEXT, one);
+        }
+        if (wrong) {
+            ng_text_mid(&ng_small, 0, 120, NG_W, NG_ACCENT, "There is no such time");
+        }
+        ng_show();
+        key = ui_key(-1);
+        step = digit(key) >= '0' || key == KEY_RIGHT ? 1 : key == KEY_LEFT ? -1
+                                                                           : 0;
+        if (digit(key) >= '0') {
+            b[at] = digit(key);
+            wrong = 0;
+        }
+        for (i = at + step; step && i >= 0 && i < n; i += step) {
+            if (b[i] >= '0' && b[i] <= '9') {
+                at = i;
+                break;
+            }
+        }
+        if (key == NG_LSOFT || key == NG_OK) {
+            if (good(b)) {
+                return 1;
+            }
+            wrong = 1;
+        } else if (is_back(key)) {
+            return 0;
+        }
+    }
+}
+
+static int good_date(const char *b)
+{
+    Date d;
+
+    return date_read(b, &d);
+}
+
+static int good_time(const char *b) { return alarm_time(b) >= 0; }
+
 static void set_time(void)
 {
-    char b[DATE_TEXT], one[2] = "";
+    char b[DATE_TEXT];
     Date d;
-    int at = 0, i, wrong = 0;
 
     clock_now(&d);
     if (!clock_dated(&d)) { /* the day is not known, the time may be */
@@ -5712,38 +5931,10 @@ static void set_time(void)
         d.month = d.day = 1;
     }
     date_text(&d, b);
-    for (;;) {
-        int key;
-
-        frame("Date and time", "Save", "Back");
-        ng_text_mid(&ng_small, 0, 50, NG_W, NG_DIM, "Day, month, year, time");
-        ng_rect(8 + at * 10, 73, 10, 22, NG_SELECT);
-        ng_rect(8 + at * 10, 95, 10, 2, NG_ACCENT);
-        for (i = 0; b[i]; i++) {
-            one[0] = b[i];
-            ng_text_mid(&ng_large, 8 + i * 10, 76, 10, NG_TEXT, one);
-        }
-        if (wrong) {
-            ng_text_mid(&ng_small, 0, 120, NG_W, NG_ACCENT, "There is no such time");
-        }
-        ng_show();
-        key = ui_key(-1);
-        if (digit(key) >= '0') {
-            b[at] = digit(key);
-            at = date_step(at, 1);
-            wrong = 0;
-        } else if (key == KEY_LEFT || key == KEY_RIGHT) {
-            at = date_step(at, key == KEY_LEFT ? -1 : 1);
-        } else if (key == NG_LSOFT || key == NG_OK) {
-            if (date_read(b, &d)) {
-                clock_set(date_seconds(&d) - clock_found());
-                clock_guess();
-                return;
-            }
-            wrong = 1;
-        } else if (is_back(key)) {
-            return;
-        }
+    if (type_digits("Date and time", "Day, month, year, time", b, good_date)) {
+        date_read(b, &d);
+        clock_set(date_seconds(&d) - clock_found());
+        clock_guess();
     }
 }
 
@@ -8270,13 +8461,600 @@ static void listen_to(int key)
 
 static void music_player(void) { listen_to(0); }
 
+/* --- the Clock app --- */
+
+/* Alarms and the calendar are of no use without the time: 1 if it is known */
+static int clock_known(void)
+{
+    Date d;
+
+    if (clock_now(&d) && clock_dated(&d)) {
+        return 1;
+    }
+    message("Clock", "Set the date and the time first.");
+    date_time();
+    return clock_now(&d) && clock_dated(&d);
+}
+
+static void clock_text(char *to, unsigned int s) /* "07:00" */
+{
+    char b[DATE_TEXT];
+    Date d = date_of(s);
+
+    date_text(&d, b);
+    strcpy(to, b + 11);
+}
+
+static int alarm_days_page(int days)
+{
+    static const char *const names[] = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" };
+    static const unsigned char usual[] = { 0, 127, 31, 96 };
+    static List l;
+    unsigned char on[7];
+    int at = 4, i;
+
+    l.n = 0;
+    list_add(&l, "Once");
+    list_add(&l, "Every day");
+    list_add(&l, "Monday to Friday");
+    list_add(&l, "Saturday and Sunday");
+    list_add(&l, "Choose the days");
+    for (i = 0; i < 4; i++) {
+        at = days == usual[i] ? i : at;
+    }
+    l.is = at + 1;
+    i = list_run("Days", &l, &at, "Choose", 0);
+    l.is = 0;
+    if (i < 0) {
+        return days;
+    }
+    if (i < 4) {
+        return usual[i];
+    }
+    l.n = at = 0;
+    for (i = 0; i < 7; i++) {
+        list_add(&l, names[i]);
+    }
+    for (;;) {
+        for (i = 0; i < 7; i++) {
+            on[i] = days >> i & 1;
+        }
+        way.stars = on;
+        i = list_run("Days", &l, &at, "On or off", 0);
+        way.stars = NULL;
+        if (i == -1) {
+            return days;
+        }
+        if (i >= 0 || i == -6) {
+            days ^= 1 << at;
+        }
+    }
+}
+
+static int alarm_edit_time(Alarm *a)
+{
+    char b[8] = "00:00";
+
+    date_put(b, a->hour, 2);
+    date_put(b + 3, a->minute, 2);
+    if (!type_digits("Alarm", "Hour and minute", b, good_time)) {
+        return 0;
+    }
+    a->hour = (unsigned char)(alarm_time(b) / 60);
+    a->minute = (unsigned char)(alarm_time(b) % 60);
+    a->from = clock_local();
+    a->on = 1;
+    return 1;
+}
+
+static void alarms_page(void)
+{
+    static List l, what;
+    int at = 0;
+
+    while (clock_known()) {
+        int i, k = 0;
+
+        l.n = 0;
+        for (i = 0; i < cl.alarms; i++) {
+            char b[48] = "00:00 ";
+            Alarm *a = &cl.alarm[i];
+
+            date_put(b, a->hour, 2);
+            date_put(b + 3, a->minute, 2);
+            strlcat(b, a->on ? "" : "off, ", sizeof b);
+            alarm_days(b + strlen(b), a->days);
+            list_add(&l, b);
+        }
+        if (cl.alarms < ALARMS) {
+            list_add(&l, "New alarm");
+        }
+        way.left = "Options";
+        i = list_run_clear("Alarms", &l, &at, "", 0);
+        way.left = NULL;
+        if (i == -1) {
+            return;
+        }
+        if (at >= cl.alarms) {
+            Alarm new = { 7, 0, 0, 1, 0 };
+
+            if ((i >= 0 || i == -4) && alarm_edit_time(&new)) {
+                new.days = (unsigned char)alarm_days_page(0);
+                cl.alarm[cl.alarms++] = new;
+                kept(clock_save());
+            }
+            continue;
+        }
+        if (i == -4) {
+            what.n = 0;
+            list_add(&what, cl.alarm[at].on ? "Turn off" : "Turn on");
+            list_add(&what, "Change time");
+            list_add(&what, "Change days");
+            list_add(&what, "Delete");
+            k = list_run(l.name[at], &what, &k, "Choose", 0);
+            i = k ? i : at;
+            if (k == 1) {
+                alarm_edit_time(&cl.alarm[at]);
+            } else if (k == 2) {
+                cl.alarm[at].days = (unsigned char)alarm_days_page(cl.alarm[at].days);
+                cl.alarm[at].from = clock_local();
+            }
+        }
+        if (i >= 0) {
+            cl.alarm[at].on = !cl.alarm[at].on;
+            cl.alarm[at].from = clock_local();
+        } else if ((i == -3 || k == 3) && sure_delete(l.name[at])) {
+            cl.alarms--;
+            memmove(cl.alarm + at, cl.alarm + at + 1, (size_t)(cl.alarms - at) * sizeof cl.alarm[0]);
+        } else if (k != 1 && k != 2) {
+            continue;
+        }
+        kept(clock_save());
+    }
+}
+
+static unsigned int timer_typed(const char *b) /* "00:05:00" */
+{
+    return (unsigned int)(date_get(b, 2) * 3600 + date_get(b + 3, 2) * 60 + date_get(b + 6, 2));
+}
+
+static int good_length(const char *b) { return timer_typed(b) > 0 && date_get(b + 3, 2) < 60 && date_get(b + 6, 2) < 60; }
+
+/* 0 if it stays as it is */
+static unsigned int timer_edit(unsigned int s)
+{
+    char b[12] = "00:00:00";
+
+    date_put(b, (int)(s / 3600u), 2);
+    date_put(b + 3, (int)(s / 60u % 60u), 2);
+    date_put(b + 6, (int)(s % 60u), 2);
+    return type_digits("Timer", "Hours, minutes, seconds", b, good_length) ? timer_typed(b) : 0;
+}
+
+static void timer_turn(Timer *t)
+{
+    if (t->end) {
+        t->left = timer_left(t, clock_found());
+        t->end = 0;
+    } else {
+        t->end = clock_found() + t->left;
+    }
+}
+
+static void timers_page(void)
+{
+    static List l, what;
+    int at = 0;
+
+    for (;;) {
+        int i, k = 0, runs = 0;
+        unsigned int s;
+
+        l.n = 0;
+        for (i = 0; i < cl.timers; i++) {
+            const Timer *t = &cl.timer[i];
+            char b[48];
+
+            alarm_length(b, timer_left(t, clock_found()));
+            if (t->end || t->left != t->length) {
+                strcpy(b + strlen(b), " of ");
+                alarm_length(b + strlen(b), t->length);
+                strcpy(b + strlen(b), t->end ? "" : ", stands");
+            }
+            runs |= t->end != 0;
+            list_add(&l, b);
+        }
+        if (cl.timers < TIMERS) {
+            list_add(&l, "New timer");
+        }
+        way.left = "Options";
+        i = list_run_clear("Timers", &l, &at, "", runs ? 500 : 0);
+        way.left = NULL;
+        if (i == -1) {
+            return;
+        }
+        if (i == -2) {
+            continue;
+        }
+        if (at >= cl.timers) {
+            if (i != -3 && (s = timer_edit(300))) {
+                Timer new = { s, s, 0 };
+
+                timer_turn(&new);
+                cl.timer[cl.timers++] = new;
+                kept(clock_save());
+            }
+            continue;
+        }
+        if (i == -4) {
+            what.n = 0;
+            list_add(&what, cl.timer[at].end ? "Stop" : "Start");
+            list_add(&what, "From the beginning");
+            list_add(&what, "Change");
+            list_add(&what, "Delete");
+            k = list_run("Timer", &what, &k, "Choose", 0);
+            i = k ? i : at;
+        }
+        s = k == 1 ? cl.timer[at].length : k == 2 ? timer_edit(cl.timer[at].length)
+                                                  : 0;
+        if (i >= 0) {
+            timer_turn(&cl.timer[at]);
+        } else if (s) {
+            cl.timer[at].length = cl.timer[at].left = s;
+            cl.timer[at].end = 0;
+            timer_turn(&cl.timer[at]);
+        } else if ((i == -3 || k == 3) && sure_delete("Timer")) {
+            cl.timers--;
+            memmove(cl.timer + at, cl.timer + at + 1, (size_t)(cl.timers - at) * sizeof cl.timer[0]);
+        } else {
+            continue;
+        }
+        kept(clock_save());
+    }
+}
+
+/* "1:02:03.4" */
+static void stopwatch_text(char *to, unsigned int ms)
+{
+    int n;
+
+    alarm_length(to, ms / 1000);
+    n = (int)strlen(to);
+    to[n] = '.';
+    to[n + 1] = (char)('0' + ms / 100 % 10);
+    to[n + 2] = 0;
+}
+
+#define LAPS 7 /* as many as the page has lines for */
+
+/* It goes on when its page is left. */
+static void stopwatch(void)
+{
+    static unsigned int start, kept_ms, lap[LAPS], last;
+    static int runs, laps;
+
+    for (;;) {
+        unsigned int ms = kept_ms + (runs ? ng_ms() - start : 0);
+        char t[32];
+        int i, key;
+
+        frame("Stopwatch", runs ? "Lap" : ms ? "Zero"
+                                             : "",
+              "Back");
+        stopwatch_text(t, ms);
+        ng_text_mid(&ng_large, 0, 36, NG_W, NG_ACCENT, t);
+        for (i = 0; i < LAPS && i < laps; i++) { /* the last one first */
+            snprintf(t, sizeof t, "%d", laps - i);
+            ng_text(&ng_small, 30, 72 + i * 14, 40, NG_DIM, t);
+            stopwatch_text(t, lap[(laps - 1 - i) % LAPS]);
+            ng_text(&ng_small, 80, 72 + i * 14, 90, NG_TEXT, t);
+        }
+        if (!laps) {
+            ng_text_mid(&ng_small, 0, 72, NG_W, NG_DIM, runs ? "Select stops it." : "Select starts it.");
+        }
+        ng_show();
+        key = ui_key(runs ? 100 : -1);
+        ms = kept_ms + (runs ? ng_ms() - start : 0);
+        if (key == NG_OK || key == KEY_5) {
+            kept_ms = ms;
+            start = ng_ms();
+            runs = !runs;
+        } else if (key == NG_LSOFT && runs) {
+            lap[laps++ % LAPS] = ms - last;
+            last = ms;
+        } else if (key == NG_LSOFT) {
+            kept_ms = last = 0;
+            laps = 0;
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+/* 0 if neither a server nor the time zone says what UTC is */
+static unsigned int clock_universal(void)
+{
+    return clock_told ? clock_found() + clock_utc : clock_zone < 0 ? 0
+                                                                   : clock_local() - (unsigned int)(zones[clock_zone].minutes * 60 + clock_summer * 3600);
+}
+
+static void city_add(void)
+{
+    static List l;
+    int at = clock_zone < 0 ? 0 : clock_zone, i;
+
+    l.n = 0;
+    for (i = 0; i < ZONES; i++) {
+        list_add(&l, zones[i].name);
+    }
+    i = list_run("Add a city", &l, &at, "Add", 0);
+    if (i >= 0) {
+        cl.city[cl.cities++] = (signed char)i;
+        kept(clock_save());
+    }
+}
+
+static void world_clock(void)
+{
+    static List l;
+    int at = 0;
+
+    if (!clock_known()) {
+        return;
+    }
+    if (!clock_universal()) {
+        message("World clock", "Choose the phone's own time zone first.");
+        time_zone();
+    }
+    while (clock_universal()) {
+        unsigned int utc = clock_universal();
+        int i;
+
+        l.n = 0;
+        for (i = 0; i < cl.cities; i++) {
+            int zone = cl.city[i], days;
+            unsigned int there = utc + (unsigned int)(zones[zone].minutes * 60 + zone_summer(zone, utc) * 3600);
+            char b[NAME + 24], *to;
+
+            clock_text(b, there);
+            strcpy(b + strlen(b), "  ");
+            to = b + strlen(b);
+            zone_name(to, zone);
+            days = (int)(there / 86400u) - (int)(clock_local() / 86400u);
+            strcpy(b + strlen(b), days > 0 ? ", tomorrow" : days < 0 ? ", yesterday"
+                                                                     : "");
+            list_add(&l, b);
+        }
+        if (cl.cities < CITIES) {
+            list_add(&l, "Add a city");
+        }
+        i = list_run_clear("World clock", &l, &at, at < cl.cities ? "" : "Add", MOVES);
+        if (i == -1) {
+            return;
+        }
+        if (i >= cl.cities) {
+            city_add();
+        } else if (i == -3 && at < cl.cities && sure_delete(l.name[at] + 7)) {
+            cl.cities--;
+            memmove(cl.city + at, cl.city + at + 1, (size_t)(cl.cities - at));
+            kept(clock_save());
+        }
+    }
+}
+
+/* A new one on this day, or another time or text for the one at i: 1 if something changed */
+static int event_edit(unsigned int day, int i, int text_too)
+{
+    Event e = { day + 43200u, 1, 0, "" };
+    char b[8];
+
+    if (i >= 0) {
+        e = cl.event[i];
+    }
+    if (i < 0 || !text_too) {
+        clock_text(b, e.when);
+        if (!type_digits(i < 0 ? "New entry" : "Time", "Hour and minute", b, good_time)) {
+            return 0;
+        }
+        e.when = day + (unsigned int)alarm_time(b) * 60u;
+    }
+    if (text_too && (!write_text(e.text, "Save", EVENT_TEXT, TEXT_WORDS | (i < 0 ? 0 : TEXT_KEPT)) || !e.text[0])) {
+        return 0;
+    }
+    if (i < 0) {
+        e.rings = (unsigned char)sure("Ring then?", "No", "Yes");
+    } else {
+        event_remove(i);
+    }
+    event_add(e.when, e.rings, e.text);
+    return 1;
+}
+
+static void day_page(unsigned int day)
+{
+    static List l, what;
+    char title[DATE_TEXT];
+    Date d = date_of(day);
+    int at = 0;
+
+    date_text(&d, title);
+    title[10] = 0;
+    for (;;) {
+        int first = event_first(day), n = event_first(day + 86400u) - first, i, k = 0;
+
+        l.n = 0;
+        for (i = first; i < first + n; i++) {
+            char b[NAME];
+
+            clock_text(b, cl.event[i].when);
+            b[5] = ' ';
+            strlcpy(b + 6, cl.event[i].text, sizeof b - 6);
+            list_add(&l, b);
+        }
+        if (cl.events < EVENTS) {
+            list_add(&l, "New entry");
+        }
+        i = list_run_clear(title, &l, &at, "Choose", 0);
+        if (i == -1) {
+            return;
+        }
+        if (i >= n) {
+            k = event_edit(day, -1, 1);
+        } else if (i >= 0) {
+            Event *e = &cl.event[first + i];
+
+            what.n = 0;
+            list_add(&what, e->rings ? "Rings: yes" : "Rings: no");
+            list_add(&what, "Change text");
+            list_add(&what, "Change time");
+            list_add(&what, "Delete");
+            k = list_run(e->text, &what, &k, "Choose", 0);
+            i = k == 3 ? -3 : i;
+            if (!k) {
+                e->rings = !e->rings;
+                k = 1;
+            } else {
+                k = k == 1 || k == 2 ? event_edit(day, first + i, k == 1) : 0;
+            }
+        }
+        if (i == -3 && at < n && sure_delete(cl.event[first + at].text)) {
+            event_remove(first + at);
+            k = 1;
+        }
+        if (k) {
+            kept(calendar_save());
+        }
+    }
+}
+
+/* The same day of another month, or its last one */
+static unsigned int month_step(unsigned int day, int step)
+{
+    Date d = date_of(day);
+
+    d.month += step;
+    if (d.month < 1 || d.month > 12) {
+        d.year += step;
+        d.month = step < 0 ? 12 : 1;
+    }
+    if (d.year < DATE_FIRST || d.year > DATE_LAST) {
+        return day;
+    }
+    d.day = d.day > date_days(d.year, d.month) ? date_days(d.year, d.month) : d.day;
+    return date_seconds(&d);
+}
+
+static void calendar(void)
+{
+    static const char *const months[] = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" };
+    static const char *const week[] = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" };
+    unsigned int day;
+
+    if (!clock_known()) {
+        return;
+    }
+    day = clock_local() / 86400u * 86400u;
+    for (;;) {
+        Date d = date_of(day);
+        unsigned int first = day - (unsigned int)(d.day - 1) * 86400u, today = clock_local() / 86400u * 86400u, next;
+        int i, key, n;
+        char t[NAME + 24];
+
+        snprintf(t, sizeof t, "%s %d", months[d.month - 1], d.year);
+        frame(t, "Open", "Back");
+        for (i = 0; i < 7; i++) {
+            ng_text_mid(&ng_small, 4 + i * 24, TOP + 4, 24, NG_DIM, week[i]);
+        }
+        for (i = 0; i < date_days(d.year, d.month); i++) {
+            unsigned int s = first + (unsigned int)i * 86400u;
+            int place = alarm_weekday(first) + i, x = 4 + place % 7 * 24, y = TOP + 18 + place / 7 * 20;
+
+            if (s == day) {
+                ng_rect(x, y, 24, 19, NG_ACCENT);
+                ng_rect(x + 1, y + 1, 22, 17, NG_SELECT);
+            }
+            snprintf(t, sizeof t, "%d", i + 1);
+            ng_text_mid(&ng_small, x, y + 3, 24, s == today ? NG_ACCENT : NG_TEXT, t);
+            if (event_first(s) < event_first(s + 86400u)) {
+                ng_rect(x + 7, y + 14, 10, 2, NG_ACCENT);
+            }
+        }
+        i = event_first(day);
+        n = event_first(day + 86400u) - i;
+        if (n) {
+            char more[8] = "";
+
+            if (n > 1) {
+                snprintf(more, sizeof more, "+%d", n - 1);
+                ng_text(&ng_small, NG_W - 22, NG_H_PX - BOTTOM - 13, 20, NG_DIM, more);
+            }
+            clock_text(t, cl.event[i].when);
+            strcpy(t + strlen(t), " ");
+            strlcat(t, cl.event[i].text, sizeof t);
+            ng_text(&ng_small, 6, NG_H_PX - BOTTOM - 13, NG_W - (n > 1 ? 32 : 10), NG_TEXT, t);
+        }
+        ng_show();
+        key = ui_key(-1);
+        next = key == KEY_LEFT ? day - 86400u : key == KEY_RIGHT       ? day + 86400u
+                                            : key == KEY_UP            ? day - 7 * 86400u
+                                            : key == KEY_DOWN          ? day + 7 * 86400u
+                                            : key == KEY_NUMERIC_STAR  ? month_step(day, -1)
+                                            : key == KEY_NUMERIC_POUND ? month_step(day, 1)
+                                            : key == KEY_0             ? today
+                                                                       : day;
+        d = date_of(next);
+        day = d.year < DATE_FIRST || d.year > DATE_LAST ? day : next;
+        if (is_ok(key)) {
+            day_page(day);
+        } else if (is_back(key)) {
+            return;
+        }
+    }
+}
+
+static void clock_app(void)
+{
+    static List l;
+    int at = 0;
+
+    card_look();
+    l.n = 0;
+    list_add(&l, "Alarms");
+    list_add(&l, "Timers");
+    list_add(&l, "Stopwatch");
+    list_add(&l, "World clock");
+    list_add(&l, "Calendar");
+    for (;;) {
+        switch (list_run("Clock", &l, &at, "Open", 0)) {
+        case 0:
+            alarms_page();
+            break;
+        case 1:
+            timers_page();
+            break;
+        case 2:
+            stopwatch();
+            break;
+        case 3:
+            world_clock();
+            break;
+        case 4:
+            calendar();
+            break;
+        case -1:
+            return;
+        }
+    }
+}
+
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  11 /* that are part of this program */
+#define OWN_APPS  12 /* that are part of this program */
 
 static void app_manager(void);
 
 static const Tile own_apps[OWN_APPS] = {
     { "Calc", calculator, ng_icon_calculator },
+    { "Clock", clock_app, ng_icon_calendar_clock },
     { "Notes", notes_key, ng_icon_notebook_pen },
     { "Pictures", pictures, ng_icon_image },
     { "Terminal", terminal, ng_icon_square_terminal },

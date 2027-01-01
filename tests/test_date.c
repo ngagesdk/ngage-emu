@@ -34,7 +34,7 @@ static int turns(const char *zone, unsigned int utc, int to)
 void test_date(void)
 {
     unsigned int s;
-    int all = 1, at, n;
+    int all = 1;
 
     CHECK(is(0, "01.01.1970 00:00"));
     CHECK(is(951782399, "28.02.2000 23:59"));
@@ -54,11 +54,6 @@ void test_date(void)
     CHECK(refused("01.01.1999 00:00"));
     CHECK(refused("01.01.2026 24:00"));
     CHECK(refused("01.01.2026 00:60"));
-    for (at = 0, n = 1; date_step(at, 1) != at; n++) {
-        at = date_step(at, 1);
-        all &= date_step(date_step(at, -1), 1) == at;
-    }
-    CHECK(all && n == 12 && at == 15 && date_step(0, -1) == 0);
     CHECK(turns("Berlin", 1774746000, 1));      /* 29 March 2026, 1:00 UTC */
     CHECK(turns("London", 1792890000, 0));      /* 25 October 2026, 1:00 UTC */
     CHECK(turns("New York", 1772953200, 1));    /* 8 March 2026, 7:00 UTC */

@@ -1,5 +1,5 @@
-/* Dates and seconds since 1970, without a time zone, and the page that types
- * them. No screen here, so tests/test_date.c can check it on a PC. */
+/* Dates and seconds since 1970, without a time zone. No screen here, so tests/test_date.c
+ * can check it on a PC. */
 #ifndef DATE_H
 #define DATE_H
 
@@ -93,17 +93,6 @@ static int date_read(const char *b, Date *d)
     d->minute = date_get(b + 14, 2);
     d->second = 0;
     return d->year >= DATE_FIRST && d->year <= DATE_LAST && d->month >= 1 && d->month <= 12 && d->day >= 1 && d->day <= date_days(d->year, d->month) && d->hour < 24 && d->minute < 60;
-}
-
-/* The next digit's place from at on, by step, or at if there is none. */
-static int date_step(int at, int step)
-{
-    int to = at + step;
-
-    if (to == 2 || to == 5 || to == 10 || to == 13) {
-        to += step;
-    }
-    return to < 0 || to > DATE_TEXT - 2 ? at : to;
 }
 
 #endif

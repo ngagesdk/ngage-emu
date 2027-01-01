@@ -74,6 +74,7 @@ int main(void)
     test_image();
     test_term();
     test_date();
+    test_alarms();
     test_mp3();
     test_gdb();
     test_monitor();

@@ -99,7 +99,7 @@ each game with what the game's own card had. Some commercial games run. C delete
 chosen one with the saves in its folder, after a question; what Saves has copied stays.
 On a QD `*` there gives one game a star (`nglinux/game.txt`), and Select held on the home
 screen starts it. That is the key which starts the card's game in Nokia's software.
-Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Manager (for the programs in `nglinux/apps`), Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
+Apps, by name unless you move them (left softkey, Move; the order is kept in `nglinux/apps.txt`), has Calc, Clock, Notes, Pictures, Terminal, Saves, GNUBoy, Gamepad, Manager (for the programs in `nglinux/apps`), Music (with the FM radio; not on a QD), Link (PhantomLink's bridge, for games with several players and for
 N-Gage Arena, and Pocket Kingdom's save at its server), the programs in `/apps` and those in `nglinux/apps` on the memory card, with the names and icons that they bring. System's left softkey has Bluetooth, Processes, Log and Update PhantomOS.
 Arena has the users of a PhantomLink server, who of them is online, and messages (CARD.md). On the memory card the left
 softkey of Files has Copy, Move, Rename and Delete, for whole folders as well: choose Copy
@@ -131,6 +131,13 @@ left softkey goes on to Hex, Bin, Oct and Dec: 32 bits, shown in all four at
 once, with AND, OR, XOR, NOT and shifts. Dec takes the number as signed, the
 others as unsigned, which matters for `/`, `%` and `>>`. The arithmetic is in
 `ui/calc.h`, checked by `tests/test_calc.c` with the emulator's tests.
+
+Clock has alarms, timers, a stopwatch, a world clock and a calendar. What is due
+comes over whatever is on the screen, as a call does; a program that runs stands
+still meanwhile. Alarms, timers and cities are in `nglinux/clock.txt`, the
+calendar in `nglinux/calendar.txt`, as text. When something rings is decided in
+`ui/alarms.h`, which `tests/test_alarms.c` checks. Nothing switches the phone on
+for an alarm.
 
 Notes has notes and lists of things to do. The pencil key opens it, too, from the home
 screen, Apps and every list. In a list OK ticks off what is done; its left softkey has
@@ -466,7 +473,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users and messages, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `alarms.h` the alarms, timers and the calendar, `music.h` the music player and the radio, `mp3.h` how long a song is, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users and messages, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound, menu and compiler |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |

@@ -272,7 +272,8 @@ enum
     RING_ONCE,
     RING_SMS,   /* the first notes of the first one */
     RING_ARENA, /* for its messages */
-    RING_BOTH   /* these two, to hear how loud they are */
+    RING_BOTH,  /* these two, to hear how loud they are */
+    RING_ALARM  /* as for a call, and never silent */
 };
 
 static void ring_run(int what)
@@ -280,9 +281,11 @@ static void ring_run(int what)
     static short silence[RING_BLOCK];
     const RingTune *t = ring_tunes;
     char path[sizeof RING_DIR + SET_NAME];
-    int fd = 3, i, forever = what == RING_CALL, notes = what == RING_SMS || what == RING_BOTH ? 5 : 0;
+    int fd = 3, i, forever = what == RING_CALL || what == RING_ALARM, notes = what == RING_SMS || what == RING_BOTH ? 5 : 0;
 
-    ring_volume = what >= RING_SMS ? set.message : set.volume;
+    ring_volume = what == RING_ALARM ? set.volume ? set.volume : 3
+                  : what >= RING_SMS ? set.message
+                                     : set.volume;
     ring_process = fork();
     if (ring_process) {
         return;
@@ -327,14 +330,15 @@ static void ring_run(int what)
     _exit(0);
 }
 
-static void ring_start(void)
+/* RING_CALL or RING_ALARM, if it does not ring already */
+static void ring_start(int what)
 {
     ng_light();
     if (ring_process > 0 && waitpid(ring_process, NULL, WNOHANG) == ring_process) {
         ring_process = 0; /* it could not */
     }
     if (ring_process <= 0) {
-        ring_run(RING_CALL);
+        ring_run(what);
     }
 }
 

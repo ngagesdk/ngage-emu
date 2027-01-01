@@ -151,6 +151,13 @@ this station keeps the one you hear under a name, and Stations has the list of t
 without a headset, too, but the headset's cable is the aerial: without it only strong
 stations may come in. This has been tried in the emulator only, which has no reception.
 
+**Clock** (Apps) has alarms, timers, a stopwatch, the time in other cities and a calendar.
+An alarm rings once or on the days of the week that you choose, and an entry of the calendar at
+its time if you want it to. Up to eight timers run at once. They ring over everything, also over a
+program or game, which goes on afterwards, and with the screen off. The left softkey is Snooze
+(10 minutes), the right one Stop. In the calendar `*` and `#` go a month back and on, `0` to
+today. Nothing rings while the phone is switched off, or while Symbian runs.
+
 **GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
 any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
 Start, and C opens the menu with volume, colours and the borders that some games
