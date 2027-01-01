@@ -556,6 +556,14 @@ battery lasted 6:42 h took 150 mA on average, so [HYP] its light was on most of 
 time. The processor waits 98 % of the time then. What helps is the chip's deep
 sleep, with which Nokia's software gets to 5 mA; see HARDWARE.md for its steps.
 
+**An empty battery.** Nokia's phone software switches off near 3.4 V by no longer feeding
+the watchdog, but here Linux feeds it. So a phone ran on to the 2.8 V of its hardware and then
+did not start again, with a charger neither, until it had been on that for minutes (issue
+#16). `battery_look()` in ui.c now switches off when the voltage has been below 3.4 V for
+25 s and nothing charges. ENOS keeps the voltage it measured at 0x80022A2C, in mV [EMU:
+V4.03; 3908, 3611, 3473 and 3392 there with 3900, 3600, 3460 and 3380 set]. Not tried on a
+phone.
+
 **Deep sleep** is written and off unless Settings has it on: depth 3 below. It has run in the emulator and on a phone
 (first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 

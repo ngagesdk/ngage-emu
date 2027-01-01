@@ -8,7 +8,8 @@ changed: without the card it is as it was.
 and takes calls, with speech. Calling somebody and sending messages have been
 tried in the emulator only, so do not rely on it, least of all for an emergency call: with a SIM card that waits
 for its PIN there is none. The
-battery runs down faster than in Symbian. Date and time are Symbian's, and
+battery runs down faster than in Symbian, and the phone switches itself off when it is nearly
+empty: save your game while the last bar is red. Date and time are Symbian's, and
 Settings can change them for Linux. With a time zone chosen there, the Arena's
 server sets the clock when the phone signs in.
 

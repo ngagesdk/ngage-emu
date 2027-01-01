@@ -517,6 +517,7 @@ static struct
  * Nokia's software, and the power key its menu. A program stands still for that
  * time, or until it is chosen again. */
 static void lock(void);
+static void battery_look(void);
 
 static int ui_key(int ms)
 {
@@ -524,6 +525,7 @@ static int ui_key(int ms)
     void (*page)(void);
     Program *p;
 
+    battery_look();
     if (program || calling || busy || !key_time) {
         key_time = ng_ms() | 1; /* the keys go elsewhere: what comes after counts from its end */
     } else if (set.lock && !locked) {
@@ -1634,6 +1636,45 @@ static void go_down(int how)
     store_writable(0);
     syscall(__NR_sync);
     reboot(how);
+}
+
+/*
+ * Goes off before the battery is empty. Under Symbian Nokia's phone software does that, near
+ * 3.4 V, by no longer feeding the watchdog, which Linux feeds itself here. Without this the
+ * phone ran on to the 2.8 V of its hardware, and then did not start again, even with a charger,
+ * until it had been on that for a while (issue #16). A moment below the limit is only a load.
+ */
+#define BATTERY_LEAST 2800  /* mV; less is no measurement: the phone would be off */
+#define BATTERY_EMPTY 3400  /* mV */
+#define BATTERY_FOR   25000 /* ms */
+
+static void battery_look(void)
+{
+    static unsigned int since; /* 0: it is not below */
+    Program *p;
+    int mv;
+
+    battery(&mv);
+    if (mv < BATTERY_LEAST || mv >= BATTERY_EMPTY || charger == CHARGING) {
+        since = 0;
+        return;
+    }
+    if (!since) {
+        since = ng_ms() | 1;
+    }
+    if (busy || ng_ms() - since < BATTERY_FOR) {
+        return;
+    }
+    p = in_front();
+    if (p) {
+        put_away(p);
+    }
+    light_for(set.light);
+    frame("Battery", "", "");
+    text_box(TOP + 6, NG_TEXT, "The battery is empty. The phone switches off now.");
+    ng_show();
+    poll(NULL, 0, 5000);
+    go_down(LINUX_REBOOT_CMD_POWER_OFF);
 }
 
 /* Asks for what c does not have yet, and adds it. */

@@ -334,7 +334,8 @@ module_param_named(start, clock_start, uint, 0444);
 /*
  * The battery, read from /sys/module/uem/parameters/battery: the bars of a
  * meter, 0 to 7, and the voltage in mV, or 0. Nokia's phone software measures
- * it itself and counts bars, so with it these are the ones. Else the voltage
+ * it itself and counts bars, so with it these are the ones, and the voltage is
+ * the one it keeps beside them, 0 until it has measured. Else the voltage
  * comes from the UEM's converter, whose channel 12 has it only after the two
  * writes before. The factors are the phone software's defaults; it has better
  * ones for each phone. So has the limit of each bar, seen under Symbian: at
@@ -348,6 +349,7 @@ module_param_named(start, clock_start, uint, 0444);
 #define ADC_AFTER      0x0da4
 #define UEM_ADC_RESULT 0x3a
 #define ENOS_BARS      ((const u8 *)0x80022a0e)
+#define ENOS_VOLTAGE   ((const u16 *)0x80022a2c) /* mV */
 
 static int battery_get(char *text, const struct kernel_param *kp)
 {
@@ -356,7 +358,7 @@ static int battery_get(char *text, const struct kernel_param *kp)
 	unsigned int bars = 0, mv, raw = 0, i;
 
 	if (IS_ENABLED(CONFIG_NGAGE_ENOS))
-		return sysfs_emit(text, "%u 0\n", min(READ_ONCE(*ENOS_BARS), 7));
+		return sysfs_emit(text, "%u %u\n", min(READ_ONCE(*ENOS_BARS), 7), READ_ONCE(*ENOS_VOLTAGE));
 	if (!bus)
 		return -ENODEV;
 	mutex_lock(&one);

@@ -104,7 +104,9 @@ softkey of Files has Copy, Move and Delete, for whole folders as well: choose Co
 or Move, go to the new place and press it again, or C to leave it.
 
 The sign beside the clock is the battery, with seven bars as under Symbian, and
-red for the last one; System has the voltage, too. A bolt before it means that the
+red for the last one; System has the voltage, too. After half a minute below 3.4 V, or up to
+two in the menu, the phone switches itself off, as under Symbian: emptied further it does not
+start again until it has been on a charger for a while. A bolt before it means that the
 battery is being charged, and System says whether it is full, or the charger was
 refused. With a telephone Nokia's phone software counts the bars and charges.
 Without it, and so always on the QD, nothing is charged: System says "does not
