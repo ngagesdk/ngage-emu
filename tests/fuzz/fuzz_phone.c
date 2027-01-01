@@ -288,6 +288,13 @@ static void fuzz_arena(void)
         "&#10;",
         "&quot;",
         "Log 1/2 #7\n",
+        "<message from='a@ngage-auth/x' type='chat'><body>",
+        "Log 1/3 #8 p\n",
+        "Log 2/3 #8 p\n",
+        "Log 3/3 #8 p\n",
+        "Log 60/60 #5 p\n",
+        "Log 1/1 #9 r\n2 3 99 ",
+        "0rr910000000000",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "</stream:stream>",
         "'>",
@@ -297,8 +304,11 @@ static void fuzz_arena(void)
 
     memset(&arena, 0, sizeof arena);
     memset(&tunnel, 0, sizeof tunnel);
+    memset(&pic_in, 0, sizeof pic_in);
+    memset(&pic_out, 0, sizeof pic_out);
     tunnel.fd = -1;
     strcpy(arena.name, "me");
+    arena_mail("a", "Log 1/3 #9 p\n", MAIL_DELIVERED);
     arena.wanted = 1;
     arena.state = fz8() & 1u ? ARENA_ONLINE : ARENA_ASKS;
     while (fz_n && arena.state >= ARENA_ASKS) {
@@ -322,7 +332,36 @@ static void fuzz_arena(void)
         if (i == ARENA_IN && (size_t)tunnel.n == i) {
             break; /* no room: arena_work() has to end this */
         }
+        arena_ask();
     }
+    for (i = 0; i < (size_t)arena.mails; i++) { /* as the pages show them */
+        static unsigned char b[ARENA_PIECES * ARENA_PIECE];
+        static unsigned short px[SMALL_MOST_W * SMALL_MOST_H];
+        static Small small;
+        int w, h;
+
+        arena_percent(&arena.mail[i]);
+        small_read(&small, b, arena_pic_get(&arena.mail[i], b, (int)sizeof b), px, &w, &h);
+    }
+}
+
+/* A picture that came, and back to what made it */
+static void fuzz_small(void)
+{
+    static unsigned char b[90000];
+    static unsigned short px[SMALL_MOST_W * SMALL_MOST_H], again[SMALL_MOST_W * SMALL_MOST_H];
+    static Small small;
+    unsigned char *came = malloc(fz_n ? fz_n : 1);
+    int w, h, n;
+
+    memcpy(came, fz_p, fz_n);
+    if (small_read(&small, came, (int)fz_n, px, &w, &h)) {
+        n = small_make(&small, px, w, h, b, (int)sizeof b);
+        if (!n || !small_read(&small, b, n, again, &w, &h) || memcmp(px, again, sizeof *px * (size_t)(w * h))) {
+            abort();
+        }
+    }
+    free(came);
 }
 
 /* --- a terminal, the calculator, writing --- */
@@ -442,5 +481,5 @@ static void fuzz_check(void)
 }
 
 const FuzzTarget fuzz_phone[] = {
-    { "image", fuzz_image }, { "sis", fuzz_sis }, { "sms", fuzz_sms }, { "vcard", fuzz_vcard }, { "update", fuzz_update }, { "saves", fuzz_saves }, { "arena", fuzz_arena }, { "term", fuzz_term }, { "calc", fuzz_calc }, { "write", fuzz_write }, { "check", fuzz_check }, { NULL, NULL }
+    { "image", fuzz_image }, { "sis", fuzz_sis }, { "sms", fuzz_sms }, { "vcard", fuzz_vcard }, { "update", fuzz_update }, { "saves", fuzz_saves }, { "arena", fuzz_arena }, { "small", fuzz_small }, { "term", fuzz_term }, { "calc", fuzz_calc }, { "write", fuzz_write }, { "check", fuzz_check }, { NULL, NULL }
 };

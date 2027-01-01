@@ -78,7 +78,8 @@ in Symbian then; C deletes it there. Not every program runs.
 
 **Screenshots:** press the power key and choose Screenshot, also in a game. What was on the
 screen is then in `nglinux\screenshots` on the card as a PNG file, and in Pictures. C
-deletes a picture there, after a question.
+deletes a picture there, after a question. Who is signed in to Arena (below) can send it from
+there, too.
 
 **Games with several players** can play over the Internet with
 [PhantomLink](https://github.com/ngagesdk/PhantomLink): the phone connects by Bluetooth to
@@ -96,6 +97,13 @@ its name and password, or with a new name to create it; each N-Gage can have one
   until you choose Sign out in Options. A message that comes in gives a tone, turns the
   light on and shows whom it is from, also with the keypad locked, and so does the answer to
   one that you sent: delivered, or kept until the other one is online.
+- `*` in a talk sends a picture from the card, for example a screenshot; the left softkey
+  after Screenshot does, too, and so does the green key in Pictures. It keeps its size and all its colours,
+  but takes only a tenth or less of the PNG file on the way; one that is larger than the
+  screen is made as large as that. Select opens the marked picture, over the whole screen (up and down mark another one): left and
+  right show the others of that talk, the left softkey writes an answer, select saves it as a
+  PNG file, and the right softkey goes back to the talk. Both phones need this version: an older one shows
+  "A log", or a line for each piece.
 - A game has the bridge for itself. While one is open the server keeps your messages, and
   they come when it has ended.
 - Everybody there can see your name and whether you are online, and write to you.
@@ -166,8 +174,9 @@ of games `*` makes the chosen one a favourite, or takes that back; favourites ha
 are on GNUBoy's first page, too. C deletes the chosen game, after a question. The games'
 saves are in `nglinux\gnuboy` and stay.
 
-**Games in Java** (J2ME, `.jar`) start from Files: copy them to any folder of the card and
-open them there. The rocker and OK, the number keys and the softkeys are the phone's; C
+**Java** (Apps) has the games in Java (J2ME, `.jar`): copy them to any folder of the card but
+`System`. `*` pins the chosen one to the top of the list, or takes that back, and C deletes it,
+after a question. Files opens them, too. The rocker and OK, the number keys and the softkeys are the phone's; C
 opens a menu with the volume and the end of the game. Their saves are in `nglinux\java`. A game
 for a smaller screen is shown in the middle, in black. Not every game
 runs: those with 3D graphics (M3G), for playing online, or larger than this screen do not, and

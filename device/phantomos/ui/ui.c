@@ -375,8 +375,9 @@ static int arena_look(void)
                 snprintf(news.line[1], sizeof news.line[1], "The last from %s", shown_name(arena.from));
             } else {
                 snprintf(news.line[0], sizeof news.line[0], "Message from %s", shown_name(arena.from));
-                strlcpy(news.line[1], locked ? "" : arena_part(m->text, &of, &id) ? "A log"
-                                                                                  : m->text,
+                strlcpy(news.line[1], locked ? "" : arena_picture(m->text, &of, &id) ? "A picture"
+                                                : arena_part(m->text, &of, &id)      ? "A log"
+                                                                                     : m->text,
                         sizeof news.line[1]);
             }
             news.waits = 1;
@@ -2774,18 +2775,16 @@ static void picture_draw(const Image *m, int step, int x, int y)
     }
 }
 
-/* Shows one, with its name; returns 1 or -1 for the next or the last one, if there are
- * more, and 0 to go back. With "deletes", C asks to delete it, and 0 is also for that. */
-static int picture_view(const char *path, const char *title, int more, int deletes)
+/* Reads one; what is wrong is in "error". NULL without the memory for it, which it says. */
+static Picture *picture_open(const char *path, const char *title, const char **error)
 {
     Picture *p = (Picture *)malloc(sizeof *p);
-    const char *error = "This file cannot be read.";
-    int w, h, x, y, whole, step, key, told = 1, result = 2;
     struct stat st;
 
+    *error = "This file cannot be read.";
     if (!p) {
         message(title, "There is not enough memory. End a program first: hold the menu key.");
-        return 0;
+        return NULL;
     }
     memset(p, 0, sizeof *p);
     p->m.read = picture_read;
@@ -2794,9 +2793,25 @@ static int picture_view(const char *path, const char *title, int more, int delet
     p->all = stat(path, &st) ? 0 : (int)st.st_size;
     p->fd = open(path, O_RDONLY);
     if (p->fd >= 0) {
-        error = image_load(&p->m);
+        *error = image_load(&p->m);
         my_syscall6(__NR_arm_fadvise64_64, p->fd, POSIX_FADV_DONTNEED, 0, 0, 0, 0); /* not in the memory twice */
         close(p->fd);
+    }
+    return p;
+}
+
+static void picture_send(const char *path, const char *title, const char *to);
+
+/* Shows one, with its name; returns 1 or -1 for the next or the last one, if there are
+ * more, and 0 to go back. With "deletes", C asks to delete it, and 0 is also for that. */
+static int picture_view(const char *path, const char *title, int more, int deletes)
+{
+    const char *error;
+    Picture *p = picture_open(path, title, &error);
+    int w, h, x, y, whole, step, key, told = 1, result = 2;
+
+    if (!p) {
+        return 0;
     }
     if (error || p->stopped) {
         w = p->stopped;
@@ -2839,6 +2854,10 @@ static int picture_view(const char *path, const char *title, int more, int delet
             ng_text(&ng_small, 4, NG_H_PX - 22, NG_W - 8, NG_TEXT, title);
             ng_text(&ng_small, 4, NG_H_PX - 11, NG_W - 8, NG_DIM, b);
             ng_text(&ng_small, NG_W - 82, NG_H_PX - 11, 82, NG_DIM, "0 turns, OK +");
+            if (arena.wanted) {
+                ng_rect(NG_W - 82, NG_H_PX - 22, 82, 10, NG_BACK);
+                ng_text(&ng_small, NG_W - 82, NG_H_PX - 22, 82, NG_DIM, "Green: send");
+            }
         }
         ng_show();
         key = ui_key(told ? 3000 : -1);
@@ -2849,6 +2868,8 @@ static int picture_view(const char *path, const char *title, int more, int delet
         if (deletes && key == NG_CLEAR) {
             files_ask_delete(path);
             result = access(path, F_OK) ? 0 : 2;
+        } else if (key == KEY_SEND && arena.wanted) {
+            picture_send(path, title, NULL);
         } else if (is_back(key)) {
             result = 0;
         } else if (more && (key == KEY_NUMERIC_STAR || key == KEY_NUMERIC_POUND || (step == whole && (key == KEY_LEFT || key == KEY_RIGHT)))) {
@@ -3029,7 +3050,10 @@ static void gameboy_open(const char *path, const char *name)
 #define GAMEBOY_STARS STORE "gnuboy/favourites.txt"
 #define CARD_ROOT     "/card/"
 
+#define JAVA_STARS STORE "java/favourites.txt"
+
 static unsigned char starred[ITEMS];
+static const char *stars_file; /* whose they are */
 
 static int gameboy_find(const Found *all, const char *line)
 {
@@ -3040,13 +3064,14 @@ static int gameboy_find(const Found *all, const char *line)
     return i;
 }
 
-static void stars_load(const Found *all)
+static void stars_load(const Found *all, const char *from)
 {
     static Store s;
     char line[FL_PATH];
 
+    stars_file = from;
     memset(starred, 0, sizeof starred);
-    if (!store_read(&s, GAMEBOY_STARS)) {
+    if (!store_read(&s, stars_file)) {
         while (store_line(&s, line, sizeof line)) {
             int i = gameboy_find(all, line);
 
@@ -3068,13 +3093,14 @@ static void star_change(const Found *all, int which)
     i = store_begin(&s);
     if (!i) {
         mkdir(STORE "gnuboy", 0755);
+        mkdir(STORE "java", 0755);
         for (i = 0; i < all->l.n; i++) {
             if (starred[i]) {
                 store_text(&s, found_path(all, i) + sizeof CARD_ROOT - 1);
                 store_text(&s, "\r\n");
             }
         }
-        if (!store_read(&old, GAMEBOY_STARS)) {
+        if (!store_read(&old, stars_file)) {
             while (store_line(&old, line, sizeof line)) {
                 if (line[0] && gameboy_find(all, line) == all->l.n) {
                     store_text(&s, line);
@@ -3083,7 +3109,7 @@ static void star_change(const Found *all, int which)
             }
         }
         s.bad |= store_broken; /* not all of the old lines */
-        i = store_end(&s, GAMEBOY_STARS, NULL);
+        i = store_end(&s, stars_file, NULL);
     }
     if (i) {
         starred[which] = !starred[which];
@@ -3091,7 +3117,7 @@ static void star_change(const Found *all, int which)
     kept(i);
 }
 
-/* C: asks whether to delete the game at i. What it saved stays, in nglinux/gnuboy. */
+/* C: asks whether to delete the game at i. What it saved stays, in nglinux/gnuboy or java. */
 static void gameboy_delete(Found *all, int i)
 {
     files_ask_delete(found_path(all, i));
@@ -3152,7 +3178,7 @@ static void gameboy(void)
     if (!all) {
         return;
     }
-    stars_load(all);
+    stars_load(all, GAMEBOY_STARS);
     while (all->l.n) {
         colors = gameboy_colors(all);
         kind = colors > 0;
@@ -3269,6 +3295,55 @@ static void java_open(const char *path, const char *name)
         return;
     }
     run_with(name, NANOJAVA, path);
+}
+
+/* Java, in Apps: the games on the card, the favourites first */
+static void java(void)
+{
+    static List l;
+    static int which[ITEMS];
+    static unsigned char marks[ITEMS];
+    Found *all = find_all("Java", "There are no Java games on the memory card. Copy some to any folder of it but System: .jar files for phones (MIDP).", is_java);
+    int at = 0, i, stars, is = -1;
+
+    if (!all) {
+        return;
+    }
+    stars_load(all, JAVA_STARS);
+    while (all->l.n) {
+        l.n = 0;
+        for (stars = 1; stars >= 0; stars--) {
+            for (i = 0; i < all->l.n; i++) {
+                if (starred[i] == stars) {
+                    at = i == is ? l.n : at; /* the same game as before */
+                    marks[l.n] = (unsigned char)stars;
+                    which[l.n] = i;
+                    list_add(&l, all->l.name[i]);
+                }
+            }
+        }
+        at = at < l.n ? at : l.n - 1;
+        i = gameboy_choose("Java", &l, &at, "Play", marks);
+        if (i == -1) {
+            break;
+        }
+        is = which[at];
+        if (i == -6) {
+            star_change(all, is);
+        } else if (i == -3) {
+            gameboy_delete(all, is);
+            is = -1;
+        } else if (i >= 0) {
+            char path[FL_PATH], name[NAME];
+
+            strlcpy(path, found_path(all, is), sizeof path);
+            strlcpy(name, all->l.name[is], sizeof name);
+            free(all); /* the game can need the memory */
+            java_open(path, name);
+            return;
+        }
+    }
+    free(all);
 }
 
 /* On the card every file may be started, so its beginning says what it is. */
@@ -4577,19 +4652,31 @@ static int cm_same(const Mail *m, const char *who) { return !arena_compare(m->wh
 
 static void log_page(const char *who, const Mail *from);
 
-/* What stands there for a message: a log is one line where its first part is, and nothing
- * for the others. */
-static const char *cm_text(const Mail *m)
+/* What stands there for a message: a log or a picture is one line where its first part is,
+ * and nothing for the others. Select opens the chosen one. */
+static const char *cm_text(const Mail *m, int chosen)
 {
-    int of, id, k = arena_part(m->text, &of, &id);
+    static char t[48];
+    int of, id, k = arena_part(m->text, &of, &id), all;
 
-    return !k ? m->text : k > 1 ? ""
-                                : "A log. Select opens it.";
+    if (!k) {
+        return m->text;
+    }
+    if (!arena_picture(m->text, &of, &id)) {
+        return k > 1 ? "" : chosen ? "A log. Select opens it."
+                                   : "A log";
+    }
+    all = arena_percent(m);
+    if (m->state >= MAIL_NEW && all < 100) {
+        snprintf(t, sizeof t, all ? "A picture, %d%% of it here" : "A picture, not all here yet", all);
+        return t;
+    }
+    return chosen ? "A picture. Select opens it." : "A picture";
 }
 
 static int cm_height(const Mail *m)
 {
-    const char *p = cm_text(m);
+    const char *p = cm_text(m, 0);
     int h = CM_LINE + CM_BLOCK, n;
 
     if (!*p) {
@@ -4602,14 +4689,23 @@ static int cm_height(const Mail *m)
     return h;
 }
 
-static void cm_draw(const Mail *m, int y)
+static void cm_draw(const Mail *m, int y, int chosen)
 {
     static const char *const states[] = { "waiting", "sending", "delivered", "kept", "not sent" };
-    const char *p = cm_text(m), *next, *state = m->state < MAIL_NEW ? states[m->state] : "";
+    const char *p = cm_text(m, chosen), *next, *state = m->state < MAIL_NEW ? states[m->state] : "";
     int mine = m->state < MAIL_NEW, n;
+    char part[16];
+
+    if (m->state == MAIL_WAITS && arena_percent(m) % 100) { /* a picture */
+        snprintf(part, sizeof part, "%d%% sent", arena_percent(m));
+        state = part;
+    }
 
     ng_rect(0, y, NG_W, cm_height(m) - 2, mine ? 0x620 : CM_DARK);
     ng_rect(mine ? NG_W - 2 : 0, y, 1, cm_height(m) - 2, mine ? CM_GOLD : CM_CREAM);
+    if (chosen) {
+        ng_rect(0, y + CM_LINE - 1, NG_W - 2, LINE, CM_RED);
+    }
     ng_text(&ng_small, 3, y + 1, 78, mine ? CM_GOLD : CM_CREAM, mine ? "You" : shown_name(m->who));
     ng_text(&ng_small, 24, y + 1, 60, m->state == MAIL_FAILED ? NG_RED : CM_DIM, state);
     ng_text(&ng_small, NG_W - 4 - (int)strlen(m->time) * 6, y + 1, 80, CM_DIM, m->time);
@@ -4635,44 +4731,102 @@ static void cm_write(const char *who)
     way.what = NULL;
 }
 
-/* Opens the log that came or went last, or the chosen one of several; 0 without any */
-static int cm_log(const char *who)
-{
-    static List l;
-    static Mail log[ROWS]; /* others can come and move them meanwhile */
-    const Mail *m;
-    int i, at = 0, of, id, n = 0;
-    char b[NAME];
+static int shot_save(unsigned short *px, int w, int h, char *path);
 
-    l.n = 0;
-    for (i = arena.mails - 1; i >= 0 && n < ROWS; i--) {
-        m = &arena.mail[i];
-        if (cm_same(m, who) && arena_part(m->text, &of, &id) == 1) {
-            log[n++] = *m;
-            snprintf(b, sizeof b, "%s %s", m->state < MAIL_NEW ? "You" : shown_name(m->who), m->time);
-            list_add(&l, b);
+/* A picture of the talk over the whole screen. Left and right go to the one before and after
+ * it, and back is the talk as it was: 1 to write something now. */
+static int cm_picture(const char *who, const Mail *first)
+{
+    static unsigned char b[ARENA_PIECES * ARENA_PIECE];
+    static unsigned short px[SMALL_MOST_W * SMALL_MOST_H];
+    Small *s = malloc(sizeof *s);
+    Mail m = *first;
+    char title[ARENA_NAME + 1], text[90], path[40];
+    int bars = 1, w = 0, h = 0, got = 0, i, y, key, step, of, id, is;
+
+    while (s) {
+        if (!got) {
+            i = arena_pic_get(&m, b, (int)sizeof b);
+            got = small_read(s, b, i, px, &w, &h) ? 1 : -1;
+            strlcpy(title, m.state < MAIL_NEW ? "You" : shown_name(m.who), sizeof title);
+        }
+        ng_rect(0, 0, NG_W, NG_H_PX, 0);
+        for (y = 0; got > 0 && y < h; y++) {
+            memcpy(ng_px + (y + (NG_H_PX - h) / 2) * NG_W + (NG_W - w) / 2, px + y * w, (size_t)w * 2);
+        }
+        if (got < 0) {
+            if (m.state >= MAIL_NEW && arena_picture(m.text, &of, &id) && arena_percent(&m) < 100) {
+                arena_pic_open(m.who, of, id); /* it asks for the rest */
+            }
+            i = arena_percent(&m);
+            snprintf(text, sizeof text, i < 100 && m.state >= MAIL_NEW ? "Not all of this picture has come yet: %d%%." : "This picture is not on the memory card any more.", i);
+            text_box(TOP + 8, NG_TEXT, text);
+        }
+        if (bars || got < 0) {
+            cm_bars(title, "Write", "Back", cm_color());
+            ng_text(&ng_small, NG_W - 90, 3, 54, CM_DIM, "");
+            ng_text_mid(&ng_small, 0, NG_H_PX - 13, NG_W, CM_DIM, got > 0 ? "OK: save" : "");
+        }
+        news.drawn = 0;
+        ng_show();
+        key = ui_key(got < 0 ? 1000 : bars ? 3000
+                                           : -1);
+        if (got < 0) { /* the rest may have come */
+            got = 0;
+        }
+        if (key == UI_REDRAW) {
+            continue;
+        }
+        if (!key) {
+            bars = 0;
+            continue;
+        }
+        if (key == KEY_LEFT || key == KEY_RIGHT) {
+            step = key == KEY_LEFT ? -1 : 1;
+            arena_picture(m.text, &of, &id);
+            for (i = 0; i < arena.mails; i++) { /* where it is by now */
+                if (cm_same(&arena.mail[i], who) && arena_picture(arena.mail[i].text, &of, &is) && is == id && (arena.mail[i].state < MAIL_NEW) == (m.state < MAIL_NEW)) {
+                    break;
+                }
+            }
+            for (i += step; i >= 0 && i < arena.mails; i += step) {
+                if (cm_same(&arena.mail[i], who) && arena_picture(arena.mail[i].text, &of, &id)) {
+                    m = arena.mail[i];
+                    got = 0;
+                    break;
+                }
+            }
+            bars = 1;
+        } else if (key == NG_LSOFT || is_back(key)) {
+            free(s);
+            return key == NG_LSOFT;
+        } else if (is_ok(key) && got > 0) {
+            if (sure("Save it?", "No", "Yes, as a PNG file")) {
+                i = shot_save(px, w, h, path);
+                snprintf(text, sizeof text, "Saved as %s. Pictures, in Apps, shows it.", i ? "" : strrchr(path, '/') + 1);
+                message("Picture", i ? "The memory card cannot be written to, or is full." : text);
+            }
+            bars = 1;
+        } else {
+            bars = !bars;
         }
     }
-    if (n > 1) {
-        at = list_run("Logs", &l, &at, "Open", 0);
-    }
-    if (n && at >= 0) {
-        Mail first = log[at];
-
-        log_page(who, &first);
-    }
-    return n;
+    message("Picture", "There is not enough memory. End a program first: hold the menu key.");
+    return 0;
 }
+
+static void picture_choose(const char *to);
 
 static void cm_talk(const char *name)
 {
     char who[ARENA_NAME + 1], title[ARENA_NAME + 1];
-    int up = 0, i, key;
+    int up = 0, chosen = -1, i, key, of, id;
 
     strlcpy(who, name, sizeof who);
     strlcpy(title, shown_name(who), sizeof title);
     for (;;) {
-        int all = 0, new = 0, y;
+        int all = 0, new = 0, y, at = -1, above = -1, below = -1;
+        Mail is;
 
         for (i = 0; i < arena.mails; i++) {
             Mail *m = &arena.mail[i];
@@ -4692,6 +4846,24 @@ static void cm_talk(const char *name)
         up = up < 0 ? 0 : up;
         cm_clear(2);
         y = all < AREA ? TOP + 2 : NG_H_PX - BOTTOM - all + up;
+        chosen = new ? -1 : chosen;
+        for (i = 0; i < arena.mails; i++) { /* the chosen log or picture, or the last one on the page */
+            if (cm_same(&arena.mail[i], who)) {
+                int h = cm_height(&arena.mail[i]);
+
+                if (h && y + h > TOP + LINE && y + CM_LINE < NG_H_PX - BOTTOM && arena_part(arena.mail[i].text, &of, &id)) {
+                    if (at == chosen && at >= 0) {
+                        below = below < 0 ? i : below;
+                    } else {
+                        above = at;
+                        at = i;
+                        is = arena.mail[i];
+                    }
+                }
+                y += h;
+            }
+        }
+        y = all < AREA ? TOP + 2 : NG_H_PX - BOTTOM - all + up;
         for (i = 0; i < arena.mails; i++) {
             const Mail *m = &arena.mail[i];
 
@@ -4699,7 +4871,7 @@ static void cm_talk(const char *name)
                 int h = cm_height(m);
 
                 if (h && y + h > 0 && y < NG_H_PX) {
-                    cm_draw(m, y);
+                    cm_draw(m, y, i == at);
                 }
                 y += h;
             }
@@ -4708,13 +4880,16 @@ static void cm_talk(const char *name)
             ng_text_mid(&ng_small, 0, 86, NG_W, NG_TEXT, "No messages yet.");
             ng_text_mid(&ng_small, 0, 100, NG_W, NG_TEXT, arena_is_online(who) ? "Say hello!" : "Write, and they get it");
             ng_text_mid(&ng_small, 0, 112, NG_W, NG_TEXT, arena_is_online(who) ? "" : "when they are online.");
+            ng_text_mid(&ng_small, 0, 130, NG_W, CM_DIM, "* sends a picture");
         }
         cm_bars(title, "Write", "Back", arena_is_online(who) ? CM_GREEN : 0x777);
         ng_show();
         chatting = who;
         key = ui_key(10000);
         chatting = NULL;
-        if (key == KEY_UP) {
+        if ((key == KEY_UP && above >= 0) || (key == KEY_DOWN && below >= 0)) {
+            chosen = key == KEY_UP ? above : below;
+        } else if (key == KEY_UP) {
             up += 3 * LINE;
         } else if (key == KEY_DOWN) {
             up -= 3 * LINE;
@@ -4725,8 +4900,16 @@ static void cm_talk(const char *name)
                 arena_forget(who);
                 kept(arena_save());
             }
-        } else if (key != NG_LSOFT && is_ok(key) && cm_log(who)) {
-            continue;
+        } else if (key == KEY_NUMERIC_STAR) {
+            picture_choose(who);
+            up = 0;
+        } else if (key != NG_LSOFT && is_ok(key) && at >= 0) {
+            if (!arena_picture(is.text, &of, &id)) {
+                log_page(who, &is);
+            } else if (cm_picture(who, &is)) {
+                cm_write(who);
+                up = 0;
+            }
         } else if (is_ok(key)) {
             cm_write(who);
             up = 0;
@@ -4757,7 +4940,8 @@ static int cm_fill(int which)
             for (k = 0; k < n && !cm_same(&arena.mail[i], cm_who[k]); k++) {
             }
             if (k == n) {
-                cm_last[n] = arena_part(arena.mail[i].text, &of, &id) ? "A log" : arena.mail[i].text;
+                cm_last[n] = arena_picture(arena.mail[i].text, &of, &id) ? "A picture" : arena_part(arena.mail[i].text, &of, &id) ? "A log"
+                                                                                                                                  : arena.mail[i].text;
                 cm_who[n++] = arena.mail[i].who;
             }
         }
@@ -4869,6 +5053,140 @@ static void cm_list(int which)
             return;
         }
     }
+}
+
+/* To whom: who stays empty if nobody is chosen */
+static void cm_choose(char *who)
+{
+    void *had = cm_ground;
+
+    who[0] = 0;
+    if (!had) {
+        cm_ground = malloc(sizeof *cm_ground);
+        if (cm_ground) {
+            cm_ground->kind = 0;
+        }
+    }
+    cm_pick = who;
+    cm_list(CM_EVERYONE);
+    cm_pick = NULL;
+    if (!had) {
+        free(cm_ground);
+        cm_ground = NULL;
+    }
+}
+
+/* --- pictures for somebody --- */
+
+/* As the screen has it: not changed if it is not larger, a screenshot for example */
+static int picture_pixels(const char *path, const char *title, unsigned short *px, int *w, int *h)
+{
+    const char *error;
+    Picture *p = picture_open(path, title, &error);
+    int x, y, step;
+
+    if (!p) {
+        return -1;
+    }
+    if (error || p->stopped) {
+        x = p->stopped;
+        image_free(&p->m);
+        free(p);
+        if (!x) {
+            message(title, error);
+        }
+        return -1;
+    }
+    image_shown(&p->m, w, h);
+    if (*w <= NG_W && *h <= NG_H_PX) {
+        for (y = 0; y < *h; y++) {
+            for (x = 0; x < *w; x++) {
+                int v = image_pixel(&p->m, x, y);
+
+                *px++ = (unsigned short)(((v >> 11) * 15 + 15) / 31 << 8 | ((v >> 5 & 63) * 15 + 31) / 63 << 4 | ((v & 31) * 15 + 15) / 31);
+            }
+        }
+    } else {
+        step = *w * 256 / NG_W > *h * 256 / NG_H_PX ? *w * 256 / NG_W : *h * 256 / NG_H_PX;
+        picture_draw(&p->m, step + 1, *w / 2, *h / 2);
+        for (x = 0; x < NG_W * NG_H_PX; x++) {
+            px[x] = (unsigned short)(ng_px[x] & 0xFFF);
+        }
+        *w = NG_W;
+        *h = NG_H_PX;
+    }
+    image_free(&p->m);
+    free(p);
+    return 0;
+}
+
+/* Sends one to somebody of the Arena, or asks to whom if "to" is NULL */
+static void picture_send(const char *path, const char *title, const char *to)
+{
+    static unsigned short px[SMALL_MOST_W * SMALL_MOST_H];
+    static unsigned char b[ARENA_PIECES * ARENA_PIECE];
+    char who[ARENA_NAME + 1], ask[ARENA_NAME + 12];
+    Small *s;
+    int w, h, n = 0, y, key;
+
+    if (!to && arena.state != ARENA_ONLINE) {
+        message("Send picture", "Sign in to Arena first: the picture goes to one of its users.");
+        return;
+    }
+    if (picture_pixels(path, title, px, &w, &h)) {
+        return;
+    }
+    if (to) {
+        strlcpy(who, to, sizeof who);
+    } else {
+        cm_choose(who);
+    }
+    if (!who[0]) {
+        return;
+    }
+    snprintf(ask, sizeof ask, "To %s?", shown_name(who));
+    do {
+        ng_rect(0, 0, NG_W, NG_H_PX, 0);
+        for (y = 0; y < h; y++) {
+            memcpy(ng_px + (y + (NG_H_PX - h) / 2) * NG_W + (NG_W - w) / 2, px + y * w, (size_t)w * 2);
+        }
+        cm_bars(ask, "Send", "Back", cm_color());
+        news.drawn = 0;
+        ng_show();
+        key = ui_key(-1);
+        if (is_back(key)) {
+            return;
+        }
+    } while (!is_ok(key) && key != KEY_SEND);
+    s = malloc(sizeof *s);
+    if (s) {
+        n = small_make(s, px, w, h, b, (int)sizeof b);
+        free(s);
+    }
+    if (!n) {
+        message("Send picture", s ? "This picture has too many details to be sent." : "There is not enough memory. End a program first: hold the menu key.");
+    } else if (arena_give(who, b, n)) {
+        message("Send picture", "The memory card cannot be written to, or is full.");
+    } else if (arena_save()) {
+        not_kept();
+    } else if (!to) {
+        message("Send picture", "It is on its way. The talk in Arena shows how far it is.");
+    }
+}
+
+/* One of those on the card for somebody, the last screenshot first */
+static void picture_choose(const char *to)
+{
+    Found *all = find_all("Pictures", "There are no pictures on the memory card. Screenshot, in the power key's menu, makes one of what is on the screen.", is_picture);
+    int at = 0, i;
+
+    for (i = 0; all && i < all->l.n; i++) {
+        at = strstr(found_path(all, i), "/screenshots/") ? i : at;
+    }
+    if (all && (i = list_run("Send picture", &all->l, &at, "Choose", 0)) >= 0) {
+        picture_send(found_path(all, i), all->l.name[i], to);
+    }
+    free(all);
 }
 
 /* --- the account --- */
@@ -5373,15 +5691,7 @@ static void log_send(int bad_only)
         message("Send the log", bad_only ? "There are no problems to send." : "There is nothing yet.");
         return;
     }
-    cm_ground = malloc(sizeof *cm_ground);
-    if (cm_ground) {
-        cm_ground->kind = 0;
-    }
-    cm_pick = who;
-    cm_list(CM_EVERYONE);
-    cm_pick = NULL;
-    free(cm_ground);
-    cm_ground = NULL;
+    cm_choose(who);
     if (!who[0]) {
         return;
     }
@@ -6155,14 +6465,15 @@ static void settings(void)
 
 static int shot_to_file(void *to, const unsigned char *b, int n) { return write(*(int *)to, b, n) != n; }
 
-/* Screenshot, in Power: what was on the screen before, also of a game, which stands still */
-static void screenshot(void)
+/* Writes one under the next free name, which gets into path (40): 0, 1 if there is no name
+ * left, or -1 */
+static int shot_save(unsigned short *px, int w, int h, char *path)
 {
-    char path[] = SHOTS "shot000.png", said[64];
     char *digits = path + sizeof SHOTS - 1 + 4;
     int i, fd = -1, bad = 1;
     Shot s;
 
+    strcpy(path, SHOTS "shot000.png");
     for (i = 1; i < 1000; i++) {
         digits[0] = (char)('0' + i / 100);
         digits[1] = (char)('0' + i / 10 % 10);
@@ -6179,7 +6490,7 @@ static void screenshot(void)
     if (fd >= 0) {
         s.write = shot_to_file;
         s.to = &fd;
-        bad = shot_write(&s, shown, NG_W, NG_H_PX);
+        bad = shot_write(&s, px, w, h);
         bad |= fsync(fd);
         bad |= close(fd);
         bad = bad || store_rename(STORE_NEW, path);
@@ -6188,10 +6499,33 @@ static void screenshot(void)
         }
     }
     store_writable(0);
-    snprintf(said, sizeof said, "Saved as %s. Pictures, in Apps, shows it.", path + sizeof SHOTS - 1);
-    message("Screenshot", !bad ? said : !store_mounted ? "There is no memory card."
-                                    : i == 1000        ? "There are 999 already. Move some of them to a computer."
-                                                       : "The memory card cannot be written to, or is full.");
+    return !bad ? 0 : i == 1000 ? 1
+                                : -1;
+}
+
+/* Screenshot, in Power: what was on the screen before, also of a game, which stands still */
+static void screenshot(void)
+{
+    char path[40], said[100];
+    int r = shot_save(shown, NG_W, NG_H_PX, path), key;
+
+    if (r) {
+        message("Screenshot", !store_mounted ? "There is no memory card."
+                              : r > 0        ? "There are 999 already. Move some of them to a computer."
+                                             : "The memory card cannot be written to, or is full.");
+        return;
+    }
+    snprintf(said, sizeof said, "Saved as %s. Pictures, in Apps, shows it.", strrchr(path, '/') + 1);
+    do {
+        frame("Screenshot", arena.state == ARENA_ONLINE ? "Send" : "", "Back");
+        text_box(TOP + 6, NG_TEXT, said);
+        ng_show();
+        key = ui_key(-1);
+        if (key == NG_LSOFT && arena.state == ARENA_ONLINE) {
+            picture_send(path, strrchr(path, '/') + 1, NULL);
+            return;
+        }
+    } while (!is_back(key));
 }
 
 #define AUTOSTART "/card/System/Programs/SharedDataServer.exe" /* ngboot's, or ngreset's */
@@ -9048,7 +9382,7 @@ static void clock_app(void)
 }
 
 #define CARD_APPS STORE "apps"
-#define OWN_APPS  12 /* that are part of this program */
+#define OWN_APPS  13 /* that are part of this program */
 
 static void app_manager(void);
 
@@ -9061,6 +9395,7 @@ static const Tile own_apps[OWN_APPS] = {
     { "Saves", saves, ng_icon_save },
     { "GNUBoy", gameboy, ng_icon_gamepad_2 },
     { "Gamepad", controller, ng_icon_gamepad },
+    { "Java", java, ng_icon_coffee },
     { "Link", phantom_link, ng_icon_ghost },
     { "Repair", repair, ng_icon_mop_sparkles },
     { "Manager", app_manager, ng_icon_package },

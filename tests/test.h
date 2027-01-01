@@ -56,6 +56,7 @@ void test_term(void);
 void test_date(void);
 void test_alarms(void);
 void test_mp3(void);
+void test_small(void);
 void test_gdb(void);
 void test_jit(void);
 

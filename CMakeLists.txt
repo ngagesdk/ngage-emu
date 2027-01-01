@@ -288,7 +288,7 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_calc.c tests/test_fatcheck.c tests/test_pksave.c tests/test_sis.c tests/test_upnames.c tests/test_words.c tests/test_notes.c tests/test_image.c tests/test_term.c tests/test_date.c tests/test_alarms.c tests/test_mp3.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_calc.c tests/test_fatcheck.c tests/test_pksave.c tests/test_sis.c tests/test_upnames.c tests/test_words.c tests/test_notes.c tests/test_image.c tests/test_term.c tests/test_date.c tests/test_alarms.c tests/test_mp3.c tests/test_small.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
@@ -352,7 +352,7 @@ if(NGEMU_FUZZ)
   target_compile_options(ngfuzz PRIVATE ${NGEMU_WARN} -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
   target_link_options(ngfuzz PRIVATE -fsanitize=fuzzer,address,undefined)
   foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509
-      image sis sms vcard update saves arena term calc write check) # these are of PhantomOS
+      image sis sms vcard update saves arena small term calc write check) # these are of PhantomOS
     add_test(NAME ngfuzz-${part} COMMAND ngfuzz -seed=1 -runs=20000 -max_total_time=60 -timeout=30 -max_len=2048
       -artifact_prefix=ngfuzz-${part}-)
     set_tests_properties(ngfuzz-${part} PROPERTIES ENVIRONMENT "NGFUZZ=${part}")
