@@ -15,7 +15,9 @@ server sets the clock when the phone signs in.
 
 It is made for the first N-Gage. For the N-Gage QD there is a system of its own on
 the card, `ngboot/qd.bin`, which starts on a real QD but **has hardly been tried yet**. It has no
-telephone and no sound, and Repair can only check its memory card. Games start on an emulated QD.
+telephone. Its sound and its charging are new and have been tried in the emulator only: stay with
+the phone while it charges. On a QD older versions charge without an end: take the
+charger out before PhantomOS starts, or update. Repair can only check its memory card. Games start on an emulated QD.
 
 On the first N-Gage, phone, messages and sound need firmware V4.03 (`*#0000#` in Symbian
 shows it), because Linux uses the phone software in the phone's flash; with
@@ -133,13 +135,15 @@ Bluetooth. Pair the PC once (System, Options, Bluetooth, Pair), open Gamepad, an
 `--controller auto` on Windows or with the address from the Bluetooth page. Hold both
 softkeys for a second to leave it.
 
-**Music** (Apps, only on the first N-Gage) plays the MP3 files that are on the memory
+**Music** (Apps or the phone's music button, only on the first N-Gage) plays the MP3 files that are on the memory
 card, in any folder. The rocker's middle or 5 plays and pauses, left and right choose
 another song, up and down the volume. The left softkey has the list of songs, a headset
 instead of the loudspeaker, and Stop. The music goes on when you leave the app; it makes
-a short pause when something else needs the card, and ends when a program starts.
+a short pause when something else needs the card, and ends when a program starts. Files opens
+songs, too. The card must not have more than 1 GB: the phone's own music chip cannot read a
+larger one.
 
-**Radio** is in Music's left softkey. Left and right search for the next station, 4 and 6
+**Radio** is in Music's left softkey and on the phone's radio button. Left and right search for the next station, 4 and 6
 go 0.05 MHz further, up and down are the volume, and the rocker's middle or 5 turns it off
 and on. In the left softkey, Frequency takes one that you type (1 0 1 3 is 101.3), Save
 this station keeps the one you hear under a name, and Stations has the list of those saved
@@ -182,8 +186,9 @@ If it does not start, `\ngboot\log.txt` says why. If the phone hangs, take the
 battery out for a moment.
 
 **Settings, Deep sleep** makes the battery last longer: at rest a phone took 25 mA instead
-of 41. It is off, as calls and messages have not been tried with it on a phone. If a phone
-no longer starts with it, change `deepsleep` in `nglinux\settings.txt` to 0 on a computer.
+of 41. It is on, unless you turn it off there. Calls come through with it on a phone; Arena's
+messages have not been tried with it yet. If a phone no longer starts with it, change `deep`
+in `nglinux\settings.txt` to 0 on a computer.
 
 `README.md` beside this file has the rest, for those who want to change it. The source is at
 https://github.com/ngagesdk/ngage-emu in `device/phantomos` and

@@ -8537,6 +8537,7 @@ int main(void)
     }
     light_key(0); /* it was started again while the keys were locked */
     ph_open();
+    set_deep(ph.fd >= 0); /* a QD has none */
     home();
     return 0;
 }

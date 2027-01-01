@@ -508,7 +508,15 @@ player did it in the emulator, where the DSP runs Nokia's program [EMU].
   volume and two more open it, and 0x19 and 24 n 00 close it. Without them only a
   headset plays [HYP: the emulator's sound does not tell the two apart].
 
-Not tried on a phone yet.
+- **Cards of more than 1 GB do not work.** On a phone with one of 1.89 GB the DSP answers all
+  messages, but 1F `0004 0000` ends with 802E BEEF instead of zeros, and so does opening a
+  song [DEV: NEM-4, 2027-01-01]. In the emulator, where Nokia's program runs, cards of 512 MB
+  and 1 GB play and those of 1.5 and 1.89 GB fail (8029 BEEF). What matters is the block
+  length in the card's own description (READ_BL_LEN of the CSD): more than 1 GB needs 1024
+  there. A card of 512 MB that says 1024 fails, and a large one that says 512, with a file
+  system of 1 GB, plays. The DSP asks the card itself, so Linux has no way around it.
+
+No song has been heard on a phone yet.
 
 ### The FM radio
 
@@ -647,7 +655,7 @@ does not let them fall until the charger is gone. [EMU] On the charger 8, 15, 30
 give 1, 2, 3, 5 and 7 bars; without one Symbian has 1, 2 and 3 for the first three
 (HARDWARE.md, "Battery model"). Not tried on a phone. Beside the voltage ENOS keeps its own limit for switching off: 3400, at 0x80022A3A.
 
-**Deep sleep** is written and off unless Settings has it on: depth 3 below. It has run in the emulator and on a phone
+**Deep sleep** is on unless Settings has it off: depth 3 below. It has run in the emulator and on a phone
 (first N-Gage, not the QD). `deep-sleep.S` takes ENOS's steps, `idle.c` decides:
 
 - ENOS has to agree. Its own two counts and the time until the radio listens next
@@ -671,8 +679,9 @@ is worked out from the manual's 5 mA (HARDWARE.md, "Battery model"), not measure
 On a phone, light off and on battery, in turns of 0 and 3 over about 5 minutes: 0 took 41 mA in the
 median (half of the readings 38 to 49), 3 took 25 (22 to 28). In one minute it was in deep sleep
 404 times, and each time it woke up again [DEV: NEM-4, 2026-12-31]. That is more than the emulator
-says. [OPEN] Why, and whether a call, a text message and Bluetooth wake it on a phone as well; it stays off until
-that has been tried.
+says. [OPEN] Why. Calls come through with it on a phone as well [DEV: NEM-4, 2027-01-01]; [OPEN] text
+messages and Bluetooth there. The setting is called `deep` in settings.txt: files from when it was
+off at first have a `deepsleep` 0 that nobody chose.
 
 ENOS's light sleep is a smaller step. `mach-ngage/idle.c` has it as well, and
 `/sys/module/idle/parameters/depth` chooses: 0 waits for an interrupt (c7, c0, 4), as
@@ -1403,7 +1412,8 @@ What it does differently (HARDWARE.md, "N-Gage QD (RH-29)"):
 ngboot takes `qd.bin` on any machine but the NEM-4, whose UID it knows, and its
 driver then asks for the ASIC revision that a QD has. What is missing:
 
-- Calls, messages and sound: ENOS's addresses are those of V4.03 for the NEM-4.
+- Calls and messages: ENOS's addresses are those of V4.03 for the NEM-4. Sound
+  and charging do without it, see below.
 - Symbian's games have run only on an emulated QD whose flash held the NEM-4's
   V4.03, laid out over two chips as on a QD (`ROM` to 0x50EFFFFF in the first, the
   rest in the second), as there was no firmware of a QD at hand. There [EMU] FIFA
@@ -1417,6 +1427,38 @@ driver then asks for the ASIC revision that a QD has. What is missing:
 device tree decides.
 There [run] it looks and answers keys as on the emulated NEM-4, and reads and
 writes the memory card.
+
+### Sound on the QD
+
+[EMU, with V4.60's own start] Symbian has started the cellular DSP before ngboot takes
+over, and it goes on. `mach-ngage/dsp-sound.c` talks to it as ENOS does, over the two rings
+in the shared memory at 0x0C100000; the DSP wakes by the write to the index
+(HARDWARE.md). The messages are those of a ring tone: resource 0xE8 for the stream,
+0xF3 for the way out. Its answer 0x24 says that it plays; then GENIO 8 and the UEM's
+registers 0x37 and 0x2A switch the amplifier on, and all goes off at the end. What the
+two phones have in common, `/dev/sound` and its samples, is in `sound.c`. A tone was heard
+as on the emulated NEM-4. Not tried on a phone.
+
+### Charging on the QD
+
+The switch between charger and battery is in the UEM (0x2D = 0x1C closes it, 0x1F opens
+it, with 0x2E = 1 or 0), and nothing known opens it when the battery is full. In the
+emulator the switch was still closed when Linux took over with a charger connected, and some
+800 mA went on without an end [EMU]; earlier versions did that. Now `uem.c` opens it first
+thing, at a restart and when the phone goes off, and `mach-ngage/charge.c` charges:
+
+- Each second it opens the switch, measures the battery without the charger's current, and
+  closes it again if the battery is below 4050 mV. Nokia's limit is 4100 to 4195 mV; the
+  default factors used here can read 90 mV too little.
+- After 60 s in a row without need the battery is full, and is charged again below 3950 mV.
+- The charger has to have 5250 to 9550 mV and give 170 to 930 mA, ENOS's own limits [IMG].
+  After three tries it is refused until it is taken out.
+- The battery has to have 2900 mV and some 0 to 45 degrees Celsius.
+- After six hours it stops. If the work is more than 5 s late, a timer opens the switch.
+
+[EMU] A battery at half went on charging and stopped when the charger went; one near the end was
+held at 4050 to 4060 mV; chargers of 4.5 V and of 1500 mA were refused; a warm battery
+waited until it was cool. Not tried on a phone. ENOS does all this on a NEM-4.
 
 ## Suggested order
 

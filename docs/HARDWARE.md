@@ -102,8 +102,8 @@ Errors and inconsistencies in the manual itself:
   ZOCUS; the troubleshooting chapter to UPP_WD2, Bluetooth and the FM
   radio chip. Both are listed above.
 - The keypad schematic has an "FM radio" key (S134) at row 1, column 1;
-  ekeyb.dll knows it as key code 0xB6. [HYP] The N-Gage's keymat has no
-  such key.
+  ekeyb.dll knows it as key code 0xB6. N-Gages have that key (reported by their
+  owners, 2027-01-01), and the music key on GENIO 28.
 
 Not modelled, from the manual: the power key watchdog (its register is
 unknown), charging (see "Charging") and the backup battery (the RTC

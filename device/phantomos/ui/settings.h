@@ -149,7 +149,7 @@ static void set_load(void)
             set.fps = n == 1;
         } else if (!strcmp(name, "vibration") && n >= 0 && n <= VIBRATION_MOST) {
             set.vibration = n;
-        } else if (!strcmp(name, "deepsleep")) {
+        } else if (!strcmp(name, "deep")) { /* "deepsleep" is from when it was off at first */
             set_deep(n == 1);
         } else if (!strcmp(name, "logs")) {
             set.logs = n == 1;
@@ -190,7 +190,7 @@ static int set_save(void)
         store_text(&s, b);
         store_text(&s, clock_summer ? "\r\nsummer\t1" : "\r\nsummer\t0");
     }
-    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeepsleep\t%d\r\nlogs\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, set.logs, (int)clock_change);
+    snprintf(b, sizeof b, "\r\nt9\t%d\r\nvolume\t%d\r\nmessages\t%d\r\nlight\t%d\r\nbright\t%d\r\nscreen\t%d\r\nlock\t%d\r\nspeed\t%d\r\nfps\t%d\r\nvibration\t%d\r\ndeep\t%d\r\nlogs\t%d\r\nclock\t%d\r\n", set.t9, set.volume, set.message, set.light, set.bright, set.screen, set.lock, set.mhz, set.fps, set.vibration, set.deep, set.logs, (int)clock_change);
     store_text(&s, b);
     return store_end(&s, STORE "settings.txt", NULL);
 }
