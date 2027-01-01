@@ -783,6 +783,11 @@ GENIO 12 (output latch 0x0C150202 set, 0x0C150204 clear) switches it on a NEM-4
 started as usual. Symbian sets it; ENOS clears it when it starts, before Symbian's
 driver is there. The QD's pin is not known.
 
+The audio DSP reads music from the same card by itself. Before that Symbian
+clears GENIO 12, sets GENIO 15 and then bit 2 of UEM register 0x10; afterwards it
+clears 15 and the bit, sets 12 and starts the card again [run with the phone].
+So 15 is the card's supply for the DSP [HYP].
+
 ### Memory card (ngbench)
 
 `device/ngbench/tests/mmcbench.c` (built by `mkmmc.py`) drives the MMC

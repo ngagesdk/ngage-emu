@@ -832,9 +832,12 @@ int ng_asic_genio(const NgAsic *a, int pin)
 /* [DEV] GENIO 12 switches the memory card's supply on a NEM-4: a phone's card
  * did not answer any more once ENOS had cleared it, and did again after it was
  * set (docs/LINUX.md, "Calls"). Symbian's driver sets it before it looks for a
- * card. [HYP] A pin that is an input supplies nothing. The RH-29's pin is not
- * known, so its card always has power. */
-#define CARD_SUPPLY 0x1000u
+ * card. [run with the phone] For music it clears 12 and sets 15, and bit 2 of
+ * UEM register 0x10, before the audio DSP starts the card, and turns that round
+ * afterwards: [HYP] 15 is the supply for the DSP's side. [HYP] A pin that is an
+ * input supplies nothing. The RH-29's pin is not known, so its card always has
+ * power. */
+#define CARD_SUPPLY 0x9000u
 
 void ng_asic_card_supply(NgAsic *a)
 {
