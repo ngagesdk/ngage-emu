@@ -2484,17 +2484,23 @@ static void files_ask_delete(const char *path)
 }
 
 /* What the left softkey offers for the file or folder at path: 1 to copy it, 2 to
- * move it, once the place is chosen; 3 to give it another name. */
+ * move it, once the place is chosen; 3 to give it another name; 4 for a new folder beside
+ * it. An empty folder has no path to offer more for. */
 static int files_options(const char *name, const char *path)
 {
     static List l;
     int at = 0;
 
     l.n = 0;
+    if (!path) {
+        list_add(&l, "New folder");
+        return list_run(name, &l, &at, "Choose", 0) < 0 ? 0 : 4;
+    }
     list_add(&l, "Copy");
     list_add(&l, "Move");
     list_add(&l, "Rename");
     list_add(&l, "Delete");
+    list_add(&l, "New folder");
     switch (list_run(name, &l, &at, "Choose", 0)) {
     case 0:
         return 1;
@@ -2505,6 +2511,8 @@ static int files_options(const char *name, const char *path)
     case 3:
         files_ask_delete(path);
         break;
+    case 4:
+        return 4;
     default:
         break;
     }
@@ -3264,6 +3272,8 @@ static void gameboy_rename(const char *from, const char *to)
     }
 }
 
+#define BAD_NAME "A name cannot have any of \\ / : * ? \" < > | or letters the memory card does not know."
+
 /* Asks for another name for the file or folder at path; "now" gets the one it has then. */
 static void files_ask_name(const char *path, char *now, int max)
 {
@@ -3277,7 +3287,7 @@ static void files_ask_name(const char *path, char *now, int max)
     text_from_utf8(typed);
     while (write_text(typed, "Rename", 120, TEXT_PLAIN | TEXT_KEPT | (folder ? 0 : TEXT_FILE))) {
         if (!file_name(name, sizeof name, typed)) {
-            message("Rename", "A name cannot have any of \\ / : * ? \" < > | or letters the memory card does not know.");
+            message("Rename", BAD_NAME);
             continue;
         }
         if (!strcmp(name, old)) {
@@ -3305,6 +3315,44 @@ static void files_ask_name(const char *path, char *now, int max)
     }
 }
 
+static int files_folder(int unused)
+{
+    (void)unused;
+    if (!access(fl.to, F_OK)) {
+        return FL_THERE;
+    }
+    return mkdir(fl.to, 0755) ? FL_FULL : FL_OK;
+}
+
+/* Asks for the name of a new folder in the one at path, which ends in /; "now" gets it. */
+static void files_new_folder(const char *path, char *now, int max)
+{
+    static char typed[256], name[256];
+
+    typed[0] = 0;
+    while (write_text(typed, "Create", 120, TEXT_PLAIN)) {
+        int r;
+
+        if (!file_name(name, sizeof name, typed)) {
+            message("New folder", BAD_NAME);
+            continue;
+        }
+        if (strlen(path) + strlen(name) + 1 >= FL_PATH) {
+            message("New folder", "The names are too long together.");
+            continue;
+        }
+        strcpy(fl.to, path);
+        strlcat(fl.to, name, sizeof fl.to);
+        r = files_do("New folder", files_folder, 0);
+        if (r == FL_OK) {
+            strlcpy(now, name, max);
+        }
+        if (r != FL_THERE) {
+            return;
+        }
+    }
+}
+
 static void files(void)
 {
     static List l;
@@ -3326,8 +3374,7 @@ static void files(void)
         /* Only the card can be changed: the rest is in memory until the next start */
         way.left = !card ? (take ? "" : NULL) : take == 1 ? "Copy here"
                                             : take        ? "Move here"
-                                            : l.n         ? "Options"
-                                                          : NULL;
+                                                          : "Options";
         way.clear_ends = take || (card && l.n);
         i = list_run(path, &l, &at, "Open", 0);
         way.left = NULL;
@@ -3360,6 +3407,12 @@ static void files(void)
                 }
                 strcpy(source, path);
                 path[n] = 0;
+            } else if (i == -4 && !l.n) {
+                take = files_options("Options", NULL);
+            }
+            if (take == 4) {
+                take = 0;
+                files_new_folder(path, from, sizeof from);
             }
             continue;
         }
@@ -6012,18 +6065,23 @@ static void tile(int i, int at, const char *title, const unsigned char *icon)
     ng_text_mid(&ng_small, x - 1, y + 42, CELL_W + 2, NG_TEXT, name); /* 10 characters */
 }
 
-/* The rocker moves among n tiles. */
+/* The rocker moves among n tiles. Where the last row has none below or above, it goes to
+ * the last one there is. */
 static int tile_move(int key, int at, int n)
 {
+    int last = (n - 1) / COLS * COLS; /* where that row begins */
+
     switch (key) {
     case KEY_LEFT:
         return at ? at - 1 : n - 1;
     case KEY_RIGHT:
         return at + 1 < n ? at + 1 : 0;
     case KEY_UP:
-        return at >= COLS ? at - COLS : (n - 1 - at) / COLS * COLS + at; /* round to the last row that has one there */
+        return at >= COLS ? at - COLS : last + at < n ? last + at
+                                                      : n - 1;
     case KEY_DOWN:
-        return at + COLS < n ? at + COLS : at % COLS;
+        return at + COLS < n ? at + COLS : at < last ? n - 1
+                                                     : at % COLS;
     default:
         return at < n ? at : 0;
     }
@@ -7608,18 +7666,20 @@ static int music_list(void)
 
 /* --- radio --- */
 
-#define RADIO_FILE STORE "radio.txt" /* the last station, then those that were kept; kHz */
+#define RADIO_FILE STORE "radio.txt" /* the last station, then those that were kept: kHz, a space and the name */
 #define RADIO_LOW  87500
 #define RADIO_HIGH 108000
 #define RADIO_MOST 30
+#define RADIO_NAME 24
 
 static int radio_kept[RADIO_MOST], radio_kept_n, radio_last;
+static char radio_names[RADIO_MOST][RADIO_NAME]; /* empty without one */
 
 static void radio_load(void)
 {
     static Store s;
     static int done;
-    char line[16];
+    char line[96], *name;
     int first = 1;
 
     if (done || !store_mounted) {
@@ -7633,11 +7693,16 @@ static void radio_load(void)
         int khz = atoi(line);
 
         if (khz < RADIO_LOW || khz > RADIO_HIGH) {
-            continue;
+            khz = 0;
         }
         if (first) {
             radio_last = khz;
-        } else if (radio_kept_n < RADIO_MOST) {
+        } else if (khz && radio_kept_n < RADIO_MOST) {
+            name = strchr(line, ' ');
+            if (name) {
+                text_from_utf8(++name);
+                strlcpy(radio_names[radio_kept_n], name, RADIO_NAME);
+            }
             radio_kept[radio_kept_n++] = khz;
         }
         first = 0;
@@ -7647,65 +7712,146 @@ static void radio_load(void)
 static int radio_save(void)
 {
     static Store s;
-    char line[16];
+    char line[16], utf[8];
+    const char *p;
     int i;
 
     if (store_begin(&s)) {
         return -1;
     }
     for (i = -1; i < radio_kept_n; i++) {
-        snprintf(line, sizeof line, "%d\r\n", i < 0 ? radio_last : radio_kept[i]);
+        snprintf(line, sizeof line, "%d", i < 0 ? radio_last : radio_kept[i]);
         store_text(&s, line);
+        if (i >= 0 && radio_names[i][0]) {
+            store_char(&s, ' ');
+            for (p = radio_names[i]; *p;) {
+                p = letter_to_utf8(utf, p);
+                store_text(&s, utf);
+            }
+        }
+        store_text(&s, "\r\n");
     }
     return store_end(&s, RADIO_FILE, NULL);
 }
 
 static void radio_name(char *to, int size, int khz) { snprintf(to, (size_t)size, "%d.%d%d MHz", khz / 1000, khz / 100 % 10, khz / 10 % 10); }
 
-/* Keeps a station in the list, or takes it out */
-static void radio_keep(int khz)
+static void radio_saves(void)
 {
-    int i, k;
-
-    for (i = 0; i < radio_kept_n && radio_kept[i] < khz; i++) {
-    }
-    if (i < radio_kept_n && radio_kept[i] == khz) {
-        for (radio_kept_n--; i < radio_kept_n; i++) {
-            radio_kept[i] = radio_kept[i + 1];
-        }
-    } else if (radio_kept_n == RADIO_MOST) {
-        message("Radio", "The list is full.");
-        return;
-    } else {
-        for (k = radio_kept_n++; k > i; k--) {
-            radio_kept[k] = radio_kept[k - 1];
-        }
-        radio_kept[i] = khz;
-    }
     if (radio_save()) {
         message("Radio", "The list could not be saved.");
     }
 }
 
-static int radio_is_kept(int khz)
+/* Where the station is in the list, or -1 */
+static int radio_find(int khz)
 {
     int i;
 
     for (i = 0; i < radio_kept_n && radio_kept[i] != khz; i++) {
     }
-    return i < radio_kept_n;
+    return i < radio_kept_n ? i : -1;
+}
+
+static void radio_forget(int i)
+{
+    for (radio_kept_n--; i < radio_kept_n; i++) {
+        radio_kept[i] = radio_kept[i + 1];
+        strcpy(radio_names[i], radio_names[i + 1]);
+    }
+    radio_saves();
+}
+
+/* Keeps a station under a name, or gives it another */
+static void radio_keep(int khz)
+{
+    static char name[RADIO_NAME];
+    static char hint[40];
+    char t[16];
+    int i = radio_find(khz), k;
+
+    if (i < 0 && radio_kept_n == RADIO_MOST) {
+        message("Radio", "The list is full.");
+        return;
+    }
+    strlcpy(name, i < 0 ? "" : radio_names[i], sizeof name);
+    radio_name(t, sizeof t, khz);
+    snprintf(hint, sizeof hint, "Name of %s", t);
+    way.what = hint;
+    k = write_text(name, "Save", RADIO_NAME - 1, TEXT_PLAIN | (i < 0 ? 0 : TEXT_KEPT));
+    way.what = NULL;
+    if (!k) {
+        return;
+    }
+    if (i < 0) {
+        for (i = radio_kept_n++; i && radio_kept[i - 1] > khz; i--) {
+            radio_kept[i] = radio_kept[i - 1];
+            strcpy(radio_names[i], radio_names[i - 1]);
+        }
+        radio_kept[i] = khz;
+    }
+    strcpy(radio_names[i], name);
+    radio_saves();
+}
+
+/* A frequency that is typed: 1 0 1 3 is 101.3. 0 if none was. */
+static int radio_type(void)
+{
+    char d[6] = "", t[8];
+    int n = 0;
+
+    for (;;) {
+        int whole = d[0] == '1' ? 3 : 2, khz = 0, scale, i, key;
+
+        for (i = 0; i < n && i < whole; i++) {
+            khz = khz * 10 + d[i] - '0';
+        }
+        khz *= 1000;
+        for (scale = 100; i < n; i++, scale /= 10) {
+            khz += (d[i] - '0') * scale;
+        }
+        frame("Frequency", n >= whole ? "Listen" : "", "Back");
+        strlcpy(t, d, sizeof t);
+        if (n >= whole) {
+            t[whole] = '.';
+            strlcpy(t + whole + 1, d + whole, sizeof t - (size_t)whole - 1);
+        }
+        ng_text_mid(&ng_large, 0, TOP + 42, NG_W, NG_TEXT, n ? t : "...");
+        ng_text_mid(&ng_small, 0, TOP + 64, NG_W, NG_DIM, "MHz, 87.5 to 108");
+        ng_show();
+        key = ui_key(-1);
+        if (digit(key) >= '0' && digit(key) <= '9') {
+            if (n < whole + 2 && (n || digit(key) == '1' || digit(key) == '8' || digit(key) == '9')) {
+                d[n++] = digit(key);
+                d[n] = 0;
+            }
+        } else if (key == NG_CLEAR && n) {
+            d[--n] = 0;
+        } else if ((key == NG_LSOFT || key == NG_OK) && n >= whole) {
+            if (khz >= RADIO_LOW && khz <= RADIO_HIGH) {
+                return khz;
+            }
+            message("Frequency", "The radio goes from 87.5 to 108 MHz.");
+        } else if (is_back(key)) {
+            return 0;
+        }
+    }
 }
 
 /* 0 or the station that was chosen */
 static int radio_list(int khz)
 {
     static List l;
-    char name[NAME];
+    char name[NAME], t[16];
     int i, at = 0;
 
     l.n = l.is = 0;
     for (i = 0; i < radio_kept_n; i++) {
-        radio_name(name, sizeof name, radio_kept[i]);
+        radio_name(t, sizeof t, radio_kept[i]);
+        if (radio_names[i][0]) { /* without the MHz */
+            *strchr(t, ' ') = 0;
+        }
+        snprintf(name, sizeof name, "%s %s", t, radio_names[i]);
         list_add(&l, name);
         if (radio_kept[i] == khz) {
             l.is = i + 1;
@@ -7752,6 +7898,16 @@ static void radio_turn(int on, int khz)
     }
 }
 
+static void radio_go(int on, int khz)
+{
+    if (on) {
+        music_wish('r', khz);
+        poll(NULL, 0, 300);
+    } else {
+        radio_begin(khz);
+    }
+}
+
 static void radio_leaves(int khz)
 {
     if (radio_last != khz) {
@@ -7789,11 +7945,12 @@ static int radio(void)
         ng_icon(NG_W / 2 - 12, TOP + 10, ng_icon_boom_box, on ? NG_ACCENT : NG_SILVER);
         radio_name(t, sizeof t, khz);
         ng_text_mid(&ng_large, 0, TOP + 42, NG_W, on ? NG_TEXT : NG_DIM, t);
-        ng_text_mid(&ng_small, 0, TOP + 64, NG_W, NG_ACCENT, seeks ? "Searching..." : starts            ? "One moment..."
-                                                                                  : !on && music->wrong ? "The radio does not answer"
-                                                                                  : !on                 ? "Off"
-                                                                                  : radio_is_kept(khz)  ? "Kept"
-                                                                                                        : "");
+        ng_text_mid(&ng_small, 0, TOP + 64, NG_W, NG_ACCENT, seeks ? "Searching..." : starts                        ? "One moment..."
+                                                                                  : !on && music->wrong             ? "The radio does not answer"
+                                                                                  : !on                             ? "Off"
+                                                                                  : radio_find(khz) < 0             ? ""
+                                                                                  : radio_names[radio_find(khz)][0] ? radio_names[radio_find(khz)]
+                                                                                                                    : "Kept");
         ng_rect(12, TOP + 90, NG_W - 24, 1, NG_DIM);
         for (i = 88; i <= 108; i += 2) {
             x = 12 + (NG_W - 25) * (i * 1000 - RADIO_LOW) / (RADIO_HIGH - RADIO_LOW);
@@ -7816,31 +7973,39 @@ static int radio(void)
         if (key == NG_LSOFT) {
             l.n = l.is = i = 0;
             list_add(&l, "Stations");
-            list_add(&l, radio_is_kept(khz) ? "Forget this station" : "Keep this station");
+            list_add(&l, "Frequency");
+            list_add(&l, radio_find(khz) < 0 ? "Save this station" : "Rename this station");
             list_add(&l, music->headset ? "Use the loudspeaker" : "Use a headset");
             list_add(&l, "Music");
             list_add(&l, on ? "Turn off" : "Turn on");
+            if (radio_find(khz) >= 0) {
+                list_add(&l, "Forget this station");
+            }
             key = list_run("Radio", &l, &i, "Choose", 0);
             if (!key) {
                 khz = radio_kept_n ? radio_list(khz) : 0;
-                if (khz && on) {
-                    music_wish('r', khz);
-                    poll(NULL, 0, 300);
-                } else if (khz) {
-                    radio_begin(khz);
+                if (khz) {
+                    radio_go(on, khz);
                 } else if (!radio_kept_n) {
-                    message("Radio", "No station is kept yet. Find one with left and right, then choose Keep this station.");
+                    message("Radio", "No station is saved yet. Find one with left and right or type its frequency, then choose Save this station.");
                 }
             } else if (key == 1) {
-                radio_keep(khz);
+                khz = radio_type();
+                if (khz) {
+                    radio_go(on, khz);
+                }
             } else if (key == 2) {
+                radio_keep(khz);
+            } else if (key == 3) {
                 music->headset = !music->headset;
                 music_wish('v', 0);
-            } else if (key == 3) {
+            } else if (key == 4) {
                 radio_leaves(khz);
                 return 1;
-            } else if (key == 4) {
+            } else if (key == 5) {
                 radio_turn(!on, khz);
+            } else if (key == 6) {
+                radio_forget(radio_find(khz));
             }
         } else if (is_ok(key)) {
             radio_turn(!on, khz);

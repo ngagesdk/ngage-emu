@@ -60,8 +60,8 @@ To start Linux only when you want it, delete that file and start
 The rocker moves, a press on it or 5 opens, the right softkey goes back. On the
 home screen the left softkey and then star lock the keys, and unlock them again.
 Hold the menu key to see and end what is running. In Files, in the folder `card`,
-the left softkey copies, moves, renames and deletes files and folders. C deletes messages,
-contacts, calls, notes and files, after a question.
+the left softkey copies, moves, renames and deletes files and folders, and makes new
+folders. C deletes messages, contacts, calls, notes and files, after a question.
 
 Messages are written with one press for each letter: left and right choose another
 suggestion, OK takes it, `#` changes a capital, or to letters and digits between words.
@@ -141,10 +141,11 @@ a short pause when something else needs the card, and ends when a program starts
 
 **Radio** is in Music's left softkey. Left and right search for the next station, 4 and 6
 go 0.05 MHz further, up and down are the volume, and the rocker's middle or 5 turns it off
-and on. The left softkey keeps a station, has the list of those kept (`nglinux\radio.txt`)
-and changes between loudspeaker and headset. It also plays without a headset, but the
-headset's cable is the aerial: without it only strong stations may come in. This has been
-tried in the emulator only, which has no reception.
+and on. In the left softkey, Frequency takes one that you type (1 0 1 3 is 101.3), Save
+this station keeps the one you hear under a name, and Stations has the list of those saved
+(`nglinux\radio.txt`). It also changes between loudspeaker and headset. The radio plays
+without a headset, too, but the headset's cable is the aerial: without it only strong
+stations may come in. This has been tried in the emulator only, which has no reception.
 
 **GNUBoy** (Apps) plays Game Boy and Game Boy Color games: copy `.gb` or `.gbc` files to
 any folder of the card but `System`. `5` is A, `7` is B, the softkeys are Select and
