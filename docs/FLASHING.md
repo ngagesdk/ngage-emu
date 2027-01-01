@@ -971,6 +971,27 @@ A dead QD with a white screen, on the Twister.
   three times; the emulated one goes on answering. Whether it was off or only
   silent was not seen.
 - [DEV] Off the box, on its own battery, the phone starts again and
-  stays on for more than two minutes (owner's report, 2027-01-01), so the
-  silence above is no fault that switches it off there. Calls were not tried
-  yet.
+  stays on for more than two minutes (owner's report, 2027-01-01).
+- [OPEN] It then hung in the time setting of the first start, where no key
+  did anything (owner's report). [HYP] The silence above may be the same hang.
+  Calls were not tried yet.
+- [EMU] With the same clean C: V4.60 goes through that time and date setting to
+  the home screen, with the SIM card missing or the current sensor silent, too.
+- [DEV] In local mode the phone answered for all of 168 s, VBAT, temperature
+  and charger readings steady. In normal mode the same readings are good up
+  to the last answer.
+- [DEV] The QD does not start with changed code. One byte of unused padding
+  changed, at flash 0x585980 or in the coded area at 0x20000, and the ROM MD5
+  at 0x8F18 made to fit: no start-up frame, no answer. With Nokia's two sectors
+  written back it starts. The emulator takes such an image, and a NEM-4 does
+  (section 12.1). [HYP] The QD checks the MD5 table itself.
+- [DEV] After the last answer in normal mode the line stayed quiet for 57 s,
+  without the 00 byte of a watchdog switch-off, which would have come after
+  36 s. [HYP] So ENOS still runs, and only its serial port is silent.
+- [EMU] One key held down from the time dialog on (`key ... stuck`) keeps
+  the other keys from working there, all but the pencil key, which changes
+  nothing, and the power key, which switches off. The field tells some of them
+  apart: a digit fills in, C empties it, up and down change the hour, left
+  and right move the mark, and OK, Send and the press of the rocker go on to
+  the date and stop there. [HYP] A stuck key or the keypad's contacts may
+  be this QD's fault; not checked on the phone.

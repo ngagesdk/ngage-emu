@@ -72,8 +72,9 @@ which phone it is.
 
 - `probe` and `msid` work on a QD (tested 2027-01-01) and write nothing.
 - `flash` was run on one dead QD (2027-01-01): without an error, and its
-  firmware starts again, on its own battery too once it had a clean C:
-  (owner's report). `erase` and `format` have not been run on a QD.
+  firmware starts again, on its own battery too once it had a clean C:,
+  but it hung in the time setting there; why is open (owner's report).
+  `erase` and `format` have not been run on a QD.
 
       py ngflash.py flash --qd --ppm RH2946.0S5
 

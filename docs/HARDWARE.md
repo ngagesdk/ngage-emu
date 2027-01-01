@@ -1285,7 +1285,8 @@ both replaced by MOV r0, r0 (0xE1A00000) and the ROM check's MD5 corrected,
 V4.60 starts with `cbus zocus low` and `high` and runs its menus. [EMU] It
 does not help while the bus itself is held. Charging without the sensor was only
 run with the NEM-4's firmware (the fault table below: it stops at 78 %).
-Not tried on a phone.
+[DEV] On a real QD this cannot work: it does not start with changed code,
+whatever the MD5 says (FLASHING.md, section 15).
 
 ### More instruction forms (round 9)
 
