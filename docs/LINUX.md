@@ -527,6 +527,9 @@ of the chip [EMU]; no sound has been heard, and no phone has tried it.
   16 08 is an error. A tuning before the answer to the start is lost. If ENOS has never had a
   station it starts at 0 kHz, which its own check does not allow, and the phone restarts: so
   01 0E 00 goes first.
+- **Limits** [ROM]: ENOS's search goes round at 87500 and 108000 kHz (flash 0x250740, 0x250DEA).
+  The function that sets the chip's divider (0x251B38) only checks for 70001 to 119999 kHz.
+  PhantomOS keeps to 87.5 to 108 MHz. What the receiver does outside that has not been tried.
 - **To the audio DSP:** 4B `0003 0004` connects the codec's line input with its output, 17
   `0003 0003` n is the volume. Symbian's ten steps for a headset are 55 5E 65 6B 71 76 79 7B
   7D 7D; for the loudspeaker n is 1 and ENOS's wish 1 has 0 2 4 6 8 10 12 13 14 15.
