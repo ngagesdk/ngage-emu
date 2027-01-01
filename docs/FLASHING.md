@@ -969,4 +969,6 @@ A dead QD with a white screen, on the Twister.
   after the request state 1, normal.
 - [OPEN] In normal mode it stopped answering FBUS 75 to 81 s after power-on,
   three times; the emulated one goes on answering. Whether it was off or only
-  silent, and what its screen shows on a battery, was not seen.
+  silent was not seen.
+- [DEV] Off the box, on its own battery, the phone starts again (owner's
+  report, 2027-01-01). How far it was used after that is not known yet.
