@@ -24,6 +24,11 @@ grep -q '^void pad_refresh_dmg()' hw.c
 sed -i 's/^\t\tpad_refresh();/\t\tsgb_write(b);\n&/; s/^#include "hw.h"/&\n#include "sgb.h"/' mem.c
 grep -q 'sgb_write' mem.c && grep -q 'sgb.h' mem.c
 
+# cable.c has the serial port
+sed -i '/FIXME - this is a hack for stupid roms/,/R_SC = b;/c\\t\tcable_control(b);' mem.c
+sed -i 's/^\t\tR_SC &= 0x7f;/\t\tif (!cable_linked()) R_SC \&= 0x7f;/; s/^#include "hw.h"/&\n#include "cable.h"/' mem.c
+grep -q 'cable_control' mem.c && grep -q 'cable_linked' mem.c && grep -q 'cable.h' mem.c
+
 flags="-O2 -ffunction-sections -fdata-sections -fno-strict-aliasing -DIS_LITTLE_ENDIAN -I. -I$fonts"
 objects=()
 compile() { # FILE FLAGS...
@@ -42,6 +47,7 @@ compile sgb.c -Wall -Wextra -Wno-deprecated-non-prototype -Wno-strict-prototypes
 compile cpu.S
 compile lcd.S
 core=("${objects[@]}")
+compile cable.c -Wall -Wextra -Wno-deprecated-non-prototype -Wno-strict-prototypes
 compile ngage.c -Wall -Wextra -Wno-deprecated-non-prototype
 wait
 for f in "${objects[@]}"; do [ -s "$f" ]; done

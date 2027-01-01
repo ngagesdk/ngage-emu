@@ -20,6 +20,7 @@
 
 #include "defs.h"
 
+#include "cable.h"
 #include "cpu.h"
 #include "emu.h"
 #include "fb.h"
@@ -298,6 +299,14 @@ static int pace(int start)
             late = 0;
         }
     }
+    if (cable_linked() && late < 0) {
+        long long until = now() - late;
+
+        while (cable_linked() && (late = (int)(now() - until)) < 0) {
+            cable_wait(-late);
+        }
+        late = 0;
+    }
     wait_us(-late);
     if (late > FRAME && left_out < 4) {
         left_out++;
@@ -484,6 +493,74 @@ void die(char *fmt, ...)
     _exit(0);
 }
 
+/* --- the link cable's pages: cable.c --- */
+
+/* 1 and 2: the softkeys, or select and C; 3 and 4: up and down; 0: none of them within ms */
+int cable_key(int ms)
+{
+    int key, down;
+
+    do {
+        while ((key = key_event(&down))) {
+            if (pad_key(key)) {
+                pad_set((byte)pad_key(key), down);
+            }
+            if (down) {
+                switch (key) {
+                case KEY_F1:
+                case KEY_ENTER:
+                case KEY_5:
+                    return 1;
+                case KEY_F2:
+                case KEY_BACKSPACE:
+                    return 2;
+                case KEY_UP:
+                    return 3;
+                case KEY_DOWN:
+                    return 4;
+                }
+            }
+        }
+        if (ms) {
+            wait_us(30000);
+            ms -= ms > 30 ? 30 : ms > 0 ? ms
+                                        : 0;
+        }
+    } while (ms);
+    return 0;
+}
+
+/* Some lines, one of them marked unless at is -1, and the softkeys; then a key. Without a
+ * title the game comes back. */
+int cable_page(const char *title, const char *const *line, int lines, int at, const char *left, const char *right, int ms)
+{
+    int i, top = at > 7 ? at - 7 : 0;
+
+    if (!title) {
+        hw.pad = 0;
+        pad_refresh();
+        around();
+        sound_open();
+        pace(1);
+        return 0;
+    }
+    sound_close();
+    box(TOP, 144, 0x222);
+    middle(TOP + 6, ACCENT, title);
+    for (i = top; i < lines && i < top + 8; i++) {
+        int y = TOP + 24 + (i - top) * 13;
+
+        if (i == at) {
+            box(y, 13, 0x444);
+        }
+        middle(y + 1, TEXT, line[i]);
+    }
+    text(12, TOP + 131, DIM, left);
+    text(W - 12 - 6 * (int)strlen(right), TOP + 131, DIM, right);
+    show(TOP, TOP + 144);
+    return ms ? cable_key(ms) : 0;
+}
+
 /* Without the Game Boy's own program at 0, as loader.c has it before the reset; unless
  * that is said again, the first 4 KB are slow to read. */
 static void restart(void)
@@ -496,7 +573,7 @@ static void restart(void)
 
 static void menu(void)
 {
-    static const char *const names[] = { "Continue", "Save this moment", "Go back to it", "Volume", "Colours", "Border", "Start again", "End" };
+    static const char *const names[] = { "Continue", "Save this moment", "Go back to it", "Volume", "Colours", "Border", "Link cable", "Start again", "End" };
     enum
     {
         CONTINUE,
@@ -505,6 +582,7 @@ static void menu(void)
         VOLUME,
         PALETTE,
         BORDER,
+        CABLE,
         RESET,
         END,
         ITEMS
@@ -521,7 +599,7 @@ static void menu(void)
         middle(TOP + 6, ACCENT, sure ? "Are you sure?" : "GNUBoy");
         for (i = 0; i < ITEMS; i++) {
             if (i == at) {
-                box(TOP + 24 + i * 14, 13, 0x444);
+                box(TOP + 22 + i * 13, 13, 0x444);
             }
             snprintf(b, sizeof b, "%s", i == VOLUME ? "< No sound >" : names[i]);
             if (i == VOLUME && volume) {
@@ -529,9 +607,14 @@ static void menu(void)
             } else if (i == PALETTE) {
                 snprintf(b, sizeof b, "< %s >", hw.cgb ? "the game's own" : palettes[palette].name);
             } else if (i == BORDER) {
-                snprintf(b, sizeof b, !sgb_borders() ? "The game has no border" : border ? "< Border %d of %d >" : "< No border >", sgb_border() + 1, sgb_borders());
+                snprintf(b, sizeof b, !sgb_borders() ? "The game has no border" : border ? "< Border %d of %d >"
+                                                                                         : "< No border >",
+                         sgb_border() + 1, sgb_borders());
             }
-            middle(TOP + 25 + i * 14, (i == LOAD && stat(state, &st)) || (i == PALETTE && hw.cgb) || (i == BORDER && !sgb_borders()) ? 0x777 : TEXT, b);
+            if (i == CABLE && cable_linked()) {
+                snprintf(b, sizeof b, "Unplug %.20s", cable_name());
+            }
+            middle(TOP + 23 + i * 13, (i == CABLE && !cable_name()) || (i == LOAD && stat(state, &st)) || (i == PALETTE && hw.cgb) || (i == BORDER && !sgb_borders()) ? 0x777 : TEXT, b);
         }
         show(TOP, TOP + 144);
         while (!(key = key_event(&down)) || !down) {
@@ -565,7 +648,12 @@ static void menu(void)
                 sure = 1;
                 continue;
             }
-            if (at == SAVE) {
+            if (at == CABLE) {
+                if (!cable_name()) {
+                    continue;
+                }
+                cable_menu();
+            } else if (at == SAVE) {
                 writable(1);
                 state_save(0);
                 writable(0);
@@ -595,14 +683,37 @@ static void continued(int n)
     was_away = 1;
 }
 
+/* So many cycles, with a look at the cable after each line */
+static void go(int cycles)
+{
+    if (!cable_linked()) {
+        cpu_emulate(cycles);
+        return;
+    }
+    for (; cycles > 0; cycles -= 228) {
+        cpu_emulate(228);
+        cable_run(228);
+    }
+}
+
+static void line(void)
+{
+    int cycles = cpu.lcdc;
+
+    cpu_emulate(cycles);
+    if (cable_linked()) {
+        cable_run(cycles);
+    }
+}
+
 static void frame(int draw)
 {
     int x, y;
 
     fb.enabled = draw;
-    cpu_emulate(2280);
+    go(2280);
     while (R_LY > 0 && R_LY < 144) {
-        cpu_emulate(cpu.lcdc);
+        line();
     }
     if (sgb_frame()) {
         around();
@@ -621,10 +732,10 @@ static void frame(int draw)
     sound_mix();
     pcm_submit();
     if (!(R_LCDC & 0x80)) {
-        cpu_emulate(32832);
+        go(32832);
     }
     while (R_LY > 0) {
-        cpu_emulate(cpu.lcdc);
+        line();
     }
 }
 
@@ -683,6 +794,7 @@ int main(int argc, char **argv)
     for (;;) {
         frame(draw);
         keep_save(0);
+        cable_look();
         while ((key = key_event(&down))) {
             if (pad_key(key)) {
                 pad_set((byte)pad_key(key), down);

@@ -6,6 +6,7 @@
 #include "alarms.h"
 #include "apps.h"
 #include "arena.h"
+#include "cable.h"
 #include "calc.h"
 #include "calls.h"
 #include "contacts.h"
@@ -356,7 +357,19 @@ static int arena_look(void)
         season = ng_ms();
         moved = clock_season();
     }
+    cable_work();
     i = arena_work();
+    cable_work(); /* and again: what came may have an answer already */
+    if (cable.news && ph.call == PH_NONE) {
+        cable.news = 0;
+        snprintf(news.line[0], sizeof news.line[0], "%s: link cable?", shown_name(cable.from));
+        snprintf(news.line[1], sizeof news.line[1], "GNUBoy, C, Link cable");
+        news.waits = 1;
+        news.until = 0;
+        news.drawn = 0;
+        ring_message(RING_ARENA);
+        moved = 1;
+    }
     if (moved || arena.clock) {
         arena.clock = 0;
         set_save(); /* without a card it comes from the server again */
@@ -483,7 +496,7 @@ static int wait_key(int ms, int idle)
                                                : set.screen);
     hear_all(!program || calling);
     for (;;) {
-        struct pollfd p[3] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 }, { -1, POLLIN, 0 } }; /* below 0 there is none */
+        struct pollfd p[4] = { { ng_keys, POLLIN, 0 }, { ph.fd, POLLIN, 0 }, { -1, POLLIN, 0 }, { cable.waits ? -1 : cable.in, POLLIN, 0 } }; /* below 0 there is none */
         int past, left, news_left;
 
         if (alarm_look() || arena_look()) {
@@ -502,7 +515,7 @@ static int wait_key(int ms, int idle)
         if (idle) {
             left = sooner(left, lit() ? 1000 : 5000);
         }
-        if (poll(p, 3, sooner(left, sooner(news_left, sooner(alarm_rest(), arena_rests())))) <= 0) {
+        if (poll(p, 4, sooner(left, sooner(news_left, sooner(alarm_rest(), arena_rests())))) <= 0) {
             if (ms >= 0 && (int)(ng_ms() - start) >= ms) {
                 return 0;
             }
@@ -1096,6 +1109,8 @@ static void message(const char *title, const char *s)
 
 /* --- starting programs --- */
 
+#define GNUBOY STORE "bin/gnuboy"
+
 /* Runs a program, with one argument if arg is not NULL; returns its exit code
  * if that is NOT_YET, which the caller explains, and 0 after any other end. */
 #define NOT_YET 3
@@ -1104,7 +1119,7 @@ static int run_with(const char *name, const char *path, const char *arg)
 {
     char *argv[3], *envp[1] = { NULL };
     Program *p, *place = NULL;
-    int pid;
+    int pid, pipes[2], plugged;
 
     for (p = programs; p < programs + 8; p++) {
         if (p->pid && !strcmp(p->what, arg ? arg : path)) {
@@ -1123,15 +1138,24 @@ static int run_with(const char *name, const char *path, const char *arg)
     argv[1] = (char *)arg;
     argv[2] = NULL;
     ioctl(ng_keys, EVIOCGRAB, 0);
+    plugged = !strcmp(path, GNUBOY) && cable_open(pipes);
     pid = fork();
     if (!pid) {
-        for (pid = 3; pid < 32; pid++) { /* the connections are the menu's */
+        if (plugged) {
+            dup2(pipes[0], CABLE_IN);
+            dup2(pipes[1], CABLE_OUT);
+        }
+        for (pid = 3; pid < (plugged ? CABLE_IN : 32); pid++) { /* the connections are the menu's */
             close(pid);
         }
         execve(path, argv, envp);
         exit(127);
     }
+    if (plugged) {
+        close(pipes[1]);
+    }
     if (pid < 0) {
+        cable_close();
         ioctl(ng_keys, EVIOCGRAB, 1);
         message("Error", "Not enough memory for another program.");
         return 0;
@@ -3028,8 +3052,6 @@ static void pictures(void)
 }
 
 /* --- GNUBoy: the folder gnuboy has it --- */
-
-#define GNUBOY STORE "bin/gnuboy"
 
 static int is_gameboy(const char *name)
 {

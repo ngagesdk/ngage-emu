@@ -174,6 +174,14 @@ of games `*` makes the chosen one a favourite, or takes that back; favourites ha
 are on GNUBoy's first page, too. C deletes the chosen game, after a question. The games'
 saves are in `nglinux\gnuboy` and stay.
 
+Two players can connect their games with a link cable through Arena, so both have to be
+online there and need the game on their own card. C in the game, Link cable, shows who is
+online; the other one is asked, or sees "asks you" in that list when GNUBoy was not open
+yet. Unplug is in the same place. A byte needs the way to the other phone and back, so
+this is for trading and for games with turns; fast ones crawl or do not connect. So far
+it has been tried between two emulated phones with a test program only, not with a game
+that is sold.
+
 **Java** (Apps) has the games in Java (J2ME, `.jar`): copy them to any folder of the card but
 `System`. `*` pins the chosen one to the top of the list, or takes that back, and C deletes it,
 after a question. Files opens them, too. The rocker and OK, the number keys and the softkeys are the phone's; C

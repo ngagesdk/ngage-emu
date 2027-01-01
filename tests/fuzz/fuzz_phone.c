@@ -25,6 +25,7 @@ static int next_entry(DIR *d, struct dirent *e, struct dirent **p)
 #define readdir_r next_entry
 
 #include "../../device/phantomos/ui/arena.h"
+#include "../../device/phantomos/ui/cable.h"
 #include "../../device/phantomos/ui/calc.h"
 #include "../../device/phantomos/ui/contacts.h"
 #include "../../device/phantomos/ui/delta.h"
@@ -295,6 +296,11 @@ static void fuzz_arena(void)
         "Log 60/60 #5 p\n",
         "Log 1/1 #9 r\n2 3 99 ",
         "0rr910000000000",
+        "<message from='a@ngage-auth/x' type='chat'><body>Cable #7 ",
+        "i GAME",
+        "y",
+        "b 3 255",
+        "a 255 7",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "</stream:stream>",
         "'>",

@@ -221,6 +221,14 @@ gnuboy came with assembly for x86. `gnuboy/cpu.S` and `gnuboy/lcd.S` are that fo
 N-Gage's ARM: the processor, and the display's lines at the one size and colour depth
 that this screen needs. `gnuboy/test.c` runs random programs and pictures through them
 and through gnuboy's own C and compares everything that is left.
+
+The link cable (C, Link cable) goes to somebody in Arena. `gnuboy/cable.c` has the serial
+port, and two pipes to the user interface, whose `ui/cable.h` sends each byte as a short
+message of Arena's, `Cable #session b NUMBER BYTE`; the answer is `a` instead of `b`. These
+are not shown or kept, and PhantomLink's server needs nothing for it. The game with the
+clock stands still until the answer is there, and the other one's goes on; a byte waits up
+to three pictures for a game that does not listen yet. Two emulated phones with a server
+on the same computer did 13 to 15 bytes a second. Bluetooth and the internet add to that.
 One second of a Game Boy takes 0.47 s of the N-Gage at 104 MHz with its picture, 0.91 s
 with the C; a small test game runs at the full 60 pictures a second with sound, at
 two thirds of the processor's time [EMU].
@@ -478,7 +486,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `alarms.h` the alarms, timers and the calendar, `music.h` the music player and the radio, `mp3.h` how long a song is, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users, messages and pictures, `small.h` makes those small, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `alarms.h` the alarms, timers and the calendar, `music.h` the music player and the radio, `mp3.h` how long a song is, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users, messages and pictures, `small.h` makes those small, `cable.h` this end of GNUBoy's link cable, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound, menu and compiler |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |

@@ -31,6 +31,12 @@
 #include "sound.h"
 #include "sys.h"
 
+/* cable.c's, which has to have the menu */
+void cable_control(int value);
+int cable_linked(void);
+void cable_control(int value) { R_SC = (byte)value; }
+int cable_linked(void) { return 1; }
+
 int cpu_emulate_c(int cycles);
 void bg_scan_c(void);
 void refresh_2(void *to, byte *from, void *palette, int n);

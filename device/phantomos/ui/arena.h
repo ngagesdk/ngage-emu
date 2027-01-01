@@ -914,6 +914,10 @@ static void arena_post(void)
 
 /* --- what comes --- */
 
+/* cable.h's: a message that is the link cable's, and the server's answer to one */
+static int cable_heard(const char *who, const char *t);
+static void cable_receipt(const char *state);
+
 static void arena_unescape(char *s)
 {
     static const char *const names[] = { "lt;", "gt;", "amp;", "apos;", "quot;" };
@@ -1039,6 +1043,10 @@ static void arena_receipt(const char *state)
                                                                                          : MAIL_FAILED;
     int i, of, id, there = 0;
 
+    if (arena.id == 5) {
+        cable_receipt(state);
+        return;
+    }
     for (i = 0; pic_out.id && i < pic_out.of && (pic_state[i] != 1 || pic_ids[i] != arena.id); i++) {
     }
     if (pic_out.id && i < pic_out.of) {
@@ -1087,6 +1095,9 @@ static void arena_arrived(void)
     arena_unescape(arena.body);
     text_from_utf8(arena.body);
     if (arena_asked(arena.sender, arena.body)) {
+        return;
+    }
+    if (cable_heard(arena.sender, arena.body)) {
         return;
     }
     k = arena_picture(arena.body, &of, &id);
