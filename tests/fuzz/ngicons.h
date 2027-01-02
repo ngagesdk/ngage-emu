@@ -1,1 +1,0 @@
-/* In place of the icons that the build makes */

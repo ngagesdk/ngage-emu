@@ -85,7 +85,7 @@ int ng_machine_init(NgMachine *m, const u8 *flash);
 /* The same with nothing in the flash, for ng_machine_boot. */
 int ng_machine_init_empty(NgMachine *m, const NgModel *model);
 /* From now on the phone starts this system and not what is in its flash, as
- * device/ngboot would leave it: the image (a Linux zImage with its device
+ * PhantomOS's ngboot would leave it: the image (a Linux zImage with its device
  * tree) is at NG_BOOT_PA in the SDRAM and runs from its first byte, with
  * r0 = 0, r1 = all ones, r2 = 0, and MMU, caches and interrupts off. The
  * caller keeps the image. Resets the phone. Returns 0 if it is too large. */

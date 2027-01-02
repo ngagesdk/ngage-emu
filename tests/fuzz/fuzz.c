@@ -599,18 +599,10 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
             chosen = target[i].run;
         }
     }
-    for (i = 0; fuzz_phone[i].name; i++) {
-        if (name && !strcmp(name, fuzz_phone[i].name)) {
-            chosen = fuzz_phone[i].run;
-        }
-    }
     if (!chosen) {
         fprintf(stderr, "set NGFUZZ to one of:");
         for (i = 0; i < COUNT(target); i++) {
             fprintf(stderr, " %s", target[i].name);
-        }
-        for (i = 0; fuzz_phone[i].name; i++) {
-            fprintf(stderr, " %s", fuzz_phone[i].name);
         }
         fprintf(stderr, "\n");
         exit(1);

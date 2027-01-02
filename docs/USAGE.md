@@ -46,7 +46,7 @@ Further firmwares get folders of their own there, see [Several firmwares](#sever
 
 A `SYM.ROM` dump is accepted, but it normally represents only the first flash chip and boot may stop early.
 
-Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first looks for a folder `NEM-4` next to the program, then for `RH-29`, and installs the firmware from the first of them that is not empty. With neither, or when that folder does not hold one complete firmware, it starts Linux ([LINUX.md](LINUX.md)) from `phantomos.bin` next to the program; `ngage-emu install` opens a folder selector and installs a firmware, which runs from then on. The packages have `phantomos.bin`; in a build of your own without it, a graphical run opens the folder selector at once, and a headless one prints installation instructions.
+Started without arguments, `ngage-emu` runs the phone with an empty memory card, the same as `ngage-emu run`. With no firmware installed, it first looks for a folder `NEM-4` next to the program, then for `RH-29`, and installs the firmware from the first of them that is not empty. With neither, or when that folder does not hold one complete firmware, it starts Linux ([PhantomOS](https://github.com/ngagesdk/PhantomOS)) from `phantomos.bin` next to the program; `ngage-emu install` opens a folder selector and installs a firmware, which runs from then on. The packages have `phantomos.bin`; in a build of your own without it, a graphical run opens the folder selector at once, and a headless one prints installation instructions.
 
 Linux without a firmware has the menu, the programs in it and the keys, but no telephone: that needs Nokia's cellular software, which is part of the firmware. The phone's flash is empty then, and nothing that happens in it is kept. `--linux FILE` starts another image, also when a firmware is installed. In `ngage-emu-gui`, choose Linux under Runs on the Launch tab; it starts `phantomos.bin` next to the emulator unless another image is given. The Install buttons there take a `phantomos.bin`, or a folder with one, too.
 
@@ -167,7 +167,7 @@ until the kernel is up, or if a firmware keeps its tasks elsewhere; without a
 known scheduler only the CPU % is missing. See
 [Symbian kernel objects](KERNEL-OBJECTS.md).
 
-With Linux ([LINUX.md](LINUX.md)) the tab lists its processes instead:
+With Linux ([PhantomOS](https://github.com/ngagesdk/PhantomOS)) the tab lists its processes instead:
 
 - The kernel's own threads are together under "kernel". `swapper/0` is the one
   that runs when no other has anything to do. What Nokia's cellular software
@@ -177,7 +177,7 @@ With Linux ([LINUX.md](LINUX.md)) the tab lists its processes instead:
 - Priorities are as in `top`: 20 is the usual one, and less goes first.
 
 The kernel says in a table where it keeps them
-(`device/phantomos/overlay/arch/arm/mach-ngage/tasks.c`), so a `phantomos.bin`
+(`overlay/arch/arm/mach-ngage/tasks.c` of PhantomOS), so a `phantomos.bin`
 from before that table shows none.
 
 ### Test points
@@ -742,7 +742,7 @@ Press F11 to toggle fullscreen. The window uses the largest whole-number integer
 
 ### A real N-Gage as the controller
 
-A phone with [PhantomOS](../device/phantomos/README.md) can be the controller, with all its
+A phone with [PhantomOS](https://github.com/ngagesdk/PhantomOS) can be the controller, with all its
 keys, over Bluetooth on Windows and Linux:
 
 1. Pair the computer with the phone once: Bluetooth, Pair on the phone.

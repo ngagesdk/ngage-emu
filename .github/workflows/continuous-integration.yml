@@ -17,68 +17,33 @@ env:
   CLANG_FORMAT_VERSION: 22.1.3
 
 jobs:
-  # Linux for the phone (device/phantomos): what the emulator starts when no
-  # firmware is installed. The packages below take it from here. The kernel's
-  # source goes into the release beside them, as its license asks.
+  # Linux for the phone (github.com/ngagesdk/PhantomOS), from its newest release:
+  # what the emulator starts when no firmware is installed. The packages below
+  # take it from here. Its source goes into the release beside them, as its
+  # license asks, and so does nglinux.zip with its patches: PhantomOS was here
+  # once, and older servers and computers look for updates at this address.
   phantomos:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm flex bison bc bzip2
-      - uses: actions/cache@v6
-        with:
-          path: ~/ngage-linux/dl
-          key: linux-source-${{ hashFiles('device/phantomos/phantomos.py') }}
-      - uses: actions/cache@v6
-        with:
-          path: ~/ngage-linux/words
-          key: words-${{ hashFiles('device/phantomos/tools/words.py') }}
-      # Nano-Java's class library: later ones do not write classes for phones
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 8
-      - name: Build
-        run: |
-          python3 device/phantomos/tools/words.py dist/phantomos/words ~/ngage-linux/words
-          python3 device/phantomos/phantomos.py --build dist/phantomos/phantomos.bin
-          python3 device/phantomos/phantomos.py --qd --build dist/telephone/qd.bin
-          python3 device/phantomos/phantomos.py --busybox dist/telephone/bin
-          # For the release job: it makes patches from the last builds to this one
-          clang -O2 -static -Wall -Wextra -Werror -o dist/telephone/patch device/phantomos/tools/patch.c
-          cp device/phantomos/tools/patches.py dist/telephone/
-      # For the phone: with calls, messages and sound. It needs the phone's
-      # firmware, so the emulator's packages have the other one.
-      - name: Build for the phone
-        run: python3 device/phantomos/phantomos.py --telephone --build dist/telephone/image.bin
-      - name: Package
+      - name: Fetch PhantomOS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          tree=$(echo ~/ngage-linux/tree-*)
+          # A release that is being replaced is gone for a moment
+          for i in 1 2 3 4 5; do
+            rm -rf dist/release
+            if gh release download continuous-integration --repo ngagesdk/PhantomOS --dir dist/release; then break; fi
+            sleep 30
+          done
+          for f in phantomos-emulator.zip nglinux.zip nglinux-patches.zip nglinux-before.zip linux-*.tar.xz busybox-*.tar.bz2 musl-*.tar.gz gnuboy-*.tar.gz; do
+            test -s dist/release/$f
+          done
+          mkdir dist/phantomos
+          unzip dist/release/phantomos-emulator.zip -d dist/phantomos
+          rm dist/release/phantomos-emulator.zip
           test -s dist/phantomos/phantomos.bin
-          test -s dist/telephone/image.bin
-          test -s dist/telephone/qd.bin
-          test -s dist/telephone/bin/busybox
-          test -s dist/telephone/bin/gnuboy
-          test -s dist/telephone/bin/nanojava
-          mkdir -p dist/phantomos/licenses dist/source
-          cp "$tree/COPYING" dist/phantomos/licenses/Linux.txt
-          cp "$tree/LICENSES/preferred/GPL-2.0" dist/phantomos/licenses/GPL-2.0.txt
-          cp ~/ngage-linux/busybox-*/LICENSE dist/phantomos/licenses/BusyBox.txt
-          cp ~/ngage-linux/musl-*/COPYRIGHT dist/phantomos/licenses/musl.txt
-          cp ~/ngage-linux/gnuboy-*/COPYING dist/phantomos/licenses/gnuboy.txt
-          cp ~/ngage-linux/nanojava-*/LICENSE dist/phantomos/licenses/Nano-Java.txt
-          cp ~/ngage-linux/nanojava-*/docs/FONT_LICENSE dist/phantomos/licenses/DejaVu.txt
-          cp device/phantomos/ui/icons/LICENSE dist/phantomos/licenses/Lucide.txt
-          cp device/phantomos/update.py device/phantomos/update.bat device/phantomos/drive.py device/phantomos/drive.bat device/phantomos/README.md device/phantomos/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/phantomos/
-          printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
-            "commit: $GITHUB_SHA" \
-            "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \
-            "        the build script are in device/phantomos of ngage-emu's source" \
-            > dist/phantomos/BUILD-INFO.txt
-          cp ~/ngage-linux/dl/linux-*.tar.xz ~/ngage-linux/dl/busybox-*.tar.bz2 ~/ngage-linux/dl/musl-*.tar.gz ~/ngage-linux/dl/gnuboy-*.tar.gz dist/source/
-          ls -l dist/phantomos dist/source
+          cat dist/phantomos/BUILD-INFO.txt
       - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-phantomos
@@ -86,13 +51,8 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: ngage-emu-phantomos-telephone
-          path: dist/telephone
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ngage-emu-phantomos-source
-          path: dist/source
+          name: ngage-emu-phantomos-release
+          path: dist/release
           compression-level: 0
           retention-days: 3
           if-no-files-found: error
@@ -285,7 +245,7 @@ jobs:
           echo "NGAGESDK=$RUNNER_TEMP/ngagesdk-linux-x64" >> "$GITHUB_ENV"
       - name: Build
         run: |
-          for p in ngbench ngboot ngpeek ngreset ngromdump; do
+          for p in ngbench ngpeek ngreset ngromdump; do
             cmake --preset ngage-release -S "device/$p"
             cmake --build "device/$p/out/build/ngage-release"
           done
@@ -353,15 +313,6 @@ jobs:
             (cd dist/stage && zip -r -9 -X "../$p.zip" "$p")
             unzip -l "dist/$p.zip"
           done
-      # For nglinux.zip, which the release job puts together
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ngage-emu-ngboot
-          path: |
-            device/ngboot/out/build/ngage-release/ngboot.exe
-            device/ngboot/out/build/ngage-release/SharedDataServer.exe
-            device/ngboot/out/build/ngage-release/repair.exe
-          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: ngage-emu-device
@@ -492,23 +443,8 @@ jobs:
       - uses: actions/download-artifact@v8
         if: steps.latest.outputs.publish == 'true'
         with:
-          name: ngage-emu-phantomos
+          name: ngage-emu-phantomos-release
           path: dist/phantomos
-      - uses: actions/download-artifact@v8
-        if: steps.latest.outputs.publish == 'true'
-        with:
-          name: ngage-emu-ngboot
-          path: dist/ngboot
-      - uses: actions/download-artifact@v8
-        if: steps.latest.outputs.publish == 'true'
-        with:
-          name: ngage-emu-phantomos-telephone
-          path: dist/telephone
-      - uses: actions/download-artifact@v8
-        if: steps.latest.outputs.publish == 'true'
-        with:
-          name: ngage-emu-phantomos-source
-          path: dist/source
       - name: Publish rolling pre-release
         if: steps.latest.outputs.publish == 'true'
         env:
@@ -526,49 +462,8 @@ jobs:
             test -s "${mac[0]}"
           fi
           for p in ngbench ngpeek ngreset ngromdump; do test -s "dist/device/$p.zip"; done
-          test -s dist/phantomos/phantomos.bin
-          test -s dist/telephone/image.bin
-          test -s dist/telephone/qd.bin
-          test -s dist/source/linux-*.tar.xz
-          test -s dist/source/busybox-*.tar.bz2
-          test -s dist/source/musl-*.tar.gz
-          test -s dist/source/gnuboy-*.tar.gz
-          test -s dist/telephone/bin/busybox
-          test -s dist/telephone/bin/gnuboy
-          test -s dist/telephone/bin/nanojava
-          # nglinux.zip is laid out as the memory card: the program that the
-          # phone starts early is in \System\Programs\, see device/ngboot.
-          test -s dist/ngboot/ngboot.exe
-          test -s dist/ngboot/SharedDataServer.exe
-          test -s dist/ngboot/repair.exe
-          card=dist/linux-card
-          mkdir -p "$card/System/Programs" "$card/ngboot"
-          mv dist/ngboot/SharedDataServer.exe "$card/System/Programs/"
-          mv dist/ngboot/ngboot.exe dist/ngboot/repair.exe "$card/ngboot/"
-          mv dist/telephone/image.bin dist/telephone/qd.bin "$card/ngboot/"
-          rm dist/phantomos/phantomos.bin
-          mv dist/phantomos "$card/nglinux"
-          mv dist/telephone/bin "$card/nglinux/bin"
-          mv "$card/nglinux/CARD.md" "$card/nglinux/START-HERE.md"
-          # PhantomLink's GameComms for games with several players, one for each
-          # version that games have, see device/phantomos/symbian/link.h.
-          gh release download continuous-integration --repo ngagesdk/PhantomLink --pattern PhantomLink.zip --dir dist/link
-          unzip -q dist/link/PhantomLink.zip -d dist/link
-          mkdir "$card/nglinux/link"
-          for v in 1 2 3 4 5 6 7 8 9 10 11; do
-            cp "dist/link/PhantomLink/ngage/v$v/gamecomms.dll" "$card/nglinux/link/gamecomms_v$v.dll"
-          done
-          gh api -H 'Accept: application/vnd.github.raw' repos/ngagesdk/PhantomLink/contents/LICENSE.md > "$card/nglinux/licenses/PhantomLink.txt"
-          (cd "$card" && zip -r -9 -X ../nglinux.zip System ngboot nglinux)
-          unzip -l dist/nglinux.zip
-          # Phones with one of the last builds get only what is different in the
-          # system. The release that goes now has these builds.
-          mkdir dist/before
-          for f in nglinux.zip nglinux-before.zip; do
-            gh release download "$CI_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir dist/before || echo "the last release has no $f"
-          done
-          chmod +x dist/telephone/patch
-          python3 dist/telephone/patches.py dist/telephone/patch "$card/ngboot" dist/before dist
+          test -s dist/phantomos/nglinux.zip
+          test -s dist/phantomos/linux-*.tar.xz
           api_status() {
             curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
               -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
@@ -607,10 +502,10 @@ jobs:
             ${untested:+"$untested"} \
             'The source archive includes the patched AaruFormat source.' \
             '' '`ngbench.zip`, `ngpeek.zip`, `ngreset.zip` and `ngromdump.zip` hold the N-Gage programs from `device/`, built with ngage-toolchain '"$NGAGESDK_RELEASE"': `ngreset.zip` and `ngromdump.zip` are laid out as the memory card (extract them to the card'"'"'s root); the others are the program'"'"'s folder from the repository with the built files in `out/build/ngage-release/`, where its README expects them.' \
-            '' 'Without a firmware installed, the emulator starts Linux (`phantomos.bin`, in both packages). `nglinux.zip` is Linux for a phone: extract it to the root of a memory card, and an N-Gage or N-Gage QD (the QD without telephone and sound) starts it by itself; an experiment, see `nglinux/START-HERE.md` in it. `linux-*.tar.xz` is the unchanged source of its kernel, and `busybox-*` and `musl-*` are that of the commands in its terminal; the rest of its source is in `device/phantomos`. `nglinux-patches.zip` is for updates: what is different from the systems of the last builds, which `nglinux-before.zip` has.' \
+            '' 'Without a firmware installed, the emulator starts PhantomOS, Linux for the N-Gage (`phantomos.bin`, in both packages). It has a repository of its own now, https://github.com/ngagesdk/PhantomOS: get `nglinux.zip` for a phone there. The files `nglinux*.zip` here are copies for those who look for updates at the old address. `linux-*`, `busybox-*`, `musl-*` and `gnuboy-*` are the unchanged sources of what is in them; the rest of the source is in that repository.' \
             '' 'None of the archives contains firmware or games.' \
             > release-notes.md
           gh release create "$CI_RELEASE_TAG" dist/ngage-emu-windows-x64.zip \
             dist/ngage-emu-windows-x64-source.zip "${mac[@]}" \
-            dist/device/*.zip dist/nglinux.zip dist/nglinux-patches.zip dist/nglinux-before.zip dist/source/linux-*.tar.xz dist/source/busybox-*.tar.bz2 dist/source/musl-*.tar.gz dist/source/gnuboy-*.tar.gz --repo "$GITHUB_REPOSITORY" \
+            dist/device/*.zip dist/phantomos/* --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title 'Continuous Integration' --notes-file release-notes.md --prerelease

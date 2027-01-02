@@ -59,7 +59,7 @@
  * The first "tasks" starts the counting of CPU time: cycles is the CPU's
  * since then (0: not counted), CYCLES the thread's share of it. shared:
  * bytes in chunks that belong to no process. With os=linux they are Linux's
- * (device/phantomos); tasks.h says what differs.
+ * (PhantomOS); tasks.h says what differs.
  *
  * With the battery model on, "adc 9, 10, 12" and "zocus" are refused: they
  * are its to set. on=0: the readings are fixed ones.

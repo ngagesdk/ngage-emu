@@ -973,7 +973,7 @@ later.
 **The ASIC has a watchdog of its own**, 16 bits at 0x0C150006. ENOS writes 0x28
 there every 2.9 s (flash 0xC1104) and 0xFF before it switches the phone off
 [ROM]. [DEV] A NEM-4 whose Symbian had been replaced by other code
-(device/ngboot) that fed only the UEM's started again after 6.4 and 6.7 s,
+(PhantomOS's ngboot) that fed only the UEM's started again after 6.4 and 6.7 s,
 which is 6.7 to 9.3 s after Symbian's last write; with 0x28 every 3 s it stayed
 on for minutes. [HYP] The value counts units of 0.2 s, nothing runs before the
 first write, and the restart leaves bit 1 in the reset register 0x0C150000. The

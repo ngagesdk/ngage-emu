@@ -20,9 +20,6 @@ typedef struct FuzzTarget
     void (*run)(void);
 } FuzzTarget;
 
-/* PhantomOS's (fuzz_phone.c), up to one without a name. */
-extern const FuzzTarget fuzz_phone[];
-
 /* netgw.c on a made-up network (fuzz_net.c). */
 void fuzz_net(void);
 

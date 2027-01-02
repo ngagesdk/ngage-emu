@@ -68,18 +68,13 @@ ctest --test-dir build
 
 See the [Build guide](docs/BUILD.md) for Visual Studio, faster Windows builds with clang-cl, macOS and presets.
 
-## Linux
+## PhantomOS has moved
 
-[![Screenshots of PhantomOS](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-phantomos.png)](https://raw.githubusercontent.com/ngagesdk/ngage-emu/main/media/screenshot-phantomos.png?raw=true "Screenshots of PhantomOS")
+**PhantomOS, the Linux for the N-Gage, has a repository of its own since January 2027: [ngagesdk/PhantomOS](https://github.com/ngagesdk/PhantomOS).** It was in `device/phantomos` here (and called nglinux before), and its whole history went along. ngboot, which starts it, and [Linux on the N-Gage](https://github.com/ngagesdk/PhantomOS/blob/main/docs/LINUX.md) are there now, too.
 
-*These are actual screenshots, taken on a real N-Gage: its pages, a Symbian game, and a Game Boy game with its Super Game Boy border.*
-
-PhantomOS is Linux for the N-Gage (NEM-4) and the N-Gage QD (RH-29), with its own user interface, made to replace Symbian for everyday use. It starts from the memory card and changes nothing in the phone: without the card, Symbian starts as before.
-
-- **On a phone:** extract `nglinux.zip` from the [CI pre-release](https://github.com/ngagesdk/ngage-emu/releases/tag/continuous-integration) to the root of a memory card and follow its [manual](device/phantomos/CARD.md).
-- **In the emulator:** choose Linux on the Launch tab of `ngage-emu-gui`.
-
-It takes calls, receives messages and runs many N-Gage games; calling and sending are so far tried in the emulator only. On the QD there is no telephone yet, and its sound and charging have been tried in the emulator only. [Linux on the N-Gage](docs/LINUX.md) says what works, what is missing and how it is done, and [its own page](device/phantomos/README.md) how to build it.
+- **Downloads for a phone:** the newest `nglinux.zip` is in [its CI pre-release](https://github.com/ngagesdk/PhantomOS/releases/tag/continuous-integration). The release here still has a copy, for servers and computers that look for updates at the old address. It is only as new as the last build of the emulator.
+- **In the emulator:** nothing changes. The packages have PhantomOS as before: choose Linux on the Launch tab of `ngage-emu-gui`.
+- **Code and pull requests** for it belong there.
 
 ## PhantomLink
 
@@ -106,14 +101,14 @@ Research:
 - [Hardware facts of the NEM-4 and the N-Gage QD](docs/HARDWARE.md)
 - [Symbian kernel objects](docs/KERNEL-OBJECTS.md)
 - [Pulse analysis](docs/PULSE.md)
-- [Linux on the N-Gage](docs/LINUX.md)
+- [Linux on the N-Gage](https://github.com/ngagesdk/PhantomOS/blob/main/docs/LINUX.md) (in the PhantomOS repository)
 
 Real phones:
 
 - [ngflash](tools/ngflash/README.md): tools to flash, read and repair a phone on a Twister (UFS3) box, also [a phone with a white screen](tools/ngflash/README.md#a-phone-with-a-white-screen)
 - [Flashing](docs/FLASHING.md): how it works, and what was found
 - [ngbox](docs/PICO-BOX.md): an open flasher box on a Raspberry Pi Pico, not working yet
-- Programs for the phone: [ngreset](device/ngreset/README.md) wipes drive C: of a phone that stops at a white screen, [ngromdump](device/ngromdump/README.md) copies the firmware to the memory card, [ngpeek](device/ngpeek/README.md) reads processor state and memory, [ngbench](device/ngbench/README.md) measures timing, [ngnet](device/ngnet/README.md) tries Internet connections, [ngboot](device/ngboot/README.md) starts Linux
+- Programs for the phone: [ngreset](device/ngreset/README.md) wipes drive C: of a phone that stops at a white screen, [ngromdump](device/ngromdump/README.md) copies the firmware to the memory card, [ngpeek](device/ngpeek/README.md) reads processor state and memory, [ngbench](device/ngbench/README.md) measures timing, [ngnet](device/ngnet/README.md) tries Internet connections, [ngboot](https://github.com/ngagesdk/PhantomOS/blob/main/ngboot/README.md) (in the PhantomOS repository) starts Linux
 
 ## Credits
 

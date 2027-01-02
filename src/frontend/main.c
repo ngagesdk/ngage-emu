@@ -181,7 +181,7 @@ static void usage(void)
             "                   write-protected, stays writable)\n"
             "  --firmware NAME  run this installed firmware, by its name or number, instead of\n"
             "                   the selected one, for this run only\n"
-            "  --linux FILE     start this Linux image (device/phantomos) instead of a firmware; without\n"
+            "  --linux FILE     start this Linux image (PhantomOS) instead of a firmware; without\n"
             "                   any firmware installed, phantomos.bin next to the program is started\n"
             "  --fresh          start from the installed firmware: ignore the kept\n"
             "                   C: drive and settings, and keep nothing from this run\n"
@@ -2245,7 +2245,7 @@ static int net_to_phone(void *ctx, const u8 *pkt, u32 n)
     return ng_gprs_ip_in((NgGprs *)ctx, pkt, n);
 }
 
-/* Linux for the phone (device/phantomos), next to the program. NULL if it is not there. */
+/* Linux for the phone (PhantomOS), next to the program. NULL if it is not there. */
 static char *program_linux(void)
 {
     const char *base = SDL_GetBasePath();

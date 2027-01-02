@@ -16,6 +16,6 @@ The emulator boots to the home screen and runs games from a memory card. This is
 | Phone network (cellular DSP) | Simulated cell: signal shows, data connections work and can reach the Internet; calls connect, both ways, without a voice; text messages both ways (from the monitor). The DSP runs its own firmware |
 | Bluetooth | Stand-in, or a host Bluetooth controller passed through; the module's own firmware is being brought up |
 | Battery, charger, power sensors | Fixed values, which can be changed while it runs, or a model of the battery (BL-5C, on the QD BL-6C) with a charger |
-| Linux | Starts in the place of Symbian, with a menu of its own; starts on a real NEM-4 too. See [Linux on the N-Gage](LINUX.md) |
+| Linux | Starts in the place of Symbian, with a menu of its own; starts on a real NEM-4 too. See [Linux on the N-Gage](https://github.com/ngagesdk/PhantomOS/blob/main/docs/LINUX.md) |
 
 Details: [Accuracy and limitations](ACCURACY.md) and [Known issues](KNOWN-ISSUES.md).

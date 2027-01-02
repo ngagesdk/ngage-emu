@@ -832,7 +832,7 @@ int ng_asic_genio(const NgAsic *a, int pin)
 
 /* [DEV] GENIO 12 switches the memory card's supply on a NEM-4: a phone's card
  * did not answer any more once ENOS had cleared it, and did again after it was
- * set (docs/LINUX.md, "Calls"). Symbian's driver sets it before it looks for a
+ * set (PhantomOS docs/LINUX.md, "Calls"). Symbian's driver sets it before it looks for a
  * card. [run with the phone] For music it clears 12 and sets 15, and bit 2 of
  * UEM register 0x10, before the audio DSP starts the card, and turns that round
  * afterwards: [HYP] 15 is the supply for the DSP's side. [HYP] A pin that is an
@@ -1354,7 +1354,7 @@ static void uem_watchdog(NgAsic *a, u32 v, unsigned bits)
 /* The ASIC's own watchdog at 0x150006. [ROM] ENOS writes 0x28 there every
  * 2.9 s together with the UEM's, and 0xFF before it switches the phone off.
  * [DEV] Without it a NEM-4 whose Symbian had been replaced by other code
- * (device/ngboot) started again 6.4 and 6.7 s after that took over, so 6.7 to
+ * (PhantomOS's ngboot) started again 6.4 and 6.7 s after that took over, so 6.7 to
  * 9.3 s after Symbian's last write; with it the phone stayed on. [HYP] The
  * value is a time in units of 0.2 s, 8 s for 0x28, and nothing runs before
  * the first write. */

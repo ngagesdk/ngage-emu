@@ -1,6 +1,0 @@
-# The shell of the terminal reads this when it starts. It is yours to change.
-PS1='\w \$ '
-alias ll='ls -l'
-# The memory card is read-only, so that it takes no harm: rw opens it, ro closes it
-rw() { mount -o remount,rw /card; }
-ro() { sync; mount -o remount,ro /card; }

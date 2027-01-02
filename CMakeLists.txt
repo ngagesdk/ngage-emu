@@ -288,17 +288,10 @@ endif()
 
 # CPU and MMU conformance tests (no SDL).
 enable_testing()
-add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_calc.c tests/test_fatcheck.c tests/test_pksave.c tests/test_sis.c tests/test_nga.c tests/test_offer.c tests/test_upnames.c tests/test_words.c tests/test_notes.c tests/test_image.c tests/test_term.c tests/test_date.c tests/test_alarms.c tests/test_mp3.c tests/test_small.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
+add_executable(ngcore-tests tests/test_main.c tests/test_cpu.c tests/test_mmu.c tests/test_mem.c tests/test_imei.c tests/test_mmccid.c tests/test_mmc.c tests/test_nokiafw.c tests/test_flash.c tests/test_simcard.c tests/test_asic.c tests/test_c55x.c tests/test_c5509.c tests/test_pcm.c tests/test_cell.c tests/test_gsm.c tests/test_gprs.c tests/test_btmod.c tests/test_gdb.c src/frontend/gdbstub.c tests/test_monitor.c tests/test_fault.c tests/test_battery.c tests/test_model.c tests/test_jit.c src/frontend/monitor.c)
 target_include_directories(ngcore-tests PRIVATE src/frontend)
 target_link_libraries(ngcore-tests PRIVATE ngcore)
 target_compile_options(ngcore-tests PRIVATE ${NGEMU_WARN})
-if(MSVC)
-  # The headers of device/phantomos are for the phone, which has no strcpy_s.
-  target_compile_definitions(ngcore-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
-else()
-  # They are C11 there, and so is glibc's strchr().
-  set_target_properties(ngcore-tests PROPERTIES C_STANDARD 11)
-endif()
 add_test(NAME ngcore-tests COMMAND ngcore-tests)
 
 # Input mapping tests (keyboard/gamepad to N-Gage keys; needs SDL, no window).
@@ -344,15 +337,14 @@ if(NGEMU_FUZZ)
     message(FATAL_ERROR "NGEMU_FUZZ needs Clang on Linux")
   endif()
   get_target_property(NGEMU_CORE ngcore SOURCES)
-  add_executable(ngfuzz tests/fuzz/fuzz.c tests/fuzz/fuzz_net.c tests/fuzz/fuzz_phone.c ${NGEMU_CORE}
+  add_executable(ngfuzz tests/fuzz/fuzz.c tests/fuzz/fuzz_net.c ${NGEMU_CORE}
     src/frontend/card.c src/frontend/aaruimg.c src/frontend/fatimg.c src/frontend/zipread.c src/frontend/ecp.c
     src/frontend/gdbstub.c src/frontend/monitor.c src/frontend/atcmd.c)
   target_include_directories(ngfuzz PRIVATE src/core src/frontend tests/fuzz)
   target_link_libraries(ngfuzz PRIVATE SDL3::SDL3-static SDL3_net::SDL3_net-static)
   target_compile_options(ngfuzz PRIVATE ${NGEMU_WARN} -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined)
   target_link_options(ngfuzz PRIVATE -fsanitize=fuzzer,address,undefined)
-  foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509
-      image sis sms vcard update saves arena small term calc write check) # these are of PhantomOS
+  foreach(part fat zip firmware gdb monitor modem net arm sim asic dsp c5509)
     add_test(NAME ngfuzz-${part} COMMAND ngfuzz -seed=1 -runs=20000 -max_total_time=60 -timeout=30 -max_len=2048
       -artifact_prefix=ngfuzz-${part}-)
     set_tests_properties(ngfuzz-${part} PROPERTIES ENVIRONMENT "NGFUZZ=${part}")

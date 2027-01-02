@@ -23,8 +23,8 @@ NOTICES = {
     "zstd.txt": "aaruformat-src/3rdparty/zstd/LICENSE",
 }
 
-# With Linux for the phone (device/phantomos), if it is packaged: name in the
-# package, path in the folder that the CI job phantomos makes.
+# With Linux for the phone (PhantomOS), if it is packaged: name in the
+# package, path in the folder that the CI job phantomos gets.
 LINUX_NOTICES = {
     "Linux.txt": "licenses/Linux.txt",
     "Linux-GPL-2.0.txt": "licenses/GPL-2.0.txt",

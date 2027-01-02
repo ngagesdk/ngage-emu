@@ -279,7 +279,7 @@ static u32 key_rows(NgMachine *m, u32 key, u32 column)
     return ~ng_bus_read(&m->bus, PORT_E, 2, NULL) & 0x3Fu;
 }
 
-/* A Linux image for the QD, and what PhantomOS's drivers do there (device/phantomos,
+/* A Linux image for the QD, and what PhantomOS's drivers do there (PhantomOS,
  * lcd.c and keypad.c): pixels of 4:4:4 as on the NEM-4, and no GPIO column. */
 static void test_linux_qd(void)
 {
