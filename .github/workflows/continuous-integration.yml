@@ -71,7 +71,7 @@ jobs:
           cp ~/ngage-linux/nanojava-*/LICENSE dist/phantomos/licenses/Nano-Java.txt
           cp ~/ngage-linux/nanojava-*/docs/FONT_LICENSE dist/phantomos/licenses/DejaVu.txt
           cp device/phantomos/ui/icons/LICENSE dist/phantomos/licenses/Lucide.txt
-          cp device/phantomos/update.py device/phantomos/update.bat device/phantomos/README.md device/phantomos/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/phantomos/
+          cp device/phantomos/update.py device/phantomos/update.bat device/phantomos/drive.py device/phantomos/drive.bat device/phantomos/README.md device/phantomos/CARD.md LICENSE.md THIRD-PARTY-NOTICES.md dist/phantomos/
           printf '%s\n' "Linux for the N-Gage, built by ngage-emu CI" \
             "commit: $GITHUB_SHA" \
             "kernel: ${tree##*/tree-}; its source is in the same release, the N-Gage's part and" \

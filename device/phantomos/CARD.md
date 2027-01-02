@@ -47,6 +47,17 @@ Extract the new `nglinux.zip` over the old one. Or leave the card in the phone:
 It finds the phone, gets the newest version, sends what changed and offers to
 restart the phone. Your games, saves, settings, notes and contacts stay.
 
+## The card as a drive
+
+Copy files to and from the card while it is in the phone, over Bluetooth:
+
+1. Pair the computer with the phone, as for a newer version.
+2. On Windows, double-click `drive.bat` in the zip's folder `nglinux`. Elsewhere
+   run `python3 drive.py` there. Both need Python, too.
+
+The card is a drive of the computer then, until you close that window. 1 MB takes about
+35 s. What you delete there is gone. Close it before you update or play.
+
 ## Back to Symbian
 
 - **Once:** choose Power, then Symbian. Or hold C from switching on until

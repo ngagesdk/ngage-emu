@@ -398,16 +398,17 @@ The phone need not be in reach all the time. The connection is made when somethi
 wanted and ends after a minute without, so that `update.py` gets through. While the phone
 calls a bridge or is connected with it, no computer gets through. So Arena leaves the
 bridge for 8 s about every minute if a computer is paired, and waits while one is
-connected or the Bluetooth page is open. The drive calls again and again for two minutes. About 29 KB/s come through: 1 MB takes
-about 35 s. Names can only have the letters of Latin-1, and dates are not shown. Windows
-opens no file of more than 50 MB from such a drive. What is deleted there is gone.
+connected or the Bluetooth page is open. The drive calls again and again for two minutes.
+About 29 KB/s come through: 1 MB takes about 35 s. Names can only have the letters of
+Latin-1, and dates are not shown. Windows opens no file of more than 50 MB from such a
+drive. What is deleted there is gone.
 
 It is a WebDAV server at 127.0.0.1, port 20045, which Windows, GNOME and KDE can open as
 a drive. All users and programs of the computer reach it, pages in a browser do not.
 Renaming needs `link.c` of the same age on the phone.
 
-Everything that the server does is tried with the emulator and on Linux. The drive in Windows
-and in the file managers of GNOME and KDE is not yet, so a release does not have it.
+It works with a phone and Windows. What the server does is tried with the emulator and on
+Linux, too, but not the file managers of GNOME and KDE.
 
 ## ngage-link
 

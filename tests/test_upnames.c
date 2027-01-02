@@ -7,7 +7,8 @@ void test_upnames(void)
     /* As in nglinux.zip: one that is refused stops every update */
     static const char *const ours[] = {
         "System/Programs/SharedDataServer.exe", "ngboot/ngboot.exe", "ngboot/repair.exe", "ngboot/image.bin", "ngboot/qd.bin",
-        "nglinux/START-HERE.md", "nglinux/update.py", "nglinux/update.bat", "nglinux/README.md", "nglinux/LICENSE.md",
+        "nglinux/START-HERE.md", "nglinux/update.py", "nglinux/update.bat", "nglinux/drive.py", "nglinux/drive.bat",
+        "nglinux/README.md", "nglinux/LICENSE.md",
         "nglinux/THIRD-PARTY-NOTICES.md", "nglinux/BUILD-INFO.txt", "nglinux/licenses/GPL-2.0.txt", "nglinux/words/en.ngw",
         "nglinux/link/gamecomms_v10.dll", "nglinux/bin/busybox", "nglinux/bin/gnuboy", "nglinux/bin/profile"
     };
