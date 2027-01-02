@@ -269,7 +269,7 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER io.github.ngagesdk.ngage-emu
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
-    MACOSX_BUNDLE_COPYRIGHT "Copyright 2026 Michael Fitzmayer")
+    MACOSX_BUNDLE_COPYRIGHT "Copyright 2026-2027 Michael Fitzmayer")
 endif()
 
 # The front-end: a window that starts ngage-emu and talks to it.

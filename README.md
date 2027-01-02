@@ -135,7 +135,7 @@ Thank you to everyone who has helped move Nokia N-Gage research and preservation
 
 ## License
 
-Copyright 2026 Michael Fitzmayer. Released under the MIT license. See [LICENSE.md](LICENSE.md).
+Copyright 2026-2027 Michael Fitzmayer. Released under the MIT license. See [LICENSE.md](LICENSE.md).
 
 The libraries it is built with have their own licenses: see [Third-party notices](THIRD-PARTY-NOTICES.md).
 
