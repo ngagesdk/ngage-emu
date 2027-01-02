@@ -31,7 +31,9 @@ static int next_entry(DIR *d, struct dirent *e, struct dirent **p)
 #include "../../device/phantomos/ui/delta.h"
 #include "../../device/phantomos/ui/fatcheck.h"
 #include "../../device/phantomos/ui/image.h"
+#include "../../device/phantomos/ui/nga.h"
 #include "../../device/phantomos/ui/pksave.h"
+#include "../../device/phantomos/ui/share.h"
 #include "../../device/phantomos/ui/sis.h"
 #include "../../device/phantomos/ui/term.h"
 #include "../../device/phantomos/ui/vcard.h"
@@ -267,6 +269,7 @@ static void fuzz_saves(void)
 
 static void fuzz_arena(void)
 {
+    Offer offer;
     static const char *const word[] = {
         "<iq type='set' id='7'>",
         "<query xmlns='phantomlink:login' state='ok' name='",
@@ -315,6 +318,12 @@ static void fuzz_arena(void)
     tunnel.fd = -1;
     strcpy(arena.name, "me");
     arena_mail("a", "Log 1/3 #9 p\n", MAIL_DELIVERED);
+    memset(&share_in, 0, sizeof share_in);
+    if (offer_read(&offer, "Log 1/1 #8 s\ng 2000 4000 1a2b3c4d z\na.gb\nA")) { /* one that is on its way here */
+        arena_mail("a", "Log 1/1 #8 s\ng 2000 4000 1a2b3c4d z\na.gb\nA", MAIL_READ);
+        share_get("a", &offer);
+    }
+    offer_read(&offer, arena.mail[0].text);
     arena.wanted = 1;
     arena.state = fz8() & 1u ? ARENA_ONLINE : ARENA_ASKS;
     while (fz_n && arena.state >= ARENA_ASKS) {
@@ -339,6 +348,7 @@ static void fuzz_arena(void)
             break; /* no room: arena_work() has to end this */
         }
         arena_ask();
+        share_work();
     }
     for (i = 0; i < (size_t)arena.mails; i++) { /* as the pages show them */
         static unsigned char b[ARENA_PIECES * ARENA_PIECE];

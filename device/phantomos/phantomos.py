@@ -24,9 +24,11 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.error
 import urllib.request
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NGBOOT = os.path.join(HERE, "..", "ngboot")
@@ -216,8 +218,7 @@ def label(a, file):
     with open(a.app, encoding="utf-8", errors="replace") as f:
         said = dict(re.findall(r"^[\s/*]*@(icon|name|version|author|about)[ \t]+(.+?)[ \t]*(?:\*/)?[ \t]*$", f.read(8192), re.M)[::-1])
     said.update({k: getattr(a, k) for k in ("icon", "name", "version", "author", "about") if getattr(a, k)})
-    if not said:
-        return
+    said.setdefault("name", os.path.splitext(os.path.basename(a.app))[0][:31])
     out = struct.pack("8s", b"NGAPP1")
     for key, size in LABEL:
         b = unicodedata.normalize("NFC", said.get(key, "")).encode("utf-8")
@@ -229,17 +230,112 @@ def label(a, file):
         f.write(out)
 
 
-def build_app(a, result):
-    """One program, with the kernel's headers from the last build."""
+def app_sources(main):
+    """The files that an app is made of, by name: what it includes from its own folder, and ARM code beside it. What
+    PhantomOS brings itself is not part of it."""
+    base = os.path.dirname(os.path.abspath(main))
+    found, todo = {}, [os.path.abspath(main)] + sorted(glob.glob(os.path.join(glob.escape(base), "*.S")))
+    while todo:
+        path = todo.pop(0)
+        name = os.path.relpath(path, base).replace(os.sep, "/")
+        if name in found:
+            continue
+        if len(name) >= 100 or not re.fullmatch(r"[\w+-][\w.+ -]*(/[\w+-][\w.+ -]*)*", name, re.A):
+            sys.exit("%s has a name that an .nga file cannot have: use letters without accents, digits, . _ + and -." % name)
+        with open(path, "rb") as f:
+            found[name] = f.read()
+        text = found[name].decode("utf-8", "replace")
+        for one in re.findall(r'^[ \t]*(?:#[ \t]*(?:include|embed)|\.(?:include|incbin))[ \t]*"([^"\n]+)"', text, re.M):
+            for folder in (os.path.dirname(path), base):
+                file = os.path.normpath(os.path.join(folder, one))
+                if os.path.isfile(file):
+                    if os.path.relpath(file, base).startswith(".."):
+                        sys.exit("%s includes %s, which is outside of its folder. An app's source code goes with it: put the file beside it." % (name, one))
+                    todo.append(file)
+                    break
+    return found
+
+
+def nga_pack(program, sources):
+    """An .nga file without its label: ui/nga.h has the format"""
+    whole = b"".join(name.encode() + b"\n%d\n" % len(data) + data for name, data in sources.items())
+    if len(whole) > 2 << 20:
+        sys.exit("The source code has %d KB, 2048 at most." % (len(whole) >> 10))
+    z = zlib.compressobj(9, zlib.DEFLATED, -15)
+    packed = z.compress(whole) + z.flush()
+    return program + packed + struct.pack("<8s4I8x", b"NGASRC1", len(program), len(packed), len(whole), zlib.crc32(whole))
+
+
+def nga_open(path):
+    """The program in it, and its sources by name"""
+    with open(path, "rb") as f:
+        d = f.read()
+    end = len(d) - 512 - 32
+    if end > 0 and d[end:end + 8] == b"NGASRC1\0":
+        program, packed, size, crc = struct.unpack_from("<4I", d, end + 8)
+        if program + packed == end and size <= 2 << 20:
+            try:
+                whole = zlib.decompressobj(-15).decompress(d[program:end], size)
+            except zlib.error:
+                whole = b""
+            files, at = {}, 0
+            while len(whole) == size and zlib.crc32(whole) == crc and at < size:
+                m = re.compile(rb"([\w+-][\w.+ -]*(?:/[\w+-][\w.+ -]*)*)\n(\d{1,8})\n").match(whole, at)
+                if not m or m.end() + int(m[2]) > size:
+                    break
+                at = m.end() + int(m[2])
+                files[m[1].decode()] = whole[m.end():at]
+            if files and at == size:
+                return d[:program], files
+    sys.exit("%s is no .nga file, or it is damaged." % path)
+
+
+def unpack(files, folder):
+    for name, data in files.items():
+        file = os.path.join(folder, *name.split("/"))
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with open(file, "wb") as f:
+            f.write(data)
+
+
+def compile_app(a, files, result):
+    """From these files and nothing else, so none is missing in what an app brings with it. The first one is the program."""
     work = os.path.expanduser(a.work)
     tree, out = os.path.join(work, "tree-" + a.kernel), out_folder(a)
     if not os.path.exists(os.path.join(out, "image.bin")):
         build(a)
     with open(os.path.join(HERE, "prog.sh"), newline="") as f:
         script = f.read().replace("\r", "")
-    r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, a.app, result], env=dict(os.environ, PHANTOMOS=HERE))
+    main = next(iter(files))
+    with tempfile.TemporaryDirectory() as t:
+        unpack(files, t)
+        r = subprocess.run(["bash", "-c", script, "prog.sh", tree, out, os.path.join(t, main), result], env=dict(os.environ, PHANTOMOS=HERE))
     if r.returncode:
-        sys.exit("%s does not build; see above." % os.path.basename(a.app))
+        sys.exit("%s does not build; see above." % main)
+    with open(result, "rb") as f:
+        return f.read()
+
+
+def verify(a):
+    """Builds the program in an .nga file again from the source code there"""
+    program, files = nga_open(a.verify)
+    say("%s has %d files:" % (os.path.basename(a.verify), len(files)))
+    for name, data in files.items():
+        say("  %7d  %s" % (len(data), name))
+    with tempfile.TemporaryDirectory() as t:
+        same = compile_app(a, files, os.path.join(t, "program")) == program
+    if not same:
+        sys.exit("The program is NOT what this source code gives here. Either it was made\n"
+                 "of something else, or with another version of PhantomOS or clang.")
+    say("The program is what this source code gives.")
+
+
+def build_app(a, result):
+    """One program, with the kernel's headers from the last build, and its source code: an .nga file"""
+    sources = app_sources(a.app)
+    made = nga_pack(compile_app(a, sources, result), sources)
+    with open(result, "wb") as f:
+        f.write(made)
     label(a, result)
 
 
@@ -322,7 +418,7 @@ def tool(name):
 
 def app(a):
     """Builds a program, puts it on the card and starts it if asked."""
-    name = os.path.splitext(os.path.basename(a.app))[0]
+    name = os.path.splitext(os.path.basename(a.app))[0] + ".nga"
     card = a.card or os.path.join(HERE, "out", "card")
     built = os.path.join(HERE, "out", name)
     os.makedirs(os.path.dirname(built), exist_ok=True)
@@ -333,6 +429,9 @@ def app(a):
     if a.send:
         sys.exit(subprocess.run([tool("ngage-link"), "put", built, "E:\\nglinux\\apps\\" + name]).returncode)
     put(built, os.path.join(card, "nglinux", "apps", name))
+    old = os.path.join(card, "nglinux", "apps", name[:-4])
+    if os.path.isfile(old):
+        say("  %s is there, too: from before apps had their source code with them. Delete it if it is the same one." % old)
     if a.run:
         image = os.path.join(HERE, "out", "image.bin")
         args = [tool("ngage-emu"), "run"] + (["--linux", image] if os.path.exists(image) else ["--linux"])
@@ -352,6 +451,8 @@ def main():
     p.add_argument("--build", metavar="IMAGE", help="only build, to this file")
     p.add_argument("--busybox", metavar="DIR", help="only build the programs that are on the card, BusyBox, GNUBoy and Nano-Java, to this folder")
     p.add_argument("--app", metavar="FILE.c", help="build only this program, into nglinux/apps on the card")
+    p.add_argument("--verify", metavar="APP.nga", help="build the program in it again from the source code there, and compare")
+    p.add_argument("--source", metavar="APP.nga", help="unpack its source code into the folder that is given instead of a card")
     p.add_argument("--icon", metavar="NAME", help="with --app: its icon in Apps, a name from https://lucide.dev/icons or an SVG file like those")
     p.add_argument("--name", help="with --app: its name in Apps")
     p.add_argument("--version", help="with --app: shown in the app manager, as --author and --about")
@@ -366,6 +467,16 @@ def main():
         p.error("--telephone is for the first N-Gage only")
     if a.app and not os.path.isfile(a.app):
         p.error("there is no " + a.app)
+    if a.source:
+        if not a.card or os.path.exists(a.card) and (not os.path.isdir(a.card) or os.listdir(a.card)):
+            p.error("--source needs a new or empty folder")
+        files = nga_open(a.source)[1]
+        unpack(files, a.card)
+        return say("Unpacked to %s: %s" % (a.card, ", ".join(files)))
+    if a.verify:
+        if not os.path.isfile(a.verify):
+            p.error("there is no " + a.verify)
+        return verify(a) if sys.platform != "win32" else build_in_wsl(a, a.verify, "--verify")
     if not a.card and not a.build and not a.app and not a.busybox:
         p.error("which card? A drive or a folder")
     if not re.fullmatch(r"6\.18(\.\d+)?", a.kernel):

@@ -126,6 +126,11 @@ its name and password, or with a new name to create it; each N-Gage can have one
   fault; select opens a log that came in. It can also be saved as `nglinux/log.txt`.
   For a fault that makes you restart the phone, switch on "Keep after restart" there first:
   the logs of the last five starts are then in `nglinux/logs`, and under Earlier logs.
+- **Send an app or a game:** choose an app in Manager, then Send with Arena, or press hash on
+  a game in the list of GNUBoy or Java. The other one sees what it is and how large, and
+  nothing comes before they accept it. Both have to stay signed in until it is there. Apps
+  have to be `.nga` files, which have their source code inside. An app can do anything on a
+  phone, so only accept one from somebody you trust, and only send what you may pass on.
 - The messages are in `nglinux/arena` on the card, the last 150. Nothing on the way is
   encrypted between bridge and server.
 

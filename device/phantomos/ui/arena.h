@@ -240,6 +240,13 @@ static const char *arena_file(void)
     return path;
 }
 
+/* share.h's: the files that go from phone to phone */
+static int share_heard(const char *who, const char *t);
+static void share_receipt(const char *state);
+static void share_work(void);
+static void share_cut(void);
+static void share_forget(const Mail *m);
+
 /* --- pictures: each is a file as small.h makes it, or .new while pieces are missing --- */
 
 static ArenaPicture pic_in, pic_out;
@@ -288,6 +295,7 @@ static void arena_pic_delete(const Mail *m)
     int of, id, i, mine = m->state < MAIL_NEW;
 
     if (!arena_picture(m->text, &of, &id)) {
+        share_forget(m);
         return;
     }
     if (!mine && pic_in.id == id && !arena_compare(pic_in.who, m->who)) {
@@ -668,6 +676,7 @@ static void arena_end(int reason)
         pic_state[i] = pic_state[i] == 1 ? 0 : pic_state[i];
     }
     arena_pic_keep();
+    share_cut();
     arena_enter(ARENA_OFF);
 }
 
@@ -1047,6 +1056,10 @@ static void arena_receipt(const char *state)
         cable_receipt(state);
         return;
     }
+    if (arena.id == 6) {
+        share_receipt(state);
+        return;
+    }
     for (i = 0; pic_out.id && i < pic_out.of && (pic_state[i] != 1 || pic_ids[i] != arena.id); i++) {
     }
     if (pic_out.id && i < pic_out.of) {
@@ -1097,7 +1110,7 @@ static void arena_arrived(void)
     if (arena_asked(arena.sender, arena.body)) {
         return;
     }
-    if (cable_heard(arena.sender, arena.body)) {
+    if (cable_heard(arena.sender, arena.body) || share_heard(arena.sender, arena.body)) {
         return;
     }
     k = arena_picture(arena.body, &of, &id);
@@ -1270,6 +1283,7 @@ static int arena_work(void)
         if (arena.state == ARENA_ONLINE) {
             arena_post();
             arena_ask();
+            share_work();
         }
         if (arena.state == ARENA_OFF) { /* ended there */
         } else if (tunnel.ended || (arena.state == ARENA_ASKS && past > TUNNEL_PATIENCE)) {

@@ -16,12 +16,14 @@
 #include "link.h"
 #include "model.h"
 #include "music.h"
+#include "nga.h"
 #include "ngversion.h"
 #include "notes.h"
 #include "pad.h"
 #include "phone.h"
 #include "ring.h"
 #include "saves.h"
+#include "share.h"
 #include "shot.h"
 #include "sis.h"
 #include "sync.h"
@@ -185,6 +187,7 @@ static Program *chosen;     /* the one to go to */
 
 static int follow(Program *p);
 
+#define CARD_APPS STORE "apps"    /* what people have put there */
 #define GAMES     STORE "games"   /* a folder for each, with what its own card had */
 #define GAMES_TOO STORE "symbian" /* here, too; of two with the same name the one in GAMES counts */
 
@@ -403,7 +406,7 @@ static int computer_known(void)
 static void arena_gap(void)
 {
     static unsigned int calm;
-    int i, busy_now = arena.state != ARENA_ONLINE || arena.came || arena.went || cable.linked || cable.calls || pic_changed ||
+    int i, busy_now = arena.state != ARENA_ONLINE || arena.came || arena.went || cable.linked || cable.calls || pic_changed || share_busy() ||
                       (arena_shown && !locked && !program);
 
     for (i = 0; i < arena.mails && !busy_now; i++) {
@@ -464,6 +467,7 @@ static int arena_look(void)
     seen = chatting && !locked && !program && !arena_compare(chatting, arena.from);
     if (arena.came) {
         const Mail *m = &arena.mail[arena.mails - 1];
+        Offer offered;
 
         if (!seen) {
             i = arena_unread(NULL);
@@ -473,6 +477,7 @@ static int arena_look(void)
             } else {
                 snprintf(news.line[0], sizeof news.line[0], "Message from %s", shown_name(arena.from));
                 strlcpy(news.line[1], locked ? "" : arena_picture(m->text, &of, &id) ? "A picture"
+                                                : offer_read(&offered, m->text)      ? "Offers an app or a game"
                                                 : arena_part(m->text, &of, &id)      ? "A log"
                                                                                      : m->text,
                         sizeof news.line[1]);
@@ -625,7 +630,7 @@ static struct
     int clear_ends;             /* C does not leave the list, which gives -3 */
     int calls;                  /* the green key gives -5 */
     const char *left;           /* what the left softkey does instead of opening: -4 */
-    const unsigned char *stars; /* those that are not 0 have one, and * gives -6 */
+    const unsigned char *stars; /* those that are not 0 have one; * gives -6 and # -7 */
     const char *what;           /* the title over a text that is written */
 } way;
 
@@ -995,6 +1000,8 @@ static int list_run(const char *title, const List *l, int *at, const char *ok, i
             return -5;
         } else if (key == KEY_NUMERIC_STAR && way.stars && l->n) {
             return -6;
+        } else if (key == KEY_NUMERIC_POUND && way.stars && l->n) {
+            return -7;
         } else if (key == NG_PENCIL && !asking) {
             notes_key();
         } else if (is_back(key)) {
@@ -1234,6 +1241,94 @@ static void message(const char *title, const char *s)
     leaving = left ? left : leaving;
 }
 
+/* --- apps with their source code: nga.h --- */
+
+#define NGA_BAD "This .nga file is damaged, or its source code is not in it."
+
+static int is_nga(const char *name) { return ends_in(name, ".nga"); }
+
+/* What its end says about it, without looking at the sources; 0 if that cannot be */
+static int nga_of(const char *path, NgaEnd *e)
+{
+    unsigned char b[NGA_END];
+    int fd = open(path, O_RDONLY), ok;
+
+    ok = fd >= 0 && read(fd, b, 4) == 4 && !memcmp(b, "\177ELF", 4) && lseek(fd, -(NGA_END + NGA_LABEL), SEEK_END) > 0 &&
+         read(fd, b, NGA_END) == NGA_END && nga_end(e, b, (unsigned int)share_size(path));
+    if (fd >= 0) {
+        close(fd);
+    }
+    return ok;
+}
+
+/* All of its sources, to be freed: NULL if they are not as they have to be */
+static char *nga_sources(const char *path, int *n)
+{
+    NgaEnd e;
+    unsigned char *in;
+    char *out = NULL;
+    int fd, ok;
+
+    if (!nga_of(path, &e)) {
+        return NULL;
+    }
+    in = malloc(e.packed);
+    out = malloc(e.whole);
+    fd = open(path, O_RDONLY);
+    ok = in && out && fd >= 0 && lseek(fd, (off_t)e.program, SEEK_SET) > 0 && read(fd, in, e.packed) == (int)e.packed &&
+         pk_inflate(in, (int)e.packed, (unsigned char *)out, (int)e.whole) && pk_crc((unsigned char *)out, (int)e.whole) == e.crc &&
+         nga_count(out, (int)e.whole);
+    if (fd >= 0) {
+        close(fd);
+    }
+    free(in);
+    if (!ok) {
+        free(out);
+        return NULL;
+    }
+    *n = (int)e.whole;
+    return out;
+}
+
+static int nga_good(const char *path)
+{
+    int n;
+    char *all = nga_sources(path, &n);
+
+    free(all);
+    return all != NULL;
+}
+
+/* To read on the phone: a list of the files, and then one of them */
+static void nga_page(const char *path, const char *title)
+{
+    static List l;
+    int n, at = 0, i, k, name_n, file_n;
+    const char *name, *file;
+    char *all = nga_sources(path, &n), t[NAME];
+
+    if (!all) {
+        message(title, NGA_BAD);
+        return;
+    }
+    l.n = 0;
+    for (i = 0; i < n && nga_next(all, n, &i, &name, &name_n, &file, &file_n);) {
+        k = name_n < NAME - 1 ? name_n : NAME - 1;
+        memcpy(t, name, (size_t)k);
+        t[k] = 0;
+        list_add(&l, t);
+    }
+    while ((k = list_run("Source code", &l, &at, "Read", 0)) >= 0) {
+        for (i = 0; k >= 0 && nga_next(all, n, &i, &name, &name_n, &file, &file_n); k--) {
+        }
+        file_n = file_n < TEXT_MAX - 1 ? file_n : TEXT_MAX - 1;
+        memcpy(text, file, (size_t)file_n);
+        text[file_n] = 0;
+        view(l.name[at]);
+    }
+    free(all);
+}
+
 /* --- starting programs --- */
 
 #define GNUBOY STORE "bin/gnuboy"
@@ -1247,7 +1342,12 @@ static int run_with(const char *name, const char *path, const char *arg)
     char *argv[3], *envp[1] = { NULL };
     Program *p, *place = NULL;
     int pid, pipes[2], plugged;
+    NgaEnd nga;
 
+    if (is_nga(path) && !nga_of(path, &nga)) {
+        message(name, NGA_BAD);
+        return 0;
+    }
     for (p = programs; p < programs + 8; p++) {
         if (p->pid && !strcmp(p->what, arg ? arg : path)) {
             chosen = p; /* it runs already */
@@ -2952,6 +3052,7 @@ static Picture *picture_open(const char *path, const char *title, const char **e
 }
 
 static void picture_send(const char *path, const char *title, const char *to);
+static void share_send(char kind, const char *path, const char *title);
 
 /* Shows one, with its name; returns 1 or -1 for the next or the last one, if there are
  * more, and 0 to go back. With "deletes", C asks to delete it, and 0 is also for that. */
@@ -3376,8 +3477,10 @@ static int gameboy_list(char *last, int *list)
             is = -1;
             first = first < l.n ? first : l.n - 1;
             i = gameboy_choose("GNUBoy", &l, &first, "Open", marks);
-            if (i == -6 || i == -3) {
-                if (first < stars && i == -6) {
+            if (i == -7 || i == -6 || i == -3) {
+                if (first < stars && i == -7) {
+                    share_send('g', found_path(all, which[first]), all->l.name[which[first]]);
+                } else if (first < stars && i == -6) {
                     star_change(all, which[first]);
                 } else if (first < stars) {
                     gameboy_delete(all, which[first]);
@@ -3407,13 +3510,15 @@ static int gameboy_list(char *last, int *list)
                 is = -1;
                 at = at < l.n ? at : l.n - 1;
                 i = gameboy_choose(stars || (colors && colors < all->l.n) ? kind ? "Game Boy Color" : "Game Boy" : "GNUBoy", &l, &at, "Start", marks);
-                if (i == -6) {
+                if (i == -7) {
+                    share_send('g', found_path(all, which[at]), all->l.name[which[at]]);
+                } else if (i == -6) {
                     star_change(all, which[at]);
                 } else if (i == -3) {
                     gameboy_delete(all, which[at]);
                     colors = gameboy_colors(all);
                 }
-            } while (i == -6 || i == -3);
+            } while (i == -7 || i == -6 || i == -3);
             if (!l.n) {
                 continue;
             }
@@ -3515,7 +3620,9 @@ static int java_list(char *last)
             break;
         }
         is = which[at];
-        if (i == -6) {
+        if (i == -7) {
+            share_send('j', found_path(all, is), all->l.name[is]);
+        } else if (i == -6) {
             star_change(all, is);
         } else if (i == -3) {
             gameboy_delete(all, is);
@@ -4871,6 +4978,24 @@ static int cm_same(const Mail *m, const char *who) { return !arena_compare(m->wh
 
 static void log_page(const char *who, const Mail *from);
 
+static const char *share_kind(char kind) { return kind == 'a' ? "App" : kind == 'j' ? "Java game"
+                                                                                    : "Game Boy game"; }
+
+/* "App: Stopwatch, 34 KB", or NULL if it is no such message */
+static const char *share_line(const Mail *m)
+{
+    static char t[90];
+    Offer o;
+    int n;
+
+    if (!offer_read(&o, m->text)) {
+        return NULL;
+    }
+    n = m->state < MAIL_NEW ? 0 : share_percent(m->who, &o);
+    snprintf(t, sizeof t, n ? "%s: %s, %d KB, %d%% here" : "%s: %s, %d KB", share_kind(o.kind), o.title, (o.packed + 1023) / 1024, n);
+    return t;
+}
+
 /* What stands there for a message: a log or a picture is one line where its first part is,
  * and nothing for the others. Select opens the chosen one. */
 static const char *cm_text(const Mail *m, int chosen)
@@ -4880,6 +5005,9 @@ static const char *cm_text(const Mail *m, int chosen)
 
     if (!k) {
         return m->text;
+    }
+    if (share_line(m)) {
+        return share_line(m);
     }
     if (!arena_picture(m->text, &of, &id)) {
         return k > 1 ? "" : chosen ? "A log. Select opens it."
@@ -5035,6 +5163,7 @@ static int cm_picture(const char *who, const Mail *first)
 }
 
 static void picture_choose(const char *to);
+static void share_page(const Mail *m);
 
 static void cm_talk(const char *name)
 {
@@ -5123,7 +5252,9 @@ static void cm_talk(const char *name)
             picture_choose(who);
             up = 0;
         } else if (key != NG_LSOFT && is_ok(key) && at >= 0) {
-            if (!arena_picture(is.text, &of, &id)) {
+            if (share_line(&is)) {
+                share_page(&is);
+            } else if (!arena_picture(is.text, &of, &id)) {
                 log_page(who, &is);
             } else if (cm_picture(who, &is)) {
                 cm_write(who);
@@ -5159,8 +5290,9 @@ static int cm_fill(int which)
             for (k = 0; k < n && !cm_same(&arena.mail[i], cm_who[k]); k++) {
             }
             if (k == n) {
-                cm_last[n] = arena_picture(arena.mail[i].text, &of, &id) ? "A picture" : arena_part(arena.mail[i].text, &of, &id) ? "A log"
-                                                                                                                                  : arena.mail[i].text;
+                cm_last[n] = arena_picture(arena.mail[i].text, &of, &id) ? "A picture" : share_line(&arena.mail[i])             ? "An app or a game"
+                                                                                     : arena_part(arena.mail[i].text, &of, &id) ? "A log"
+                                                                                                                                : arena.mail[i].text;
                 cm_who[n++] = arena.mail[i].who;
             }
         }
@@ -5390,6 +5522,238 @@ static void picture_send(const char *path, const char *title, const char *to)
         not_kept();
     } else if (!to) {
         message("Send picture", "It is on its way. The talk in Arena shows how far it is.");
+    }
+}
+
+/* --- apps and games for somebody: share.h --- */
+
+static const char *share_title, *share_doing;
+
+static int share_step(int percent)
+{
+    static unsigned int shown;
+    char t[16];
+
+    if (ng_ms() - shown < 300) {
+        return 0;
+    }
+    shown = ng_ms();
+    frame(share_title, "", "");
+    snprintf(t, sizeof t, "%d%%", percent > 100 ? 100 : percent);
+    ng_text_mid(&ng_small, 0, 86, NG_W, NG_TEXT, share_doing);
+    ng_text_mid(&ng_small, 0, 102, NG_W, NG_ACCENT, t);
+    ng_show();
+    return is_back(ui_key(0));
+}
+
+static const char *share_said(ShareError e)
+{
+    static const char *const said[] = { "", "It is not on the other phone any more.", "The other phone does not answer. What has come stays here: try again later.",
+                                        "The memory card cannot be written to, or is full.", "This file is damaged. Get it again.",
+                                        "There is not enough memory. End a program first: hold the menu key.", "" };
+
+    return said[e];
+}
+
+static int share_symbian(const char *path)
+{
+    unsigned char b[20];
+    int n = arena_pic_read(path, b, sizeof b);
+
+    return n > 0 && offer_symbian(b, n);
+}
+
+static void share_send(char kind, const char *path, const char *title)
+{
+    static char t[ARENA_TEXT + 1], from[FL_PATH];
+    char who[ARENA_NAME + 1], name[NAME];
+    const char *file;
+    Offer o;
+    ShareError e;
+    int i, key;
+
+    strlcpy(from, path, sizeof from);
+    strlcpy(name, title, sizeof name);
+    file = strrchr(from, '/') + 1;
+    if (arena.state != ARENA_ONLINE) {
+        message(name, "Sign in to Arena first: it goes to one of its users.");
+        return;
+    }
+    if (share_symbian(from) || (kind == 'a' && !nga_good(from))) {
+        message(name, kind == 'a' ? "Only apps with their source code inside, .nga files, can be sent." : "Only games for GNUBoy and Java can be sent.");
+        return;
+    }
+    memset(&o, 0, sizeof o);
+    o.kind = kind;
+    o.id = (int)(ng_ms() % 900000) + 100000;
+    strlcpy(o.title, name, sizeof o.title);
+    if (strlen(file) >= sizeof o.file || !offer_file(kind, file)) {
+        message(name, "Give the file a shorter and simpler name first, in Files.");
+        return;
+    }
+    strcpy(o.file, file);
+    for (i = 0; o.file[i]; i++) { /* the letters that are the same here as in a file's name */
+        if ((unsigned char)o.file[i] >= 0x80 && (unsigned char)o.file[i] < 0xC0) {
+            o.file[i] = '_';
+        }
+    }
+    cm_choose(who);
+    if (!who[0]) {
+        return;
+    }
+    snprintf(t, sizeof t, "To %s\n\n%s, %d KB.\n\nThey are asked first. Then it goes from this phone to theirs, while both are signed in to Arena.\n\nOnly send what you may pass on.",
+             shown_name(who), share_kind(kind), (share_size(from) + 1023) / 1024);
+    do {
+        frame(name, "Send", "Back");
+        text_box(TOP + 6, NG_TEXT, t);
+        ng_show();
+        key = ui_key(-1);
+        if (is_back(key)) {
+            return;
+        }
+    } while (!is_ok(key));
+    share_title = name;
+    share_doing = "Packing...";
+    busy++;
+    e = share_pack(from, who, &o, share_step);
+    busy--;
+    if (e) {
+        if (e != SHARE_CANCEL) {
+            message(name, e == SHARE_BROKEN ? "This file cannot be read, or is larger than 16 MB." : share_said(e));
+        }
+        return;
+    }
+    i = snprintf(t, sizeof t, "Log 1/1 #%d s\n%c %d %d ", o.id, o.kind, o.packed, o.whole);
+    for (key = 28; key >= 0; key -= 4) {
+        t[i++] = "0123456789abcdef"[o.crc >> key & 15];
+    }
+    snprintf(t + i, sizeof t - (size_t)i, " %c\n%s\n%s", o.flat ? 'n' : 'z', o.file, o.title);
+    arena_write(who, t);
+    if (arena_save()) {
+        not_kept();
+        return;
+    }
+    message(name, "It is offered. Stay signed in to Arena until they have it.");
+}
+
+/* Puts it in its place: 1 if it is there */
+static int share_install(const char *who, const Offer *o)
+{
+    static char to[FL_PATH], t[200];
+    const char *folder = o->kind == 'a' ? CARD_APPS : o->kind == 'g' ? "/card/GameBoy"
+                                                                     : "/card/Java";
+    char name[NAME], fresh[40];
+    ShareError e;
+    int i, no_source = 0;
+
+    if (!file_name(name, sizeof name, o->file)) {
+        message(o->title, share_said(SHARE_BROKEN));
+        return 0;
+    }
+    snprintf(to, sizeof to, "%s/%s", folder, name);
+    for (i = 0; i < 8; i++) {
+        if (programs[i].pid && !strcmp(programs[i].what, to)) {
+            message(o->title, "This program is running. End it first: hold the menu key.");
+            return 0;
+        }
+    }
+    if (!access(to, F_OK) && !sure("It is there already", "Keep the old one", "Replace it")) {
+        return 0;
+    }
+    if (store_writable(1)) {
+        message(o->title, share_said(SHARE_CARD));
+        return 0;
+    }
+    mkdir(folder, 0755);
+    snprintf(fresh, sizeof fresh, "%s", ARENA_DIR "install.tmp");
+    share_title = o->title;
+    share_doing = "Installing...";
+    busy++;
+    e = share_unpack(who, o, fresh, share_step);
+    if (!e && share_symbian(fresh)) {
+        e = SHARE_BROKEN;
+    }
+    if (!e && o->kind == 'a' && !nga_good(fresh)) {
+        no_source = 1;
+        e = SHARE_BROKEN;
+    }
+    store_writable(1); /* a message that came in ended that */
+    if (!e && store_rename(fresh, to)) {
+        e = SHARE_CARD;
+    }
+    if (e) {
+        unlink(fresh);
+    }
+    busy--;
+    store_writable(0);
+    if (!e || e == SHARE_BROKEN) {
+        share_unlink(share_file(who, 0, o->id));
+    }
+    if (e) {
+        message(o->title, no_source ? "This app has no source code inside, so it is not installed." : share_said(e));
+        return 0;
+    }
+    snprintf(t, sizeof t, "Installed: it is in %s now. Its file is %s on the memory card.", o->kind == 'a' ? "Apps" : o->kind == 'g' ? "GNUBoy"
+                                                                                                                                     : "Java",
+             to + 6);
+    message(o->title, t);
+    return 1;
+}
+
+/* What somebody offers, or was offered: nothing of it comes before it is accepted here. */
+static void share_page(const Mail *from)
+{
+    static char t[ARENA_TEXT + 1];
+    Mail m = *from;
+    Offer o;
+    int key, mine = m.state < MAIL_NEW, comes, all, agreed = 0;
+
+    if (!offer_read(&o, m.text)) {
+        return;
+    }
+    for (;;) {
+        comes = !mine && share_is(m.who, o.id) && share_in.on;
+        all = !mine && !comes && share_percent(m.who, &o) == 100;
+        if (all && agreed) {
+            share_install(m.who, &o);
+            return;
+        }
+        if (mine) {
+            snprintf(t, sizeof t, "%s, %d KB.\n\nYou offered it to %s, who can get it while you are both signed in to Arena.", share_kind(o.kind), (o.packed + 1023) / 1024, shown_name(m.who));
+        } else if (comes) {
+            snprintf(t, sizeof t, "%s\n\n%d%% of %d KB is here.\n\nYou can leave this page. It goes on as long as you are both signed in to Arena.", arena_is_online(m.who) ? "It is coming." : "It waits for the other phone to sign in to Arena.",
+                     share_percent(m.who, &o), (o.packed + 1023) / 1024);
+        } else {
+            snprintf(t, sizeof t, "%s from %s\n\nTo download: %d KB\nOn the card: %d KB\n\n%s\n\n%s", share_kind(o.kind), shown_name(m.who), (o.packed + 1023) / 1024, (o.whole + 1023) / 1024,
+                     o.kind == 'a' ? "An app can read, change and delete everything on this phone. Accept it only if you know and trust who sent it." : "Accept it only if you know and trust who sent it.",
+                     share_is(m.who, o.id) ? share_said(share_in.error) : "");
+        }
+        frame(o.title, mine ? "" : comes ? "Stop"
+                               : all     ? "Install"
+                                         : "Accept",
+              "Back");
+        text_box(TOP + 6, NG_TEXT, t);
+        ng_show();
+        key = ui_key(comes ? 1000 : -1);
+        if (is_back(key)) {
+            return;
+        }
+        if (mine || !is_ok(key)) {
+            continue;
+        }
+        if (comes) {
+            share_keep();
+            share_stop(SHARE_FINE);
+            agreed = 0;
+        } else if (all) {
+            share_install(m.who, &o);
+            return;
+        } else if (arena.state != ARENA_ONLINE || !arena_is_online(m.who)) {
+            message(o.title, "You both have to be signed in to Arena for that.");
+        } else {
+            share_get(m.who, &o);
+            agreed = 1;
+        }
     }
 }
 
@@ -9626,8 +9990,7 @@ static void clock_app(void)
     }
 }
 
-#define CARD_APPS STORE "apps"
-#define OWN_APPS  13 /* that are part of this program */
+#define OWN_APPS 13 /* that are part of this program */
 
 static void app_manager(void);
 
@@ -9772,9 +10135,9 @@ static void app_details(const char *path, const char *file)
     if (!k) {
         return;
     }
-    snprintf(text, sizeof text, "%s%s%s%s%s%s%s%s%d KB, the file is\n%s", k->label.about, k->label.about[0] ? "\n\n" : "",
+    snprintf(text, sizeof text, "%s%s%s%s%s%s%s%s%s\n%d KB, the file is\n%s", k->label.about, k->label.about[0] ? "\n\n" : "",
              k->label.version[0] ? "Version " : "", k->label.version, k->label.version[0] ? "\n" : "",
-             k->label.author[0] ? "By " : "", k->label.author, k->label.author[0] ? "\n" : "", (k->size + 1023) / 1024, path + 6);
+             k->label.author[0] ? "By " : "", k->label.author, k->label.author[0] ? "\n" : "", is_nga(path) ? "With its source code" : "Without source code", (k->size + 1023) / 1024, path + 6);
     view(app_title(k, file));
 }
 
@@ -9823,6 +10186,10 @@ static void app_manager(void)
         list_add(&what, "Open");
         list_add(&what, "Details");
         list_add(&what, "Delete");
+        if (is_nga(path)) { /* others cannot be sent */
+            list_add(&what, "Send with Arena");
+            list_add(&what, "Source code");
+        }
         key = list_run(l.name[at], &what, &key, "Choose", 0);
         if (!key) {
             run_with(l.name[at], path, NULL);
@@ -9830,6 +10197,10 @@ static void app_manager(void)
             app_details(path, files.name[order[at]]);
         } else if (key == 2) {
             files_ask_delete(path);
+        } else if (key == 3) {
+            share_send('a', path, l.name[at]);
+        } else if (key == 4) {
+            nga_page(path, l.name[at]);
         }
     }
 }

@@ -135,6 +135,15 @@ of the menu takes about 1 KB, a game up to 20, where the PNG file has 110. It go
 messages of text, so the server needs no change; the phone that gets it asks for pieces
 that were lost with a connection.
 
+Apps with their source code (`.nga`, below) go to somebody in Arena from Manager, and games
+from the lists of GNUBoy and Java with hash. `ui/share.h` packs the file and only offers it
+(`ui/offer.h`): kind, name, size packed and unpacked, and a CRC. When its owner accepts
+that, the other phone asks for the pieces, so a transfer goes on where a connection broke.
+The server passes them on and keeps no copy, and both have to be signed in. The phone that
+gets it checks the size, the CRC and the name, that an app has source code inside, and that
+it is nothing for Symbian. Packing 1 MB takes some 25 s. Tried with two phones in the
+emulator, also with either connection cut, not with real ones yet.
+
 The calculator counts from left to right, 2 + 3 x 4 is 20. The digits type, star
 is the point, hash is =, C deletes a digit, and the rocker chooses the rest. The
 left softkey goes on to Hex, Bin, Oct and Dec: 32 bits, shown in all four at
@@ -451,7 +460,24 @@ python device/phantomos/phantomos.py --app device/phantomos/examples/stopwatch.c
 
 With `--send` instead it goes to the card in a phone, through
 ngage-link, and with a drive or a folder to the card there. Apps
-shows what is in `nglinux/apps` on the card as soon as it is there. A program in
+shows what is in `nglinux/apps` on the card as soon as it is there.
+
+What comes out is an `.nga` file: one file with the program, what Apps shows of it, and its
+source code. All that the program includes from its own folder goes in, and ARM code
+(`.S`) beside it, and the program is built from these files only, so none can be missing.
+What is outside of that folder is refused, except for PhantomOS' own headers. Manager shows
+the source code, and a computer unpacks it into a new folder, or builds the program again
+and compares:
+
+```
+python device/phantomos/phantomos.py --source my.nga my-source
+python device/phantomos/phantomos.py --verify my.nga
+```
+
+`--verify` only says yes with the same version of PhantomOS and clang. A phone sees
+that there is source code, but not that the program was made of it. Linux starts an `.nga`
+file like any program, and other programs work as well, but only `.nga` files can be sent to
+others. `ui/nga.h` has the format. A program in
 `device/phantomos/apps/` becomes part of the system instead.
 
 `--icon` takes the name of an icon on [lucide.dev](https://lucide.dev/icons),
@@ -520,7 +546,7 @@ folder `nglinux/c` on it.
 | `tools/words.py` | makes the word files for writing out of word lists |
 | `tools/icons.py`, `tools/fonts.py` | make the icons and fonts for `ui/ng.h` |
 | `ngage.config` | the configuration, on top of `allnoconfig` |
-| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `alarms.h` the alarms, timers and the calendar, `music.h` the music player and the radio, `mp3.h` how long a song is, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users, messages and pictures, `small.h` makes those small, `cable.h` this end of GNUBoy's link cable, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
+| `ui/` | `init.c` the first program, `ui.c` the user interface, `phone.h` the telephone behind it, `sms.h` its text messages, `gsm7.h` their alphabet, `letters.h` the characters of the font, `words.h` writing with suggestions, `notes.h` the lines of notes and lists, `image.h` pictures, `term.h` the terminal's screen, `keyboard.h` its files, `contacts.h` the contacts, `vcard.h` those in VCF files, `calls.h` the last calls, `files.h` copies, moves and deletes, `sis.h` installs SIS files, `inflate.h` unpacks what is in them, `store.h` the files on the memory card, `ring.h` the ringtones, `alarms.h` the alarms, timers and the calendar, `music.h` the music player and the radio, `mp3.h` how long a song is, `settings.h` the settings, `sync.h` Pocket Kingdom's save at PhantomLink's server, with its formats in `pksave.h` and the connection through the bridge in `tunnel.h`, `arena.h` the Arena app's users, messages and pictures, `small.h` makes those small, `share.h` apps and games for its users (`offer.h` what is offered), `nga.h` apps with their source code, `cable.h` this end of GNUBoy's link cable, `update.h` a new system from that server, `patch.c` makes it of a patch (`delta.h`, `pack.h`), `pad.h` the keys for ngage-emu, `calc.h` the calculator's arithmetic, `clock.h` and `date.h` the date and time, `link.c` pairing and ngage-link, `ng.h` for all programs |
 | `busybox/` | how BusyBox is built for the terminal, and what its shell reads |
 | `nanojava/` | games in Java: Nano-Java's build, screen, keys, sound, menu and compiler |
 | `gnuboy/` | GNUBoy: its build, screen, keys, sound and menu, its ARM code and the test of it |
